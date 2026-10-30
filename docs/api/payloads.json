@@ -228,21 +228,6 @@
         }
       ]
     },
-    "textPosOf": {
-      "cxx": "textPosOf",
-      "file": "src/wasm/wasm_main.cpp",
-      "partial": true,
-      "keys": [
-        {
-          "name": "para",
-          "kind": "num"
-        },
-        {
-          "name": "offset",
-          "kind": "num"
-        }
-      ]
-    },
     "caretPosition": {
       "cxx": "caretPositionJson",
       "file": "src/wasm/wasm_main.cpp",
@@ -600,11 +585,7 @@
           "kind": "num"
         },
         {
-          "name": "caretPara",
-          "kind": "num"
-        },
-        {
-          "name": "caretOffset",
+          "name": "caretFlow",
           "kind": "num"
         },
         {
@@ -657,10 +638,6 @@
         },
         {
           "name": "wordCount",
-          "kind": "num"
-        },
-        {
-          "name": "caretSide",
           "kind": "num"
         },
         {
@@ -1123,11 +1100,11 @@
           "kind": "num"
         },
         {
-          "name": "para",
+          "name": "flow",
           "kind": "num"
         },
         {
-          "name": "offset",
+          "name": "cellBlock",
           "kind": "num"
         },
         {
@@ -1178,11 +1155,7 @@
           "kind": "num"
         },
         {
-          "name": "para",
-          "kind": "num"
-        },
-        {
-          "name": "offset",
+          "name": "flow",
           "kind": "num"
         }
       ]

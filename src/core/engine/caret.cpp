@@ -120,14 +120,18 @@ FlowPos CaretResolver::clampFlow(FlowPos flow) const {
 
 /**
  * 一簇之后的第一个位置（簇上界）。已经落在簇边界上时原样返回。
+ *
+ * 簇表不可用（还没排版，或文档改过、表是旧的）时退回"下一个码点"：删除至少要往前走一格，
+ *   否则表一旧，前删就变成一次空操作。簇表在时仍然整簇跳，组合重音不会被拆开。
  */
 FlowPos CaretResolver::clusterCeilFlow(FlowPos flow) const {
     if (!view_.hasFlow()) return flow;
     const int block = blockForFlow(flow);
     const int cp = cpInBlock(block, relForFlow(flow));
     const size_t ceil_cp = clusterCeilAt(block, static_cast<size_t>(cp));
-    if (static_cast<int>(ceil_cp) == cp) return flow;
-    return flowInBlock(block, ceil_cp, 0);
+    const size_t next_cp =
+        ceil_cp > static_cast<size_t>(cp) ? ceil_cp : static_cast<size_t>(cp) + 1;
+    return flowInBlock(block, next_cp, 0);
 }
 
 /**
@@ -265,11 +269,34 @@ int CaretResolver::caretFieldHint() const {
 }
 
 /**
+ * 把一个流位置收拾成"光标真的能停的那一格"：先出空隙，再吸到簇边界。
+ *
+ * 空隙 = 块内容末尾之后、下一块内容起点之前的那几格（段落标记、格边界的两枚）。它们
+ *   在流里占位、画得出来，但不是可停位置 —— 光标停在段落标记上，屏幕上就是"落在两段之间"。
+ *   规矩与旧口径一致：归一化到下一段的段首（文档末尾则收到本块末尾）。
+ */
+FlowPos CaretResolver::settleFlow(FlowPos f) const {
+    if (!view_.hasFlow() || view_.block_flow->empty()) return f;
+    const int b = blockForFlow(f);
+    const FlowPos base = (*view_.block_flow)[static_cast<size_t>(b)];
+    const FlowPos span = (*view_.block_flow_span)[static_cast<size_t>(b)];
+    if (f < base) {
+        f = base;
+    } else if (f > base + span) {
+        const int n = static_cast<int>(view_.block_flow->size());
+        f = (b + 1 < n) ? (*view_.block_flow)[static_cast<size_t>(b + 1)] : base + span;
+    }
+    return snapFlowToCluster(f);
+}
+
+/**
  * 唯一写入点：把光标摆到一个流位置上。别的入口都只是算出流位置再调这里。
  */
 bool CaretResolver::setCaretAtFlow(FlowPos flow, bool collapse, int line_aff) {
     if (!view_.hasFlow()) return false;
-    sel_.focus.flow = clampFlow(flow);
+    // 空隙归一 + 簇吸附都在唯一的写入点做一次：两者都是"这个位置能不能停"，散在调用方
+    //   就会出现"点得到、摆不进去"的分叉。
+    sel_.focus.flow = settleFlow(clampFlow(flow));
     // 定位与扩展都按文字选区记：整格粒度只属于一次整格动作。
     //   跨格拖选的那一份由引擎在扩展之后补上（见 EditorEngine::syncCellSelection）。
     clearCellRange();
@@ -372,6 +399,46 @@ bool CaretResolver::setSelection(Range r) {
     // 行别同列位一个待遇：它是"点击落点"这一个动作的产物，程序化设选区不带它。
     sel_.focus.affinity = 0;
     return true;
+}
+
+/**
+ * 重编译之后把选区两端按段内位置落回新基（见 rebuildProjection 的说明）。
+ *
+ * 两端的入参是"旧基上量出来的段号 + 段内流位置"—— 换基只换块起点，段内位置不变，
+ *   所以新流位置 = 新块起点 + 段内位置。段号只在这一次换算里用得上，落了基就丢掉。
+ */
+void CaretResolver::rebaseSelection(int anchor_para, int anchor_rel, int focus_para,
+                                    int focus_rel) {
+    if (!view_.hasFlow() || view_.block_flow->empty()) return;
+    const auto start_of = [&](int para) -> FlowPos {
+        const int n = static_cast<int>(view_.block_flow->size());
+        if (para < 0) return (*view_.block_flow)[0];
+        if (para >= n) return (*view_.block_flow)[static_cast<size_t>(n - 1)];
+        return (*view_.block_flow)[static_cast<size_t>(para)];
+    };
+    sel_.focus.flow = start_of(focus_para) + clampRelIntoBlock(focus_para, focus_rel);
+    sel_.anchor.flow = start_of(anchor_para) + clampRelIntoBlock(anchor_para, anchor_rel);
+    clearCellRange();
+}
+
+/**
+ * 段内位置夹进这一段的段长（见 rebaseSelection）。
+ *
+ * 末尾内容被删掉之后，"段内第 112 位"在新基上已经不存在：不夹就落到下一段去。
+ * 旧口径是码点偏移，天然被段长截住；换成流位置之后得自己夹。
+ *
+ * @param para 段号
+ * @param rel 段内流位置
+ * @return 夹取后的段内流位置
+ */
+FlowPos CaretResolver::clampRelIntoBlock(int para, int rel) const {
+    if (view_.block_flow_span == nullptr || view_.block_flow_span->empty())
+        return rel < 0 ? 0 : rel;
+    const int n = static_cast<int>(view_.block_flow_span->size());
+    const int p = para < 0 ? 0 : (para >= n ? n - 1 : para);
+    const int span = (*view_.block_flow_span)[static_cast<size_t>(p)];
+    if (rel < 0) return 0;
+    return rel > span ? span : rel;
 }
 
 /**
@@ -964,8 +1031,8 @@ bool CaretResolver::moveCaretToLineEnd(bool extend) {
     if (!lb) return false;
     // 行尾侧别取这一处括号的最末一槽：行尾之后没有内容，停在所有边界之后。
     const BracketCounts bc = bracketCountsAt(lb->paragraph, static_cast<size_t>(lb->last_cp));
-    const FlowPos at = flowInBlock(lb->paragraph, static_cast<size_t>(lb->last_cp),
-                                   bc.closes + bc.opens);
+    const FlowPos at =
+        flowInBlock(lb->paragraph, static_cast<size_t>(lb->last_cp), bc.closes + bc.opens);
     if (at == caretFlow()) return false;
     placeCaret(at, extend, sel_.focus.affinity);
     return true;

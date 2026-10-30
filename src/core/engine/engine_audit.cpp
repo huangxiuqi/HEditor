@@ -268,7 +268,7 @@ int diffBlockSpec(const BlockSpec& a, const BlockSpec& b) {
  * 也看不出"区间钉错了段"或"顺序换了"，而换了序等于换了"第几个字段"这张表。
  */
 std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& blocks,
-                                             const std::vector<FlowPos>& block_flow) {
+                                              const std::vector<FlowPos>& block_flow) {
     struct Pair {
         FlowPos start = 0;
         FlowPos end = 0;
@@ -292,9 +292,11 @@ std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& bloc
             const FlowPos at = base + static_cast<FlowPos>(o.cp) + seen;
             ++seen;
             if (o.kind == InlineObjectKind::ControlStart) {
-                p.start = at;
+                // 开括号自己占一格，内容起点在它之后（与 controlContentSpanOf 同一口径）。
+                p.start = at + 1;
                 p.has_start = true;
             } else {
+                // 闭括号那一格就是内容末尾（"末尾之前"这个插入点），不再加一。
                 p.end = at;
                 p.has_end = true;
             }
@@ -679,7 +681,8 @@ int EditorEngine::auditCompile() const {
     //   一条静默降级。产物只错掉一枚边界时，块级差异常常小到看不出来，而界面上控件会
     //   整批消失（"字段没了"就是这么被放大出来的）。独立数一遍，让这一类差异可读。
     {
-        const std::vector<ControlRange> want = pairedControlRanges(full.blocks, projection_.block_flow);
+        const std::vector<ControlRange> want =
+            pairedControlRanges(full.blocks, projection_.block_flow);
         if (want.size() != static_cast<size_t>(controls_.size())) {
             ++d;
         } else {

@@ -510,7 +510,6 @@ public:
      */
     int cpAtFlow(FlowPos flow) const;
 
-
     /**
      * 段内相对流位置 → 段内码点偏移：减掉这一处对象占的位置。
      *
@@ -867,6 +866,21 @@ private:
     FlowPos caretFlow() const;
 
     /**
+     * 段内位置夹进这一段的段长（rebaseSelection 用）。
+     * @param para 段号
+     * @param rel 段内流位置
+     * @return 夹取后的段内流位置
+     */
+    FlowPos clampRelIntoBlock(int para, int rel) const;
+
+    /**
+     * 把流位置收拾成"光标真能停的那一格"（出空隙、吸簇边界），见 setCaretAtFlow。
+     * @param f 流位置
+     * @return 收拾后的流位置
+     */
+    FlowPos settleFlow(FlowPos f) const;
+
+    /**
      * 已解析出文本位置、行别与侧别之后的光标矩形。
      * @param pos 文本位置
      * @param line_aff 行别
@@ -875,8 +889,7 @@ private:
      * @param out 写回矩形
      * @returns true = 找到了行盒
      */
-    bool caretRectResolved(FlowPos pos, int line_aff, int side, int* page_out,
-                           Rect* out) const;
+    bool caretRectResolved(FlowPos pos, int line_aff, int side, int* page_out, Rect* out) const;
 
     /**
      * 只读输入（见 PositionView）。每次重建文档与重排之后由引擎摆一次。

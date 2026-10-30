@@ -107,14 +107,6 @@ inline constexpr KeySpec kKeys[] = {
 inline constexpr PayloadSpec kSpec{"benchRelayoutPaint", kKeys, static_cast<int>(std::size(kKeys)), false};
 }  // namespace bench_relayout_paint
 
-namespace text_pos_of {
-inline constexpr KeySpec kKeys[] = {
-    {"para", "num", false},
-    {"offset", "num", false},
-};
-inline constexpr PayloadSpec kSpec{"textPosOf", kKeys, static_cast<int>(std::size(kKeys)), true};
-}  // namespace text_pos_of
-
 namespace caret_position {
 inline constexpr KeySpec kKeys[] = {
     {"flow", "num", false},
@@ -243,8 +235,7 @@ inline constexpr KeySpec kKeys[] = {
     {"pageFpMs", "num", false},
     {"paintMs", "num", false},
     {"totalMs", "num", false},
-    {"caretPara", "num", false},
-    {"caretOffset", "num", false},
+    {"caretFlow", "num", false},
     {"glyphCount", "num", false},
     {"missingGlyphCount", "num", false},
     {"fontCacheHits", "num", false},
@@ -258,7 +249,6 @@ inline constexpr KeySpec kKeys[] = {
     {"caretIndex", "num", false},
     {"docCodepoints", "num", false},
     {"wordCount", "num", false},
-    {"caretSide", "num", false},
     {"caretLineAff", "num", false},
     {"selectionAnchor", "num", false},
     {"selectionFocus", "num", false},
@@ -411,8 +401,8 @@ inline constexpr PayloadSpec kSpec{"tableState", kKeys, static_cast<int>(std::si
 namespace context_target {
 inline constexpr KeySpec kKeys[] = {
     {"kind", "num", false},
-    {"para", "num", false},
-    {"offset", "num", false},
+    {"flow", "num", false},
+    {"cellBlock", "num", false},
     {"cellTable", "num", false},
     {"cellRow", "num", false},
     {"cellCol", "num", false},
@@ -429,8 +419,7 @@ inline constexpr KeySpec kKeys[] = {
     {"y", "num", false},
     {"h", "num", false},
     {"w", "num", false},
-    {"para", "num", false},
-    {"offset", "num", false},
+    {"flow", "num", false},
 };
 inline constexpr PayloadSpec kSpec{"dropSpot", kKeys, static_cast<int>(std::size(kKeys)), true};
 }  // namespace drop_spot

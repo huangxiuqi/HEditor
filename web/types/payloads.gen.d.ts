@@ -71,11 +71,6 @@ export interface BenchRelayoutPaint {
   totalMs: number;
 }
 
-export interface TextPosOf {
-  para: number;
-  offset: number;
-}
-
 export interface CaretPosition {
   flow: number;
   affinity: number;
@@ -176,8 +171,7 @@ export interface EditStats {
   pageFpMs: number;
   paintMs: number;
   totalMs: number;
-  caretPara: number;
-  caretOffset: number;
+  caretFlow: number;
   glyphCount: number;
   missingGlyphCount: number;
   fontCacheHits: number;
@@ -191,7 +185,6 @@ export interface EditStats {
   caretIndex: number;
   docCodepoints: number;
   wordCount: number;
-  caretSide: number;
   caretLineAff: number;
   selectionAnchor: number;
   selectionFocus: number;
@@ -317,8 +310,8 @@ export interface TableState {
 
 export interface ContextTarget {
   kind: number;
-  para: number;
-  offset: number;
+  flow: number;
+  cellBlock: number;
   cellTable: number;
   cellRow: number;
   cellCol: number;
@@ -332,8 +325,7 @@ export interface DropSpot {
   y: number;
   h: number;
   w: number;
-  para: number;
-  offset: number;
+  flow: number;
 }
 
 /** 载荷名 -> 形状。readPayload() 用它做运行时校验。 */
@@ -343,7 +335,6 @@ export interface Payloads {
   selectionStyle: SelectionStyle;
   stats: Stats;
   benchRelayoutPaint: BenchRelayoutPaint;
-  textPosOf: TextPosOf;
   caretPosition: CaretPosition;
   selectionReport: SelectionReport;
   hitTest: HitTest;

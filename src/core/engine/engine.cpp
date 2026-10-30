@@ -1248,6 +1248,21 @@ void EditorEngine::setCaretAtFlowPlain(FlowPos flow, int line_aff) {
 bool EditorEngine::setCaretAtFlow(FlowPos flow) { return edit_session_.caret.setCaretAtFlow(flow); }
 
 /**
+ * 把拖选按下时记下的锚端补回去（见 setCaretAtPosition）。
+ *
+ * 锚端与焦点端是两件事：焦点端夹不进控件，锚端可以停在控件里 —— 从选择类的标签上
+ *   按下往右拖，选区就该从那个字开始，而不是从控件边界开始。
+ * 待定值只在按下之后的第一次搬运用一次；它已经不在屏障里（内容被改短了）就丢掉。
+ */
+void EditorEngine::applyDragAnchor() {
+    if (drag_anchor_ < 0) return;
+    const FlowPos anchor = drag_anchor_;
+    drag_anchor_ = -1;
+    if (!barrierAtFlow(anchor)) return;
+    edit_session_.caret.setAnchorAtFlow(anchor);
+}
+
+/**
  * 按 Position 落点或扩展：定位与拖选的唯一实现。
  *
  * 两条不变量与点击那一路逐字对齐。定位夹屏障、并记下待定的拖选锚，否则程序化落点能停进
@@ -1341,7 +1356,9 @@ bool EditorEngine::selectCellAtFlow(FlowPos flow) {
     return edit_session_.caret.setCellRange(range, cellIndex());
 }
 
-doc::EditCheck EditorEngine::policyAtFlow(FlowPos f) const { return edit_session_.edit.policyAtFlow(f); }
+doc::EditCheck EditorEngine::policyAtFlow(FlowPos f) const {
+    return edit_session_.edit.policyAtFlow(f);
+}
 
 doc::EditCheck EditorEngine::policyErase(FlowPos from, FlowPos to) const {
     return edit_session_.edit.policyErase(from, to);
@@ -1589,7 +1606,6 @@ bool EditorEngine::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
     return projection_.structure.controls.contentSpan(index, lo, hi);
 }
 
-
 bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
     if (!edit_session_.edit.insertTextAtFlow(flow, utf8)) return false;
     relayout();
@@ -1713,7 +1729,8 @@ void EditorEngine::setEditMode(EditMode m) {
 
 int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
     FlowPos p = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return -1;
+    // 不夹：点在页间空隙里就是没点中任何东西（夹回来会"隔着页缝命中"）。
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return -1;
     // 只看内容区间：点要落在内容上才算"点进了这个控件"。点在字段末尾之后一位、
     // 视觉上已经在框外，就不该算。
     return controls_.innermostContentAt(p);
@@ -2347,8 +2364,8 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
 
     // 命中给出的就是完整位置：块内码点 + 侧别一起换算成流位置，一次算准。
     //   归属只是它的一个投影，给宿主显示"当前在哪个字段"用。
-    const FlowPos hit_flow = edit_session_.caret.flowInBlock(
-        best->paragraph, static_cast<size_t>(cp), side);
+    const FlowPos hit_flow =
+        edit_session_.caret.flowInBlock(best->paragraph, static_cast<size_t>(cp), side);
     // 行别：命中的这一行是不是"以这个偏移开头"。是的话，同一个位置也是上一行的末尾
     //   （折行处一行有两个候选），落点必须贴着这一行 —— 否则点行首会画到上一行行尾。
     //   块首那一行不算：它前面没有上一行，贴哪儿都一样。
