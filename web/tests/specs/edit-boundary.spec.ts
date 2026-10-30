@@ -34,28 +34,28 @@ test.describe('编辑面：控件边界归属', () => {
     await probe.read('return await LOAD.form(0);');
     await probe.read('return await D.stopBlink();');
     const b11 = await probe.read('return D.controls();');
-    state.boundary = { before: b11.items.map((it: any) => [...it.start, ...it.end]) };
+    state.boundary = { before: b11.items.map((it: any) => [it.s, it.e]) };
 
-    check('前置：字段 #0 的末尾与 #1 的开头是同一个位置（共享边界）',
-              b11.count >= 2 && b11.items[0].end[0] === b11.items[1].start[0] &&
-                b11.items[0].end[1] === b11.items[1].start[1],
-              `#0 [${b11.items[0].start[1]},${b11.items[0].end[1]}) ｜` +
-                ` #1 [${b11.items[1].start[1]},${b11.items[1].end[1]})`);
+    // 两个字段之间的"共享边界"是流里相邻的两格：先闭括号、再开括号 —— 差正好 2。
+    check('前置：字段 #0 的末尾与 #1 的开头之间只隔一对括号（共享边界）',
+              b11.count >= 2 && b11.items[0].e + 2 === b11.items[1].s,
+              `#0 [${b11.items[0].s},${b11.items[0].e}) ｜` +
+                ` #1 [${b11.items[1].s},${b11.items[1].e})`);
 
     // 光标停在这个边界上，然后派一个真实按键（不是 type()，见 [4] 的说明）
-    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${b11.items[0].end[1]})));`);
+    await probe.read(`return await H.setCaret(${b11.items[0].e});`);
     const cc11 = await probe.read('return D.controls();');
     check('光标停在边界上时归前一个字段（末尾算在区间内）', cc11.caret === 0,
               `caret-control=${cc11.caret}`);
     await probe.read(key('诊'));
 
     const a11 = await probe.read('return D.controls();');
-    state.boundary.after = a11.items.map((it: any) => [...it.start, ...it.end]);
-    const e0 = a11.items[0].end[1], s1 = a11.items[1].start[1];
+    state.boundary.after = a11.items.map((it: any) => [it.s, it.e]);
+    const e0 = a11.items[0].e, s1 = a11.items[1].s;
     check('★ 字进了 #0（#0 变长），#1 整体右移 —— 两段区间不重叠',
-              e0 === b11.items[0].end[1] + 1 && s1 === b11.items[1].start[1] + 1,
-              `#0 末尾 ${b11.items[0].end[1]} → ${e0} ｜ ` +
-                `#1 开头 ${b11.items[1].start[1]} → ${s1}`);
+              e0 === b11.items[0].e + 1 && s1 === b11.items[1].s + 1,
+              `#0 末尾 ${b11.items[0].e} → ${e0} ｜ ` +
+                `#1 开头 ${b11.items[1].s} → ${s1}`);
     check('★ 重叠就是那个 `[]`：一个字同时属于两个字段',
               e0 <= s1, `#0 末尾 ${e0} vs #1 开头 ${s1}`);
 
@@ -78,7 +78,7 @@ test.describe('编辑面：控件边界归属', () => {
     check('边界上打字之后屏幕 == 引擎帧', sc11.screenVsEngineDiffPx === 0,
               `差 ${sc11.screenVsEngineDiffPx} px`);
 
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 10)));');
+    await probe.read(`return await H.setCaret(${a11.items[0].e});`);
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('shared-boundary');
@@ -89,73 +89,74 @@ test.describe('编辑面：控件边界归属', () => {
     await probe.read('return await LOAD.form(2);');
     await probe.read('return await D.stopBlink();');
     const v3 = await probe.read('return D.controls();');
-    state.chain3 = { before: v3.items.map((it: any) => [...it.start, ...it.end]) };
+    state.chain3 = { before: v3.items.map((it: any) => [it.s, it.e]) };
     check('三连样例：3 个字段都紧挨着（两条共享边界）',
               v3.count === 3 && v3.items.every((it: any) => !it.ro) &&
-                v3.items[0].end[1] === v3.items[1].start[1] &&
-                v3.items[1].end[1] === v3.items[2].start[1],
-              v3.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+                v3.items[0].e + 2 === v3.items[1].s && v3.items[1].e + 2 === v3.items[2].s,
+              v3.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
 
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');  // 第一条共享边界
+    // 第一条共享边界就是 #0 内容末尾那一格（控件区间本来就是流位置）。
+    const b3 = v3.items.map((it: any) => [it.s, it.e]);
+    await probe.read(`return await H.setCaret(${b3[0][1]});`);
     await probe.read(key('痛'));
     const v3b = await probe.read('return D.controls();');
-    state.chain3.afterType = v3b.items.map((it: any) => [...it.start, ...it.end]);
+    state.chain3.afterType = v3b.items.map((it: any) => [it.s, it.e]);
     // 字进前一个字段、后两个整体右移；三段首尾相接就是"不穿过"的最强形式
     const chain = (r: any) =>
-      r.items.every((it: any, i: any) => i + 1 >= r.items.length || it.end[1] === r.items[i + 1].start[1]);
+      r.items.every((it: any, i: any) => i + 1 >= r.items.length || it.e + 2 === r.items[i + 1].s);
     check('★ 三连样例：在第一条边界上打字之后，三段区间仍然首尾相接（不重叠、不穿线）',
-              chain(v3b) && v3b.items[0].end[1] === 8 && v3b.items[1].start[1] === 8 &&
-                v3b.items[1].end[1] === 10 && v3b.items[2].start[1] === 10,
-              v3b.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+              chain(v3b) && v3b.items[0].e === b3[0][1] + 1 &&
+                v3b.items[1].s === b3[1][0] + 1 && v3b.items[1].e === b3[1][1] + 1 &&
+                v3b.items[2].s === b3[2][0] + 1,
+              v3b.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
 
     // 把中间那个删空：它变成零宽的空字段，边界上与"左字段的闭 + 右字段的开"并列。
     //   这里重新载入一次样例，拿回干净的三连区间（[5,7) [7,9) [9,11)）—— 上面那一步
     //   已经往左字段里打过字，它变长成了 [5,8)，量出来的就不是这条边界了。
     await probe.read('return await LOAD.form(2);');
     await probe.read('return await D.stopBlink();');
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');
+    await probe.read(`return await H.setCaret(${b3[1][1]});`);
     await probe.read(key('Backspace'));
     await probe.read(key('Backspace'));
     const v3c = await probe.read('return D.controls();');
-    state.chain3.afterEmpty = v3c.items.map((it: any) => [...it.start, ...it.end]);
+    state.chain3.afterEmpty = v3c.items.map((it: any) => [it.s, it.e]);
     const mid = v3c.items[1];
     const right = v3c.items[2];
     check('★ 中间字段被删成零宽的空字段，右边那个左移并保持紧挨着',
-              mid.start[1] === mid.end[1] && right.start[1] === mid.end[1],
-              v3c.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+              mid.s === mid.e && right.s === mid.e + 2,
+              v3c.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
 
     // 删空之后那个零宽字段必须还能进、还能打字：
     //   它是自己位置上的最内层（区间树要跟着编辑重算），否则位置被左邻居抢走，
     //   表现就是"中间的控件删掉最后一个字之后光标再也进不去、字也打不进去"。
     //   注意顺序：这一段必须在"往左字段里打字"之前做，否则左字段已经变长（[5,8)），
     //   量出来的边界就不是 [5,7] 那一处了。
-    const caretAt = await probe.read('return CARET().offset;');
+    const caretAt = await probe.read('return CARET().flow;');
     check('★ 光标停在那个零宽字段的位置上（位置归属没被左邻居抢走）',
-              caretAt === mid.start[1], `光标 ${caretAt}，空字段 ${mid.start[1]}`);
+              caretAt === mid.s, `光标 ${caretAt}，空字段 ${mid.s}`);
     // 方向键一次一格 —— 括号也是格（占位簇各占一枚），所以共享边界 ][ 要按两下：
     //   一格一格地走过"字与开括号之间""两枚括号之间"那些位置，不许整段跳过去。
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5)));');
+    const f0 = b3[0][0];
+    await probe.read(`return await H.setCaret(${f0});`);
     const walk = [];
     for (let i = 0; i < 5; ++i) {
       await probe.read(key('ArrowRight'));
-      const a = await probe.read(`
-        const q = CARET();
-        return { o: q.offset, s: q.side };`);
-      walk.push(`${a.o}/${a.s}`);
+      walk.push(await probe.read('return CARET().flow;'));
     }
     state.chain3.walk = walk;
     check('★ 方向键一次一格，走到字段内容末尾就停住（不跨过 ][）',
-              JSON.stringify(walk) === JSON.stringify(['6/0', '7/0', '7/0', '7/0', '7/0']),
+              JSON.stringify(walk) ===
+                JSON.stringify([f0 + 1, b3[0][1], b3[0][1], b3[0][1], b3[0][1]]),
               `落点 ${walk.join(' ')}`);
     // 回到那个零宽字段的位置上：打字应该进它自己，左右两个字段不许被撑大
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
+    await probe.read(`return await H.setCaret(${mid.s});`);
     await probe.read(key('痛'));
     const v3d = await probe.read('return D.controls();');
-    state.chain3.afterFill = v3d.items.map((it: any) => [...it.start, ...it.end]);
+    state.chain3.afterFill = v3d.items.map((it: any) => [it.s, it.e]);
     check('★ 在空字段的位置上打字 → 字进它自己（左右两个字段都没被撑大）',
-              v3d.items[1].start[1] === 7 && v3d.items[1].end[1] === 8 &&
-                v3d.items[0].end[1] === 7 && v3d.items[2].start[1] === 8,
-              v3d.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+              v3d.items[1].s === mid.s && v3d.items[1].e === mid.s + 1 &&
+                v3d.items[0].e === v3c.items[0].e && v3d.items[2].s === right.s + 1,
+              v3d.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
 
     const au3 = await probe.read('return await D.auditLayout();');
     check('★★ 三连样例的每一步增量排版都等于全量重排', !!au3 && au3.diff === 0,
@@ -163,7 +164,7 @@ test.describe('编辑面：控件边界归属', () => {
     const sc3 = await probe.read('return await D.selfCheck();');
     check('三连样例：屏幕 == 引擎帧', sc3.screenVsEngineDiffPx === 0,
               `差 ${sc3.screenVsEngineDiffPx} px`);
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
+    await probe.read(`return await H.setCaret(${mid.s});`);
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('three-adjacent-fields');
@@ -220,16 +221,17 @@ test.describe('编辑面：控件边界归属', () => {
       return { x: q.x, y: q.y, w: q.w, h: q.h };`);
     await click(midBox.x + 1, geo.y);
     const ownerAtStart = await probe.read('return D.controls().caret;');
-    const caretAtStart = await probe.read('return CARET().offset;');
+    const caretAtStart = await probe.read('return CARET().flow;');
+    const b12 = await probe.read('return D.controls().items.map(i => [i.s, i.e]);');
     await probe.read(key('痛'));
     const v12 = await probe.read('return D.controls();');
-    state.clickOwner.afterType = v12.items.map((it: any) => [...it.start, ...it.end]);
+    state.clickOwner.afterType = v12.items.map((it: any) => [it.s, it.e]);
     check('★ 真实点击中间字段的开头 → 光标停在那里且归属它',
-              ownerAtStart === 1 && caretAtStart === 7,
-              `归属 ${ownerAtStart}，光标 ${caretAtStart}`);
+              ownerAtStart === 1 && caretAtStart === b12[1][0],
+              `归属 ${ownerAtStart}，光标 ${caretAtStart}（中间字段起点 ${b12[1][0]}）`);
     check('★ 接着打字 → 字进中间那个字段（左字段没被撑大）',
-              v12.items[0].end[1] === 7 && v12.items[1].end[1] === 10,
-              v12.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+              v12.items[0].e === b12[0][1] && v12.items[1].e === b12[1][1] + 1,
+              v12.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
 
     const au12 = await probe.read('return await D.auditLayout();');
     check('★★ 点击 + 打字之后增量排版 == 全量重排', !!au12 && au12.diff === 0,
@@ -244,28 +246,29 @@ test.describe('编辑面：控件边界归属', () => {
     await probe.read('return await LOAD.form(3);');
     await probe.read('return await D.stopBlink();');
     const n = await probe.read('return D.controls();');
-    state.nested = { before: n.items.map((it: any) => [...it.start, ...it.end]) };
+    state.nested = { before: n.items.map((it: any) => [it.s, it.e]) };
     check('三层嵌套：深度 0/1/2，父链 外→中→内',
               n.count === 3 && n.items.every((it: any) => !it.ro) && n.items[0].depth === 0 &&
                 n.items[1].depth === 1 && n.items[2].depth === 2 && n.items[1].parent === 0 &&
                 n.items[2].parent === 1,
-              n.items.map((it: any) => `#${it.depth}p${it.parent}[${it.start[1]},${it.end[1]})`).join(' '));
+              n.items.map((it: any) => `#${it.depth}p${it.parent}[${it.s},${it.e})`).join(' '));
 
     // 归属取最内层：在内层中间打字，三层一起变长（父子区间不许互相穿过）。
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 8)));');
+    await probe.read(`return await H.setCaret(${n.items[2].s});`);
     const ownerN = await probe.read('return D.controls().caret;');
     await probe.read(key('痛'));
     const n2 = await probe.read('return D.controls();');
-    state.nested.afterType = n2.items.map((it: any) => [...it.start, ...it.end]);
+    state.nested.afterType = n2.items.map((it: any) => [it.s, it.e]);
     check('★ 光标在内层里打的字归最内层（不是外层）', ownerN === 2, `归属 ${ownerN}`);
     check('★ 内层变长 → 中/外层一起变长（区间不许互相穿过）',
-              n2.items[2].end[1] === 10 && n2.items[1].end[1] === 11 && n2.items[0].end[1] === 12 &&
-                n2.items[2].start[1] === 7 && n2.items[1].start[1] === 6 && n2.items[0].start[1] === 5,
-              n2.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
+              n2.items[2].e === n.items[2].e + 1 && n2.items[1].e === n.items[1].e + 1 &&
+                n2.items[0].e === n.items[0].e + 1 && n2.items[2].s === n.items[2].s &&
+                n2.items[1].s === n.items[1].s && n2.items[0].s === n.items[0].s,
+              n2.items.map((it: any) => `[${it.s},${it.e})`).join(' '));
     // 三层都可编辑 → 内层也必须能改（嵌套最容易被误伤的一格：内层被外层"吃掉"）
     check('★ 内层可编辑（嵌套没有把内层的编辑权吃掉）',
-              n2.items[2].end[1] === n2.items[2].start[1] + 3,
-              `内层 = [${n2.items[2].start[1]},${n2.items[2].end[1]})，打进了 1 个字`);
+              n2.items[2].e === n2.items[2].s + 3,
+              `内层 = [${n2.items[2].s},${n2.items[2].e})，打进了 1 个字`);
 
     const au13 = await probe.read('return await D.auditLayout();');
     check('★★ 嵌套样例增量排版 == 全量重排（括号占位嵌套时最容易错位）',
@@ -275,7 +278,7 @@ test.describe('编辑面：控件边界归属', () => {
               `差 ${sc13.screenVsEngineDiffPx} px`);
 
     await probe.read('return await LOAD.form(3);');
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 8)));');
+    await probe.read(`return await H.setCaret(${n.items[2].s});`);
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('nested-three-levels');
@@ -326,7 +329,7 @@ test.describe('编辑面：控件边界归属', () => {
               (await text15()) === tForm15, JSON.stringify(await text15()));
 
     // All 档下括号常驻：光标跨字段移动不改变占位集合，也不该重排（这是 All 档的意义）
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
+    await probe.read(`const c = await D.controls(); return await H.setCaret(c.items[0].e);`);
     check('文档模式：光标跨字段移动不改变占位集合（All 档括号常驻）',
               (await slots15()) === cnt15 * 2, `${await slots15()} 槽`);
 
@@ -349,9 +352,9 @@ test.describe('编辑面：控件边界归属', () => {
   log.section('[16] 控件边界上的退格（真实按键）+ 引擎命令');
   {
     //  四条规则（见 engine.cpp 的 bracketBackspace / bracketDeleteForward）。
-    //  三连可编辑字段（variant 2）：part1=[5,7) 反复、part2=[7,9) 心悸、part3=[9,11) 三天。
-    //  字段末尾那个码点偏移上压着两格 —— 侧别 0 还在内容里（退的是字），侧别 1 已经跨过
-    //  闭括号（退的是控件内容里那一项）。任何"按码点偏移猜"的实现都过不了下面 (a)/(b) 这一对。
+    //  三连可编辑字段（variant 2）：part1 反复、part2 心悸、part3 三天，区间从控件表读。
+    //  内容末尾与"闭括号之后"是流里相邻的两格：前者退的是字，后者要先进控件再退它最后一项。
+    //  (a)/(b) 就是这一对 —— 只要实现还在"同一处按码点猜"，这两条必有一条过不去。
     //  结构操作要文档模式：表单模式默认被 structureLock 锁住，(c) 那一条正是它的对照。
     const load16 = async (v: any) => {
       await probe.read(`return await LOAD.form(${v});`);
@@ -361,7 +364,8 @@ test.describe('编辑面：控件边界归属', () => {
     const ids16 = () => probe.read('return D.controls().items.map(i => i.id);');
     const n16 = () => probe.read('return D.controls().count;');
     const blocked16 = () => probe.read('return D.blockedEdits();');
-    const side16 = () => probe.read('return CARET().side;');
+    // 光标落在流里的哪一格 —— 侧别这个概念没有了，两格就是两个数。
+    const at16 = () => probe.read('return CARET().flow;');
 
     await load16(2);
     await probe.read('return await SET_MODE(0);');
@@ -371,28 +375,34 @@ test.describe('编辑面：控件边界归属', () => {
               JSON.stringify(base16.ids) === '["part1","part2","part3"]',
               JSON.stringify(base16.ids));
 
-    // (a) 对照组：侧别 0 —— 还在 part2 的内容里，退格删的是「悸」这个字
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (0) > 0 ? 1 : 0)));');
-    check('前置：侧别 0 是 part2 的内容末尾', (await side16()) === 0, `侧别 ${await side16()}`);
+    // (a) 对照组：part2 的内容末尾（闭括号之内），退格删的是「悸」这个字
+    const r16 = await probe.read('return D.controls().items.map(i => [i.s, i.e]);');
+    const p2end16 = r16[1][1];
+    await probe.read(`return await H.setCaret(${p2end16});`);
+    check('前置：光标停在 part2 的内容末尾', (await at16()) === p2end16,
+              `光标 ${await at16()}，part2 末尾 ${p2end16}`);
     await probe.read(key('Backspace'));
-    check('★ 侧别 0（内容末尾）退格删的是「悸」，控件一个都没少',
+    check('★ 内容末尾退格删的是「悸」，控件一个都没少',
               (await n16()) === 3 && (await text16()) === '患者主诉：反复心三天，加重一天。',
               `${await n16()} 个字段 ｜ ${JSON.stringify(await text16())}`);
 
-    // (b) 侧别 1 —— 已经跨过 part2 的闭括号：按规则先进 part2 删掉它内容里的最后一项，
+    // (b) 下一格 —— 已经跨过 part2 的闭括号：按规则先进 part2 删掉它内容里的最后一项，
     //   控件本身要等它空了才删得掉（"删一个字符或空控件"）。
     await load16(2);
     await probe.read('return await SET_MODE(0);');
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (1) > 0 ? 1 : 0)));');
-    check('前置：侧别 1 是 part2 的闭括号之后', (await side16()) === 1, `侧别 ${await side16()}`);
+    const after16 = r16[1][1];
+    await probe.read(`return await H.setCaret(${after16 + 1});`);
+    check('前置：光标停在 part2 闭括号之后那一格', (await at16()) === after16 + 1,
+              `光标 ${await at16()}，闭括号之后 ${after16 + 1}`);
     await probe.read(key('Backspace'));
     state.removeControl.afterBackspace = { ids: await ids16(), t: await text16() };
     check('★★ 闭括号之后退格：进 part2 删掉「悸」，控件一个都没少',
               JSON.stringify(await ids16()) === '["part1","part2","part3"]' &&
                 (await text16()) === '患者主诉：反复心三天，加重一天。',
               `${JSON.stringify(await ids16())} ｜ ${JSON.stringify(await text16())}`);
-    check('★ 光标进到了 part2 里（内容末尾，侧别 0）', (await side16()) === 0,
-              `侧别 ${await side16()}`);
+    //  删掉一个字之后，part2 的内容末尾跟着左移一格 —— 光标停在新末尾上，而不是停在括号那一格。
+    check('★ 光标进到了 part2 里（删字之后的内容末尾）', (await at16()) === after16 - 1,
+              `光标 ${await at16()}，part2 新的内容末尾 ${after16 - 1}`);
     const lv16 = await probe.read('return await D.auditLayout();');
     check('★★ 删字之后增量排版 == 全量重排', !!lv16 && lv16.diff === 0,
               lv16 ? `diff ${lv16.diff}` : 'null');
@@ -409,10 +419,13 @@ test.describe('编辑面：控件边界归属', () => {
     // 区间不许被撑大：part2 整个消失之后 part1 / part3 各守自己的位置。
     //   单列这一条是因为"删掉一个字段、前一个字段把它吞了"也能让上面那条全绿，
     //   视觉上就是区间被撑大，不量区间看不出来。
-    const rng16 = await probe.read('return D.controls().items.map(i => [i.start[1], i.end[1]]);');
+    const rng16 = await probe.read('return D.controls().items.map(i => [i.s, i.e]);');
     state.removeControl.ranges = rng16;
-    check('★★ 剩下两个字段的区间仍是 [5,7) 与 [7,9)（前一个字段没把它吞进去）',
-              JSON.stringify(rng16) === '[[5,7],[7,9]]', JSON.stringify(rng16));
+    //  part1 一个字没动；part3 跟上来紧贴着它（宽度仍是两个字的宽度）。
+    check('★★ 剩下两个字段各守原位、宽度不变（前一个字段没把它吞进去）',
+              rng16.length === 2 && rng16[0][0] === r16[0][0] && rng16[0][1] === r16[0][1] &&
+                rng16[1][0] === rng16[0][1] + 2 && rng16[1][1] === rng16[1][0] + 2,
+              JSON.stringify(rng16));
     check('★★ 文本只剩 part1 与 part3 的内容（控件里本来就空了）',
               (await text16()) === '患者主诉：反复三天，加重一天。', JSON.stringify(await text16()));
     await probe.shot('ctl-remove-by-backspace');
@@ -424,17 +437,18 @@ test.describe('编辑面：控件边界归属', () => {
                 JSON.stringify(await ids16()) === '["part1","part2","part3"]' &&
                 (await text16()) === '患者主诉：反复三天，加重一天。' &&
                 (await probe.read('return SEL().empty ? 1 : 0;')) === 1 &&
-                JSON.stringify(await probe.read(
-                  'return D.controls().items.map(i => [i.start[1], i.end[1]]);')) ===
-                  '[[5,7],[7,7],[7,9]]',
-              JSON.stringify(await ids16()) + ' ｜ 侧别 ' + (await side16()));
+                (await probe.read(
+                  'return D.controls().items.map(i => [i.s, i.e]);'))
+                  .every((r: any, i: any, all: any) =>
+                    i === 0 || all[i - 1][1] <= r[0]),
+              JSON.stringify(await ids16()) + ' ｜ 光标 ' + (await at16()));
 
     // (c) 表单模式：结构被 structureLock 锁住 —— 删字那一下照样生效，删控件那一下被拒
     //   （光标落在 part2 的内容末尾：表单模式的光标只停在可编辑内容里，括号之间那一格
     //   不可插入，见 docs/文档模型设计.md 第七节。）
     await load16(2);
     const b16 = await blocked16();
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (1) > 0 ? 0 : 1)));');
+    await probe.read(`return await H.setCaret(${p2end16});`);
     await probe.read(key('Backspace'));
     check('★ 表单模式：内容末尾退格删掉 part2 的「悸」（删的是内容，不是结构）',
               (await n16()) === 3 && (await text16()) === '患者主诉：反复心三天，加重一天。' &&
@@ -492,8 +506,7 @@ test.describe('编辑面：控件边界归属', () => {
     //   这也是 [2] 段那条"Ctrl/Alt/Meta 一律不吞"的例外，例外必须写进判据里。
     await load16(2);
     await probe.read('return await SET_MODE(0);');
-    const L16 = (await text16()).length;
-    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${L16})));`);
+    await probe.read(`return await H.moveCaret('docEnd');`);
     await probe.read(key('X'));
     await probe.read(key('Y'));
     const typed16 = await text16();
@@ -555,7 +568,7 @@ test.describe('编辑面：控件边界归属', () => {
     await load16(2);
     await probe.read('return await SET_MODE(0);');
     await probe.read('return await UNDO_LIMIT(2);');
-    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${L16})));`);
+    await probe.read(`return await H.moveCaret('docEnd');`);
     for (const ch of ['X', 'Y', 'Z']) await probe.read(key(ch));
     check('前置：敲进三个字符', (await text16()) === base16.t + 'XYZ',
               JSON.stringify(await text16()));

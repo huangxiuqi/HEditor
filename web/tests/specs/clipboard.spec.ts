@@ -24,9 +24,9 @@ test.describe('剪贴板', () => {
       const e = ${D};
       await e.setText('第一段\\n第二段');
       // 选中第一段的前两个字，复制，再把光标摆到第二段末尾粘上。
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       const copied = await e.copy();
-      await e.setCaret(Number(await e.diag.flowAt(1, 3)));
+      await e.setCaret(8);
       const pasted = await e.paste();
       await e.flush();
       return {
@@ -49,16 +49,16 @@ test.describe('剪贴板', () => {
     const r = await p.ev<any>(`
       const e = window.__demo;
       await e.setText('甲乙\\n丙丁');
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       await e.format({ bold: true, size: 20 });
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       const copied = await e.copy();
       await new Promise((r) => setTimeout(r, 150));
       const before = { paras: e.paragraphs().length, text: e.text() };
-      await e.setCaret(Number(await e.diag.flowAt(1, 2)));
+      await e.setCaret(6);
       const pasted = await e.paste();
       await e.flush();
-      await e.select(Number(await e.diag.flowAt(1, 2)), Number(await e.diag.flowAt(1, 3)));
+      await e.select(6, 7);
       await e.flush();
       const eff = await e.formatAt({ effective: true });
       return { copied, pasted, before, after: { paras: e.paragraphs().length, text: e.text() }, eff };`);
@@ -76,13 +76,13 @@ test.describe('剪贴板', () => {
     const r = await p.ev<{ first: boolean; second: boolean; text: string }>(`
       const e = ${D};
       await e.setText('甲乙丙');
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       const first = await e.copy();
       // 取消选区之后再复制：剪贴板里应当还是上一次那份内容，而不是被清空。
-      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
+      await e.setCaret(2);
       await e.clearSelection();
       const second = await e.copy();
-      await e.setCaret(Number(await e.diag.flowAt(0, 3)));
+      await e.setCaret(4);
       await e.paste();
       await e.flush();
       return { first, second, text: e.text() };`);
@@ -97,9 +97,9 @@ test.describe('剪贴板', () => {
       const e = ${D};
       await e.setText('甲\\n乙');
       // 从第一段开头选到第二段开头：区间里含着第一段的段落标记。
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(1, 0)));
+      await e.select(1, 3);
       await e.copy();
-      await e.setCaret(Number(await e.diag.flowAt(1, 1)));
+      await e.setCaret(4);
       await e.paste();
       await e.flush();
       return { paras: e.paragraphs(), count: e.paragraphs().length };`);
@@ -142,7 +142,7 @@ test.describe('剪贴板', () => {
       await e.setText('起点');
       // 模拟别的应用写进剪贴板的纯文本：没有自家格式，只有 text/plain。
       await navigator.clipboard.writeText('外部第一行\\n外部第二行');
-      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
+      await e.setCaret(3);
       const ok = await e.paste();
       await e.flush();
       return { paras: ok ? e.paragraphs() : ['粘贴失败'] };`);
@@ -158,7 +158,7 @@ test.describe('剪贴板', () => {
     }>(`
       const e = ${D};
       await e.setText('头');
-      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
+      await e.setCaret(2);
       await e.type('甲\\n乙');
       await e.flush();
       const typed = e.paragraphs();
@@ -169,8 +169,8 @@ test.describe('剪贴板', () => {
       await e.flush();
       const undone = e.paragraphs();
       await e.setText('头');
-      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
-      await e.insertText(Number(await e.diag.flowAt(0, 1)), '甲\\n乙');
+      await e.setCaret(2);
+      await e.insertText(2, '甲\\n乙');
       await e.flush();
       return { typed, same, undone, inserted: e.paragraphs() };`);
     check('打字含换行折成两段', r.typed.length === 2, JSON.stringify(r.typed));
@@ -190,9 +190,9 @@ test.describe('剪贴板', () => {
     const r = await p.ev<{ before: string; after: string; undone: string }>(`
       const e = ${D};
       await e.setText('甲乙\\n丙');
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       await e.copy();
-      await e.setCaret(Number(await e.diag.flowAt(1, 1)));
+      await e.setCaret(5);
       const before = e.paragraphs().join('|');
       await e.paste();
       await e.flush();
@@ -210,7 +210,7 @@ test.describe('剪贴板', () => {
     await p.ev(`
       const e = ${D};
       await e.setText('键盘复制');
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       return true;`);
     // 焦点交给承接层：copy / cut / paste 三个事件只挂在它身上。
     await p.page.locator('.heditor-ime').focus();
@@ -219,7 +219,7 @@ test.describe('剪贴板', () => {
     await p.page.waitForTimeout(300);
     await p.ev(`
       const e = ${D};
-      await e.setCaret(Number(await e.diag.flowAt(0, 4)));
+      await e.setCaret(5);
       return true;`);
     await p.page.locator('.heditor-ime').focus();
     await p.page.keyboard.press('Control+v');
@@ -233,11 +233,11 @@ test.describe('剪贴板', () => {
     const r = await p.ev<{ cut: boolean; afterCut: string; afterPaste: string }>(`
       const e = ${D};
       await e.setText('甲乙丙');
-      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
+      await e.select(1, 3);
       const cut = await e.cut();
       await e.flush();
       const afterCut = e.text();
-      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
+      await e.setCaret(2);
       await e.paste();
       await e.flush();
       return { cut, afterCut, afterPaste: e.text() };`);
@@ -258,7 +258,7 @@ test.describe('剪贴板', () => {
       await e.setText(src.join('\\n'));
       await e.selectAll();
       await e.copy();
-      await e.setCaret(Number(await e.diag.flowAt(299, 4)));
+      await e.setCaret(5877);
       const before = e.geometry().pages;
       const bad = [];
       for (let k = 0; k < 4; ++k) {
@@ -295,7 +295,7 @@ test.describe('剪贴板', () => {
       await e.setText('起点');
       // 一段文字（没有换行）反复粘 —— 就是"复制一段文字然后按住 Ctrl+V"的样子。
       await navigator.clipboard.writeText('这是一段用来测试连续粘贴的文字内容'.repeat(40));
-      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
+      await e.setCaret(3);
       for (let k = 0; k < 40; ++k) { await e.paste(); await e.flush(); }
       return true;`);
     const box = await page.locator('.heditor-stage').boundingBox();
@@ -402,7 +402,7 @@ test.describe('对象选区', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
+      await H.setCaret(3);
       await H.flush();
       const data = new Uint8Array(64 * 48 * 4).fill(160);
       await H.registerImage({ id: 'pic', width: 64, height: 48, data });

@@ -18,7 +18,7 @@ type Rejection = { threw: boolean; same: boolean };
 // 指纹从画布算（PIXH），所以这几段要用 p.read —— 它会拼上读数前言。
 const SNAP = `
   window.__demo.diag.stopBlink();
-  await window.__demo.setCaret(Number(await __demo.diag.flowAt(0, 0)));
+  await window.__demo.setCaret(1);
   window.__demo.diag.present();
   await window.__demo.flush();
   return {

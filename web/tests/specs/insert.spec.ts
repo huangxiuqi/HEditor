@@ -15,7 +15,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const prep = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
+      await H.setCaret(3);
       await H.flush();
       const opts = [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' },
                     { value: 'c', label: '选项丙' }];
@@ -94,7 +94,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁戊己庚辛壬癸');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'checkBox', key: 'cb', label: '同意' });
       await H.flush();
@@ -145,7 +145,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁戊己庚辛壬癸');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'checkBox', key: 'cb', label: '同意' });
       await H.flush();
@@ -185,7 +185,7 @@ test.describe('改控件定义', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret(Number(await e.diag.flowAt(0, 4)));
+      await e.setCaret(5);
       await e.flush();
       const opts = [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }];
       await e.insertControl({ type: 'radioGroup', key: 'rg', options: opts });
@@ -236,7 +236,7 @@ test.describe('插入表格', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
+      await e.setCaret(3);
       await e.flush();
       const ok = await e.insertTable({ rows: 2, cols: 3, header: true });
       await e.flush();
@@ -287,7 +287,7 @@ test.describe('插入表格', () => {
       const e = ${D};
       // 读指纹前先落一次光标：setCaret 会把相位拉回可见，两次读的瞬态因而可比。
       const digestAt = async (para, offset) => {
-        await e.setCaret(Number(await e.diag.flowAt(para, offset)));
+        await e.setCaret(1);
         await e.flush();
         return await PIXH();
       };
@@ -317,7 +317,7 @@ test.describe('插入表格', () => {
 
     // 截图那半重新走一遍：上面那一段结束时文档已经撤销回来了。
     const beforeShot = await shot();
-    await p.ev(`const e = ${D}; await e.setCaret(Number(await e.diag.flowAt(0, 0))); await e.flush();`);
+    await p.ev(`const e = ${D}; await e.setCaret(1); await e.flush();`);
     const settledShot = await shot();
     await p.ev(`const e = ${D}; await e.insertTable({ rows: 2, cols: 3 }); await e.flush();`);
     const afterShot = await shot();
@@ -423,13 +423,13 @@ test.describe('插入表格', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret(Number(await e.diag.flowAt(0, 4)));
+      await e.setCaret(5);
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
       const n = e.paragraphs().length;
       // 末尾那一段在表外：光标停得进去，敲的字落在表后面。
-      await e.setCaret(Number(await e.diag.flowAt(n - 1, 0)));
+      await e.setCaret(16);
       await e.flush();
       const tailInTable = (await e.tableState()).inTable;
       const typed = await e.type('表后');
@@ -437,7 +437,7 @@ test.describe('插入表格', () => {
       const tailText = e.paragraph(n - 1);
 
       // 光标回到表里：这时整表该删得动。
-      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
+      await e.setCaret(9);
       await e.flush();
       const before = { inTable: (await e.tableState()).inTable, can: (await e.tableState()).canRemoveTable,
                        n: e.paragraphs().length };
@@ -470,14 +470,14 @@ test.describe('插入表格', () => {
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       const put = async (para, txt) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 0)));
+        await H.setCaret(Number(await H.diag.flowAt(para, 0, -6010)));
         await H.flush();
         await H.type(txt);
         await H.flush();
       };
       await put(1, 'A'); await put(2, 'B'); await put(3, 'C'); await put(4, 'D');
       const at = async (para) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 1)));
+        await H.setCaret(Number(await H.diag.flowAt(para, 1, -6011)));
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
@@ -543,7 +543,7 @@ test.describe('插入控件', () => {
     //   整块之后，否则下一次插入会落进它的内容里，长出"选项套选项"那种嵌套。
     const r = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       const out = [];
       for (const t of ['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']) {
@@ -562,7 +562,7 @@ test.describe('插入控件', () => {
                    start: mine.start.offset, end: mine.end.offset, caret: caret.offset });
       }
       // 再插两个单选：两者必须是兄弟（第二个不能嵌进第一个）。
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(Number(await H.diag.flowAt(0, 4, -6013)));
       await H.flush();
       await H.insertControl({ type: 'radioButton', label: '甲' });
       await H.insertControl({ type: 'radioButton', label: '乙' });
@@ -585,7 +585,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'radioButton', label: '甲' });
       await H.insertControl({ type: 'radioButton', label: '乙' });
@@ -607,7 +607,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const prep = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'checkBoxGroup',
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
@@ -630,7 +630,7 @@ test.describe('插入控件', () => {
     // 再插一次，然后点控件内部再按退格：同样整块走，不进去删字。
     const again = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'radioGroup',
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
@@ -644,7 +644,7 @@ test.describe('插入控件', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
+      await e.setCaret(3);
       await e.flush();
       const ok = await e.insertControl({ type: 'text', key: 'patient', label: '张三' });
       await e.flush();
@@ -683,7 +683,7 @@ test.describe('插入控件', () => {
     await p.ev(`const e = ${D};
       await e.setText('甲乙丙丁');
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
-      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
+      await e.setCaret(1);
       await e.flush();`);
 
     const clip = await p.ev<any>(`
@@ -704,7 +704,7 @@ test.describe('插入控件', () => {
 
     const before = await shot();
     await p.ev(`const e = ${D};
-      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
+      await e.setCaret(3);
       await e.insertControl({ type: 'text', key: 'name', label: '张三' });
       await e.flush();`);
     const after = await shot();
@@ -720,7 +720,7 @@ test.describe('插入控件', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('ABC');
-      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
+      await e.setCaret(2);
       await e.flush();
       await e.insertControl({ type: 'text', key: 'outer', label: '' });
       await e.insertControl({ type: 'text', key: 'mid', label: '' });
@@ -778,7 +778,7 @@ test.describe('空值的下拉与日期', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'dropdownList', key: 'dd',
                               placeholder: '请选择科室',
@@ -875,7 +875,7 @@ test.describe('空控件的提示文字', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙');
-      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
+      await H.setCaret(3);
       await H.flush();
       await H.insertControl({ type: 'text', key: 'name', placeholder: '请输入姓名' });
       await H.flush();

@@ -71,7 +71,7 @@ test.describe('弹窗与控件层', () => {
     await p.read(`
       await H.setText('甲乙丙丁');
       await H.flush();
-      await H.select(Number(await H.diag.flowAt(0, 0)), Number(await H.diag.flowAt(0, 2)));
+      await H.select(1, 3);
       return true;
     `);
     const trigger = p.page.locator('.heditor-select[data-act="size"]');

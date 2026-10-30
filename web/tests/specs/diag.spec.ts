@@ -32,7 +32,7 @@ test.describe('诊断面', () => {
     });
 
     await test.step('二、光标与相位', async () => {
-      const r = await p.ev<{ at: { para: number; offset: number }; live: number }>(`
+      const r = await p.ev<{ at: number; want: number; live: number; liveWant: number }>(`
         const d = window.__demo.diag;
         // 相位与呈现要在"文档模式、光标在正文上"的前提里验：表单模式下光标只出现在
         //   可编辑控件里，落在正文上时它本来就不画。
@@ -41,15 +41,19 @@ test.describe('诊断面', () => {
           await (await fetch('/assets/samples/fixtures/scenario-6.json')).text());
         await window.__demo.configure({ zoom: 1.0 });
         await window.__demo.flush();
-        await d.setCaretAt(0, 2, 0);
-        const at = window.__demo.caret().pos;
-        // 只改位置不呈现：真源在引擎里，读 caretLive（直读），不读 editStats（上一拍的账）。
-        d.setCaretOnly(0, 5);
+        // 落点只有一种坐标：流位置。夹具里"第 0 段第 2 个字之前"换出来就是这个数。
+        const want = 3;  // 夹具第 0 段第 2 个字之前：单段纯文本，流位置 = 1 + 2
+        await window.__demo.setCaret(want);
+        const at = window.__demo.caret().flow;
+        // 再摆一次，读引擎里的真源（caretLive 直读），不读 editStats（上一拍的账）。
+        const liveWant = 6;  // 同上：1 + 5
+        await window.__demo.setCaret(liveWant);
         await new Promise((r) => setTimeout(r, 30));
-        return { at, live: d.caretLive() };`);
-      check('setCaretAt 落到段 0 第 2 格', r.at.para === 0 && r.at.offset === 2,
-            JSON.stringify(r.at));
-      check('setCaretOnly 改了引擎里的位置', r.live === 5, String(r.live));
+        return { at, want, live: d.caretLive(), liveWant };`);
+      check('setCaret 落到夹具里那个流位置上', r.at === r.want,
+            '落点 ' + r.at + '，期望 ' + r.want);
+      check('再摆一次之后引擎里的位置跟着走', r.live === r.liveWant,
+            '实际 ' + r.live + '，期望 ' + r.liveWant);
 
       const phase = await p.ev<{ off: boolean; on: boolean }>(`
         const d = window.__demo.diag;
@@ -190,7 +194,7 @@ test.describe('诊断面', () => {
         await window.__samples.run('long');
         await window.__demo.configure({ zoom: 1.0 });
         d.stopBlink();
-        await H.setCaret(Number(await H.diag.flowAt(0, 0)));
+        await H.setCaret(1);
         await d.present();
         await H.flush();
         const stage = document.querySelector('.heditor-stage');
@@ -237,7 +241,7 @@ test.describe('诊断面', () => {
     await test.step('九、光标闪烁：点完一直闪，不是亮一下就灭', async () => {
       const r = await p.ev<{ text: string; flips: number; hasOn: boolean; hasOff: boolean }>(`
         const H = window.__demo;
-        await H.setCaret(Number(await H.diag.flowAt(0, 0)));
+        await H.setCaret(1);
         await H.flush();
         const seen = [];
         for (let i = 0; i < 20; ++i) {

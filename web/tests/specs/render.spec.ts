@@ -18,7 +18,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
     //   只用"打字很小"判不出读数是不是恒为 0，只用"滚动很大"判不出打字有没有整页搬。
     const r = await p.read(`
       await LOAD.text('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥', 24);
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await H.flush();
       const idle = D.blitStats();
       await TYPE('字');
@@ -56,7 +56,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
     //   新旧两拍的带取并集，所以"行变高、旧墨在上方"那一档仍被覆盖。
     const r = await p.read(`
       await LOAD.text('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥', 1);
-      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+      await H.setCaret(5);
       await D.stopBlink();
       await H.flush();
       await TYPE('字');
@@ -215,7 +215,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       //   两者是两套坐标：帧内是设备像素，屏幕是 CSS 像素，中间差一个 dpr。
       const at = await p.read(`
         await LOAD.text('甲乙丙丁戊己庚辛壬癸', 1);
-        await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+        await H.setCaret(5);
         await D.stopBlink();
         await H.flush();
         const c = CARET();
@@ -254,7 +254,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       const at = await p.read(`
         await H.configure({ zoom: 1.25 });
         await LOAD.text('甲乙丙丁戊己庚辛壬癸', 1);
-        await H.setCaret(Number(await H.diag.flowAt(0, 4)));
+        await H.setCaret(5);
         await D.stopBlink();
         await H.flush();
         const c = CARET();

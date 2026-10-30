@@ -346,6 +346,34 @@ public:
     std::string paraFormatAtJson() const;
 
     /**
+     * 段落坐标与模型流位置的桥接 —— 第十四节那条接缝的另一半。
+     *
+     * 引擎对外一直说 (段, 段内码点偏移)，模型层说流位置；两者不能靠算式互换 —— 控件与节这些
+     * 容器在流里各占起止两位，而段的码点里没有它们。所以换算只认一个权威：编译给出的块来源
+     * 身份（BlockSource）加 FlowIndex。桥是单向的：模型是真相，段坐标是它的一个视图。
+     * 树是唯一的装载入口，所以桥一直存在；没装载过（段流为空）时入口返回 -1 与 false。
+     *
+     * owner_hint 是宿主与探针的说话方式（它们只认控件下标）：同一处边界上"控件之前 /
+     * 进入控件"是两个位置，提示把它投影成一个控件下标。引擎内部一律说侧别，见 flowPosAtSide。
+     *
+     * @param para 段号（块下标）
+     * @param cp_offset 段内码点偏移
+     * @param owner_hint 归属提示（控件下标；-1 = 没有）
+     * @return 全局流位置；没装载过时为 -1
+     */
+    FlowPos flowPosAt(int para, size_t cp_offset, int owner_hint = -1) const;
+
+    /**
+     * 桥接的底层：位置 = (段, 码点偏移, 侧别)。侧别见 caretSide 的注释。
+     *
+     * @param para 段号（块下标）
+     * @param cp_offset 段内码点偏移
+     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
+     * @return 全局流位置
+     */
+    FlowPos flowPosAtSide(int para, size_t cp_offset, int side) const;
+
+    /**
      * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
      * 两份独立的口径 —— 判据拿两者对拍（见 edit_test 的"位置划分"那一节）。
      *

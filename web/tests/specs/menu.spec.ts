@@ -13,11 +13,11 @@ test.describe('右键菜单', () => {
     const geo = await p.read<any>(`
       await H.setText('甲乙');
       await H.flush();
-      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
+      await H.setCaret(3);
       await H.insertTable({ rows: 1, cols: 2 });
       await H.flush();
       // 段号稳定：0 是正文，1、2 是这一行的两格。
-      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
+      await H.setCaret(7);
       await H.flush();
       await D.stopBlink();
       const c = H.caret();
@@ -62,7 +62,7 @@ test.describe('右键菜单', () => {
     const geo = await p.read<any>(`
       await H.setText('甲乙丙');
       await H.flush();
-      await H.setCaret(Number(await H.diag.flowAt(0, 1)));
+      await H.setCaret(2);
       await H.insertControl({ type: 'checkBox', key: 'c1', label: '同意' });
       await H.flush();
       await D.stopBlink();
@@ -112,7 +112,7 @@ test.describe('右键菜单', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙');
-      await H.setCaret(Number(await H.diag.flowAt(0, 1)));
+      await H.setCaret(2);
       await H.flush();
       await D.stopBlink();
       const c = H.caret();
@@ -223,7 +223,7 @@ test.describe('菜单的分组与多级位置', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙');
-      await H.setCaret(Number(await H.diag.flowAt(0, 3)));
+      await H.setCaret(4);
       await H.flush();
       await H.insertControl({ type: 'dropdownList', key: 'dd',
                               options: [{ value: 'a', label: '选项甲' }] });
@@ -249,7 +249,7 @@ test.describe('菜单的高亮走向', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
+      await H.setCaret(6);
       await H.flush();
       await D.stopBlink();
       const q = CARET();

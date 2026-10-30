@@ -812,6 +812,70 @@ int EditorEngine::caretSide() const { return edit_session_.caret.caretSide(); }
 
 int EditorEngine::caretFieldHint() const { return edit_session_.caret.caretFieldHint(); }
 
+/**
+ * 过渡期桥：块内码点 + 槽序号 → 流位置。宿主判据还在用"第几块第几个字"摆位时由它换算，
+ * 产品面一个都不收（收流位置）。判据改完之后这条连同 flowPosAt 一起删除。
+ */
+FlowPos EditorEngine::flowPosAtSide(int block, size_t cp_offset, int side) const {
+    return edit_session_.caret.flowInBlock(block, cp_offset, side);
+}
+
+/**
+ * 过渡期桥：块内码点 → 流位置，槽位按"最内层含端点"归一次（与旧口径逐字一致）。
+ *
+ * 为什么还要这条规则：文字坐标在控件边界上是多义的（同一个偏移压着 ] 与 [ 两枚括号），
+ *   而区间树能回答"这个文字偏移归谁"。判据改成直接说流位置之后，这条规则就没有输入了。
+ *
+ * @param block 块号（数组下标）
+ * @param cp_offset 块内码点序号
+ * @param owner_hint 归属提示（控件下标；-1 = 按区间树推）
+ * @return 全局流位置
+ */
+FlowPos EditorEngine::flowPosAt(int block, size_t cp_offset, int owner_hint) const {
+    const CaretResolver& cr = edit_session_.caret;
+    const CaretResolver::BracketCounts bc = cr.bracketCountsAt(block, cp_offset);
+    const int slots = bc.closes + bc.opens;
+    if (slots == 0 && owner_hint < 0) return cr.flowInBlock(block, cp_offset, 0);
+
+    // 归属：区间树里"含这个文字位置"的最深控件，同深度取下标小者。
+    const auto before = [](int ab, int acp, int bb, int bcp) {
+        return ab < bb || (ab == bb && acp <= bcp);
+    };
+    const auto text_block = [&](FlowPos f) { return cr.blockForFlow(f); };
+    const auto text_cp = [&](FlowPos f) { return cr.cpAtFlow(f); };
+    int hint = owner_hint;
+    if (hint < 0 && !controls_.empty()) {
+        int best = -1;
+        int best_depth = -1;
+        for (int i = 0; i < controls_.size(); ++i) {
+            const Control& c = controls_.at(i);
+            if (c.range.start < 0 || c.range.end < c.range.start) continue;
+            const int sb = text_block(c.range.start);
+            const int scp = text_cp(c.range.start);
+            const int eb = text_block(c.range.end);
+            const int ecp = text_cp(c.range.end);
+            if (!before(sb, scp, block, static_cast<int>(cp_offset))) continue;
+            if (!before(block, static_cast<int>(cp_offset), eb, ecp)) continue;
+            if (c.depth > best_depth || (c.depth == best_depth && (best < 0 || i < best))) {
+                best_depth = c.depth;
+                best = i;
+            }
+        }
+        hint = best;
+    }
+    if (hint < 0) return cr.flowInBlock(block, cp_offset, bc.closes);
+    // 这个控件在这一处的边界槽：开括号之后是 slot + 1，闭括号就是 slot 自己。
+    const NodeId owner = control_node_ids_[static_cast<size_t>(hint)];
+    for (const InlineObject& o : projection_.blocks_full[static_cast<size_t>(block)].objects) {
+        if (static_cast<size_t>(o.cp) < cp_offset) continue;
+        if (static_cast<size_t>(o.cp) > cp_offset) break;
+        if (o.owner != owner || o.slot < 0) continue;
+        return cr.flowInBlock(block, cp_offset,
+                              o.kind == InlineObjectKind::ControlStart ? (o.slot + 1) : o.slot);
+    }
+    return cr.flowInBlock(block, cp_offset, bc.closes);
+}
+
 FlowPos EditorEngine::flowSize() const { return flow_ ? flow_->size() : 0; }
 
 FlowPos EditorEngine::blockFlowStart(int para) const {

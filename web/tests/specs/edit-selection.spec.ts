@@ -41,7 +41,7 @@ test.describe('编辑面：选区与样式', () => {
               !!s0 && s0.rects.length === 0, JSON.stringify(s0 && s0.rects));
 
     // (b) Shift+右：选区从锚点那一端长
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const anchor0 = await probe.read('return SEL().anchor;');
     await probe.read(key('ArrowRight', ', shiftKey: true'));
     await probe.read(key('ArrowRight', ', shiftKey: true'));
@@ -92,7 +92,7 @@ test.describe('编辑面：选区与样式', () => {
       }
       return { ink, blue };`;
     await probe.read(
-      'await H.setCaret(Number(await H.diag.flowAt(0, 0))); await D.stopBlink(); return true;');
+      'await H.setCaret(1); await D.stopBlink(); return true;');
     const pxNo = await probe.read(scanExpr);
     await probe.read(key('ArrowRight', ', shiftKey: true'));
     await probe.read(key('ArrowRight', ', shiftKey: true'));
@@ -113,7 +113,7 @@ test.describe('编辑面：选区与样式', () => {
     check('★ 裸方向键把选区折叠（不留看不见的选区）', s4.empty === true, JSON.stringify(s4));
 
     // (g) Ctrl+A 全选
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     await probe.read(key('a', ', ctrlKey: true'));
     const sa = await probe.read('return SEL();');
     check('★ Ctrl+A 全选（走真事件）', sa.empty === false, JSON.stringify(sa));
@@ -121,7 +121,7 @@ test.describe('编辑面：选区与样式', () => {
               `rects=${sa.rects.length}`);
 
     // (h) 上下键：↓↑ 回原位
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const cb = await probe.read('return CARET();');
     await probe.read(key('ArrowDown'));
     const cd = await probe.read('return CARET();');
@@ -157,7 +157,7 @@ test.describe('编辑面：选区与样式', () => {
       'await LOAD.text(' + JSON.stringify(DOC19) + ', 3); return true;');
     // 从 (0, 2) 起 Shift+右 两格 = 选中第 2、3 两个字。
     const selectTwo19 = async () => {
-      await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 2))); return true;');
+      await probe.read('await H.setCaret(3); return true;');
       await probe.read(key('ArrowRight', ', shiftKey: true'));
       await probe.read(key('ArrowRight', ', shiftKey: true'));
       return probe.read('return SEL();');
@@ -203,7 +203,7 @@ test.describe('编辑面：选区与样式', () => {
     // (e) 反向一半：没有选区时退格照旧删一个字。
     //     没有这一条，"退格什么都不做"也能让上面那条绿。
     await load19();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 3))); return true;');
+    await probe.read('await H.setCaret(4); return true;');
     await probe.read(key('Backspace'));
     const b19b = await probe.read('return H.paragraph(0);');
     check('★ 空选区时退格照旧删一个字', b19b === '零一三四五六七八九十', b19b);
@@ -217,7 +217,7 @@ test.describe('编辑面：选区与样式', () => {
 
     // (g) 跨段：选区跨过段落标记，退格把两段并起来
     await load19();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 8))); return true;');
+    await probe.read('await H.setCaret(9); return true;');
     for (let i = 0; i < 5; ++i) await probe.read(key('ArrowRight', ', shiftKey: true'));
     const x19 = await probe.read('return SEL();');
     check('★ 选区跨过了段落标记（焦点进了下一段）', x19.empty === false, JSON.stringify(x19));
@@ -328,11 +328,11 @@ test.describe('编辑面：选区与样式', () => {
     //     量完把选区收回来（setCaret 会清掉 anchor），免得量测本身影响了待测的手势。
     await load20();
     const g20 = await geo20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     await probe.read(key('End', ', ctrlKey: true, shiftKey: true'));
     const ref20 = await sel20();                       // 键盘扩到文档末尾的答案
     const caretEnd = await caret20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const caretStart = await caret20();
     check('★ 参考值：Ctrl+Shift+End 扩到文档末尾（真 keydown）',
               ref20.empty === false && Number(ref20.focus) > Number(ref20.anchor),
@@ -365,7 +365,7 @@ test.describe('编辑面：选区与样式', () => {
               `${c20b.para},${c20b.offset}（末段长 ${DOC20.length}）`);
 
     // (d) 反向拖：从末尾按下、拖回开头 —— 两端不交换（选区带方向）
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const g20d = await geo20();
     await dragGesture(toClient(g20d, caretEnd, 2, caretEnd.h / 2),
                       toClient(g20d, caretStart, 1, caretStart.h / 2));
@@ -394,13 +394,13 @@ test.describe('编辑面：选区与样式', () => {
 
     // (g) 拖选之后打字 = 选区被吃掉（与第 5 刀接上：拖出来的与键盘扩出来的是同一件东西）
     await load20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const g20g = await geo20();
     const cs20 = await caret20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     await probe.read(key('End', ', ctrlKey: true, shiftKey: true'));
     const ce20 = await caret20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     await dragGesture(toClient(g20g, cs20, 1, cs20.h / 2),
                       toClient(g20g, ce20, 2, ce20.h / 2));
     await probe.read(key('测'));
@@ -424,7 +424,7 @@ test.describe('编辑面：选区与样式', () => {
     // 显式回到文档顶部：这一节要的是"往下还有得滚"，视口停在哪一层不该由前面的节决定。
     await probe.read('EL(".heditor-stage").scrollTop = 0; return true;');
     await sleep(250);
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const g20j = await geo20();
     const cj = await caret20();
     const fromJ = toClient(g20j, cj, 1, cj.h / 2);
@@ -498,7 +498,7 @@ test.describe('编辑面：选区与样式', () => {
     await probe.read('await LOAD.bulk(200, 20); return true;');
     await probe.read('EL(".heditor-stage").scrollTop = 0; return true;');
     await sleep(250);
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const g20k = await geo20();
     const ck20 = await caret20();
     const pk20 = toClient(g20k, ck20, 1, ck20.h / 2);
@@ -532,7 +532,7 @@ test.describe('编辑面：选区与样式', () => {
 
     // (k) pointercancel 也要收尾：触摸被识别成滚动、或笔被系统抢走时只剩这一个信号。
     await load20();
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
     const g20m = await geo20();
     const cm20 = await caret20();
     await mouse('mousePressed', toClient(g20m, cm20, 1, cm20.h / 2));
@@ -561,7 +561,7 @@ test.describe('编辑面：选区与样式', () => {
     //   所以要在它之后再落一次光标 —— 那一拍 present 才会把光标画进帧里。反过来读到
     //   的是"相位正好关着"的那一帧，光标像素是白的，与机器负载无关。
     await probe.read('return await D.stopBlink();');
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(0, 0))); return true;');
+    await probe.read('await H.setCaret(1); return true;');
 
     // 采样点取光标矩形中心偏下 3 px：一定在光标内，又躲开上缘的取整边界。
     //   读的是页画布（PIX 逐页取再按窗口拼），不是引擎导出的帧 —— 后者是被测对象的自述。
@@ -736,7 +736,7 @@ test.describe('编辑面：选区与样式', () => {
 
     const readBands = (setFactor: string) => probe.read(`
       ${setFactor}
-      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
+      await H.setCaret(1);
       await H.flush();
       const c = CARET();
       await H.selectAll();
@@ -842,7 +842,7 @@ test.describe('编辑面：选区粒度', () => {
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁\\none two three');
       await H.flush();
-      await H.setCaret(Number(await H.diag.flowAt(1, 5)));
+      await H.setCaret(11);
       await H.flush();
       await D.stopBlink();
       const cv = FRAME(), r = cv.getBoundingClientRect();
@@ -885,7 +885,7 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.setText('abcdef');
       await H.flush();
       const at = async (off) => {
-        await H.setCaret(Number(await H.diag.flowAt(0, off)));
+        await H.setCaret(Number(await H.diag.flowAt(0, off, -3019)));
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
@@ -936,7 +936,7 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.flush();
       await D.stopBlink();
       const at = async (para, offset) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, offset)));
+        await H.setCaret(Number(await H.diag.flowAt(para, offset, -3020)));
         await H.flush();
         const c = CARET();
         return { x: c.x, y: c.y, h: c.h };
@@ -1020,17 +1020,17 @@ test.describe('编辑面：拖拽搬运', () => {
       let wrap = -1;
       let y0 = null;
       for (let i = 0; i <= 55 && wrap < 0; ++i) {
-        await H.setCaret(Number(await H.diag.flowAt(0, i)));
+        await H.setCaret(Number(await H.diag.flowAt(0, i, -3021)));
         await H.flush();
         const y = CARET().y;
         if (y0 === null) y0 = y;
         else if (y > y0 + 1) wrap = i;
       }
       if (wrap < 0) return { wrap, at: -1, over: -1 };
-      await H.select(Number(await H.diag.flowAt(0, wrap)), Number(await H.diag.flowAt(0, wrap + 2)));
+      await H.select(42, 44);
       await H.flush();
       const at = SEL().rects.length;
-      await H.select(Number(await H.diag.flowAt(0, wrap - 2)), Number(await H.diag.flowAt(0, wrap + 2)));
+      await H.select(40, 44);
       await H.flush();
       const over = SEL().rects.length;
       await H.clearSelection();
@@ -1053,7 +1053,7 @@ test.describe('编辑面：拖拽搬运', () => {
       let wrap = -1;
       let y0 = null;
       for (let i = 0; i <= 55 && wrap < 0; ++i) {
-        await H.setCaret(Number(await H.diag.flowAt(0, i)));
+        await H.setCaret(Number(await H.diag.flowAt(0, i, -3026)));
         await H.flush();
         const y = CARET().y;
         if (y0 === null) y0 = y;
@@ -1091,7 +1091,7 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.setText(rows.join('\\n'));
       await H.flush();
       // 光标放到末段，视口滚回顶部：此时光标在视口外，任何"按光标回拽"都会把 scrollTop 拉大。
-      await H.setCaret(Number(await H.diag.flowAt(299, 3)));
+      await H.setCaret(5876);
       await H.flush();
       const st = document.querySelector('.heditor-stage');
       st.scrollTop = 0;
@@ -1129,9 +1129,9 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
     const { probe, consoleErrors } = await openEdit(open);
     const r = await probe.read<any>(`
       await H.setText('第一段文字足够长，用来量行高');
-      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
+      await H.setCaret(1);
       await H.flush();
-      await H.select(Number(await H.diag.flowAt(0, 0)), Number(await H.diag.flowAt(0, 3)));
+      await H.select(1, 4);
       await H.flush();
       const sel = H.selection();
       const caret = H.caret();
@@ -1157,7 +1157,7 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
     const { probe, consoleErrors } = await openEdit(open);
     const ime = await probe.read<any>(`
       await H.setText('第一段文字足够长，用来量行高');
-      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
+      await H.setCaret(3);
       await H.flush();
       const c = H.caret();
       const ta = document.querySelector('.heditor-ime');
@@ -1186,7 +1186,7 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
+      await H.setCaret(7);
       await H.flush();
       const q = CARET();
       const g = await H.tableGrid(q.x / ZOOM() + 4, q.y / ZOOM() + 4);

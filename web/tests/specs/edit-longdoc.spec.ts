@@ -44,7 +44,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read('return await D.stopBlink();');
 
     // 在脏段中间敲一个字（走真实键盘路径）
-    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(${DIRTY}, 5)));`);
+    await probe.read(`return await H.setCaret(2706);`);
     const cps_before = await probe.read<number>('const s = D.editStats(); return s.docCodepoints;');
     await probe.read(key('测'));
     // 等这一下真的落地再读账。两件事叠在一起让"只 flush 一次"不够：
@@ -132,7 +132,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
       const dpr = window.devicePixelRatio || 1;
       // 挑一个真的落在第二页及以后的段：文档内容换了不该让这条判据退化成"在首页上验不乱滚"。
       for (let para = 20; para < 2000; para += 20) {
-        await H.setCaret(Number(await H.diag.flowAt(para, 5)));
+        await H.setCaret(Number(await H.diag.flowAt(para, 5, -11001)));
         if (CARET().page >= 1) break;
       }
       const cr0 = CARET();                      // 光标要页号与页内 y，公开面一次给全
@@ -264,7 +264,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read('return await D.stopBlink();');
     const before = await probe.read('return D.editStats();');
     const textBefore = await probe.read('return H.text();');
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5)));');
+    await probe.read('return await H.setCaret(6);');
     await probe.read(key('Enter'));
 
     const after = await probe.read('return D.editStats();');
@@ -294,7 +294,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
               afSplit ? `差 ${afSplit.diff} px` : 'null');
 
     // 段首退格并回去（同一个往返：文档要么回到原样，要么至少段数 -1）
-    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(1, 0)));');
+    await probe.read('return await H.setCaret(7);');
     await probe.read(key('Backspace'));
     const merged = await probe.read('return D.editStats();');
     check('★ 段首退格把两段并回去（段数 -1）',
@@ -340,7 +340,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     // 段首的全局块轴位置 = 页号 × 步距 + 页内 y（页内 y 是设备像素、已取整，所以下面
     //   比"让出多少"时留 2 px 的余量）。
     const axis = (para: number) => probe.read<number>(`
-      await H.setCaret(Number(await H.diag.flowAt(${para}, 0)));
+      await H.setCaret(Number(await H.diag.flowAt(${para}, 0, -11004)));
       await H.flush();
       const q = CARET();
       return q.page * ${prep.step} + q.y;`);
@@ -349,7 +349,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     const tail0 = await axis(151);
     const line = tail0 - a150;
     // 真实回车（不是往内容里塞一个换行符）：用户按的就是这个键。
-    await probe.read('await H.setCaret(Number(await H.diag.flowAt(150, 3))); await H.flush(); return true;');
+    await probe.read('await H.setCaret(794); await H.flush(); return true;');
     await probe.read(key('Enter'));
     const st1 = await probe.read<any>('return D.editStats();');
     const au = await probe.read<any>('return await D.auditLayout();');
@@ -360,7 +360,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
       let bad = 0;
       let prev = -1;
       for (let i = 0; i < 220; i += 7) {
-        await H.setCaret(Number(await H.diag.flowAt(i, 0)));
+        await H.setCaret(Number(await H.diag.flowAt(i, 0, -11006)));
         await H.flush();
         const q = CARET();
         const a = q.page * ${prep.step} + q.y;
