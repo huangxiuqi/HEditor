@@ -17,9 +17,6 @@
 #include "core/layout/layout.h"
 #include "core/utils/units.h"
 
-#define FP_TAG 200000
-#include "flow_probe.h"
-
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
 #endif
@@ -316,7 +313,7 @@ int main() {
         expectTrue(paraText(e, 0) == "abcdefghij", "撤销之后回到原样（一次移动一步撤销）");
 
         // 目标落在选区内部：拒绝。
-        e.setSelection(Range{FP_FLOW(e, 0, 2), FP_FLOW(e, 0, 6)});
+        e.setSelection(Range{e.blockFlowStart(0) + 2, e.blockFlowStart(0) + 6});
         e.setCaretAtFlowPlain(5);
         const Point same = caretCenter(e, nullptr);
         expectTrue(!e.moveSelectionToPt(same.x, same.y),
@@ -635,7 +632,8 @@ int main() {
         }
         expectTrue(wrap_cp > 0, "折行处：这一段确实折了行");
         if (wrap_cp > 0) {
-            const FlowPos wf = e.flowPosAt(0, static_cast<size_t>(wrap_cp));
+            // 这一段没有行内对象：块内第 wrap_cp 个字之前 = 块起点 + wrap_cp。
+            const FlowPos wf = e.blockFlowStart(0) + wrap_cp;
             expectTrue(e.setCaretAtPosition(Position{wf, 0}), "折行处：按「上一行」摆位");
             Rect r_prev{};
             const bool have_prev = e.caretRectPt(&r_prev);
@@ -661,7 +659,7 @@ int main() {
         }
         expectTrue(cell_para > 0, "空隙：找到表内第一格那一段");
         if (cell_para > 0) {
-            const FlowPos base = e.flowPosAt(cell_para, 0);
+            const FlowPos base = e.blockFlowStart(cell_para);
             expectTrue(base > 2, "空隙：段首前面确实有表与格的边界位");
             e.setCaretAtPosition(Position{base - 1, 0});
             expectTrue(e.caretPosition().flow == base, "空隙：进格那一格归一化到本段段首");
@@ -689,10 +687,9 @@ int main() {
                                           " 个位置，抖动 " + std::to_string(unstable) + "）");
         }
 
-        // 两条落点入口落在同一处：旧入口收（段, 偏移, 侧别），新入口收 Position。
-        //   控件边界是重点 —— 同一个偏移上压着多个插入点，只有侧别与流位置分得开，
-        //   两套推导在这里最先分叉。基准取 flowPosAtSide：它既是命中的来源，也是
-        //   宿主搬位置时用的那一份，两条入口都该与它一致。
+        // 落点入口只有一条：收 Position（流位置 + 行别）。控件边界是重点 —— 同一个偏移上
+        //   压着好几个插入点，只有流位置分得开。这里逐位置落一次再读回，钉的是"写入路径
+        //   不许把位置挪走"（吸附、夹取、行别都不该改位置）。
         ControlSpec inner;
         inner.key = "inner";
         inner.controlType = "text";

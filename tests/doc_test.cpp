@@ -29,9 +29,6 @@
 
 #include "block_compare.h"
 
-#define FP_TAG 300000
-#include "flow_probe.h"
-
 using namespace heditor;
 using heditor::doc::Doc;
 using testcmp::blockDiff;

@@ -26,9 +26,6 @@
 
 #include <hb.h>
 
-#define FP_TAG 400000
-#include "flow_probe.h"
-
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
 #endif
