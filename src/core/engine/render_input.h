@@ -61,6 +61,11 @@ struct FloatPreview {
 };
 
 /**
+ * 位置解析器（前置声明）：控件区间是流位置，画之前要折成"哪一块的第几个码点"。
+ */
+class CaretResolver;
+
+/**
  * 一页的绘制输入。
  */
 struct RenderInput {
@@ -93,6 +98,11 @@ struct RenderInput {
      * 控件区间树（选择类记号按它找"这一枚字落在哪个控件上"）。
      */
     const ControlSet* controls = nullptr;
+
+    /**
+     * 位置解析器：控件区间存的是流位置，画符号之前要折成"哪一块的第几个码点"。
+     */
+    const CaretResolver* caret = nullptr;
 
     /**
      * 控件几何（括号、提示文字、小点按它取矩形）。

@@ -34,7 +34,6 @@
 #include "core/doc/session.h"
 #include "core/doc/step_types.h"
 #include "core/doc/table_ops.h"
-#include "core/doc/text_pos.h"
 #include "core/engine/caret.h"
 #include "core/layout/layout.h"
 
@@ -201,21 +200,6 @@ public:
     bool insertTextAtFlow(FlowPos at, const std::string& utf8);
 
     /**
-     * 按 UTF-8 文本插入（落点先吸附到簇边界）。
-     *
-     * 全仓唯一"按地址写"的入口：调用方只有 (段, 偏移)，流位置在这一层换一次就往下走。
-     * 含换行的文本折成节点走插入节点那条路：换行在文档里只能是段落标记，把一个 U+000A
-     *   塞进段文本会让段号出现两套算法。落点正好在光标上且有选区时，这一次输入是
-     *   "替换选中内容"，与不含换行时同一语义。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool insertTextUtf8(int para, size_t offset, const std::string& utf8);
-
-    /**
      * 在光标处插字 / 删字（删除按簇，不是按码点）
      *
      * 含换行的文本折成节点粘贴：那次粘贴会替换选中内容，与不含换行时同一语义。
@@ -301,24 +285,12 @@ public:
     doc::EditCheck policyAtFlow(FlowPos f) const;
 
     /**
-     * 落点判定的唯一入口：一次编辑能不能落在这里 / 能不能删掉这个区间。
-     *
-     * 六个编辑入口（插入、退格、前删、分段、合并、反缩进）全部走它，所以"判定与动作一致"
-     * 是结构上的事实，不是一条要另外维护的约定。对外也开放（引擎原样转出去）：宿主拿它做
-     * 禁用态提示，判据拿它把"能不能编辑"与"光标能不能到"分开 —— 表单模式下 setCaret 会把
-     * 光标投影进最近的字段，"控件之外"那个位置根本到不了，只有直接问它才问得到。
-     * @param p 文本坐标
+     * 删除区间 [from, to) 的判定。跨块删除一律拒（跨段是"合并"，另一条命令）。
+     * @param from 区间起点（含）
+     * @param to 区间终点（不含）
      * @return 允许不允许，不允许时带原因
      */
-    doc::EditCheck policyAt(TextPos p) const;
-
-    /**
-     * 删除区间 [a, b) 的判定。跨段删除一律拒（档 1 的删除不跨段，段落标记的删除走合并）。
-     * @param a 区间起点
-     * @param b 区间终点（不含）
-     * @return 允许不允许，不允许时带原因
-     */
-    doc::EditCheck policyErase(TextPos a, TextPos b) const;
+    doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
 
     /**
      * 删除一个控件。keep_content 为真时拆壳留内容（那一段字符变成普通正文），为假时连
@@ -789,7 +761,7 @@ private:
 
     /**
      * 位置解析器（光标与选区的真源）：命令算落点、摆光标、查簇边界都经过它。
-     * 名字不叫 caret 是因为它同时还要提供 TextPos（pos().caret()），两者同名会打架。
+     * 名字不叫 caret 是因为光标读数也叫 caret（pos().caret()），两者同名会打架。
      */
     CaretResolver& pos() const { return *view_.caret; }
 
@@ -1091,7 +1063,7 @@ private:
     bool mergeParagraphInto(int head);
 
     /**
-     * 树上的一段删除：把同一段内 [a, b) 这段（已吸附到簇边界）删掉。
+     * 树上的一段删除：把 [from, to) 这段（两端都已吸附到簇边界）删掉。
      *
      * 退格、前删、反缩进三个入口只是算区间的方式不同，落到文档上的操作是同一个 ——
      * 一条 makeDeleteTextSteps + 一次事务提交。策略判定留在调用方：被拒时要报的是
@@ -1101,7 +1073,7 @@ private:
      * 退格与反缩进的光标在右端（删完留下的字在光标左边），前删在左端。记成左端的话，
      * 退格一次再撤销，光标会落到被恢复那个字的前面 —— 而它删除前明明在后面。
      */
-    bool eraseOnTree(TextPos a, TextPos b, const char* label, bool caret_at_end = false);
+    bool eraseOnTree(FlowPos from, FlowPos to, const char* label, bool caret_at_end = false);
 
     /**
      * 流区间 [from, to) 上的删除步骤（不提交）：区间覆盖到的文本按文本节点切

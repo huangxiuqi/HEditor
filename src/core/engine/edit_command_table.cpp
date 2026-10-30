@@ -22,7 +22,7 @@ using namespace detail;
 
 bool EditCommand::currentTableCell(doc::CellRef* out, int* row, int* col) const {
     if (!hasFlow() || out == nullptr) return false;
-    const int para = pos().caret().para;
+    const int para = pos().caretBlock();
     const CellNode* node =
         (view_.structure == nullptr) ? nullptr : view_.structure->cells_index.nodeAt(para);
     if (node == nullptr) return false;
@@ -84,7 +84,7 @@ bool EditCommand::insertTableRow(bool below) {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -114,7 +114,7 @@ bool EditCommand::removeTableRow() {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -144,7 +144,7 @@ bool EditCommand::insertTableColumn(bool right) {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -174,7 +174,7 @@ bool EditCommand::removeTableColumn() {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -244,7 +244,7 @@ bool EditCommand::mergeTableCells() {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -273,7 +273,7 @@ bool EditCommand::splitTableCell() {
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(batch.steps), dirty)) {
         noteBlocked();
         return false;
@@ -298,7 +298,7 @@ bool EditCommand::removeTableAtCaret() {
         noteBlocked();
         return false;
     }
-    const NodeId id = tableAtPara(pos().caret().para);
+    const NodeId id = tableAtPara(pos().caretBlock());
     if (id == kInvalidNodeId) {
         noteBlocked();
         return false;
@@ -312,7 +312,7 @@ bool EditCommand::removeTableAtCaret() {
     // 表是文档里唯一的内容时拒绝：删完一个块都不剩，光标没有能停的地方。
     int first_b = -1;
     int last_b = -1;
-    const CellRef ref = view_.structure->cellAt(pos().caret().para);
+    const CellRef ref = view_.structure->cellAt(pos().caretBlock());
     if (ref.table >= 0) {
         const TableSpan& span = view_.structure->tableSpan(ref.table);
         first_b = span.first_block;
@@ -332,7 +332,7 @@ bool EditCommand::removeTableAtCaret() {
     steps.push_back(Step{r});
     pending_before_ = pos().selection();
     pending_after_ = Range{lo, lo};
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
         return false;
@@ -370,7 +370,7 @@ bool EditCommand::setCellSpec(const CellPatch& patch) {
     // 改记录不动光标：留着 null Range 会被当成"文档开头"。
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
         return false;
@@ -413,7 +413,7 @@ bool EditCommand::setRowSpec(const RowPatch& patch) {
     steps.push_back(Step{s});
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
         return false;
@@ -453,7 +453,7 @@ bool EditCommand::setTableSpec(const TablePatch& patch) {
     steps.push_back(Step{s});
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    const int dirty = pos().caret().para;
+    const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
         return false;
@@ -497,7 +497,7 @@ bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& wi
     steps.push_back(Step{s});
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    if (!commit(std::move(steps), pos().caret().para)) {
+    if (!commit(std::move(steps), pos().caretBlock())) {
         noteBlocked();
         return false;
     }
@@ -538,7 +538,7 @@ bool EditCommand::setTableRowHeight(uint64_t handle, int row, float h_pt) {
     steps.push_back(Step{s});
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    if (!commit(std::move(steps), pos().caret().para)) {
+    if (!commit(std::move(steps), pos().caretBlock())) {
         noteBlocked();
         return false;
     }
@@ -576,7 +576,7 @@ bool EditCommand::moveRange(FlowPos lo, FlowPos hi, FlowPos dest,
     }
     pending_before_ = pos().selection();
     pending_after_ = Range{cur, cur};
-    if (!commit(std::move(steps), pos().paraForFlow(at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(at))) {
         noteBlocked();
         return false;
     }
@@ -625,7 +625,7 @@ bool EditCommand::moveImage(NodeId id, const ImageSpec& spec, FlowPos dest) {
 
     pending_before_ = pos().selection();
     pending_after_ = Range{insert_at + 1, insert_at + 1};
-    if (!commit(std::move(steps), pos().paraForFlow(insert_at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(insert_at))) {
         noteBlocked();
         return false;
     }
@@ -656,7 +656,7 @@ bool EditCommand::setImageSpec(NodeId id, const ImageSpec& spec) {
     steps.push_back(Step{s});
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
-    if (!commit(std::move(steps), pos().caret().para)) {
+    if (!commit(std::move(steps), pos().caretBlock())) {
         noteBlocked();
         return false;
     }

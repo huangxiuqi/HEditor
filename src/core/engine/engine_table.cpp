@@ -256,9 +256,9 @@ bool EditorEngine::canTableOp(TableOp op) const {
     if (!loaded_ || !session_ || !flow_.has_value()) return false;
     // 改结构是设计动作：表单模式与只读模式下表格是锁住的。
     if (mode_ != EditMode::Document) return false;
-    const TextPos at = caret();
+    const int at_block = caretBlock();
     const LayoutTable* table = nullptr;
-    const LayoutCell* cell = layoutCellAt(at.para, &table);
+    const LayoutCell* cell = layoutCellAt(at_block, &table);
     if (cell == nullptr || table == nullptr) return false;
 
     const doc::Doc& doc = document();
@@ -316,9 +316,9 @@ bool EditorEngine::canTableOp(TableOp op) const {
 }
 
 std::string EditorEngine::tableStateJson() const {
-    const TextPos at = caret();
+    const int at_block = caretBlock();
     const LayoutTable* table = nullptr;
-    const LayoutCell* cell = layoutCellAt(at.para, &table);
+    const LayoutCell* cell = layoutCellAt(at_block, &table);
     if (!loaded_ || !session_ || cell == nullptr || table == nullptr) {
         std::ostringstream none;
         none << "{\"inTable\":0,\"rows\":0,\"cols\":0,\"widthPt\":-1,\"align\":0,\"headerRows\":0"
@@ -421,14 +421,15 @@ std::string EditorEngine::tableStateJson() const {
 }
 
 std::string EditorEngine::contextTargetJson(float x_pt_doc, float y_pt_doc) const {
-    TextPos at{};
+    FlowPos at = 0;
     int owner = -1;
     int cell_para = -1;
-    const bool on_text = hitTestPt(x_pt_doc, y_pt_doc, &at, &owner, nullptr, nullptr, &cell_para);
+    const bool on_text = hitTestPt(x_pt_doc, y_pt_doc, &at, &owner, &cell_para);
     const ImageHit image = imageAtPt(x_pt_doc, y_pt_doc);
 
     const LayoutTable* table = nullptr;
-    const LayoutCell* cell = on_text ? layoutCellAt(at.para, &table) : nullptr;
+    const int at_block = on_text ? blockForFlow(at) : -1;
+    const LayoutCell* cell = on_text ? layoutCellAt(at_block, &table) : nullptr;
 
     // 优先级 = 最具体的那个：图片画在最上层，先认它；控件是行内容器，其次；表格再次。
     int kind = -1;
@@ -444,8 +445,8 @@ std::string EditorEngine::contextTargetJson(float x_pt_doc, float y_pt_doc) cons
 
     std::ostringstream o;
     o << "{\"kind\":" << kind;
-    o << ",\"para\":" << (on_text ? at.para : -1);
-    o << ",\"offset\":" << (on_text ? at.offset : 0);
+    o << ",\"flow\":" << (on_text ? at : -1);
+    o << ",\"cellBlock\":" << at_block;
     o << ",\"cellTable\":" << (cell != nullptr && table != nullptr ? table->handle : 0);
     o << ",\"cellRow\":" << (cell != nullptr ? cell->row : -1);
     o << ",\"cellCol\":" << (cell != nullptr ? cell->cell : -1);

@@ -80,8 +80,7 @@ std::string EditorEngine::describeControls() const {
     for (int i = 0; i < controls_.size(); ++i) {
         const Control& c = controls_.at(i);
         os << "  #" << i << " " << controlKindName(c.kind) << " id=" << (c.id.empty() ? "-" : c.id)
-           << " range=[" << c.range.start.para << ":" << c.range.start.offset << ","
-           << c.range.end.para << ":" << c.range.end.offset << ")"
+           << " range=[" << c.range.start << "," << c.range.end << ")"
            << (c.read_only ? " read-only" : " editable") << " depth=" << c.depth
            << " parent=" << c.parent << " boxes=" << controlRects(i).size() << "\n";
     }
@@ -98,8 +97,8 @@ std::string EditorEngine::describeCaret() const {
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(3);
-    os << "caret: para=" << caret().para << " offset(段内码点)=" << caret().offset
-       << " 全文下标=" << edit_stats_.caret_index << " 全文码点=" << documentCodepoints() << "\n";
+    os << "caret: flow=" << caret() << " 全文下标=" << edit_stats_.caret_index
+       << " 全文码点=" << documentCodepoints() << "\n";
 
     const LineBox* lb = edit_session_.caret.findLineFor(caret());
     if (!lb) {
@@ -119,7 +118,8 @@ std::string EditorEngine::describeCaret() const {
     if (lb->clusters.size() > 12) os << " ...";
     os << "\n";
     os << "  本偏移的沿轴位置="
-       << lb->offsetAtSide(static_cast<uint32_t>(caret().offset), caretSide()) << " pt\n";
+       << lb->offsetAtSide(static_cast<uint32_t>(edit_session_.caret.cpAtFlow(caret())),
+                           caretSide()) << " pt\n";
 
     Rect r{};
     if (caretRectPt(&r))

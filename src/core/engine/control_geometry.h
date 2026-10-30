@@ -20,6 +20,10 @@
 #include "core/utils/types.h"
 
 namespace heditor {
+class CaretResolver;
+}  // namespace heditor
+
+namespace heditor {
 
 /**
  * 控件几何的只读视图。
@@ -35,9 +39,10 @@ public:
      * @param controls 控件集合
      * @param layout 排版结果
      * @param owner_index 节点 id → 对外控件下标
+     * @param caret 位置解析器：控件区间是流位置，画之前要先折成"哪一块的第几个码点"
      */
     void bind(const ControlSet* controls, const LayoutResult* layout,
-              const std::unordered_map<int, int>* owner_index);
+              const std::unordered_map<int, int>* owner_index, const CaretResolver* caret);
 
     /**
      * 占位簇上的 owner 句柄 → 对外控件下标。
@@ -78,6 +83,11 @@ private:
      * 节点 id → 对外下标。
      */
     const std::unordered_map<int, int>* owner_index_ = nullptr;
+
+    /**
+     * 位置解析器：控件区间存的是流位置，画之前要折成"哪一块的第几个码点"。
+     */
+    const CaretResolver* caret_ = nullptr;
 };
 
 }  // namespace heditor

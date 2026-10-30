@@ -110,18 +110,15 @@ bool EditorEngine::toggleControlAndRender(int index, int option) {
 
 int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
     if (!loaded_) return -1;
-    TextPos p{};
+    FlowPos p = 0;
     int owner = -1;
-    int side = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, &owner, &side)) return -1;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, &owner, nullptr, nullptr, true)) return -1;
     if (owner < 0) return -1;
-    return controlOptionAtPos(p, side);
+    return controlOptionAtPos(p);
 }
 
-int EditorEngine::controlOptionAtPos(TextPos p, int side) const {
-    if (!loaded_) return -1;
-    const FlowPos f = edit_session_.caret.flowPosAtSide(p.para, p.offset, side);
-    if (f < 0) return -1;
+int EditorEngine::controlOptionAtPos(FlowPos f) const {
+    if (!loaded_ || f < 0) return -1;
     FlowPos lo = 0;
     FlowPos hi = 0;
     if (!flow_.has_value()) return -1;

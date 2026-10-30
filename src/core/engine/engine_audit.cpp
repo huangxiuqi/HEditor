@@ -267,17 +267,21 @@ int diffBlockSpec(const BlockSpec& a, const BlockSpec& b) {
  * 自己 —— 所以这里从产物重算一遍。半截边界在导出那一侧会被整对丢掉，是静默降级；只数个数
  * 也看不出"区间钉错了段"或"顺序换了"，而换了序等于换了"第几个字段"这张表。
  */
-std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& blocks) {
+std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& blocks,
+                                             const std::vector<FlowPos>& block_flow) {
     struct Pair {
-        TextPos start{};
-        TextPos end{};
+        FlowPos start = 0;
+        FlowPos end = 0;
         bool has_start = false;
         bool has_end = false;
     };
     std::unordered_map<int, Pair> acc;
     std::vector<int> order;
     for (size_t i = 0; i < blocks.size(); ++i) {
-        const int para = static_cast<int>(i);
+        // 块内边界序号自己数：这一侧是独立口径，不借光标解析器的换算。
+        //   排在这一枚之前的对象各占一格，所以它自己的位置 = 块起点 + 码点 + 前面几枚。
+        int seen = 0;
+        const FlowPos base = (i < block_flow.size()) ? block_flow[i] : 0;
         for (const InlineObject& o : blocks[i].objects) {
             auto it = acc.find(o.owner);
             if (it == acc.end()) {
@@ -285,7 +289,8 @@ std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& bloc
                 it = acc.emplace(o.owner, Pair{}).first;
             }
             Pair& p = it->second;
-            const TextPos at{para, static_cast<size_t>(o.cp)};
+            const FlowPos at = base + static_cast<FlowPos>(o.cp) + seen;
+            ++seen;
             if (o.kind == InlineObjectKind::ControlStart) {
                 p.start = at;
                 p.has_start = true;
@@ -674,7 +679,7 @@ int EditorEngine::auditCompile() const {
     //   一条静默降级。产物只错掉一枚边界时，块级差异常常小到看不出来，而界面上控件会
     //   整批消失（"字段没了"就是这么被放大出来的）。独立数一遍，让这一类差异可读。
     {
-        const std::vector<ControlRange> want = pairedControlRanges(full.blocks);
+        const std::vector<ControlRange> want = pairedControlRanges(full.blocks, projection_.block_flow);
         if (want.size() != static_cast<size_t>(controls_.size())) {
             ++d;
         } else {

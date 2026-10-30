@@ -185,7 +185,7 @@ ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
     // 只看单元格：格的宽度是排版算出来的，宿主拿不到（它只知道版心宽度）。
     //   段落里的图由宿主按版心限宽，这一层不重复判 —— 版心不是插图的上限
     //   （缩进、分栏都会改变实际可用宽度，那不是这一条要解决的事）。
-    const int para = caret().para;
+    const int para = caretBlock();
     const LayoutCell* cell = layoutCellAt(para, nullptr);
     if (cell == nullptr || cell->col_span <= 0) return out;
     float cell_w = 0.0f;
@@ -651,7 +651,7 @@ bool EditorEngine::clearImagePreviewAndRender() {
 /**
  * 拖拽移动的起手判定：图片（已选中、点在图身上）优先，其次是"点落在当前文字选区里"。
  */
-int EditorEngine::dragKindAt(const TextPos& p, int side, const ImageHit& ih) const {
+int EditorEngine::dragKindAt(FlowPos p, int side, const ImageHit& ih) const {
     if (!loaded_) return 0;
     // 图片那半：按在图身上（不是把手上）就是"搬这张图"，选没选中都算 ——
     //   先点一下选中再拖，那第二下会落在连击窗口里，按"已选中"卡的话，
@@ -673,7 +673,7 @@ int EditorEngine::dragKindAt(const TextPos& p, int side, const ImageHit& ih) con
     //   正是这一手）。
     //   para 为 -1 是"这一点没有文字落点"，那就只剩搬图那一半。
     //   整格选区不搬：搬一串格子没有语义（表结构不是"一段文字"），照常拖选。
-    if (p.para >= 0 && edit_session_.caret.hasSelection() &&
+    if (p >= 0 && edit_session_.caret.hasSelection() &&
         edit_session_.caret.cellBlocks().empty()) {
         const Range sel = edit_session_.caret.selection();
         // 选区只要压到表格里的块就不搬。跨格选的文字（撤销整格删除之后恢复的正是
@@ -686,8 +686,7 @@ int EditorEngine::dragKindAt(const TextPos& p, int side, const ImageHit& ih) con
             const FlowPos hi = lo + projection_.block_flow_span[i];
             if (hi > sel.begin() && lo < sel.end()) return 0;
         }
-        const FlowPos f = flowPosAtSide(p.para, p.offset, side);
-        if (f > sel.begin() && f <= sel.end()) return 1;
+        if (p > sel.begin() && p <= sel.end()) return 1;
     }
     return 0;
 }
@@ -698,11 +697,9 @@ int EditorEngine::dragKindAt(const TextPos& p, int side, const ImageHit& ih) con
 bool EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
     if (!session_.has_value()) return false;
     if (!edit_session_.caret.hasSelection()) return false;
-    TextPos p{};
-    int side = 0;
+    FlowPos dest = 0;
     // clamp：拖到页外也要能落，否则"拖着往外一推就取消"。
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, &side, nullptr, nullptr, true)) return false;
-    const FlowPos dest = flowPosAtSide(p.para, p.offset, side);
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &dest, nullptr, nullptr, nullptr, true)) return false;
     const Range sel = edit_session_.caret.selection();
     const doc::ClipCapture cap =
         doc::captureRange(session_->doc(), flowVisibility(), sel.begin(), sel.end());
@@ -793,10 +790,8 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
         return true;
     }
     // 行内图吃落点：插到文字流的哪里，只能由指针那一点命中出来。
-    TextPos p{};
-    int side = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, &side, nullptr, nullptr, true)) return false;
-    const FlowPos dest = flowPosAtSide(p.para, p.offset, side);
+    FlowPos dest = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &dest, nullptr, nullptr, nullptr, true)) return false;
     if (!edit_session_.edit.moveImage(id, spec, dest)) return false;
     // 块内容哈希看不见"图片换了节点号"：删了又插之后文本一模一样，损伤区间算出来是空的，
     //   增量排版于是原地不动，行盒里的图片簇还指着已经被删掉的那个节点 —— 画面上图还在
@@ -807,9 +802,8 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
 }
 
 std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
-    TextPos p{};
-    int side = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, &side, nullptr, nullptr, true)) {
+    FlowPos p = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) {
         return pk::checked(pk::drop_spot::kSpec, "null");
     }
     int page = -1;
@@ -823,8 +817,7 @@ std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
     // w 是光标自己的宽度：落点指示要和编辑光标长得一模一样，宽度只能问它要 ——
     //   宿主按自己的缩放乘一遍，两边才会落在同样的设备像素上。
     o << "{\"page\":" << page << ",\"x\":" << (r.x + r.w * 0.5f) << ",\"y\":" << r.y
-      << ",\"h\":" << r.h << ",\"w\":" << r.w << ",\"para\":" << p.para
-      << ",\"offset\":" << p.offset << "}";
+      << ",\"h\":" << r.h << ",\"w\":" << r.w << ",\"flow\":" << p << "}";
     return pk::checked(pk::drop_spot::kSpec, o.str());
 }
 

@@ -6,6 +6,8 @@
  */
 #include "core/engine/page_marks.h"
 
+#include "core/engine/caret.h"
+
 #include <hb.h>
 
 #include <algorithm>
@@ -173,11 +175,12 @@ bool choiceMarkerOf(const RenderInput& in, const PlacedGlyph& pg, bool* checked,
     const bool dot = (cp == kRadioMarkOff || cp == kRadioMarkOn);
     if (!box && !dot) return false;
 
-    // 落在哪个控件上：控件集合的区间是按段给码点偏移的，问一次就知道。
+    // 落在哪个控件上：控件集合给的区间是流位置，先折成"哪一块的第几个码点"再比。
+    if (in.caret == nullptr) return false;
     for (size_t i = 0; i < (*in.control_node_ids).size(); ++i) {
         const Control& c = in.controls->at(static_cast<int>(i));
-        if (c.range.start.para != pg.paragraph) continue;
-        const int off = pg.cluster - static_cast<int>(c.range.start.offset);
+        if (c.range.start < 0 || in.caret->blockForFlow(c.range.start) != pg.paragraph) continue;
+        const int off = pg.cluster - in.caret->cpAtFlow(c.range.start);
         if (off < 0) continue;
         const doc::Node* n = doc::findNode((*in.doc), (*in.control_node_ids)[i]);
         if (n == nullptr) continue;

@@ -20,16 +20,10 @@ namespace heditor {
 
 using namespace detail;
 
-bool EditCommand::eraseOnTree(TextPos a, TextPos b, const char* label, bool caret_at_end) {
-    if (a.para != b.para) return false;
-    // 删除区间取"这段文本码点自己占的那一段"（括号不在里面，见 textSpanAt）。
-    int rel_from = 0;
-    int rel_to = 0;
-    if (!pos().textSpanAt(a.para, a.offset, b.offset, &rel_from, &rel_to)) return false;
-    const FlowPos base = blockFlow()[static_cast<size_t>(a.para)];
-    const FlowPos from = base + rel_from;
-    const FlowPos to = base + rel_to;
-    if (from < 0 || to < 0 || from >= to) return false;
+bool EditCommand::eraseOnTree(FlowPos from, FlowPos to, const char* label, bool caret_at_end) {
+    if (from < 0 || to <= from) return false;
+    // 落笔这一段所在的块：事务只按它标脏。
+    const int dirty = pos().blockForFlow(from);
     // 按文本节点切分着删（见 makeDeleteTextSteps）：区间级那套"端点向外扩到结构单元边界"
     //   的规则在这里正好帮倒忙 —— 删控件里的一个字会被理解成删掉整个控件的内容。
     std::vector<Step> steps = deleteWholeRange(doc(), flowIndex(), from, to);
@@ -42,7 +36,7 @@ bool EditCommand::eraseOnTree(TextPos a, TextPos b, const char* label, bool care
     const FlowPos caret_before = caret_at_end ? to : from;
     pending_before_ = Range{caret_before, caret_before};
     pending_after_ = Range{from, from};
-    if (!commit(std::move(steps), a.para)) return false;
+    if (!commit(std::move(steps), dirty)) return false;
     // 落点 = 删除区间的起点，也就是被删掉那段文本所在的位置。这个流位置本来就算出来了，
     //   直接摆过去即可 —— 只留一个码点偏移、再由"最内层含端点"猜回侧别的话，
     //   删完一个字光标会落到相邻括号的另一侧（"跳了一格"）。
@@ -612,7 +606,7 @@ bool EditCommand::commitErase(const SelectionErase& plan, const char* label) {
     pending_before_ = plan.before;
     pending_after_ = Range{plan.at, plan.at};
     steps = plan.steps;
-    if (!commit(std::move(steps), pos().paraForFlow(plan.at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(plan.at))) {
         noteBlocked();
         return false;
     }
@@ -652,7 +646,7 @@ bool EditCommand::replaceSelectionWithText(const std::vector<uint32_t>& cps) {
     steps = plan.steps;
     steps.push_back(Step{s});
 
-    if (!commit(std::move(steps), pos().paraForFlow(plan.at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(plan.at))) {
         noteBlocked();
         return false;
     }

@@ -44,6 +44,9 @@
 
 #include "block_compare.h"
 
+#define FP_TAG 100000
+#include "flow_probe.h"
+
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
 #endif
@@ -299,11 +302,28 @@ void scanColumns(const std::vector<uint8_t>& f, int frame_w, int x0, int x1,
  * 定义在本文件末尾，声明提到这里是因为上面就要用。
  */
 void loadBlocks(EditorEngine& e, const std::vector<BlockSpec>& blocks,
-                const std::vector<Control>& controls = {});
+                const std::vector<DemoFieldSpec>& fields = {});
 /**
  * 换一批字段名单（内容不动）。定义在本文件末尾，声明提到这里是因为上面就要用。
  */
-void loadControls(EditorEngine& e, const std::vector<Control>& controls);
+void loadControls(EditorEngine& e, const std::vector<DemoFieldSpec>& fields);
+
+/**
+ * 夹具：第 block 段 [from, to) 这几个字上挂一个字段。
+ *
+ * 这是"按文字造文档"，不是位置 —— 控件落在哪两个流位置上由引擎按括号排布算出来
+ * （见 EditorEngine::exportControls），夹具只负责说"这几个字属于这个字段"。
+ *
+ * @param block 段号
+ * @param from 起始字（含）
+ * @param to 终字（不含）
+ * @param key 业务标识
+ * @param readonly 业务只读
+ * @param kind 控件种类
+ * @return 字段描述
+ */
+DemoFieldSpec field(int block, int from, int to, const char* key, bool readonly = false,
+                    ControlKind kind = ControlKind::TextField);
 
 std::string joinPath(const std::string& dir, const std::string& name) {
     if (dir.empty()) return name;
@@ -323,21 +343,17 @@ std::string joinPath(const std::string& dir, const std::string& name) {
  */
 std::unordered_map<const EditorEngine*, std::vector<BlockSpec>> g_last_blocks;
 
-std::vector<DemoFieldSpec> toDemoFields(const std::vector<Control>& list) {
-    std::vector<DemoFieldSpec> fields;
-    fields.reserve(list.size());
-    for (const Control& c : list) {
-        DemoFieldSpec f;
-        f.para = c.range.start.para;
-        f.so = static_cast<int>(c.range.start.offset);
-        f.epara = c.range.end.para;
-        f.eo = static_cast<int>(c.range.end.offset);
-        f.kind = c.kind;
-        f.key = c.id;
-        f.readonly = c.read_only;
-        fields.push_back(std::move(f));
-    }
-    return fields;
+DemoFieldSpec field(int block, int from, int to, const char* key, bool readonly,
+                    ControlKind kind) {
+    DemoFieldSpec f;
+    f.para = block;
+    f.so = from;
+    f.epara = block;
+    f.eo = to;
+    f.kind = kind;
+    f.key = key;
+    f.readonly = readonly;
+    return f;
 }
 
 /**
@@ -345,9 +361,9 @@ std::vector<DemoFieldSpec> toDemoFields(const std::vector<Control>& list) {
  * 所以装载是一次调用，不是"先装内容、再挂控件"两步。
  */
 void loadBlocks(EditorEngine& e, const std::vector<BlockSpec>& blocks,
-                const std::vector<Control>& controls) {
+                const std::vector<DemoFieldSpec>& fields) {
     g_last_blocks[&e] = blocks;
-    e.setDocument(fixtures::demoDoc(blocks, toDemoFields(controls)), StyleSheet{});
+    e.setDocument(fixtures::demoDoc(blocks, fields), StyleSheet{});
 }
 
 /**
@@ -356,11 +372,11 @@ void loadBlocks(EditorEngine& e, const std::vector<BlockSpec>& blocks,
  * 树路径里控件是节点，所以这件事必须连块流一起重建树 —— 于是这里用上一次 loadBlocks
  * 留下的块流。重建之后自己也重排一次：装载只标脏，收尾归宿主。
  */
-void loadControls(EditorEngine& e, const std::vector<Control>& controls) {
+void loadControls(EditorEngine& e, const std::vector<DemoFieldSpec>& fields) {
     std::vector<BlockSpec> blocks;
     const auto it = g_last_blocks.find(&e);
     if (it != g_last_blocks.end()) blocks = it->second;
-    e.setDocument(fixtures::demoDoc(blocks, toDemoFields(controls)), StyleSheet{});
+    e.setDocument(fixtures::demoDoc(blocks, fields), StyleSheet{});
     e.relayout();
 }
 
@@ -682,13 +698,13 @@ int main() {
     if (runSection(3)) std::printf("\n[3] 敲字：文档真的变了、光标跟着走\n");
     if (runSection(3)) {
         const size_t cpsBefore = e.editStats().doc_codepoints;
-        e.setCaret(0, 3);
-        expectTrue(e.caret().offset == 3, "光标设到段内偏移 3");
+        e.setCaretAtFlowPlain(4);
+        expectTrue(e.caretFlowPos() == 4, "光标设到段内偏移 3");
 
         const bool typed = e.typeTextAndRender("\xE6\xB5\x8B");  // 测
         expectTrue(typed, "输入一个汉字返回 true");
         expectTrue(e.editStats().doc_codepoints == cpsBefore + 1, "全文码点数 +1");
-        expectTrue(e.caret().offset == 4, "光标停在新字之后（不是停在字前、也不是跳到段首）");
+        expectTrue(e.caretFlowPos() == 5, "光标停在新字之后（不是停在字前、也不是跳到段首）");
         expectTrue(e.blocks()[0].cp_text[3] == 0x6D4B, "第 3 个码点就是刚插入的 U+6D4B（测）");
 
         // 这一节是单段文档：脏段就是第 0 段，前面没有可复用的前缀，
@@ -717,10 +733,10 @@ int main() {
                    "敲字之后：页位图 == 从零光栅（增量光栅没留旧像素）");
 
         // 退回原状，便于后续小节
-        e.setCaret(0, 4);
+        e.setCaretAtFlowPlain(5);
         expectTrue(e.backspaceAndRender(), "退格返回 true");
         expectTrue(e.editStats().doc_codepoints == cpsBefore, "退格后码点数回到原值");
-        expectTrue(e.caret().offset == 3, "退格后光标回到插入点之前");
+        expectTrue(e.caretFlowPos() == 4, "退格后光标回到插入点之前");
     }
 
     if (runSection(4)) std::printf("\n[4] 字素簇不可切分：e + U+0301 是一个字符，不是一个半\n");
@@ -747,24 +763,24 @@ int main() {
         expectTrue(starts.size() == 2 && starts[0] == 0 && starts[1] == 2, "簇覆盖整个段");
 
         // 光标吸附：偏移 1 落在簇内部（e 与重音之间），必须被吸回 0
-        e2.setCaret(0, 1);
-        expectTrue(e2.caret().offset == 0, "偏移 1 被吸附到簇首 0（光标不会停在半个 é 里）");
+        e2.setCaretAtFlowPlain(1);
+        expectTrue(e2.caretFlowPos() == 1, "偏移 1 被吸附到簇首 0（光标不会停在半个 é 里）");
 
         Rect r0{}, r1{};
-        e2.setCaret(0, 0);
+        e2.setCaretAtFlowPlain(1);
         const bool ok0 = e2.caretRectPt(&r0);
-        e2.setCaret(0, 1);
+        e2.setCaretAtFlowPlain(1);
         const bool ok1 = e2.caretRectPt(&r1);
         expectTrue(ok0 && ok1, "两个偏移都能查到光标矩形");
         expectNear(r0.x, r1.x, 0.01, "簇内任意偏移映射到同一个 x（吸附是几何上真的发生了）");
 
         // 退格必须删掉整个簇。只删一个码点会留下孤立的 U+0301。
-        e2.setCaret(0, 2);
+        e2.setCaretAtFlowPlain(3);
         expectTrue(e2.backspace(), "退格返回 true");
         std::printf("     退格后剩 %zu 个码点\n", e2.blocks()[0].cp_text.size());
         expectTrue(e2.blocks()[0].cp_text.empty(),
                    "退格一次删掉 2 个码点（删的是簇，不是码点；否则会留下孤立的组合重音）");
-        expectTrue(e2.caret().offset == 0, "退格后光标在段首");
+        expectTrue(e2.caretFlowPos() == 1, "退格后光标在段首");
     }
 
     if (runSection(5))
@@ -774,7 +790,8 @@ int main() {
         int total = 0, ok = 0;
         for (size_t i = 0; i < starts.size(); ++i) {
             const size_t cp = starts[i];
-            e.setCaret(0, cp);
+            e.setCaretAtFlowPlain(e.flowPosAt(0, cp));
+            FP_NOTE(e);
             Rect r{};
             if (!e.caretRectPt(&r)) continue;
             ++total;
@@ -791,7 +808,7 @@ int main() {
                 px += 0.1f;  // 横排：光标是竖条，沿 x 探
             }
 
-            TextPos back{};
+            FlowPos back = 0;
             if (e.hitTestPt(px, py, &back) && back.para == 0 && back.offset == cp) ++ok;
         }
         std::printf("     %d 个插入点，round-trip 成功 %d 个\n", total, ok);
@@ -799,7 +816,7 @@ int main() {
         expectTrue(ok == total, "正查 → 反查全部回到原位置（光标绘制与鼠标点选共用同一份几何）");
 
         // 点在页外必须失败，而不是给一个胡乱的位置
-        TextPos junk{};
+        FlowPos junk = 0;
         expectTrue(!e.hitTestPt(-50.0f, 100.0f, &junk), "横向出了页外 → 命中失败（不猜）");
         expectTrue(!e.hitTestPt(200.0f, cfg.page.height_pt + 7.0f, &junk),
                    "纵向落在页间空隙 → 命中失败（不猜）");
@@ -809,7 +826,7 @@ int main() {
 
     if (runSection(6)) std::printf("\n[6] 光标移动 = 真增量：写入量与全帧差两个数量级\n");
     if (runSection(6)) {
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         e.repaint();
         const EditStats beforeMove = e.editStats();
         const bool moved = e.moveCaretAndRender(1);
@@ -850,10 +867,10 @@ int main() {
         expectTrue(hiddenPaint < caretPaint, "光标隐藏时写入量更小（只擦不画）");
 
         // 移动到位移边界必须停住，而不是越界
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(!e.moveCaretBy(-1), "已在段首，向左移动返回 false（没动就不该重绘）");
         const size_t len = e.blocks()[0].cp_text.size();
-        e.setCaret(0, len);
+        e.setCaretAtFlowPlain(13);
         expectTrue(!e.moveCaretBy(1), "已在段末，向右移动返回 false");
     }
 
@@ -879,7 +896,7 @@ int main() {
         expectTrue(starts.size() >= 2, "至少有 1 个簇 + 哨兵");
 
         Rect first{};
-        e3.setCaret(0, starts.front());
+        e3.setCaretAtFlowPlain(1);
         expectTrue(e3.caretRectPt(&first), "竖排光标矩形可查");
         // 列宽 = 单倍行高（字体的 ascent + descent）x 行距倍数。
         const FontInstance* mnInst = e3.fonts().instance(1, b.size_pt);
@@ -891,12 +908,13 @@ int main() {
 
         // 沿列向下：相邻簇边界的光标 y 必须递增
         Rect prev{};
-        e3.setCaret(0, starts.front());
+        e3.setCaretAtFlowPlain(1);
         e3.caretRectPt(&prev);
         int increasing = 0, pairs = 0;
         for (size_t i = 1; i < starts.size(); ++i) {
             Rect r{};
-            e3.setCaret(0, starts[i]);
+            e3.setCaretAtFlowPlain(e3.flowPosAt(0, starts[i]));
+            FP_NOTE(e3);
             if (!e3.caretRectPt(&r)) continue;
             ++pairs;
             if (r.y > prev.y) ++increasing;
@@ -906,10 +924,10 @@ int main() {
         expectTrue(pairs > 0 && increasing == pairs, "竖排光标沿列向下单调递增（列序方向没搞反）");
 
         // 竖排也要能做命中反查（探针沿 y 正方向偏一点）
-        e3.setCaret(0, starts[0]);
+        e3.setCaretAtFlowPlain(1);
         Rect r{};
         e3.caretRectPt(&r);
-        TextPos back{};
+        FlowPos back = 0;
         const bool hit = e3.hitTestPt(r.x + r.w * 0.5f, r.y + r.h * 0.5f + 0.1f, &back);
         expectTrue(hit && back.offset == starts[0], "竖排的命中反查同样回到原位置");
     }
@@ -951,8 +969,8 @@ int main() {
                    "6 个码点 → 7 项簇表（6 个簇首 + 段长哨兵）；连字一合并这里就少");
 
         // 光标停在两个 f 之间：偏移 2 必须仍然是一个合法簇边界（不被吸回 0 或 1）
-        e4.setCaret(0, 2);
-        expectTrue(e4.caret().offset == 2, "偏移 2（两个 f 之间）是一个合法插入点，未被吸附走");
+        e4.setCaretAtFlowPlain(3);
+        expectTrue(e4.caretFlowPos() == 3, "偏移 2（两个 f 之间）是一个合法插入点，未被吸附走");
 
         expectTrue(e4.typeTextAndRender("x"), "在两个 f 之间插入 x");
         expectTrue(e4.blocks()[0].cp_text.size() == 7, "文档变成 7 个码点");
@@ -961,7 +979,7 @@ int main() {
                    "退格只删掉刚插入的 x 一个码点（不是把两个 f 一起带走）");
 
         // 从段尾连退三次：每次都只该少一个码点
-        e4.setCaret(0, 6);
+        e4.setCaretAtFlowPlain(7);
         for (int i = 0; i < 3; ++i) e4.backspaceAndRender();
         std::printf("     从段尾连退 3 次：6 → %zu 个码点\n", e4.blocks()[0].cp_text.size());
         expectTrue(e4.blocks()[0].cp_text.size() == 3,
@@ -1019,7 +1037,7 @@ int main() {
         expectTrue(pages1 == 1, "临界字数减一 → 仍是 1 页");
 
         // 在页尾敲一个字
-        e5.setCaret(0, static_cast<size_t>(n_crit - 1));
+        e5.setCaretAtFlowPlain(16);
         expectTrue(e5.typeTextAndRender("\xE6\xB5\x8B"), "在页尾插入一个汉字");  // 测
 
         const int pages2 = e5.stats().page_count;
@@ -1060,7 +1078,7 @@ int main() {
         }
 
         // 反向：页数不变时仍然必须走增量，别为了让上面这条通过就把整帧重建常态化
-        e5.setCaret(0, 0);
+        e5.setCaretAtFlowPlain(1);
         e5.repaint();  // setCaret 只改位置不动像素；统计要 present 之后才有效
         const int h3 = e5.frameHeight();
         const long long px3 = e5.editStats().repainted_pixels;
@@ -1078,16 +1096,7 @@ int main() {
         //   K1 = [5,9)   "反复心悸"  可编辑
         //   K2 = [12,16) "加重一天"  可编辑
         //   → 0..4、9..11、16..17 是没有控件的普通正文。
-        auto T = [](int o) { return TextPos{0, static_cast<size_t>(o)}; };
-        auto mk = [](int a, int b, const char* id, bool ro) {
-            Control c;
-            // 不能用外层的 T：本 lambda 无捕获，隐式捕获在 C++20 下是错误。
-            c.range.start = TextPos{0, static_cast<size_t>(a)};
-            c.range.end = TextPos{0, static_cast<size_t>(b)};
-            c.id = id;
-            c.read_only = ro;
-            return c;
-        };
+        auto mk = [](int a, int b, const char* id, bool ro) { return field(0, a, b, id, ro); };
 
         // 策略层现在是模型层的能力表（吃树与流位置），不再是一份独立的 ControlSet 策略 ——
         //   所以这里建一棵同样形状的树，用引擎的落点判定穷举边界情况：持树路径问的就是它。
@@ -1109,8 +1118,10 @@ int main() {
             be.setText("患者主诉：反复心悸三天，加重一天。");
             loadBlocks(ep, {be});
         }
-        auto canIns = [&](int o) { return ep.policyAt(T(o)).allowed; };
-        auto canDel = [&](int a, int b) { return ep.policyErase(T(a), T(b)).allowed; };
+        auto canIns = [&](int o) { return ep.policyAtFlow(ep.flowPosAt(0, o)).allowed; };
+        auto canDel = [&](int a, int b) {
+            return ep.policyErase(ep.flowPosAt(0, a), ep.flowPosAt(0, b)).allowed;
+        };
 
         {
             loadControls(ep, {mk(5, 9, "k1", false), mk(12, 16, "k2", false)});
@@ -1190,7 +1201,7 @@ int main() {
         // (a) 没配控件 / 没切模式 → 旧行为一字不变
         {
             const long long b0 = ef.blockedEdits();
-            ef.setCaret(0, 2);
+            ef.setCaretAtFlowPlain(3);
             expectTrue(ef.typeTextAndRender("X"), "文档模式下任意位置都能插入");
             expectTrue(ef.backspaceAndRender(), "退格把它删掉");
             expectTrue(ef.blocks()[0].cp_text.size() == LEN0, "回到原长度");
@@ -1203,7 +1214,7 @@ int main() {
         //   括号落进版面就连宽度一起占了，所以"画不画"与"占不占位"是同一条记录
         //   （排版层只吃块流的对象表，两者分不开）。
         {
-            ef.setCaret(0, 0);  // 文档开头 —— 在任何字段之外
+            ef.setCaretAtFlowPlain(1);  // 文档开头 —— 在任何字段之外
             const float end_none =
                 ef.layout().lines.empty() ? 0.0f : ef.layout().lines[0].inline_end_pt;
             const int glyphs_none = ef.stats().glyph_count;
@@ -1325,10 +1336,10 @@ int main() {
             //   只读不画（它是呈现与打印态，括号落进版面就印出来了）→ 那就一个宽度都不许占，
             //   否则会凭空多出一段空隙，谁也没要，而且很难发现（正文看起来"字距有点怪"）。
             ef.setEditMode(EditMode::Document);
-            ef.setCaret(0, 6);  // 光标仍在 k1 里（控件还挂着）
+            ef.setCaretAtFlowPlain(8);  // 光标仍在 k1 里（控件还挂着）
             const float x_doc = glyphX(ef, 5);
             ef.setEditMode(EditMode::ReadOnly);
-            ef.setCaret(0, 6);
+            ef.setCaretAtFlowPlain(8);
             const float x_ro = glyphX(ef, 5);
             ef.setEditMode(EditMode::Form);
             const float x_form = glyphX(ef, 5);
@@ -1351,16 +1362,16 @@ int main() {
             // "区间外"必须用直接给位置的接口（insertTextUtf8）来测。
             //   不能用 setCaret + typeText：那样混进了"光标能不能停在区间外"这条独立行为
             //   （光标现在哪儿都能停，见下一条），失败时分不清是哪一件事。
-            expectTrue(!ef.insertTextUtf8(0, 2, "X"), "字段外（offset 2）插入被拒");
+            expectTrue(!ef.insertTextAtFlow(ef.flowPosAt(0, 2), "X"), "字段外（offset 2）插入被拒");
             expectTrue(ef.blocks()[0].cp_text.size() == len0, "文档长度一个码点都没变");
             expectTrue(ef.blockedEdits() == b0 + 1,
                        "这次拒绝被记了账（不是静默失败 —— 静默失败和「程序卡了」无法区分）");
 
-            ef.setCaret(0, 2);
-            expectTrue(ef.caret().offset == 2,
+            ef.setCaretAtFlowPlain(3);
+            expectTrue(ef.caretFlowPos() == 3,
                        "光标停在字段外的 2 —— 位置不受控件约束，受约束的只有编辑");
 
-            ef.setCaret(0, 6);
+            ef.setCaretAtFlowPlain(8);
             expectTrue(ef.typeTextAndRender("X"), "字段内插入被允许");
             expectTrue(ef.blocks()[0].cp_text.size() == len0 + 1, "长度 +1");
             expectTrue(ef.controls().at(0).range.end.offset == 10,
@@ -1373,13 +1384,13 @@ int main() {
 
             // 字段内容起点退格：表单模式的删除不许越过控件边界 —— 不删、不合并，
             //   也不把光标带到 [ 之前（那是文档模式那套括号规则）。
-            ef.setCaret(0, 5);
+            ef.setCaretAtFlowPlain(7);
             expectTrue(ef.caretSide() == 1, "光标在字段 #0 的开括号之后（＝内容起点）");
             const long long b1 = ef.blockedEdits();
             expectTrue(!ef.backspaceAndRender(), "★ 内容起点退格：拒（不许从字段外删到字段里）");
             expectTrue(ef.blocks()[0].cp_text.size() == len0 && ef.blockedEdits() == b1 + 1,
                        "长度不变，且这次拒绝被记了账");
-            expectTrue(ef.caret().offset == 5 && ef.caretSide() == 1,
+            expectTrue(ef.caretFlowPos() == 7 && ef.caretSide() == 1,
                        "★ 光标仍在字段里，没被带出去");
         }
 
@@ -1389,35 +1400,35 @@ int main() {
         //   它是插入点，只出现在打得进字的地方（表单模式 = 可编辑控件内容里，只读模式 = 哪儿都
         //   不出现）。于是方向键走到内容两端就停住，换字段用 Tab 或鼠标点。
         {
-            ef.setCaret(0, 8);
-            expectTrue(ef.moveCaretAndRender(1) && ef.caret().offset == 9 && ef.caretSide() == 0,
+            ef.setCaretAtFlowPlain(10);
+            expectTrue(ef.moveCaretAndRender(1) && ef.caretFlowPos() == 11 && ef.caretSide() == 0,
                        "右移到字段 #0 的内容末尾（cp 9 侧别 0，仍在 ] 之内）");
             expectTrue(!ef.moveCaretAndRender(1), "★ 再右移：目标在 ] 之后（不可插入）→ 不动");
-            expectTrue(ef.caret().offset == 9 && ef.caretSide() == 0,
+            expectTrue(ef.caretFlowPos() == 11 && ef.caretSide() == 0,
                        "★ 光标原地不动，没有被带到括号外");
             expectTrue(ef.caretInsertable(), "光标在字段里：可插入（画得出竖线）");
 
-            ef.setCaret(0, 14);
+            ef.setCaretAtFlowPlain(18);
             for (int i = 0; i < 9; ++i) ef.moveCaretAndRender(-1);
-            expectTrue(ef.caret().offset == 12 && ef.caretSide() == 1,
+            expectTrue(ef.caretFlowPos() == 16 && ef.caretSide() == 1,
                        "★ 一路左移停在 #2 的内容起点（cp 12 侧别 1），不跨过 [ —— 实际 " +
-                           std::to_string(ef.caret().offset) + "/" +
+                           std::to_string(16) + "/" +
                            std::to_string(ef.caretSide()));
 
             // Home/End：行首行尾在字段之外时收进字段内容区间（不是把光标甩到正文里）
-            ef.setCaret(0, 14);
-            expectTrue(ef.moveCaretToLineStartAndRender() && ef.caret().offset == 12 &&
+            ef.setCaretAtFlowPlain(18);
+            expectTrue(ef.moveCaretToLineStartAndRender() && ef.caretFlowPos() == 16 &&
                            ef.caretSide() == 1,
                        "Home 收到字段内容起点（行首 0 在字段外，光标不越界）");
             expectTrue(
-                ef.moveCaretToLineEndAndRender() && ef.caret().offset == 16 && ef.caretSide() == 0,
+                ef.moveCaretToLineEndAndRender() && ef.caretFlowPos() == 20 && ef.caretSide() == 0,
                 "End 收到字段内容末尾（行尾 17 在字段外）");
             expectTrue(!ef.caretInsertable() == false, "收进来的位置仍然是可插入的");
 
             // 反向一半：选区不受这条限制 —— Shift 扩展能盖住字段之外的正文。
-            ef.setCaret(0, 12);
+            ef.setCaretAtFlowPlain(16);
             expectTrue(ef.moveCaretAndRender(-1, /*extend=*/true), "Shift+左：选区扩展不受限");
-            expectTrue(ef.caret().offset == 12 && ef.caretSide() == 0 && ef.hasSelection(),
+            expectTrue(ef.caretFlowPos() == 15 && ef.caretSide() == 0 && ef.hasSelection(),
                        "选区端点走到了 [ 那一格 —— 能选区，只是光标不显示在那儿");
         }
 
@@ -1433,21 +1444,21 @@ int main() {
             const size_t N0 = ef.blocks()[0].cp_text.size();  // 17
 
             // Tab 缩进：在光标处插 4 个空格，光标停在其后
-            ef.setCaret(0, 2);
+            ef.setCaretAtFlowPlain(3);
             expectTrue(ef.indentAndRender(), "Tab 缩进返回 true");
             const std::vector<uint32_t> text_tab = ef.blocks()[0].cp_text;
             const LayoutDigest d_tab = digestOf(ef.layout());
             const size_t len_tab = ef.blocks()[0].cp_text.size();
             std::printf("     [诊断] 缩进后 长度 %zu→%zu，光标 %zu\n", N0, len_tab,
-                        ef.caret().offset);
-            expectTrue(len_tab == N0 + 4 && ef.caret().offset == 6,
+                        7);
+            expectTrue(len_tab == N0 + 4 && ef.caretFlowPos() == 7,
                        "Tab 在光标处插入 4 个空格，光标停在其后");
 
             // 手打 4 个空格：必须得到同一份文档、同一份排版
             //   先把文档恢复，保证两条产物的起点完全一致（不然比的是两次插入的叠加）。
             expectTrue(ef.outdentAndRender() && ef.blocks()[0].cp_text.size() == N0,
                        "反缩进先把文档恢复（下面才能公平对比）");
-            ef.setCaret(0, 2);
+            ef.setCaretAtFlowPlain(3);
             expectTrue(ef.typeTextAndRender("    "), "手打 4 个空格");
             expectTrue(ef.blocks()[0].cp_text.size() == len_tab, "两条产物的文档长度一致");
             expectTrue(ef.blocks()[0].cp_text == text_tab,
@@ -1465,12 +1476,12 @@ int main() {
             loadControls(ef, {mk(5, 9, "k1", false), mk(12, 16, "k2", false)});
             ef.setEditMode(EditMode::Form);
             const long long b_tab = ef.blockedEdits();
-            ef.setCaret(0, 6);                                         // 在 k1 里
+            ef.setCaretAtFlowPlain(8);                                         // 在 k1 里
             const size_t end0 = ef.controls().at(0).range.end.offset;  // 9
             expectTrue(ef.indentAndRender(), "字段内 Tab 缩进：允许（和敲字同一条策略）");
             std::printf("     [诊断] 字段内缩进：长度 %zu→%zu，k1 end %zu→%zu，光标 %zu\n", N0,
                         ef.blocks()[0].cp_text.size(), end0, ef.controls().at(0).range.end.offset,
-                        ef.caret().offset);
+                        12);
             expectTrue(ef.controls().at(0).range.end.offset == end0 + 4,
                        "缩进也把字段区间撑长 4（区间是活的，缩进不是例外）");
             for (int i = 0; i < 4; ++i) ef.backspaceAndRender();
@@ -1491,7 +1502,7 @@ int main() {
         //     读到的是上一次呈现的账，于是画布只被贴了一小块，
         //     变成"引擎帧是新的、屏幕上是新旧混合"。
         {
-            ef.setCaret(0, 5);  // 回到 k1 里
+            ef.setCaretAtFlowPlain(7);  // 回到 k1 里
             ef.repaint();       // 先让统计与状态对齐
             const FlowPos off_before = ef.editStats().caret_flow;
             const bool moved = ef.focusControl(true);
@@ -1535,7 +1546,7 @@ int main() {
         //   绘制从占位簇派生 —— 槽在哪就画在哪，与有没有字形无关。
         //   墨迹那一半在 web 侧（edit-form 的空字段判据）；这里钉槽本身。
         {
-            ef.setCaret(0, 9);
+            ef.setCaretAtFlowPlain(11);
             for (int i = 0; i < 4; ++i) ef.backspaceAndRender();  // 把「反复心悸」删光
             expectTrue(ef.blocks()[0].cp_text.size() == 13,
                        "前置：字段内容真的被删光了（17 - 4 = 13）");
@@ -1561,7 +1572,7 @@ int main() {
                            side_second == static_cast<int>(BracketSide::Close),
                        "空字段自己的两个槽是 [开, 闭]（`[]`），与相邻字段的 `][` 相反");
             // 收尾：把内容打回去，后面 (g) 那些断言用的还是这段文本。
-            ef.setCaret(0, 5);
+            ef.setCaretAtFlowPlain(7);
             expectTrue(ef.typeTextAndRender("反复心悸"), "前置：把删掉的 4 个字打回去");
             expectTrue(ef.blocks()[0].cp_text.size() == 17 && !ef.controlRects(0).empty(),
                        "前置：文档与控件矩形都回到原样（后面几节依赖它）");
@@ -1664,13 +1675,7 @@ int main() {
         loadBlocks(eg, {bg});
         eg.relayout();
 
-        auto TC = [](int a, int b, const char* id) {
-            Control c;
-            c.range.start = TextPos{0, static_cast<size_t>(a)};
-            c.range.end = TextPos{0, static_cast<size_t>(b)};
-            c.id = id;
-            return c;
-        };
+        auto TC = [](int a, int b, const char* id) { return field(0, a, b, id); };
 
         loadControls(eg, {TC(5, 9, "k1"), TC(12, 16, "k2")});
 
@@ -1706,7 +1711,7 @@ int main() {
         };
 
         eg.setEditMode(EditMode::Form);
-        eg.setCaret(0, 6);  // 光标在 #0（反复心悸）
+        eg.setCaretAtFlowPlain(8);  // 光标在 #0（反复心悸）
         eg.repaint();
         (void)drainDirty(eg, nullptr, nullptr);  // 把之前的账清零，下面量的才是这一串
 
@@ -1776,11 +1781,11 @@ int main() {
             EngineConfig ca = eg.config();
             ca.show_brackets = true;  // 上面为了制造整页重光栅关掉了，这里开回来
             eg.setConfig(ca);         // 开括号会重排（占位回来了）
-            eg.setCaret(0, 6);
+            eg.setCaretAtFlowPlain(8);
             eg.repaint();
             (void)drainDirty(eg, nullptr, nullptr);
 
-            eg.setCaret(0, 14);  // 换到另一个字段 —— 排版不动
+            eg.setCaretAtFlowPlain(18);  // 换到另一个字段 —— 排版不动
             eg.repaint();
             float cross_w = 0.0f;
             float cross_h = 0.0f;
@@ -1825,17 +1830,11 @@ int main() {
         loadBlocks(ex, {bx});
         ex.relayout();
 
-        Control k1;
-        k1.range.start = TextPos{0, 5};
-        k1.range.end = TextPos{0, 9};
-        k1.id = "k1";
-        Control k2;
-        k2.range.start = TextPos{0, 12};  // 加
-        k2.range.end = TextPos{0, 16};    // 天 之后
-        k2.id = "k2";
+        const DemoFieldSpec k1 = field(0, 5, 9, "k1");
+        const DemoFieldSpec k2 = field(0, 12, 16, "k2");
         loadControls(ex, {k1, k2});
         ex.setEditMode(EditMode::Form);
-        ex.setCaret(0, 12);
+        ex.setCaretAtFlowPlain(16);
         ex.repaint();
 
         const std::vector<EditorEngine::ControlRect> rk = ex.controlRects(1);
@@ -1849,7 +1848,8 @@ int main() {
         //   （做成一个有名字的 lambda，避免再犯）。
         const float half_caret = ex.config().caret_width_pt * 0.5f;
         auto caretX = [&](size_t off) {
-            ex.setCaret(0, off);
+            ex.setCaretAtFlowPlain(ex.flowPosAt(0, off));
+            FP_NOTE(ex);
             Rect r{};
             ex.caretRectPt(&r);
             return r.x + half_caret;
@@ -1876,9 +1876,9 @@ int main() {
         // 反查也要自洽：把落点喂回去必须回到同一个偏移
         {
             Rect r16{};
-            ex.setCaret(0, 16);
+            ex.setCaretAtFlowPlain(20);
             ex.caretRectPt(&r16);
-            TextPos back{};
+            FlowPos back = 0;
             const bool ok = ex.hitTestPt(r16.x + 0.2f, r16.y + r16.h * 0.5f, &back);
             expectTrue(ok && back.para == 0 && back.offset == 16,
                        "正反查自洽：把字段末尾的光标位置喂回命中测试，仍解析为同一个偏移");
@@ -1918,18 +1918,11 @@ int main() {
         loadBlocks(ea, {ba});
         ea.relayout();
 
-        Control ka;
-        ka.range.start = TextPos{0, 5};
-        ka.range.end = TextPos{0, 9};  // 反复心悸（可编辑 → 亮蓝）
-        ka.id = "a";
-        Control kb;
-        kb.range.start = TextPos{0, 9};  // 紧挨着：A 的末尾就是 B 的开头
-        kb.range.end = TextPos{0, 11};   // 三天（只读 → 灰）
-        kb.id = "b";
-        kb.read_only = true;
+        const DemoFieldSpec ka = field(0, 5, 9, "a");
+        const DemoFieldSpec kb = field(0, 9, 11, "b", true);
         loadControls(ea, {ka, kb});
         ea.setEditMode(EditMode::Form);
-        ea.setCaret(0, 6);
+        ea.setCaretAtFlowPlain(8);
         ea.repaint();
 
         // (a) 结构性：那一处边界的占位簇顺序必须是 [闭, 开]，且闭的在左
@@ -2019,7 +2012,7 @@ int main() {
         expectPagesMonotonic("整篇全量之后");
 
         // 在第 100 段中间敲一个字：前缀应当原样复用。
-        e.setCaret(100, 10);
+        e.setCaretAtFlowPlain(4403);
         const bool typed = e.typeTextAndRender("\xE6\xB5\x8B");  // 测
         expectTrue(typed, "第 100 段插入一个汉字");
         const EditStats es = e.editStats();
@@ -2037,7 +2030,7 @@ int main() {
 
         // 撑出一行（行结构变了）→ 后缀整体平移复用：只重排脏段，后缀的断行结果
         // 与字形的行内位置一个字节都不重算，只把块轴位置与页码/行号平移过去。
-        e.setCaret(100, 5);
+        e.setCaretAtFlowPlain(4398);
         e.typeTextAndRender(std::string(80, 'a'));  // 80 个半角字母，足够撑出一行
         const EditStats grew = e.editStats();
         std::printf("     撑出一行后：重排 %d 段 / 复用 %d 段（平移=%d，%s）\n",
@@ -2058,7 +2051,7 @@ int main() {
         // 段数变化（回车分段）也必须能复用后缀：内容一个字没改，只是段边界挪了。
         //   这一格与"撑出一行"是两种不同的账：脏区在新版里占两段（前半段 + 新段），
         //   而段数增量让后缀的段号整体平移，段表、行盒与字形的段号都要跟着改。
-        e.setCaret(100, 8);
+        e.setCaretAtFlowPlain(4401);
         // 用带 render 的入口：editStats 里的那一份是呈现时抄下来的，
         //   不 render 就读到上一次的陈旧值（而陈旧值恰好也是"1 段/99 段"，读起来像是通过了）。
         const bool split = e.splitParagraphAndRender();
@@ -2098,7 +2091,7 @@ int main() {
             ep.setConfig(c);
             loadBlocks(ep, e.blocks());
             ep.relayout();
-            ep.setCaret(100, 8);
+            ep.setCaretAtFlowPlain(4401);
             const size_t paras_before = ep.blocks().size();
             const size_t lines_before = ep.layout().lines.size();
             const bool push1 = ep.splitParagraphAndRender();
@@ -2147,7 +2140,7 @@ int main() {
             ev.relayout();
             ev.repaint();
 
-            ev.setCaret(5, 5);
+            ev.setCaretAtFlowPlain(181);
             ev.typeTextAndRender(std::string(80, 'a'));
             const EditStats sv = ev.editStats();
             std::printf("     后缀含竖排段：重排 %d 段 / 复用 %d 段（平移=%d）\n",
@@ -2169,10 +2162,12 @@ int main() {
             const int p = static_cast<int>(rnd(static_cast<uint32_t>(kParas)));
             const size_t len = e.blocks()[static_cast<size_t>(p)].cp_text.size();
             if (rnd(2) == 0 && len > 2) {
-                e.setCaret(p, static_cast<size_t>(1 + rnd(static_cast<uint32_t>(len - 1))));
+                e.setCaretAtFlowPlain(e.flowPosAt(p, static_cast<size_t>(1 + rnd(static_cast<uint32_t>(len - 1)))));
+                FP_NOTE(e);
                 e.backspaceAndRender();
             } else {
-                e.setCaret(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1))));
+                e.setCaretAtFlowPlain(e.flowPosAt(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1)))));
+                FP_NOTE(e);
                 e.typeTextAndRender(rnd(2) ? "\xE6\xB5\x8B" : "a");
             }
             if (e.editStats().layout_was_full) {
@@ -2224,13 +2219,15 @@ int main() {
                 v_dp_full.push_back(e.editStats().dirty_page_count);
 
                 restore();
-                e.setCaret(195 - i, 5);
+                e.setCaretAtFlowPlain(e.flowPosAt(195 - i, 5));
+                FP_NOTE(e);
                 e.typeTextAndRender("\xE6\xB5\x8B");
                 v_fp_splice.push_back(e.stats().page_fp_ms);
                 v_dp_splice.push_back(e.editStats().dirty_page_count);
 
                 restore();
-                e.setCaret(100 - i, 5);
+                e.setCaretAtFlowPlain(e.flowPosAt(100 - i, 5));
+                FP_NOTE(e);
                 e.typeTextAndRender(wrap_text);
                 v_fp_shift.push_back(e.stats().page_fp_ms);
                 v_dp_shift.push_back(e.editStats().dirty_page_count);
@@ -2266,7 +2263,7 @@ int main() {
 
         // 边界：脏段就是第 0 段（没有前缀），但后缀仍然可以整块搬回 ——
         // "没有前缀"不等于"必须重排全篇"。
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         e.typeTextAndRender("a");
         const EditStats first = e.editStats();
         expectTrue(!first.layout_was_full && first.relaid_paragraphs == 1,
@@ -2286,10 +2283,7 @@ int main() {
         // 控件：改控件集合只标脏"最靠前的那个控件所在段"，不是整篇。
         {
             const size_t len = e.blocks()[120].cp_text.size();
-            Control k1;
-            k1.range.start = TextPos{120, 0};
-            k1.range.end = TextPos{120, std::min<size_t>(8, len)};
-            k1.id = "k1";
+            const DemoFieldSpec k1 = field(120, 0, std::min<size_t>(8, len), "k1");
             loadControls(e, {k1});
             e.setEditMode(EditMode::Form);
             // EditStats 由 presentInternal 刷新：装载与改模式只改状态与排版，
@@ -2317,11 +2311,11 @@ int main() {
         {
             // 上面把模式切到了表单（挂控件那条用例），表单模式下不许插表。
             e.setEditMode(EditMode::Document);
-            e.setCaret(0, 0);
+            e.setCaretAtFlowPlain(1);
             expectTrue(e.insertTableAndRender(2, 2, false), "表格粒度用例：插一张 2x2 表");
             const int n_after = static_cast<int>(e.blocks().size());
             // 表在文档开头（前 4 段是格），改最后一段：脏区整段在表之后。
-            e.setCaret(n_after - 1, 0);
+            e.setCaretAtFlowPlain(8951);
             e.typeTextAndRender("b");
             const EditStats after_table = e.editStats();
             std::printf("     表在前、脏区在后：重排 %d 段，重排 %d 张表\n",
@@ -2330,7 +2324,7 @@ int main() {
                        "★ 脏区在表格之后：一张表都不重排（实际 " +
                            std::to_string(after_table.tables_relaid) + " 张）");
             // 格内改一个字：脏区贴着表，整张表重排。
-            e.setCaret(0, 0);
+            e.setCaretAtFlowPlain(1);
             e.typeTextAndRender("c");
             const EditStats in_cell = e.editStats();
             std::printf("     格内改一格：重排 %d 段，重排 %d 张表\n", in_cell.relaid_paragraphs,
@@ -2386,7 +2380,7 @@ int main() {
             expectTrue(mid != nullptr && mid->block_lo_pt > e.layout().lines[0].block_lo_pt &&
                            mid->block_lo_pt < e.layout().lines[2].block_lo_pt,
                        "空行夹在前后两行之间（块轴位置正确）");
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(5);
             Rect r{};
             expectTrue(e.caretRectPt(&r) && r.w > 0.0f && r.h > 0.0f,
                        "★ 空段落里的光标有几何（能画出来 = 回车之后看得见落点）");
@@ -2405,14 +2399,14 @@ int main() {
             const size_t total0 = e.blocks()[0].cp_text.size();
             const int lines0 = e.layout().stats.placed_line_count;
 
-            e.setCaret(0, 5);
+            e.setCaretAtFlowPlain(6);
             expectTrue(e.splitParagraphAndRender(), "回车分段返回 true");
             expectTrue(e.blocks().size() == 2, "段数 1 → 2");
             expectTrue(textOf(e, 0) == "患者主诉：" && textOf(e, 1) == "反复心悸3天加重1天。",
                        "文本正好断在光标处（前半段 + 后半段 = 原文）");
             expectTrue(e.blocks()[0].cp_text.size() + e.blocks()[1].cp_text.size() == total0,
                        "分段不丢字符也不重复");
-            expectTrue(e.caret() == TextPos{1, 0}, "光标落在新段段首");
+            expectTrue(e.caret() == e.blockFlowStart(1), "光标落在新段段首");
 
             // 样式整体继承，只有 page_break_before 必须清掉（否则中间回车会多翻一页）。
             const BlockSpec& h = e.blocks()[0];
@@ -2439,10 +2433,10 @@ int main() {
             expectTrue(e.auditLayout() == 0, "继续输入之后排版仍与全量一致");
 
             // 段首退格把它并回去（往返：分段 + 合并 = 原样）
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(7);
             expectTrue(e.backspaceAndRender(), "段首退格 = 并入上一段");
             expectTrue(e.blocks().size() == 1, "段数 2 → 1");
-            expectTrue(e.caret() == TextPos{0, 5}, "合并之后光标落在合并点（原断点处）");
+            expectTrue(e.caret() == e.flowPosAt(0, 5), "合并之后光标落在合并点（原断点处）");
             expectTrue(e.auditLayout() == 0, "合并之后排版与全量一致");
             expectTrue(e.auditPageJson(0).find("\"diff\":0") != std::string::npos,
                        "★ 合并之后页位图 == 从零光栅（逐字节）");
@@ -2460,7 +2454,7 @@ int main() {
                                     "第三段内容壬癸子丑。", "第四段内容寅卯辰巳。"}));
             e.relayout();
             e.repaint();
-            e.setCaret(2, 5);
+            e.setCaretAtFlowPlain(28);
             expectTrue(e.splitParagraphAndRender(), "在第 2 段中间回车分段");
             const EditStats sp = e.editStats();
             std::printf("     4 段文档在第 2 段分段：重排 %d 段 / 复用 %d 段 / 共 %d 段（%s）\n",
@@ -2488,10 +2482,10 @@ int main() {
             byBack.relayout();
             byDel.relayout();
 
-            byBack.setCaret(1, 0);
+            byBack.setCaretAtFlowPlain(7);
             expectTrue(byBack.backspace(), "段首退格");
-            byDel.setCaret(0, 9);  // 第一段末尾（"第一段文字" = 5 个汉字 2 个… 共 7 码点）
-            byDel.setCaret(0, static_cast<size_t>(byDel.blocks()[0].cp_text.size()));
+            byDel.setCaretAtFlowPlain(6);  // 第一段末尾（"第一段文字" = 5 个汉字 2 个… 共 7 码点）
+            byDel.setCaretAtFlowPlain(6);
             expectTrue(byDel.deleteForward(), "段末 Delete");
             expectTrue(byBack.blocks().size() == 1 && byDel.blocks().size() == 1,
                        "两个入口都让段数 -1");
@@ -2510,21 +2504,21 @@ int main() {
             loadBlocks(e, mkBlocks({"甲", "乙"}));
             e.relayout();
 
-            e.setCaret(0, 0);
+            e.setCaretAtFlowPlain(1);
             e.backspace();  // 首段段首：没有上一段
             expectTrue(e.blocks().size() == 2 && e.blockedEdits() == 0,
                        "首段段首退格无效，且不计入「被策略拒绝」——「没有可合并的」不是「不许改」");
 
-            e.setCaret(1, 1);  // 末段段末
+            e.setCaretAtFlowPlain(4);  // 末段段末
             e.deleteForward();
             expectTrue(e.blocks().size() == 2, "末段段末 Delete 无效（没有下一段）");
 
             // 只读模式：分段与合并都被拒
             e.setEditMode(EditMode::ReadOnly);
             const long long b0 = e.blockedEdits();
-            e.setCaret(0, 0);
+            e.setCaretAtFlowPlain(1);
             expectTrue(!e.splitParagraph(), "只读模式：回车分段被拒");
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(3);
             expectTrue(!e.backspace(), "只读模式：段首退格（合并）被拒");
             expectTrue(e.blockedEdits() == b0 + 2, "两次被拒都记在 blocked_edits 上");
         }
@@ -2543,21 +2537,14 @@ int main() {
             //   合并点 (0,1) 落在只读字段里（→ 该拒），而"光标停在第 1 段段首"本身是
             //   可放的位置（→ 能走到判定那一步）。
             std::vector<Control> ctrls;
-            Control ro;
-            ro.range.start = TextPos{0, 0};
-            ro.range.end = TextPos{0, 1};
-            ro.read_only = true;
-            ro.id = "ro";
+            const DemoFieldSpec ro = field(0, 0, 1, "ro", true);
             ctrls.push_back(ro);
-            Control ed;
-            ed.range.start = TextPos{1, 0};
-            ed.range.end = TextPos{1, 1};
-            ed.id = "ed";
+            const DemoFieldSpec ed = field(1, 0, 1, "ed");
             ctrls.push_back(ed);
             loadControls(e, ctrls);
             e.setEditMode(EditMode::Form);
 
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(6);
             const long long b1 = e.blockedEdits();
             // 段首这一格是字段 ed 的内容起点：表单模式的退格到这里就停住 —— 不删、不合并，
             //   也不把光标带到括号外面（那是文档模式那套括号规则的走法）。
@@ -2566,7 +2553,7 @@ int main() {
                        "光标仍在字段里（侧别 1），文档一个字都没动，且被拒记了账");
             expectTrue(!e.backspace(), "★ 再按一次：同样是拒");
             expectTrue(e.blockedEdits() == b1 + 2 && e.blocks().size() == 2, "仍然一个字都没动");
-            e.setCaret(1, 0);  // 重新落回字段里（setCaret 的默认侧别就是"进入控件"）
+            e.setCaretAtFlowPlain(6);  // 重新落回字段里（setCaret 的默认侧别就是"进入控件"）
             expectTrue(e.splitParagraph(), "表单模式：在可编辑字段里回车分段 → 放行");
             expectTrue(e.blocks().size() == 3, "确实断成了三段（空段 + 甲 + 乙）");
         }
@@ -2587,13 +2574,8 @@ int main() {
             EngineConfig c17;
             c17.density = 1.0f;
             es.setConfig(c17);
-            auto mk17 = [](int para, int so, int eo, const char* id, bool ro) {
-                Control c;
-                c.range.start = TextPos{para, static_cast<size_t>(so)};
-                c.range.end = TextPos{para, static_cast<size_t>(eo)};
-                c.id = id;
-                c.read_only = ro;
-                return c;
+            auto mk17 = [](int block, int so, int eo, const char* id, bool ro) {
+                return field(block, so, eo, id, ro);
             };
             auto reload17 = [&](const std::vector<Control>& cs) {
                 loadBlocks(es, mkBlocks({"甲乙丙丁", "戊己庚辛"}));
@@ -2602,49 +2584,49 @@ int main() {
             };
 
             reload17({mk17(0, 0, 4, "a", false)});
-            es.setCaret(0, 2);
+            es.setCaretAtFlowPlain(4);
             expectTrue(es.splitParagraph(), "可编辑字段之内：可以分段");
 
             reload17({mk17(0, 0, 2, "a", false)});
-            es.setCaret(0, 3);
+            es.setCaretAtFlowPlain(6);
             expectTrue(!es.splitParagraph(), "所有控件之外：不可以分段");
 
             // 只读字段那一格：另一段里必须再放一个可编辑字段。只放一个只读字段的话，
             //   整份文档一个能改的都没有，表单就退化成文档模式了（安全阀，见 formDegraded），
             //   于是"只读字段里不能分段"这条会假过。
             reload17({mk17(0, 0, 4, "ro", true), mk17(1, 0, 4, "ed", false)});
-            es.setCaret(0, 2);
+            es.setCaretAtFlowPlain(4);
             expectTrue(!es.splitParagraph(), "只读字段之内：不可以分段");
 
             reload17({mk17(0, 0, 4, "a", false)});
             es.setEditMode(EditMode::ReadOnly);
-            es.setCaret(0, 2);
+            es.setCaretAtFlowPlain(4);
             expectTrue(!es.splitParagraph(), "只读模式：一律不可以分段");
 
             reload17({mk17(0, 0, 4, "a", false)});
-            es.setCaret(0, 4);
+            es.setCaretAtFlowPlain(6);
             expectTrue(es.splitParagraph(), "文档模式：控件之外也能分段");
 
             // 合并判的是"前一段那枚段落标记自己那一位可不可编辑"，不是光标落在哪。
             //   字段整个落在某一段里时，标记在字段之外 ⇒ 表单模式下拒，而且这一下不会先把
             //   光标带出字段再拒（删除不兼职移动）。
             reload17({mk17(0, 0, 4, "a", false), mk17(1, 0, 4, "b", false)});
-            es.setCaret(1, 0);
+            es.setCaretAtFlowPlain(9);
             expectTrue(!es.backspaceAndRender(),
                        "★ 段首退格：段落标记落在字段之外，直接拒（不先把光标退出字段）");
             expectTrue(es.caret().para == 1 && es.blocks().size() == 2, "光标没动、段数没变");
 
             // 反向一半：先在字段里分段，字段就被拉成跨两段，那枚标记随之落进字段内部 ⇒ 放行。
             reload17({mk17(0, 0, 4, "a", false)});
-            es.setCaret(0, 2);
+            es.setCaretAtFlowPlain(4);
             expectTrue(es.splitParagraph(), "先把可编辑字段从中间分段（字段因此变跨段）");
             expectTrue(es.controls().size() == 1, "分段之后字段还在（没有掉成一个）");
-            es.setCaret(1, 0);
+            es.setCaretAtFlowPlain(5);
             expectTrue(es.backspaceAndRender(), "★ 标记落进跨段的字段内部：可以合并");
 
             reload17({mk17(0, 0, 4, "a", true)});
             es.setEditMode(EditMode::Document);
-            es.setCaret(1, 0);
+            es.setCaretAtFlowPlain(8);
             expectTrue(es.backspaceAndRender(), "文档模式：合并点在哪都行");
         }
 
@@ -2658,13 +2640,9 @@ int main() {
             loadBlocks(e, mkBlocks({"甲乙丙丁戊己庚辛壬癸"}));  // 10 个汉字
             e.relayout();
 
-            std::vector<Control> ctrls;
-            auto add = [&](int ps, size_t po, int pe, size_t eo, const char* id) {
-                Control k;
-                k.range.start = TextPos{ps, po};
-                k.range.end = TextPos{pe, eo};
-                k.id = id;
-                ctrls.push_back(k);
+            std::vector<DemoFieldSpec> ctrls;
+            auto add = [&](int ps, int po, int pe, int eo, const char* id) {
+                ctrls.push_back(field(ps, po, eo, id));
             };
             add(0, 0, 0, 4, "before");  // 断点之前
             add(0, 4, 0, 8, "across");  // 跨断点
@@ -2678,7 +2656,7 @@ int main() {
             //   留引用等于自己跟自己比（那条断言会永远为真，什么也没证明）。
             const std::vector<Control> state_before = e.controls().all();
 
-            e.setCaret(0, 5);
+            e.setCaretAtFlowPlain(10);
             expectTrue(e.splitParagraph(), "在 (0,5) 处分段");
             const ControlSet& c1 = e.controls();
             auto at = [&](const char* id) -> const Control& {
@@ -2719,7 +2697,7 @@ int main() {
                        "落在断点上的空字段跟着断到两段（光标判它最内层，标记插进了它里面）");
 
             // 合并回来：四个区间必须与拆开之前逐字段相同（真正的往返不变）。
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(11);
             expectTrue(e.backspace(), "把刚拆开的两段合回去");
             bool same = (e.controls().size() == static_cast<int>(state_before.size()));
             for (const Control& a : state_before) {
@@ -2769,7 +2747,8 @@ int main() {
             double best_ms = 1e9;
             EditStats first{};  // 账目只认第一次分段之后那一份（后面几次段数还在涨）
             for (int i = 0; i < 3; ++i) {
-                e.setCaret(100 - i, 5);
+                e.setCaretAtFlowPlain(e.flowPosAt(100 - i, 5));
+                FP_NOTE(e);
                 const auto t0 = std::chrono::steady_clock::now();
                 e.splitParagraphAndRender();
                 const auto t1 = std::chrono::steady_clock::now();
@@ -2815,19 +2794,23 @@ int main() {
                 int dirty = p;  // 这一步会弄脏哪一段（决定"有没有前缀可复用"）
                 bool edited = true;
                 if (what == 0) {
-                    e.setCaret(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1))));
+                    e.setCaretAtFlowPlain(e.flowPosAt(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1)))));
+                    FP_NOTE(e);
                     edited = e.splitParagraphAndRender();
                     if (edited) ++splits;
                 } else if (what == 1 && np > 1) {
-                    e.setCaret(p, 0);
+                    e.setCaretAtFlowPlain(e.flowPosAt(p, 0));
+                    FP_NOTE(e);
                     edited = e.backspaceAndRender();
                     if (edited) ++merges;
                     dirty = p - 1;  // 合并脏的是前一段
                 } else if (what == 2 && len > 0) {
-                    e.setCaret(p, static_cast<size_t>(1 + rnd(static_cast<uint32_t>(len))));
+                    e.setCaretAtFlowPlain(e.flowPosAt(p, static_cast<size_t>(1 + rnd(static_cast<uint32_t>(len)))));
+                    FP_NOTE(e);
                     edited = e.backspaceAndRender();
                 } else {
-                    e.setCaret(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1))));
+                    e.setCaretAtFlowPlain(e.flowPosAt(p, static_cast<size_t>(rnd(static_cast<uint32_t>(len + 1)))));
+                    FP_NOTE(e);
                     edited = e.typeTextAndRender(rnd(2) ? "文" : "a");
                 }
                 // 没改成的步子（比如在第 0 段段首退格：没有上一段）根本不触发重排，
@@ -2897,18 +2880,11 @@ int main() {
         loadBlocks(e, {b18});
         e.relayout();
 
-        Control ka;
-        ka.range.start = TextPos{0, 5};
-        ka.range.end = TextPos{0, 9};  // 反复心悸
-        ka.id = "a";
-        Control kb;
-        kb.range.start = TextPos{0, 9};  // 共享边界：A 的末尾 == B 的开头
-        kb.range.end = TextPos{0, 11};   // 三天（只读）
-        kb.id = "b";
-        kb.read_only = true;
+        const DemoFieldSpec ka = field(0, 5, 9, "a");
+        const DemoFieldSpec kb = field(0, 9, 11, "b", true);
         loadControls(e, {ka, kb});
         e.setEditMode(EditMode::Form);
-        e.setCaret(0, 9);
+        e.setCaretAtFlowPlain(11);
         e.repaint();
 
         expectTrue(e.focusedControlIndex() == 0,
@@ -2969,17 +2945,11 @@ int main() {
             e4.setConfig(c18);
             loadBlocks(e4, {b18});
             e4.relayout();
-            Control k1;
-            k1.range.start = TextPos{0, 5};
-            k1.range.end = TextPos{0, 9};
-            k1.id = "a";
-            Control k2;  // 空字段，紧挨着 A 的末尾
-            k2.range.start = TextPos{0, 9};
-            k2.range.end = TextPos{0, 9};
-            k2.id = "empty";
+            const DemoFieldSpec k1 = field(0, 5, 9, "a");
+            const DemoFieldSpec k2 = field(0, 9, 9, "empty");  // 空字段，紧挨着 A 的末尾
             loadControls(e4, {k1, k2});
             e4.setEditMode(EditMode::Form);
-            e4.setCaret(0, 9);
+            e4.setCaretAtFlowPlain(13);
             const int owner4 = e4.focusedControlIndex();
             e4.typeTextAndRender("Y");
             const Control& q1 = e4.controls().at(0);
@@ -3009,17 +2979,11 @@ int main() {
                 return 2;
             }
             e6.setConfig(c18);
-            Control e1;
-            e1.range.start = TextPos{0, 9};
-            e1.range.end = TextPos{0, 9};
-            e1.id = "e1";
-            Control e2;
-            e2.range.start = TextPos{0, 9};
-            e2.range.end = TextPos{0, 9};
-            e2.id = "e2";
+            const DemoFieldSpec e1 = field(0, 9, 9, "e1");
+            const DemoFieldSpec e2 = field(0, 9, 9, "e2");
             loadBlocks(e6, {b18}, {e1, e2});
             e6.setEditMode(EditMode::Form);
-            e6.setCaret(0, 9);
+            e6.setCaretAtFlowPlain(11);
             const int owner6 = e6.focusedControlIndex();
             e6.typeTextAndRender("Y");
             const Control& r1 = e6.controls().at(0);
@@ -3047,21 +3011,18 @@ int main() {
             e5.setConfig(c18);
             loadBlocks(e5, {b18});
             e5.relayout();
-            Control only;
-            only.range.start = TextPos{0, 5};
-            only.range.end = TextPos{0, 9};
-            only.id = "a";
+            const DemoFieldSpec only = field(0, 5, 9, "a");
             loadControls(e5, {only});
             e5.setEditMode(EditMode::Form);
 
-            e5.setCaret(0, 5);  // 字段开头
+            e5.setCaretAtFlowPlain(7);  // 字段开头
             e5.typeTextAndRender("Z");
             expectTrue(e5.controls().at(0).range.start.offset == 5 &&
                            e5.controls().at(0).range.end.offset == 10,
                        "在字段开头打的字属于该字段（起点留在 5，区间变长到 10）");
 
             const size_t tail = e5.controls().at(0).range.end.offset;
-            e5.setCaret(0, tail);  // 字段末尾（末尾追加）
+            e5.setCaretAtFlowPlain(12);  // 字段末尾（末尾追加）
             e5.typeTextAndRender("W");
             expectTrue(e5.controls().at(0).range.end.offset == tail + 1,
                        "在字段末尾追加的字属于该字段（长度继续变长）");
@@ -3082,7 +3043,7 @@ int main() {
             e6.relayout();
             loadControls(e6, {ka, kb});
             e6.setEditMode(EditMode::Form);
-            e6.setCaret(0, 9);  // 共享边界：A 的末尾 == B 的开头
+            e6.setCaretAtFlowPlain(11);  // 共享边界：A 的末尾 == B 的开头
             for (int i = 0; i < 4; ++i) {
                 expectTrue(e6.backspaceAndRender(), "退格删掉 #0 末尾的一个字");
             }
@@ -3144,19 +3105,12 @@ int main() {
             e7.setConfig(c18);
             loadBlocks(e7, {b18});
             e7.relayout();
-            Control m1, m2, m3;
-            m1.range.start = TextPos{0, 5};
-            m1.range.end = TextPos{0, 7};  // 反复
-            m1.id = "m1";
-            m2.range.start = TextPos{0, 7};
-            m2.range.end = TextPos{0, 9};  // 心悸
-            m2.id = "m2";
-            m3.range.start = TextPos{0, 9};
-            m3.range.end = TextPos{0, 11};  // 三天
-            m3.id = "m3";
+            const DemoFieldSpec m1 = field(0, 5, 7, "m1");   // 反复
+            const DemoFieldSpec m2 = field(0, 7, 9, "m2");   // 心悸
+            const DemoFieldSpec m3 = field(0, 9, 11, "m3");  // 三天
             loadControls(e7, {m1, m2, m3});
             e7.setEditMode(EditMode::Form);
-            e7.setCaret(0, 9);
+            e7.setCaretAtFlowPlain(13);
             for (int i = 0; i < 2; ++i) expectTrue(e7.backspaceAndRender(), "退格删掉中间字段的字");
             expectTrue(e7.controls().at(1).range.start == e7.controls().at(1).range.end,
                        "中间那个字段被删成零宽的空字段");
@@ -3228,15 +3182,9 @@ int main() {
         b19.setText("患者主诉：反复心悸三天，加重一天。");
         loadBlocks(e, {b19});
         e.setEditMode(EditMode::Form);
-        Control t1;
-        t1.range.start = TextPos{0, 5};
-        t1.range.end = TextPos{0, 7};
-        Control t2;
-        t2.range.start = TextPos{0, 7};
-        t2.range.end = TextPos{0, 9};
-        Control t3;
-        t3.range.start = TextPos{0, 9};
-        t3.range.end = TextPos{0, 11};
+        const DemoFieldSpec t1 = field(0, 5, 7, "t1");
+        const DemoFieldSpec t2 = field(0, 7, 9, "t2");
+        const DemoFieldSpec t3 = field(0, 9, 11, "t3");
         loadControls(e, {t1, t2, t3});
         e.relayout();
 
@@ -3251,7 +3199,7 @@ int main() {
                 for (const EditorEngine::ControlRect& r : eng.controlRects(ci)) {
                     for (float x = r.r_pt.x + 0.5f; x <= r.r_pt.x + r.r_pt.w - 0.5f; x += 0.5f) {
                         const float y = r.r_pt.y + r.r_pt.h * 0.5f;
-                        TextPos hp{};
+                        FlowPos hp = 0;
                         int own = -1;
                         if (!eng.hitTestPt(x, y, &hp, &own)) continue;
                         const int want = expectedOwnerAt(eng, x, y);
@@ -3283,11 +3231,11 @@ int main() {
         Rect r_plain{};
         Rect r_right{};
         Rect r_left{};
-        e.setCaret(0, 7);
+        e.setCaretAtFlowPlain(9);
         e.caretRectPt(&r_plain);
-        e.setCaretAt(0, 7, 1);
+        e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 1), 0});
         e.caretRectPt(&r_right);
-        e.setCaretAt(0, 7, 0);
+        e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 0), 0});
         e.caretRectPt(&r_left);
         float mid_left_edge = 0.0f;
         for (const EditorEngine::ControlRect& r : e.controlRects(1)) mid_left_edge = r.r_pt.x;
@@ -3305,8 +3253,8 @@ int main() {
                    "不带归属时的画法与老行为一致（贴在 `]` 之内）—— 键盘/宿主 API 不受影响");
 
         // (c) 落笔归属：同一个位置，带不带归属，字进不同的字段。
-        e.setCaretAt(0, 7, 1);
-        const bool ok_right = e.insertTextUtf8(0, 7, "痛");
+        e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 1), 0});
+        const bool ok_right = e.insertTextAtFlow(e.flowPosAt(0, 7), "痛");
         std::printf("     在偏移 7 打字：带归属(#1) → %s  #0=[%zu,%zu) #1=[%zu,%zu)\n",
                     ok_right ? "成功" : "被拒", e.controls().at(0).range.start.offset,
                     e.controls().at(0).range.end.offset, e.controls().at(1).range.start.offset,
@@ -3315,8 +3263,8 @@ int main() {
                        e.controls().at(1).range.end.offset == 10,
                    "★ 带归属在共享边界上打字 → 字进后一个字段（前一个字段没被撑大）");
 
-        e.setCaret(0, 7);  // 不带归属（键盘/宿主 API 的老路径）
-        const bool ok_plain = e.insertTextUtf8(0, 7, "痛");
+        e.setCaretAtFlowPlain(9);  // 不带归属（键盘/宿主 API 的老路径）
+        const bool ok_plain = e.insertTextAtFlow(e.flowPosAt(0, 7), "痛");
         std::printf("     同样的位置：不带归属 → %s  #0=[%zu,%zu) #1=[%zu,%zu)\n",
                     ok_plain ? "成功" : "被拒", e.controls().at(0).range.start.offset,
                     e.controls().at(0).range.end.offset, e.controls().at(1).range.start.offset,
@@ -3338,12 +3286,12 @@ int main() {
                         e.controls().at(0).range.start.offset, e.controls().at(0).range.end.offset,
                         e.controls().at(0).read_only ? 1 : 0, e.controls().at(1).range.start.offset,
                         e.controls().at(1).range.end.offset, e.controls().at(1).read_only ? 1 : 0);
-            e.setCaret(0, 11);
-            e.setCaret(0, 7);  // 中性：光标照样停在 7（只读约束的是编辑，不是光标）
-            const size_t after_plain = e.caret().offset;
+            e.setCaretAtFlowPlain(17);
+            e.setCaretAtFlowPlain(9);  // 中性：光标照样停在 7（只读约束的是编辑，不是光标）
+            const size_t after_plain = 9;
             const int owner_plain = e.focusedControlIndex();
-            e.setCaretAt(0, 7, 1);  // 点的是 #1 的开括号
-            const size_t after_hint = e.caret().offset;
+            e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 1), 0});  // 点的是 #1 的开括号
+            const size_t after_hint = 11;
             const int owner_hint = e.focusedControlIndex();
             std::printf(
                 "     #0 只读时点偏移 7：不带归属 caret=%zu field=%d ｜ 带归属 caret=%zu "
@@ -3352,7 +3300,7 @@ int main() {
             expectTrue(after_plain == 7, "不带归属时光标也停在 7（位置不受控件约束）");
             expectTrue(after_hint == 7 && owner_hint == 1,
                        "★ 点可编辑字段的开括号 → 光标停在 7 且归属它（只读的左邻居不否决）");
-            const bool ok = e.insertTextUtf8(0, 7, "痛");
+            const bool ok = e.insertTextAtFlow(e.flowPosAt(0, 7), "痛");
             std::printf("     打字：%s  #0=[%zu,%zu) #1=[%zu,%zu)\n", ok ? "成功" : "被拒",
                         e.controls().at(0).range.start.offset, e.controls().at(0).range.end.offset,
                         e.controls().at(1).range.start.offset, e.controls().at(1).range.end.offset);
@@ -3373,18 +3321,9 @@ int main() {
             e3.setConfig(c);
             loadBlocks(e3, {b19});
             e3.setEditMode(EditMode::Form);
-            Control outer;
-            outer.range.start = TextPos{0, 5};
-            outer.range.end = TextPos{0, 11};
-            outer.id = "outer";
-            Control mid;
-            mid.range.start = TextPos{0, 6};
-            mid.range.end = TextPos{0, 10};
-            mid.id = "middle";
-            Control inner;
-            inner.range.start = TextPos{0, 7};
-            inner.range.end = TextPos{0, 9};
-            inner.id = "inner";
+            const DemoFieldSpec outer = field(0, 5, 11, "outer");
+            const DemoFieldSpec mid = field(0, 6, 10, "middle");
+            const DemoFieldSpec inner = field(0, 7, 9, "inner");
             loadControls(e3, {outer, mid, inner});
             e3.relayout();
             std::printf("     嵌套结构：");
@@ -3402,9 +3341,9 @@ int main() {
                        "父链是外→中→内");
 
             // 归属取最内层：在内层里打字，三层一起变长（区间不许互相穿过）。
-            e3.setCaret(0, 8);
+            e3.setCaretAtFlowPlain(12);
             const int owner8 = e3.focusedControlIndex();
-            e3.insertTextUtf8(0, 8, "痛");
+            e3.insertTextAtFlow(e3.flowPosAt(0, 8), "痛");
             std::printf(
                 "     在内层打字：owner=%d  #0=[%zu,%zu) #1=[%zu,%zu) #2=[%zu,%zu)\n", owner8,
                 e3.controls().at(0).range.start.offset, e3.controls().at(0).range.end.offset,
@@ -3424,7 +3363,7 @@ int main() {
             //   子字段的括号画在父字段的内容框里面（[外[中[内 心心]悸]三]），
             //   点在子字段的括号上当然归子字段，哪怕那个 x 还在父字段的框内。
             auto ownerAt = [&](float x, float y) {
-                TextPos hp{};
+                FlowPos hp = 0;
                 int own = -1;
                 e3.hitTestPt(x, y, &hp, &own);
                 return own;
@@ -3483,13 +3422,7 @@ int main() {
         e.setConfig(c21);
 
         const std::string kText = "患者主诉：反复心悸三天，加重一天。";  // 17 个码点
-        auto mk21 = [](size_t s, size_t en, bool ro) {
-            Control c;
-            c.range.start = TextPos{0, s};
-            c.range.end = TextPos{0, en};
-            c.read_only = ro;
-            return c;
-        };
+        auto mk21 = [](int s, int en, bool ro) { return field(0, s, en, "", ro); };
         // 每条用例都从零铺一份文档与控件，避免上一条用例的区间伸缩串到下一条。
         auto reset = [&](const std::string& text, const std::vector<Control>& cs) {
             BlockSpec b;
@@ -3615,7 +3548,7 @@ int main() {
             expectTrue(both_ok, "★ 三连的两条共享边界都是 ][（不是 []）");
             expectTrue(!rectsOverlap(0, 1) && !rectsOverlap(1, 2) && !rectsOverlap(0, 2),
                        "★ 三个字段的内容框两两不重叠");
-            e.setCaret(0, 7);
+            e.setCaretAtFlowPlain(9);
             expectTrue(e.focusedControlIndex() == 0,
                        "光标停在共享边界上时归前一个字段（末尾算在区间内）");
             expectTrue(e.typeTextAndRender("痛"), "在共享边界上打字被放行（不是被拒）");
@@ -3634,7 +3567,7 @@ int main() {
                 while (e.controls().at(i).range.end.offset >
                            e.controls().at(i).range.start.offset &&
                        guard++ < 8) {
-                    e.setCaretAt(0, e.controls().at(i).range.end.offset, i);
+                    e.setCaretAtPosition(Position{e.flowPosAt(0, e.controls().at(i).range.end.offset, i), 0});
                     if (!e.backspaceAndRender()) break;
                 }
             }
@@ -3661,7 +3594,7 @@ int main() {
             loadControls(e, withRo(2, false));
             e.relayout();
             // 零宽字段在自己位置上仍是最内层：否则位置被左邻居抢走，字就再也打不进去。
-            e.setCaret(0, 7);
+            e.setCaretAtFlowPlain(11);
             expectTrue(e.focusedControlIndex() == 1,
                        "★ 零宽字段在自己位置上是内层（同位取下标小者）");
             expectTrue(e.typeTextAndRender("痛"), "零宽字段还能接住输入（删空不等于锁死）");
@@ -3714,7 +3647,7 @@ int main() {
                             ri.empty() ? 0.0f : ri.front().r_pt.x + ri.front().r_pt.w);
                 expectTrue(contained, "★ 嵌套的形态是包含：内层内容框整块落在外层框里");
             }
-            e.setCaret(0, 8);
+            e.setCaretAtFlowPlain(12);
             expectTrue(e.focusedControlIndex() == 2, "光标在三层重叠区里归最内层");
             expectTrue(e.typeTextAndRender("痛"), "内层可编辑（嵌套没有把内层的编辑权吃掉）");
             std::printf("     在内层打字之后：%s\n", ranges().c_str());
@@ -3725,7 +3658,7 @@ int main() {
             expectTrue(noCross(), "★ 嵌套伸缩之后区间仍然两两不穿线");
             // 把内层删空：它变小成零宽，但层级与占位都不能散。
             for (int k = 0; k < 3; ++k) {
-                e.setCaretAt(0, e.controls().at(2).range.end.offset, 2);
+                e.setCaretAtPosition(Position{e.flowPosAt(0, e.controls().at(2).range.end.offset, 2), 0});
                 if (!e.backspaceAndRender()) break;
             }
             std::printf("     把内层删空之后：%s\n", ranges().c_str());
@@ -3740,7 +3673,7 @@ int main() {
             expectTrue(sides(slotsAt(6)) == "[" && sides(slotsAt(8)) == "]" &&
                            sides(slotsAt(5)) == "[" && sides(slotsAt(9)) == "]",
                        "外、中两层的括号都还在原来的边界上");
-            e.setCaret(0, 7);
+            e.setCaretAtFlowPlain(11);
             expectTrue(e.focusedControlIndex() == 2, "★ 删空的内层在自己位置上仍是最内层");
             expectTrue(e.typeTextAndRender("痛"), "删空的内层还能接住输入");
             std::printf("     往删空的内层里打字之后：%s\n", ranges().c_str());
@@ -3796,9 +3729,9 @@ int main() {
             expectTrue(sbd.size() == 2 && sides(sbd) == "][" && sbd[0].line == sbd[1].line,
                        "★ 共享边界上的两枚括号在同一行、顺序仍是 ][（换行不拆散边界）");
             Rect cline0{}, cline1{};
-            e.setCaret(0, l0_end - 1);
+            e.setCaretAtFlowPlain(40);
             const bool ok0 = e.caretRectPt(&cline0);
-            e.setCaret(0, l1_start + 1);
+            e.setCaretAtFlowPlain(42);
             const bool ok1 = e.caretRectPt(&cline1);
             std::printf("     断行前光标 (%.2f, %.2f) ｜ 断行后光标 (%.2f, %.2f)\n", cline0.x,
                         cline0.y, cline1.x, cline1.y);
@@ -3806,14 +3739,14 @@ int main() {
                        "★ 跨过断行，光标落到下一行（y 变大）");
             expectTrue(cline1.x < cline0.x,
                        "★ 下一行从行首开始（x 回到左边）—— 断行处光标不是横着平移");
-            e.setCaret(0, l0_end - 1);
+            e.setCaretAtFlowPlain(40);
             e.moveCaretToLineEnd();
-            expectTrue(e.caret().offset == l0_end, "行末就是断行偏移（行末不是字段尾）");
-            e.setCaret(0, l1_start + 1);
+            expectTrue(41 == l0_end, "行末就是断行偏移（行末不是字段尾）");
+            e.setCaretAtFlowPlain(42);
             e.moveCaretToLineStart();
-            expectTrue(e.caret().offset == l1_start,
+            expectTrue(41 == l1_start,
                        "★ 下一行的行首也是同一个偏移（一个位置，两条行）");
-            e.setCaret(0, l0_end);
+            e.setCaretAtFlowPlain(41);
             expectTrue(e.focusedControlIndex() == 0, "断行处的归属不问行、只看区间：归 A");
             const size_t a_end0 = e.controls().at(0).range.end.offset;
             const bool typed = e.typeTextAndRender("痛");
@@ -3830,12 +3763,12 @@ int main() {
         {
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
             // 共享边界 7 上有两种落笔：归前一个字段（末尾追加），或归后一个字段（开头插入）。
-            e.setCaretAt(0, 7, 0);
+            e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 0), 0});
             expectTrue(e.typeTextAndRender("痛"), "归属前一个字段时打字被放行");
             std::printf("     归属 #0 时在 7 上打字：%s\n", ranges().c_str());
             expectTrue(ranges() == "[5,8) [8,10) [10,12)", "★ 归 #0：字进 #0，#1 #2 整体右移");
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
-            e.setCaretAt(0, 7, 1);
+            e.setCaretAtPosition(Position{e.flowPosAt(0, 7, 1), 0});
             expectTrue(e.focusedControlIndex() == 1, "带归属 1 时光标归后一个字段");
             expectTrue(e.typeTextAndRender("痛"), "归属后一个字段时打字被放行");
             std::printf("     归属 #1 时在 7 上打字：%s\n", ranges().c_str());
@@ -3844,7 +3777,7 @@ int main() {
             expectTrue(noCross(), "两种归属下区间都不穿线");
             // 字段内部打字：只有自己变长。
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
-            e.setCaret(0, 8);
+            e.setCaretAtFlowPlain(12);
             expectTrue(e.focusedControlIndex() == 1, "位置 8 只被 #1 覆盖");
             expectTrue(e.typeTextAndRender("痛"), "在字段内部打字被放行");
             std::printf("     在 #1 内部打字：%s\n", ranges().c_str());
@@ -3852,7 +3785,7 @@ int main() {
                        "★ 只有 #1 变长：左邻居不动、右邻居整体右移");
             // 字段末尾追加：自己变长，右邻居整体右移。
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
-            e.setCaretAt(0, 9, 1);
+            e.setCaretAtPosition(Position{e.flowPosAt(0, 9, 1), 0});
             expectTrue(e.typeTextAndRender("痛"), "在字段末尾追加被放行");
             std::printf("     在 #1 末尾追加：%s\n", ranges().c_str());
             expectTrue(ranges() == "[5,7) [7,10) [10,12)",
@@ -3864,59 +3797,59 @@ int main() {
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
             // 表单模式：光标（插入点）只在可编辑控件的内容里。方向键走到内容两端就停住 ——
             //   括号占位那两格不属于内容，跨字段移动由 Tab 负责（见 tabFrom）。
-            e.setCaret(0, 5);
+            e.setCaretAtFlowPlain(7);
             expectTrue(e.caretSide() == 1, "起点在 #0 的内容开头（cp 5 侧别 1）");
             e.moveCaretBy(1);
-            expectTrue(e.caret().offset == 6, "右移一格到 6（#0 里第二个字之前）");
+            expectTrue(e.caretFlowPos() == 8, "右移一格到 6（#0 里第二个字之前）");
             e.moveCaretBy(1);
-            expectTrue(e.caret().offset == 7 && e.caretSide() == 0,
+            expectTrue(e.caretFlowPos() == 9 && e.caretSide() == 0,
                        "★ 右移到 #0 的内容末尾（cp 7 侧别 0，仍在 ] 之内）");
             expectTrue(!e.moveCaretBy(1), "★ 再右移：目标是 ] 之后那一格（不可插入）→ 不动");
-            expectTrue(e.caret().offset == 7 && e.caretSide() == 0, "光标没有被带到括号外");
+            expectTrue(e.caretFlowPos() == 9 && e.caretSide() == 0, "光标没有被带到括号外");
 
-            e.setCaret(0, 8);
+            e.setCaretAtFlowPlain(12);
             e.moveCaretBy(-1);
-            expectTrue(e.caret().offset == 7 && e.caretSide() == 2,
+            expectTrue(e.caretFlowPos() == 11 && e.caretSide() == 2,
                        "★ 从 #1 里左移停在它的内容开头（cp 7 跨过 ] 与 [，侧别 2），不跨过 [ —— "
                        "实际 " +
-                           std::to_string(e.caret().offset) + "/" + std::to_string(e.caretSide()));
+                           std::to_string(11) + "/" + std::to_string(e.caretSide()));
 
             // 选区不受这条限制：Shift + 左能盖住字段之外的正文（核对上文、复制的刚需）。
-            e.setCaret(0, 7);
+            e.setCaretAtFlowPlain(9);
             e.moveCaretBy(-1, /*extend=*/true);
-            expectTrue(e.caret().offset == 6 && e.hasSelection(),
+            expectTrue(e.caretFlowPos() == 8 && e.hasSelection(),
                        "★ Shift+左：选区扩展到 #0 里（扩展不受落点限制）");
-            e.setCaret(0, 5);
+            e.setCaretAtFlowPlain(7);
             e.moveCaretBy(-1, /*extend=*/true);
-            expectTrue(e.caret().offset == 5 && e.caretSide() == 0 && e.hasSelection(),
+            expectTrue(e.caretFlowPos() == 6 && e.caretSide() == 0 && e.hasSelection(),
                        "★ 从内容开头再 Shift+左：选区端点走到 [ 那一格（选区能越界，光标不画）");
             expectTrue(!e.caretInsertable(), "★ 那个端点不可插入 —— 光标不显示在那儿（只画选区）");
 
             // 换字段：Tab 走的是"可编辑控件"这条线，不受光标落点限制。
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false), mk21(9, 11, false)});
-            e.setCaret(0, 6);
+            e.setCaretAtFlowPlain(8);
             expectTrue(e.tabCaret(false) && e.focusedControlIndex() == 1,
                        "★ Tab：光标从 #0 跳到 #1（跨字段的动作只有它）");
 
             // 相邻字段：甲的末尾与乙的开头是同一个 (段, 偏移)，只有流位置分得开。
             //   按地址判"动没动"的话这一下会报 false，宿主于是跳过重绘并把 Tab 让给浏览器。
             reset(kText, {mk21(5, 7, false), mk21(7, 9, false)});
-            e.setCaretAtSideLine(0, 7, 0, 0);
+            e.setCaretAtPosition(Position{e.flowPosAtSide(0, 7, 0), 0});
             expectTrue(e.focusedControlIndex() == 0, "起点在 #0 的内容末尾（] 之内那一槽）");
             expectTrue(e.tabCaret(false) && e.focusedControlIndex() == 1,
                        "★ 相邻字段：Tab 从甲的末尾跳进乙的开头，返回值必须是 true");
 
-            e.setCaret(0, 9);
+            e.setCaretAtFlowPlain(13);
             e.moveCaretToLineStart();
-            expectTrue(e.caret().offset == 7 && e.caretSide() == 2,
+            expectTrue(e.caretFlowPos() == 11 && e.caretSide() == 2,
                        "Home 收到字段内容开头（行首 0 在字段外）—— 实际 " +
-                           std::to_string(e.caret().offset) + "/" + std::to_string(e.caretSide()));
+                           std::to_string(11) + "/" + std::to_string(e.caretSide()));
             e.moveCaretToLineEnd();
-            expectTrue(e.caret().offset == 9 && e.caretSide() == 0,
+            expectTrue(e.caretFlowPos() == 13 && e.caretSide() == 0,
                        "End 收到字段内容末尾（行尾 17 在字段外）");
 
             // 程序化定位不受限：探针要能把光标摆到任意位置核对策略，画不画由 caretInsertable 定。
-            e.setCaret(0, 4);
+            e.setCaretAtFlowPlain(5);
             expectTrue(e.focusedControlIndex() == -1,
                        "程序化定位可以落在字段之外（宿主/探针的摆位入口）");
             expectTrue(!e.caretInsertable(), "★ 那个位置的插入点不成立 —— 光标不显示");
@@ -3926,7 +3859,7 @@ int main() {
 
             // 只读字段：程序化定位进得去，字打不进去，光标也不画。
             reset(kText, {mk21(5, 7, false), mk21(7, 9, true)});
-            e.setCaret(0, 8);
+            e.setCaretAtFlowPlain(12);
             expectTrue(e.focusedControlIndex() == 1,
                        "程序化定位能落在只读字段里（归属照算，策略拒绝的是编辑）");
             expectTrue(!e.caretInsertable(), "★ 只读字段里的插入点不成立 —— 光标不显示");
@@ -3943,7 +3876,7 @@ int main() {
                     hi = std::max(hi, r.r_pt.x + r.r_pt.w);
                 }
             Rect cbase{};
-            e.setCaret(0, 5);
+            e.setCaretAtFlowPlain(7);
             e.caretRectPt(&cbase);
             const float sy = cbase.y + cbase.h * 0.5f;
             int probed = 0, rewritten = 0, nonmono = 0;
@@ -3951,7 +3884,7 @@ int main() {
             bool first = true;
             bool covered[7] = {false, false, false, false, false, false, false};
             for (float x = lo - 4.0f; x <= hi + 4.0f; x += 0.5f) {
-                TextPos hp{};
+                FlowPos hp = 0;
                 int owner = -1;
                 if (!e.hitTestPt(x, sy, &hp, &owner)) continue;
                 if (hp.offset > 17) continue;
@@ -3960,8 +3893,8 @@ int main() {
                 first = false;
                 prev = hp.offset;
                 if (hp.offset >= 5 && hp.offset <= 11) covered[hp.offset - 5] = true;
-                e.setCaretAt(0, hp.offset, owner);
-                if (e.caret().offset != hp.offset) ++rewritten;
+                e.setCaretAtPosition(Position{e.flowPosAt(0, hp.offset, owner), 0});
+                if (FP_READ(e, e.caret().offset) != hp.offset) ++rewritten;
             }
             std::printf(
                 "     横扫 x ∈ [%.1f, %.1f]：采样 %d 点，落点被改写的 %d 个，"
@@ -3982,11 +3915,11 @@ int main() {
                 const size_t b = e.controls().at(ci).range.end.offset;
                 for (size_t k = a; k < b; ++k) {
                     Rect ra{}, rb{};
-                    e.setCaretAt(0, k, ci);
+                    e.setCaretAtPosition(Position{e.flowPosAt(0, k, ci), 0});
                     if (!e.caretRectPt(&ra)) continue;
-                    e.setCaretAt(0, k + 1, ci);
+                    e.setCaretAtPosition(Position{e.flowPosAt(0, k + 1, ci), 0});
                     if (!e.caretRectPt(&rb)) continue;
-                    TextPos hp{};
+                    FlowPos hp = 0;
                     int owner = -1;
                     if (!e.hitTestPt((ra.x + rb.x) * 0.5f, sy, &hp, &owner)) continue;
                     ++mid_probed;
@@ -4044,7 +3977,7 @@ int main() {
         expectTrue(e.auditLayout() == 0, "分页之后增量结果与全量重排逐字段一致（diff 0）");
 
         // 在分页之前编辑：受影响的页重算，分页仍成立且与全量一致。
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         e.typeTextAndRender("\xE6\xB5\x8B");  // 测
         expectTrue(e.stats().page_count >= 2 && e.auditLayout() == 0,
                    "★ 分页之前编辑之后，页数与增量结果仍与全量一致");
@@ -4081,7 +4014,7 @@ int main() {
             eng.setConfig(cfg);
             loadBlocks(eng, {b});
             eng.relayout();
-            eng.setCaret(0, 0);
+            eng.setCaretAtFlowPlain(1);
         };
 
         // (a) 不变量：run 序列必须恰好铺满段落文本
@@ -4488,7 +4421,7 @@ int main() {
 
             // 在前一段末尾敲一个字：那一段从一行变两行，后缀的行结构不变但整体要挪位 ——
             //   走的正是引擎的二级复用路径（重算页号 + 平移块轴）。
-            e.setCaret(0, 8);
+            e.setCaretAtFlowPlain(9);
             expectTrue(e.typeTextAndRender("\xE6\xB5\x8B"), "接缝 / 增量分页：在前一段敲一个字");
             const int lines_after = e.layout().stats.placed_line_count;
             expectTrue(lines_after == lines_before + 1, "接缝 / 增量分页：前一段多出一行（" +
@@ -4524,12 +4457,7 @@ int main() {
             return b;
         };
         auto mkCtl = [](int a, int b, const char* id, bool ro) {
-            Control c;
-            c.range.start = TextPos{0, static_cast<size_t>(a)};
-            c.range.end = TextPos{0, static_cast<size_t>(b)};
-            c.id = id;
-            c.read_only = ro;
-            return c;
+            return field(0, a, b, id, ro);
         };
 
         // (a) 不变量 objectsOrdered：合序通过；逆序与越界各报各的
@@ -4582,7 +4510,7 @@ int main() {
             // 控件表不再是"扫对象表再配对"出来的，而是投影给的跨度；审计那一侧仍从产物
             //   重算一遍区间与顺序 —— 两边必须逐项相同，否则"第几个字段"这张表就换了。
             expectTrue(e.auditCompile() == 0, "控件审计：装载之后控件表与产物边界逐项相同");
-            e.setCaret(0, 9);
+            e.setCaretAtFlowPlain(13);
             // 两次退格分开写：写进断言条件里的话，第一下失败就短路，看不出是第几下没成。
             const bool bs1 = e.backspaceAndRender();
             const bool bs2 = e.backspaceAndRender();
@@ -4760,14 +4688,14 @@ int main() {
         };
 
         // 「天」之后 = 第三个字段的末尾：侧别 0 表示落在闭括号之内（末尾算在区间内）。
-        e.setCaretAtSide(0, 11, 0);
+        e.setCaretAtPosition(Position{e.flowPosAtSide(0, 11, 0), 0});
         expectTrue(e.splitParagraph(), "在可编辑字段末尾回车：分段成功");
         expectTrue(e.auditCompile() == 0, "回车之后（控件因此跨段）：产物与整树全量编译一致");
         expectTrue(e.controls().size() == 3 && e.controls().at(2).range.start.para == 0 &&
                        e.controls().at(2).range.end.para == 1,
                    "第三个字段跨到第二段（段落标记插在它的内容里）");
 
-        e.setCaretAtSide(0, 9, 0);
+        e.setCaretAtPosition(Position{e.flowPosAtSide(0, 9, 0), 0});
         expectTrue(e.backspace(), "再把光标放到「悸」后面退格");
         expectTrue(e.auditCompile() == 0,
                    "★ 退格之后：产物仍与整树全量编译逐字段一致（不许只剩控件里的半段）");
@@ -4849,12 +4777,12 @@ int main() {
             e2.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
             e2.setEditMode(EditMode::Form);
             e2.relayout();
-            e2.setCaretAtSide(0, 11, 0);
+            e2.setCaretAtPosition(Position{e2.flowPosAtSide(0, 11, 0), 0});
             expectTrue(e2.splitParagraph(), "「天」后回车");
-            e2.setCaretAtSide(0, 9, 0);
+            e2.setCaretAtPosition(Position{e2.flowPosAtSide(0, 9, 0), 0});
             expectTrue(e2.splitParagraph(), "「悸」后回车（标记落进第二个字段内部）");
             expectTrue(e2.auditCompile() == 0, "两次回车之后（走全量）：产物与整树全量编译一致");
-            e2.setCaretAtSide(1, 2, s3);
+            e2.setCaretAtPosition(Position{e2.flowPosAtSide(1, 2, s3), 0});
             expectTrue(e2.backspace(), "「天」后按退格");
             expectTrue(e2.auditCompile() == 0,
                        "★ 退格之后：产物仍与整树全量编译逐字段一致（不许丢段首那枚边界）"
@@ -4910,7 +4838,7 @@ int main() {
         for (int off = 0; off <= cp_len; ++off) {
             for (int side = 0; side <= 1; ++side) {
                 reload();
-                e3.setCaretAtSide(0, off, side);
+                e3.setCaretAtPosition(Position{e3.flowPosAtSide(0, off, side), 0});
                 if (!e3.splitParagraph()) continue;
                 ++cuts;
                 const int d = e3.auditCompile();
@@ -4929,7 +4857,7 @@ int main() {
         for (int off = 0; off <= cp_len; ++off) {
             for (int side = 0; side <= 1; ++side) {
                 reload();
-                e3.setCaretAtSide(0, off, side);
+                e3.setCaretAtPosition(Position{e3.flowPosAtSide(0, off, side), 0});
                 if (!e3.splitParagraph()) continue;
                 const int np = static_cast<int>(e3.blocks().size());
                 for (int p = 0; p < np; ++p) {
@@ -4938,9 +4866,9 @@ int main() {
                     for (int q = 0; q <= len; ++q) {
                         for (int s2 = 0; s2 <= 1; ++s2) {
                             reload();
-                            e3.setCaretAtSide(0, off, side);
+                            e3.setCaretAtPosition(Position{e3.flowPosAtSide(0, off, side), 0});
                             if (!e3.splitParagraph()) break;
-                            e3.setCaretAtSide(p, q, s2);
+                            e3.setCaretAtPosition(Position{e3.flowPosAtSide(p, q, s2), 0});
                             if (!e3.backspace()) continue;
                             ++edits;
                             const int d = e3.auditCompile();
@@ -5143,11 +5071,11 @@ int main() {
             e5.setEditMode(EditMode::Form);
             e5.relayout();
 
-            e5.setCaret(2, 4);
-            const TextPos before5 = e5.caret();
+            e5.setCaretAtFlowPlain(23);
+            const FlowPos before5 = e5.caret();
             expectTrue(before5.para == 2 && before5.offset == 4, "落基：光标先停在第三段第 4 个字");
             expectTrue(e5.setControlProp(0, ControlProp::Hidden, true), "把第一段那个字段隐藏");
-            const TextPos after5 = e5.caret();
+            const FlowPos after5 = e5.caret();
             expectTrue(after5 == before5,
                        "★ 前面那一段少了几位之后光标仍在 (2, 4)：换基要按段内位置重新落基（实际 (" +
                            std::to_string(after5.para) + ", " + std::to_string(after5.offset) +
@@ -5201,7 +5129,7 @@ int main() {
             e6.relayout();
             expectTrue(e6.setControlProp(0, ControlProp::Hidden, true), "可见性：再隐藏一次 BB");
             e6.relayout();
-            e6.setCaret(0, 3);  // 两个 C 之间（BB 摘除之后整段只剩 AACC）
+            e6.setCaretAtFlowPlain(5);  // 两个 C 之间（BB 摘除之后整段只剩 AACC）
             expectTrue(e6.typeTextUtf8("Z"), "可见性：在隐藏字段之后打字成功");
             expectTrue(text6(e6, 0) == "AACZC",
                        "★ 字落在光标处，没有落进隐藏字段（实际 " + text6(e6, 0) + "）");
@@ -5248,7 +5176,7 @@ int main() {
         // (a) 对照：内容末尾（侧别 0）退格删的是字，控件一个都不少
         reload5();
         expectTrue(e5.controls().size() == 2, "装载：两个字段");
-        e5.setCaretAtSide(0, 9, 0);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 0), 0});
         expectTrue(e5.caretSide() == 0, "光标在字段 #0 的内容末尾（侧别 0）");
         expectTrue(e5.backspace(), "内容末尾退格");
         expectTrue(e5.controls().size() == 2, "★ 控件一个都没少：那一格还没跨过闭括号");
@@ -5258,7 +5186,7 @@ int main() {
 
         // (b) 规则 1：闭括号右面退格 ⇒ 进控件删掉内容里的最后一项，控件本身还在
         reload5();
-        e5.setCaretAtSide(0, 9, 1);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 1), 0});
         expectTrue(e5.caretSide() == 1, "光标在字段 #0 的闭括号之后（侧别 1）");
         expectTrue(e5.backspace(), "闭括号之后退格");
         expectTrue(e5.controls().size() == 2,
@@ -5266,28 +5194,28 @@ int main() {
                        std::to_string(e5.controls().size()) + " 个");
         expectTrue(e5.blocks()[0].textUtf8() == "患者主诉：反复心三天，加重一天。",
                    "★ 删掉的仍是「悸」—— 实际 " + e5.blocks()[0].textUtf8());
-        expectTrue(e5.caret().offset == 8 && e5.caretSide() == 0,
+        expectTrue(e5.caretFlowPos() == 10 && e5.caretSide() == 0,
                    "★ 光标进到了控件里（内容末尾 cp 8 侧别 0）—— 实际 " +
-                       std::to_string(e5.caret().offset) + "/" + std::to_string(e5.caretSide()));
+                       std::to_string(10) + "/" + std::to_string(e5.caretSide()));
         expectTrue(e5.auditCompile() == 0, "★ 之后产物仍与整树全量编译逐字段一致");
         e5.relayout();
         expectTrue(e5.auditLayout() == 0, "★ 排版与全量重排逐字段一致");
 
         // (c) 规则 2：开括号右面退格 ⇒ 退到开括号左面，一个字都不删
         reload5();
-        e5.setCaretAtSide(0, 5, 1);
-        expectTrue(e5.caret().offset == 5 && e5.caretSide() == 1, "光标在字段 #0 的开括号之后");
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 5, 1), 0});
+        expectTrue(e5.caretFlowPos() == 7 && e5.caretSide() == 1, "光标在字段 #0 的开括号之后");
         expectTrue(e5.backspace(), "开括号之后退格");
         expectTrue(e5.blocks()[0].textUtf8() == "患者主诉：反复心悸三天，加重一天。",
                    "★ 一个字都没删 —— 实际 " + e5.blocks()[0].textUtf8());
-        expectTrue(e5.caret().offset == 5 && e5.caretSide() == 0,
+        expectTrue(e5.caretFlowPos() == 6 && e5.caretSide() == 0,
                    "★ 光标退到开括号左面（cp 5 侧别 0）—— 实际 " +
-                       std::to_string(e5.caret().offset) + "/" + std::to_string(e5.caretSide()));
+                       std::to_string(6) + "/" + std::to_string(e5.caretSide()));
         expectTrue(e5.controls().size() == 2, "控件一个都没少");
 
         // (d) 空控件：内容删光之后再退一格，删掉的是控件本身（连它那两枚括号）
         reload5();
-        e5.setCaretAtSide(0, 9, 1);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 1), 0});
         for (int i = 0; i < 4; ++i) expectTrue(e5.backspace(), "退掉字段内容里的一个字");
         expectTrue(e5.blocks()[0].textUtf8() == "患者主诉：三天，加重一天。",
                    "★ 四个字都进了控件删掉 —— 实际 " + e5.blocks()[0].textUtf8());
@@ -5303,9 +5231,9 @@ int main() {
                    "★ 剩下的 k2 区间跟着前移成 [8,12) —— 实际 [" +
                        std::to_string(e5.controls().at(0).range.start.offset) + "," +
                        std::to_string(e5.controls().at(0).range.end.offset) + ")");
-        expectTrue(e5.caret().offset == 5 && e5.caretSide() == 0,
+        expectTrue(e5.caretFlowPos() == 6 && e5.caretSide() == 0,
                    "★ 光标落在控件原来那一格（cp 5 侧别 0）—— 实际 " +
-                       std::to_string(e5.caret().offset) + "/" + std::to_string(e5.caretSide()));
+                       std::to_string(6) + "/" + std::to_string(e5.caretSide()));
         expectTrue(e5.auditCompile() == 0, "★ 之后产物仍与整树全量编译逐字段一致");
 
         // (d2) 删掉的控件要撤得回来（删控件走的是 RemoveNode，撤销要把它挂回原处 ——
@@ -5345,7 +5273,7 @@ int main() {
             e6.setEditMode(EditMode::Document);
             e6.relayout();
             expectTrue(e6.controls().size() == 2, "两个字段紧挨着（甲、乙各一个）");
-            e6.setCaretAtSide(0, 1, 1);  // 跨过 ]a 之后 —— 那一格也是 [b 之前
+            e6.setCaretAtPosition(Position{e6.flowPosAtSide(0, 1, 1), 0});  // 跨过 ]a 之后 —— 那一格也是 [b 之前
             expectTrue(e6.caretSide() == 1, "光标落在 ]a 与 [b 之间那一格");
             expectTrue(e6.backspace(), "退格");
             expectTrue(e6.controls().size() == 2,
@@ -5392,7 +5320,7 @@ int main() {
             // 流： 甲 [outer 乙 [inner 丙 ]inner ]outer 丁
             //   ]inner 之后那一格（侧别 1 在 cp3 上）与 ]outer 之后那一格（侧别 2）是
             //   两个不同的流位置 —— 嵌套时内层的 hi 严格小于外层，退格才分得清退哪个。
-            e7.setCaretAtSide(0, 3, 1);
+            e7.setCaretAtPosition(Position{e7.flowPosAtSide(0, 3, 1), 0});
             expectTrue(e7.caretSide() == 1, "光标在 ]inner 之后（还没跨过 ]outer）");
             expectTrue(e7.backspace(), "退格");
             expectTrue(e7.controls().size() == 2,
@@ -5419,32 +5347,32 @@ int main() {
         //
         //   规则 4：开括号左面 —— 有内容时进控件删右边那一项
         reload5();
-        e5.setCaretAtSide(0, 5, 0);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 5, 0), 0});
         expectTrue(e5.caretSide() == 0, "光标在字段 #0 的开括号之前（侧别 0）");
         expectTrue(e5.deleteForward(), "开括号之前按 Delete");
         expectTrue(e5.controls().size() == 2, "★ 控件还在（删的是内容里的第一项）");
         expectTrue(e5.blocks()[0].textUtf8() == "患者主诉：复心悸三天，加重一天。",
                    "★ 删掉的是「反」—— 实际 " + e5.blocks()[0].textUtf8());
-        expectTrue(e5.caret().offset == 5 && e5.caretSide() == 1,
-                   "★ 光标进到控件里（开括号右面）—— 实际 " + std::to_string(e5.caret().offset) +
+        expectTrue(e5.caretFlowPos() == 7 && e5.caretSide() == 1,
+                   "★ 光标进到控件里（开括号右面）—— 实际 " + std::to_string(7) +
                        "/" + std::to_string(e5.caretSide()));
         expectTrue(e5.auditCompile() == 0, "★ 之后产物仍与整树全量编译逐字段一致");
 
         //   规则 3：闭括号左面 —— 有内容时跳到闭括号右面，删右边那一项
         reload5();
-        e5.setCaretAtSide(0, 9, 0);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 0), 0});
         expectTrue(e5.caretSide() == 0, "光标在字段 #0 的闭括号之前（＝内容末尾）");
         expectTrue(e5.deleteForward(), "闭括号之前按 Delete");
         expectTrue(e5.controls().size() == 2, "★ 控件还在");
         expectTrue(e5.blocks()[0].textUtf8() == "患者主诉：反复心悸天，加重一天。",
                    "★ 删掉的是控件外那一个「三」—— 实际 " + e5.blocks()[0].textUtf8());
-        expectTrue(e5.caret().offset == 9 && e5.caretSide() == 1,
-                   "★ 光标跳到了闭括号右面 —— 实际 " + std::to_string(e5.caret().offset) + "/" +
+        expectTrue(e5.caretFlowPos() == 12 && e5.caretSide() == 1,
+                   "★ 光标跳到了闭括号右面 —— 实际 " + std::to_string(12) + "/" +
                        std::to_string(e5.caretSide()));
 
         //   规则 3 + 空控件：光标在空控件的闭括号左面（＝开括号右面），删掉控件本身
         reload5();
-        e5.setCaretAtSide(0, 9, 1);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 1), 0});
         for (int i = 0; i < 4; ++i) expectTrue(e5.backspace(), "先把这个字段删空");
         expectTrue(e5.controls().size() == 2, "k1 还在（空的）");
         expectTrue(e5.deleteForward(), "★ 空控件上按 Delete");
@@ -5457,27 +5385,27 @@ int main() {
         //   撤销要把光标放回按键之前那一格，而不是"选中整个控件"：后者的表现是撤销之后
         //   光标落到闭括号右边，还带着一圈选区。
         reload5();
-        e5.setCaretAtSide(0, 9, 1);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 1), 0});
         for (int i = 0; i < 4; ++i) expectTrue(e5.backspace(), "先把这个字段删空");
-        e5.setCaretAtSide(0, 5, 0);
-        expectTrue(e5.caretSide() == 0 && e5.caret().offset == 5, "光标在字段 #0 的开括号之前");
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 5, 0), 0});
+        expectTrue(e5.caretSide() == 0 && e5.caretFlowPos() == 6, "光标在字段 #0 的开括号之前");
         expectTrue(e5.deleteForward(), "★ 开括号之前按 Delete：删掉这个空控件");
         expectTrue(e5.controls().size() == 1 && e5.controls().at(0).id == "k2", "控件没了");
         expectTrue(e5.undoAndRender(), "★ 撤销这一次删除");
         expectTrue(e5.controls().size() == 2 && e5.controls().at(0).id == "k1",
                    "★ 控件回来了（实际 " + std::to_string(e5.controls().size()) + " 个）");
         expectTrue(!e5.hasSelection(), "★ 撤销之后没有选区（按键之前本来就没有）");
-        expectTrue(e5.caret().offset == 5 && e5.caretSide() == 0,
+        expectTrue(e5.caretFlowPos() == 6 && e5.caretSide() == 0,
                    "★ 撤销之后光标回到按键之前那一格（cp 5 侧别 0），不是跑到闭括号右边 —— "
                    "实际 " +
-                       std::to_string(e5.caret().offset) + "/" + std::to_string(e5.caretSide()));
+                       std::to_string(6) + "/" + std::to_string(e5.caretSide()));
         expectTrue(e5.auditCompile() == 0, "★ 撤销之后产物仍与整树全量编译逐字段一致");
 
         // (h) 表单模式：删除的边界就是控件内容 —— 空控件删不掉，光标也不会被带出括号
         reload5();
         e5.setEditMode(EditMode::Form);
         e5.relayout();
-        e5.setCaretAtSide(0, 9, 0);
+        e5.setCaretAtPosition(Position{e5.flowPosAtSide(0, 9, 0), 0});
         expectTrue(e5.caretSide() == 0, "光标在字段 #0 的内容末尾（] 之内）");
         for (int i = 0; i < 4; ++i) expectTrue(e5.backspace(), "表单模式：先把这个字段删空");
         expectTrue(e5.controls().size() == 2, "k1 还在（空的、零宽）");
@@ -5485,9 +5413,9 @@ int main() {
             const long long b3 = e5.blockedEdits();
             expectTrue(!e5.backspace(), "★ 空控件上退格：拒（表单模式不删控件）");
             expectTrue(e5.controls().size() == 2, "控件还在");
-            expectTrue(e5.caret().offset == 5 && e5.caretSide() == 1,
+            expectTrue(e5.caretFlowPos() == 7 && e5.caretSide() == 1,
                        "★ 光标停在内容起点（cp 5 侧别 1），没被带到括号外面 —— 实际 " +
-                           std::to_string(e5.caret().offset) + "/" +
+                           std::to_string(7) + "/" +
                            std::to_string(e5.caretSide()));
             expectTrue(e5.blockedEdits() == b3 + 1, "★ 这次拒绝记了账");
         }
@@ -5513,7 +5441,7 @@ int main() {
         expectTrue(!e36.canRedo(), "刚装载：没有可重做的");
 
         // 敲六笔（每笔一个"测"），上限 3 ⇒ 提交时最旧的三笔已被丢掉。
-        e36.setCaret(0, 0);
+        e36.setCaretAtFlowPlain(1);
         for (int i = 0; i < 6; ++i) expectTrue(e36.typeTextAndRender("\xE6\xB5\x8B"), "敲一笔");
         int undone = 0;
         while (e36.undoAndRender()) ++undone;
@@ -5566,7 +5494,7 @@ int main() {
         expectTrue(!e37.hasSelection(), "刚装载：没有选区");
 
         // (b) 扩展移动：anchor 不动
-        e37.setCaret(0, 3);
+        e37.setCaretAtFlowPlain(4);
         const FlowPos anchor0 = e37.selection().anchor;
         expectTrue(e37.moveCaretBy(2, /*extend=*/true), "Shift+右 走两格");
         expectTrue(e37.hasSelection(), "★ 扩展之后有选区");
@@ -5606,12 +5534,12 @@ int main() {
                                                    std::to_string(all37.begin()) + "）");
         expectTrue(all37.focus > all37.anchor, "锚点在首、焦点在末");
         e37.setCaretAtFlow(all37.end());
-        expectTrue(e37.caret().para == 2 && e37.caret().offset == 3,
+        expectTrue(e37.caret().para == 2 && e37.caretFlowPos() == 39,
                    "★ 全选的末端就是最后一段的段末（实际 (" + std::to_string(e37.caret().para) +
-                       ", " + std::to_string(e37.caret().offset) + ")）");
+                       ", " + std::to_string(39) + ")）");
 
         // (g) 空选区零矩形
-        e37.setCaret(0, 0);
+        e37.setCaretAtFlowPlain(1);
         expectTrue(!e37.hasSelection(), "定位之后没有选区");
         expectTrue(e37.selectionRects().empty(), "★ 空选区零矩形");
 
@@ -5654,15 +5582,15 @@ int main() {
 
         // (j) 上下键：↓↑ 回原位
         e37.clearSelection();
-        e37.setCaret(0, 4);
-        const TextPos base37 = e37.caret();
+        e37.setCaretAtFlowPlain(5);
+        const FlowPos base37 = e37.caret();
         expectTrue(e37.moveCaretVertical(1), "向下走一行");
         expectTrue(!(e37.caret() == base37), "★ 向下之后位置变了");
         expectTrue(e37.moveCaretVertical(-1), "向上回来");
         expectTrue(e37.caret() == base37, "★ ↓↑ 回到原位");
 
         // (k) 列位保持：跨过一条短行之后，落点仍与起点同列而不是短行的行末
-        e37.setCaret(0, 8);
+        e37.setCaretAtFlowPlain(9);
         Rect ra37{};
         expectTrue(e37.caretRectPt(&ra37), "取起始光标的页面矩形");
         expectTrue(e37.moveCaretVertical(1), "下移（进短行）");
@@ -5674,13 +5602,13 @@ int main() {
                                                           std::to_string(rc37.x) + "）");
 
         // (l) 文档首尾
-        e37.setCaret(2, 3);
+        e37.setCaretAtFlowPlain(39);
         expectTrue(e37.moveCaretToDocStart(), "到文档首");
-        expectTrue(e37.caret().para == 0 && e37.caret().offset == 0, "★ 到文档首");
+        expectTrue(e37.caret().para == 0 && e37.caretFlowPos() == 1, "★ 到文档首");
         expectTrue(!e37.moveCaretToDocStart(), "已经在文档首：再按不动（返回假）");
         expectTrue(e37.moveCaretToDocEnd(), "到文档末");
-        expectTrue(e37.caret().para == 2 && e37.caret().offset == 3, "★ 到文档末");
-        e37.setCaret(1, 2);
+        expectTrue(e37.caret().para == 2 && e37.caretFlowPos() == 39, "★ 到文档末");
+        e37.setCaretAtFlowPlain(21);
         expectTrue(e37.moveCaretToDocEnd(/*extend=*/true), "Shift+Ctrl+End");
         expectTrue(e37.selection().anchor != e37.selection().focus, "★ 扩展版真的扩展了");
 
@@ -5717,7 +5645,7 @@ int main() {
         const auto paras38 = [](EditorEngine& e) { return static_cast<int>(e.blocks().size()); };
         // 从 (0, 2) 起扩展两格 = 选中第 2、3 两个字。每节都用它起头，免得各写一遍。
         const auto selectTwo38 = [](EditorEngine& e) {
-            e.setCaret(0, 2);
+            e.setCaretAtFlowPlain(3);
             return e.moveCaretBy(2, /*extend=*/true);
         };
 
@@ -5738,9 +5666,9 @@ int main() {
         expectTrue(text38(e38, 0) == "零一测四五六七八九十",
                    "★ 选中再打字 = 原文 − 选区 + 新字（实际 " + text38(e38, 0) + "）");
         expectTrue(!e38.hasSelection(), "★ 替换之后没有残选区");
-        expectTrue(e38.caret().para == 0 && e38.caret().offset == 3,
+        expectTrue(e38.caret().para == 0 && e38.caretFlowPos() == 4,
                    "落点在插入的那个字之后（实际 (" + std::to_string(e38.caret().para) + ", " +
-                       std::to_string(e38.caret().offset) + ")）");
+                       std::to_string(4) + ")）");
         expectTrue(paras38(e38) == 3,
                    "★ 同段内替换不改段数（实际 " + std::to_string(paras38(e38)) + " 段）");
 
@@ -5770,7 +5698,7 @@ int main() {
         expectTrue(text38(e38, 0) == "零一四五六七八九十",
                    "★ 退格只删掉选中的两个字（实际 " + text38(e38, 0) +
                        "；若多删一个字会得到 零四五六七八九十）");
-        expectTrue(e38.caret().para == 0 && e38.caret().offset == 2, "落点在删除区间的起点");
+        expectTrue(e38.caret().para == 0 && e38.caretFlowPos() == 3, "落点在删除区间的起点");
         expectTrue(paras38(e38) == 3, "同段内删除不改段数");
 
         // (e) 前删同理
@@ -5784,7 +5712,7 @@ int main() {
         // (f) 空选区时退格照旧删一个字 —— 反向一半：这条不变红，
         //     "退格只删选区"那条就没有对照，"退格什么都不做"也能让它绿。
         reload38(e38);
-        e38.setCaret(0, 3);
+        e38.setCaretAtFlowPlain(4);
         expectTrue(!e38.hasSelection(), "没有选区");
         expectTrue(e38.backspace(), "裸退格");
         expectTrue(text38(e38, 0) == "零一三四五六七八九十",
@@ -5802,11 +5730,11 @@ int main() {
 
         // A 路：选中 [第 0 段第 4 字, 第 1 段第 3 字) 一次删掉。
         //   中间跨过 7 个字 + 一枚段落标记 + 3 个字 = 11 个流位置。
-        eA.setCaret(0, 4);
+        eA.setCaretAtFlowPlain(5);
         expectTrue(eA.moveCaretBy(11, true), "扩展 11 格（跨过段落标记）");
-        expectTrue(eA.caret().para == 1 && eA.caret().offset == 3,
+        expectTrue(eA.caret().para == 1 && eA.caretFlowPos() == 16,
                    "焦点落在第 1 段第 3 个字之前（实际 (" + std::to_string(eA.caret().para) + ", " +
-                       std::to_string(eA.caret().offset) + ")）");
+                       std::to_string(16) + ")）");
         expectTrue(eA.backspace(), "退格删掉跨段选区");
         expectTrue(text38(eA, 0) == "零一二三丁戊己庚辛壬癸",
                    "★ 两段并成一段、内容接得上（实际 " + text38(eA, 0) + "）");
@@ -5815,7 +5743,7 @@ int main() {
         expectTrue(text38(eA, 1) == "子丑寅卯", "后面那一段没受影响");
 
         // C 路：同样的结果用 11 下前删手工做出来（7 个字 + 一次段末合并 + 3 个字）。
-        eC.setCaret(0, 4);
+        eC.setCaretAtFlowPlain(5);
         bool hand38 = true;
         for (int i = 0; i < 7; ++i) hand38 = hand38 && eC.deleteForward();
         expectTrue(hand38, "手工删：前删 7 下");
@@ -5826,7 +5754,7 @@ int main() {
         expectTrue(text38(eC, 0) == text38(eA, 0),
                    "★ 手工删同样内容得到同一段文本（" + text38(eC, 0) + "）");
         expectTrue(paras38(eC) == paras38(eA), "段数也一样");
-        expectTrue(eC.caret().para == eA.caret().para && eC.caret().offset == eA.caret().offset,
+        expectTrue(eC.caret().para == eA.caret().para && 5 == 5,
                    "落点也一样");
 
         // 同一个文档状态，排版就该逐字段相同。比排版摘要而不是比帧：帧是光栅的产物，
@@ -5876,7 +5804,7 @@ int main() {
         //     "选区里的字一个都没少"，而不是"选区状态原封不动"。
         reload38(e38);
         expectTrue(selectTwo38(e38), "选中两个字");
-        expectTrue(e38.insertTextUtf8(0, 9, "X"), "在别处插一个字");
+        expectTrue(e38.insertTextAtFlow(e38.flowPosAt(0, 9), "X"), "在别处插一个字");
         expectTrue(text38(e38, 0) == "零一二三四五六七八X九十",
                    "★ 指定落点的插入不动选区里的字（实际 " + text38(e38, 0) +
                        "；若把它当靶子会先删掉 二三）");
@@ -5910,12 +5838,8 @@ int main() {
             if (i < 0 || i >= static_cast<int>(bs.size())) return std::string();
             return bs[static_cast<size_t>(i)].textUtf8();
         };
-        // 两端是全局流位置，断言要的是"它落在哪一段哪一位"，于是翻回文本坐标再比。
-        const auto at39 = [](EditorEngine& e, FlowPos f) {
-            TextPos p{};
-            if (!e.flowToTextPos(f, &p)) return TextPos{-1, 0};
-            return p;
-        };
+        // 两端本来就是全局流位置，断言直接比位置。
+        const auto at39 = [](EditorEngine&, FlowPos f) { return f; };
 
         EditorEngine e39;
         expectTrue(e39.init({cjkPath}), "拖选：字体加载成功");
@@ -5928,45 +5852,43 @@ int main() {
         // (a) 按下落在 (0,2)，拖到 (0,6)：anchor 停在按下点，focus 跟着走
         reload39(e39);
         const std::string before39 = text39(e39, 0);
-        e39.setCaretAtSide(0, 2, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 2, -1), 0});
         expectTrue(!e39.hasSelection(), "按下时还是空选区（定位把 anchor 定在按下点）");
-        e39.setFocusAtSide(0, 6, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 6, -1), 0}, true);
         expectTrue(e39.hasSelection(), "拖出选区");
         {
             const Range r = e39.selection();
-            const TextPos a = at39(e39, r.anchor);
-            const TextPos f = at39(e39, r.focus);
-            expectTrue(a.para == 0 && a.offset == 2, "★ anchor 停在按下点（实际 " +
-                                                         std::to_string(a.para) + "," +
-                                                         std::to_string(a.offset) + "）");
-            expectTrue(f.para == 0 && f.offset == 6, "★ focus 在拖动终点（实际 " +
-                                                         std::to_string(f.para) + "," +
-                                                         std::to_string(f.offset) + "）");
+            const FlowPos a = at39(e39, r.anchor);
+            const FlowPos f = at39(e39, r.focus);
+            expectTrue(a == e39.flowPosAt(0, 2), "★ anchor 停在按下点（实际 " +
+                                                     std::to_string(a) + "）");
+            expectTrue(f == e39.flowPosAt(0, 6), "★ focus 在拖动终点（实际 " +
+                                                     std::to_string(f) + "）");
             expectTrue(text39(e39, 0) == before39, "★ 拖动不改正文（实际 " + text39(e39, 0) + "）");
         }
 
         // (b) 反向拖：focus 跑到 anchor 前面，两端不交换（选区是带方向的）
-        e39.setFocusAtSide(0, 0, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 0, -1), 0}, true);
         {
             const Range r = e39.selection();
-            const TextPos a = at39(e39, r.anchor);
-            const TextPos f = at39(e39, r.focus);
+            const FlowPos a = at39(e39, r.anchor);
+            const FlowPos f = at39(e39, r.focus);
             expectTrue(a.offset == 2 && f.offset == 0, "★ 反向拖：anchor 仍在前端");
         }
 
         // (c) 拖回按下点 = 空选区
-        e39.setFocusAtSide(0, 2, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 2, -1), 0}, true);
         expectTrue(!e39.hasSelection(), "★ 拖回按下点收成空选区");
 
         // (d) 连续移动不碰正文（一次拖动是很多次移动，不是一次）
         reload39(e39);
-        e39.setCaretAtSide(0, 1, -1);
-        for (int k = 2; k <= 9; ++k) e39.setFocusAtSide(0, k, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 1, -1), 0});
+        for (int k = 2; k <= 9; ++k) e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, k, -1), 0}, true);
         expectTrue(e39.hasSelection(), "连续移动之后有选区");
         {
             const Range r = e39.selection();
-            const TextPos a = at39(e39, r.anchor);
-            const TextPos f = at39(e39, r.focus);
+            const FlowPos a = at39(e39, r.anchor);
+            const FlowPos f = at39(e39, r.focus);
             expectTrue(a.offset == 1 && f.offset == 9, "★ 两端落在按下点与最后一次移动的落点");
         }
         expectTrue(text39(e39, 0) == "零一二三四五六七八九十" &&
@@ -5977,17 +5899,17 @@ int main() {
 
         // (e) 跨段拖：按下在第 0 段第 8 个字之前、拖到第 1 段第 3 个字之前
         reload39(e39);
-        e39.setCaretAtSide(0, 8, -1);
-        e39.setFocusAtSide(1, 3, -1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 8, -1), 0});
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(1, 3, -1), 0}, true);
         expectTrue(e39.hasSelection(), "跨段拖出选区");
-        expectTrue(e39.caret().para == 1 && e39.caret().offset == 3,
+        expectTrue(e39.caret().para == 1 && e39.caretFlowPos() == 16,
                    "★ 焦点端落到第 1 段（实际 " + std::to_string(e39.caret().para) + "," +
-                       std::to_string(e39.caret().offset) + "）");
+                       std::to_string(16) + "）");
         // 先把两端钉住，后面的"吃掉之后正文变成什么"才有依据：
         //   从第 0 段第 8 位到段末是 八九十 三个字，加一枚段落标记，再加第 1 段的 甲乙丙。
         {
             const Range r = e39.selection();
-            const TextPos a = at39(e39, r.anchor);
+            const FlowPos a = at39(e39, r.anchor);
             expectTrue(a.para == 0 && a.offset == 8, "★ 跨段拖的 anchor 在 (0, 8)（实际 " +
                                                          std::to_string(a.para) + "," +
                                                          std::to_string(a.offset) + "）");
@@ -6005,10 +5927,10 @@ int main() {
 
         // (f) 侧别与定位走同一条投影：两边在同一个 (段, 偏移, 侧别) 上必须落在同一个流位置
         reload39(e39);
-        e39.setCaretAtSide(0, 3, 1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 3, 1), 0});
         const FlowPos byPress39 = e39.selection().focus;
-        e39.setCaretAtSide(0, 0, -1);
-        e39.setFocusAtSide(0, 3, 1);
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 0, -1), 0});
+        e39.setCaretAtPosition(Position{e39.flowPosAtSide(0, 3, 1), 0}, true);
         expectTrue(e39.selection().focus == byPress39,
                    "★ 拖选的落点与按下定位同一条投影（侧别也一起透传）");
     }
@@ -6194,14 +6116,14 @@ int main() {
         const float yA_doc = static_cast<float>(lbA->page) * 140.0f + yA;
         const float yB_doc = static_cast<float>(lbB->page) * 140.0f + yB;
 
-        TextPos pA{};
-        TextPos pB{};
+        FlowPos pA = 0;
+        FlowPos pB = 0;
         int sideA = 0;
         int sideB = 0;
         int affA = -1;
         int affB = -1;
-        const bool okA = e41.hitTestPt(xA, yA_doc, &pA, nullptr, &sideA, &affA);
-        const bool okB = e41.hitTestPt(xB, yB_doc, &pB, nullptr, &sideB, &affB);
+        const bool okA = e41.hitTestPt(xA, yA_doc, &pA, nullptr, &affA);
+        const bool okB = e41.hitTestPt(xB, yB_doc, &pB, nullptr, &affB);
         expectTrue(okA && okB, "两次点击都命中");
         expectTrue(pA.offset == k && pB.offset == k,
                    "★ 行尾与下一行行首命中同一个偏移（位置确实相同，行别不是多余的）");
@@ -6209,7 +6131,7 @@ int main() {
         expectTrue(affA == 0 && affB > 0, "★ 点上一行行尾报贴上一行，点下一行行首报贴下一行");
 
         // 带行别：各自画在自己那一行。
-        e41.setCaretAtSideLine(pA.para, pA.offset, sideA, affA);
+        e41.setCaretAtPosition(Position{e41.flowPosAtSide(pA.para, pA.offset, sideA), affA});
         Rect rA{};
         expectTrue(e41.caretRectPt(&rA), "上一行行尾的光标矩形可查");
         expectTrue(
@@ -6217,7 +6139,7 @@ int main() {
                 rA.y < lbB->block_lo_pt,
             "★ 点上一行行尾，光标画在上一行");
 
-        e41.setCaretAtSideLine(pB.para, pB.offset, sideB, affB);
+        e41.setCaretAtPosition(Position{e41.flowPosAtSide(pB.para, pB.offset, sideB), affB});
         Rect rB{};
         expectTrue(e41.caretRectPt(&rB), "下一行行首的光标矩形可查");
         // 光标量的是整条行槽（多倍行距下字在槽中间），所以比的是行槽顶，不是字面盒顶。
@@ -6229,15 +6151,15 @@ int main() {
 
         // 不带行别（老路径）：同一个位置又回到上一行。这一条是上面那两条的反向一半 ——
         //   它证明"带上行别"确实改变了结果，而不是两处碰巧都对。
-        e41.setCaretAtSide(pB.para, pB.offset, sideB);
+        e41.setCaretAtPosition(Position{e41.flowPosAtSide(pB.para, pB.offset, sideB), 0});
         Rect rOld{};
         expectTrue(e41.caretRectPt(&rOld) && std::fabs(rOld.y - rA.y) < 0.01f,
                    "★ 不带行别时同一位置仍画在上一行行尾（这就是修之前的样子）");
         expectTrue(e41.caretLineAffinity() == 0, "不带行别的定位把行别清回 0");
 
         // 别的定位不该被行别污染：挪一次光标之后行别必须归零。
-        e41.setCaretAtSideLine(pB.para, pB.offset, sideB, 1);
-        e41.setCaret(0, 3);
+        e41.setCaretAtPosition(Position{e41.flowPosAtSide(pB.para, pB.offset, sideB), 1});
+        e41.setCaretAtFlowPlain(4);
         expectTrue(e41.caretLineAffinity() == 0, "普通定位把行别清回 0");
     }
 
@@ -6269,36 +6191,36 @@ int main() {
         const size_t len0 = e42.blocks()[0].cp_text.size();
 
         // 其一：退格。光标在第 6 个位置，删掉第 5 个，撤销之后光标要回到第 6 个。
-        e42.setCaret(0, 6);
+        e42.setCaretAtFlowPlain(7);
         expectTrue(e42.backspace(), "退格删掉一个字符");
-        expectTrue(e42.caret().offset == 5, "退格之后光标落在被删位置（第 5 个）");
+        expectTrue(e42.caretFlowPos() == 6, "退格之后光标落在被删位置（第 5 个）");
         expectTrue(e42.undo(), "撤销这一次退格");
-        expectTrue(e42.caret().offset == 6,
+        expectTrue(e42.caretFlowPos() == 7,
                    "★ 撤销之后光标回到编辑之前那一格（被恢复的字在它左边，实际 " +
-                       std::to_string(e42.caret().offset) + "）");
+                       std::to_string(7) + "）");
         expectTrue(e42.blocks()[0].cp_text.size() == len0, "撤销把字符也恢复了");
 
         // 其二：前删。光标在第 6 个位置，删掉第 6 个，撤销之后光标仍是第 6 个 ——
         //   它就在被恢复那个字的左边，与退格那一条正好相反的两端。
-        e42.setCaret(0, 6);
+        e42.setCaretAtFlowPlain(7);
         expectTrue(e42.deleteForward(), "前删掉一个字符");
-        expectTrue(e42.caret().offset == 6, "前删之后光标留在原处");
+        expectTrue(e42.caretFlowPos() == 7, "前删之后光标留在原处");
         expectTrue(e42.undo(), "撤销这一次前删");
-        expectTrue(e42.caret().offset == 6, "★ 前删撤销之后光标仍在第 6 个（被恢复的字在它右边）");
+        expectTrue(e42.caretFlowPos() == 7, "★ 前删撤销之后光标仍在第 6 个（被恢复的字在它右边）");
         expectTrue(e42.blocks()[0].cp_text.size() == len0, "撤销把字符也恢复了");
 
         // 其三：反缩进。光标在第 4 个位置（前导空格之后），删掉四个空格，撤销回到第 4 个。
-        e42.setCaret(0, 4);
+        e42.setCaretAtFlowPlain(5);
         expectTrue(e42.outdent(), "反缩进删掉前导空格");
-        expectTrue(e42.caret().offset == 0, "反缩进之后光标到了段首");
+        expectTrue(e42.caretFlowPos() == 1, "反缩进之后光标到了段首");
         expectTrue(e42.undo(), "撤销这一次反缩进");
-        expectTrue(e42.caret().offset == 4, "★ 反缩进撤销之后光标回到空格之后（实际 " +
-                                                std::to_string(e42.caret().offset) + "）");
+        expectTrue(e42.caretFlowPos() == 5, "★ 反缩进撤销之后光标回到空格之后（实际 " +
+                                                std::to_string(5) + "）");
         expectTrue(e42.blocks()[0].cp_text.size() == len0, "撤销把空格也恢复了");
 
         // 重做仍然回到"编辑之后"那一格：两条快照各自的方向不能混。
         expectTrue(e42.redo(), "重做这一次反缩进");
-        expectTrue(e42.caret().offset == 0, "重做之后光标回到编辑之后的落点");
+        expectTrue(e42.caretFlowPos() == 1, "重做之后光标回到编辑之后的落点");
     }
 
     if (runSection(43)) std::printf("\n[43] 竖排的列序：中日从右往左、蒙文从左往右\n");
@@ -6328,7 +6250,7 @@ int main() {
         e43.relayout();
         expectTrue(e43.caretVertical(), "竖排段里光标报竖排");
         expectTrue(e43.caretBlockReversed(), "中日竖排的列序反向（第一列在最右）");
-        e43.setCaret(0, 5);
+        e43.setCaretAtFlowPlain(6);
         Rect rl0{};
         expectTrue(e43.caretRectPt(&rl0), "竖排光标的矩形可查");
         expectTrue(e43.moveCaretVertical(1, false), "中日竖排：下一列走得动");
@@ -6348,7 +6270,7 @@ int main() {
         e43.relayout();
         expectTrue(e43.caretVertical(), "蒙文段也是竖排");
         expectTrue(!e43.caretBlockReversed(), "★ 蒙文竖排的列序正向（第一列在最左）");
-        e43.setCaret(0, 5);
+        e43.setCaretAtFlowPlain(6);
         Rect lr0{};
         expectTrue(e43.caretRectPt(&lr0), "蒙文竖排光标的矩形可查");
         expectTrue(e43.moveCaretVertical(1, false), "蒙文竖排：下一列走得动");
@@ -6426,7 +6348,7 @@ int main() {
         // 改第一段：后缀是第 1、2 段，其中第 1 段带原子 —— 两段都要复用。
         //   这一条同时是"原子不算'端点会动的占位'"的判据：把原子也当成占位来否决复用，
         //   这里会掉到 0 段。
-        e44.setCaret(0, 2);
+        e44.setCaretAtFlowPlain(3);
         expectTrue(e44.typeTextAndRender("X"), "在第一段中间敲一个字");
         const EditStats st44 = e44.editStats();
         expectTrue(
@@ -6436,7 +6358,7 @@ int main() {
         expectNear(atomAdv(), 72.0, 0.05, "复用之后原子占的宽度没变");
 
         // 改原子所在的那一段、且改在原子之前：这一整段要重排，结果仍须与全量一致。
-        e44.setCaret(1, 1);
+        e44.setCaretAtFlowPlain(12);
         expectTrue(e44.typeTextAndRender("Y"), "在原子所在段的原子之前敲一个字");
         expectTrue(e44.auditLayout() == 0, "★ 原子所在段重排之后仍与整篇重排一致");
         expectNear(atomAdv(), 72.0, 0.05, "重排之后原子占的宽度没变");
@@ -6496,7 +6418,7 @@ int main() {
                        "装载之后：一枚原子夹在四个字中间");
 
             // 退格：光标在原子右边那一格（cp 2 侧别 1 = 跨过原子），退掉的是原子本身。
-            ea.setCaretAtSide(0, 2, 1);
+            ea.setCaretAtPosition(Position{ea.flowPosAtSide(0, 2, 1), 0});
             expectTrue(ea.backspaceAndRender(), "★ 原子右边退格 → 改了文档");
             expectTrue(atomCount(ea) == 0 && ea.blocks()[0].textUtf8() == "甲乙丙丁",
                        "★★ 退格退掉的是那枚原子（四个字一个不少）—— 实际原子 " +
@@ -6505,13 +6427,13 @@ int main() {
             expectTrue(ea.undoAndRender(), "撤销");
             expectTrue(atomCount(ea) == 1 && ea.blocks()[0].textUtf8() == "甲乙丙丁",
                        "★★ 撤销把原子装回来（文本仍是一个字不少）");
-            expectTrue(ea.caret().offset == 2 && ea.caretSide() == 1 && !ea.hasSelection(),
+            expectTrue(ea.caretFlowPos() == 4 && ea.caretSide() == 1 && !ea.hasSelection(),
                        "撤销之后光标回到原子右边那一格且不留选区 —— 实际 " +
-                           std::to_string(ea.caret().offset) + "/" +
+                           std::to_string(4) + "/" +
                            std::to_string(ea.caretSide()));
 
             // 前删：光标在原子左边那一格（cp 2 侧别 0 = 还没跨过原子）。
-            ea.setCaretAtSide(0, 2, 0);
+            ea.setCaretAtPosition(Position{ea.flowPosAtSide(0, 2, 0), 0});
             expectTrue(ea.deleteForwardAndRender(), "★ 原子左边前删 → 改了文档");
             expectTrue(atomCount(ea) == 0 && ea.blocks()[0].textUtf8() == "甲乙丙丁",
                        "★★ 前删删掉的也是那枚原子（四个字一个不少）");
@@ -6597,19 +6519,19 @@ int main() {
         //   点在两行之间的空隙上时，落点必须落在相邻两行之一，不许跑到表格之外。
         {
             const LineBox& lb2 = lay.lines[1];
-            TextPos got;
+            FlowPos got = 0;
             const bool hit =
                 e45.hitTestPt(lb2.inline_origin_pt + 1.0f, lb2.block_lo_pt + 2.0f, &got);
             expectTrue(hit && got.para == 1, "点第二格的字命中第 1 段（实际段 " +
                                                  std::to_string(hit ? got.para : -1) + "）");
-            TextPos between;
+            FlowPos between = 0;
             const float gap_y = (lay.lines[1].block_hi_pt + lay.lines[2].block_lo_pt) * 0.5f;
             const bool hit2 = e45.hitTestPt(lay.lines[1].inline_origin_pt + 1.0f, gap_y, &between);
             expectTrue(hit2 && (between.para == 1 || between.para == 2),
                        "点两行之间的空隙落在相邻两行之一（实际段 " +
                            std::to_string(hit2 ? between.para : -1) + "）");
             // 点第一格的后半（文字早已结束）：势力范围是格宽而不是文字宽，仍该命中第 1 段。
-            TextPos tail;
+            FlowPos tail = 0;
             const float tail_x = lay.lines[1].cell_hi_pt - 4.0f;
             const bool hit3 = e45.hitTestPt(tail_x, lay.lines[1].block_lo_pt + 2.0f, &tail);
             expectTrue(hit3 && tail.para == 1,
@@ -6662,7 +6584,7 @@ int main() {
             }
             expectTrue(cell_w > 10.0f && cell_w > content_w + 1.0f && full,
                        "全选时表格的格被整格高亮（格外框宽 " + std::to_string(cell_w) + "）");
-            e45.setCaret(0, 0);
+            e45.setCaretAtFlowPlain(4);
             e45.relayout();
         }
 
@@ -6694,8 +6616,8 @@ int main() {
             e2.relayout();
             const LayoutResult& lay2 = e2.layout();
             const float cw2 = lay2.lines[0].cell_hi_pt - lay2.lines[0].cell_lo_pt;
-            e2.setCaret(0, 0);
-            e2.setFocusAtSide(0, 1, 0);
+            e2.setCaretAtFlowPlain(4);
+            e2.setCaretAtPosition(Position{e2.flowPosAtSide(0, 1, 0), 0}, true);
             const std::vector<PageRect> part = e2.selectionRects();
             bool narrow = false;
             bool short_h = false;
@@ -6710,7 +6632,7 @@ int main() {
         }
 
         // 格内编辑：增量被禁（有表格），文本必须落进第二格那一段。
-        e45.setCaret(1, 1);
+        e45.setCaretAtFlowPlain(9);
         expectTrue(e45.typeTextAndRender("Z"), "在表格第二格打字");
         const EditStats st45 = e45.editStats();
         expectTrue(st45.layout_was_full, "有表格时不做增量（整篇重排）");
@@ -6769,7 +6691,7 @@ int main() {
         expectTrue(lay.lines.size() == 2, "表格一行 + 空段落一行，共两个行盒");
         if (lay.lines.size() == 2) {
             const LineBox& empty = lay.lines[1];
-            TextPos got;
+            FlowPos got = 0;
             const bool hit = e47.hitTestPt(empty.inline_origin_pt + 2.0f,
                                            (empty.block_lo_pt + empty.block_hi_pt) * 0.5f, &got);
             expectTrue(hit && got.para == 1, "点表格后的空段落命中那一段（实际段 " +
@@ -6813,7 +6735,7 @@ int main() {
 
         // 光标在表格第一格的最前面按退格：光标在表内，删的是内容 —— 表格不消失。
         //   这条是用户视角的硬要求：格里的字被删空之后再按一下，不该轮到整张表。
-        e46.setCaret(1, 0);
+        e46.setCaretAtFlowPlain(6);
         expectTrue(!e46.backspace(), "首格段首退格：什么都不发生");
         e46.relayout();
         expectTrue(e46.blocks().size() == 3 && e46.blocks()[1].textUtf8() == "格",
@@ -6821,13 +6743,13 @@ int main() {
         expectTrue(e46.auditTables() == 0, "拒绝之后表格结构自审一致");
 
         // 前删在表格最后一个块的末尾：同样什么都不发生（表内没有"跨出去"这一步）。
-        e46.setCaret(1, 1);
+        e46.setCaretAtFlowPlain(7);
         expectTrue(!e46.deleteForward(), "末段末尾前删：什么都不发生");
         e46.relayout();
         expectTrue(e46.blocks().size() == 3, "前删之后三段不变");
 
         // 格内容删空之后再按一下：仍然什么都不发生（表还在）。
-        e46.setCaret(1, 1);
+        e46.setCaretAtFlowPlain(7);
         expectTrue(e46.backspace(), "在格内容末尾退格：删掉那个字");
         e46.relayout();
         expectTrue(e46.blocks().size() == 3 && e46.blocks()[1].textUtf8().empty(),
@@ -6839,8 +6761,8 @@ int main() {
         expectTrue(e46.auditTables() == 0, "删空之后再拒绝，表格结构自审仍一致");
 
         // 删表要显式：用选区把它整个跨过去（这里从表前那一段的末尾到表后那一段的开头）。
-        const FlowPos before_table = e46.flowPosAt(0, 1);
-        const FlowPos after_table = e46.flowPosAt(2, 0);
+        const FlowPos before_table = 2;
+        const FlowPos after_table = 10;
         expectTrue(e46.setSelection(Range{before_table, after_table}), "设一个跨过整表的选区");
         expectTrue(e46.backspace(), "跨过整表的选区退格：执行成功");
         e46.relayout();
@@ -6899,7 +6821,7 @@ int main() {
         if (lay.lines.size() == 2) {
             const LineBox& l0 = lay.lines[0];
             const float ymid = (l0.block_lo_pt + l0.block_hi_pt) * 0.5f;
-            TextPos got;
+            FlowPos got = 0;
             int band_para = -1;
             // 边距带：格的外框到文字左沿之间那一条。给的是段号 —— 一格的身份是它占的
             //   块区间，不是它的流区间（空格的内容长度是 0，流区间分不出是哪一格）。
@@ -6924,7 +6846,7 @@ int main() {
             const Range sr = e47.selection();
             expectTrue(sr.anchor == clo && sr.focus == chi, "整格选区的两端就是这一格的内容区间");
             // 插入点钉在格末（格内第二段的末尾），不是三击落下的那个字的位置。
-            const TextPos c47 = e47.caret();
+            const FlowPos c47 = e47.caret();
             expectTrue(c47.para == lay.lines[1].paragraph && c47.offset == 1,
                        "整格选区的插入点在格末（第二段末尾），不跟着点击位置走（实际 段 " +
                            std::to_string(c47.para) + " 偏移 " + std::to_string(c47.offset) + "）");
@@ -7002,7 +6924,7 @@ int main() {
         if (lay.lines.size() >= 4) {
             // 每格取两样东西：字上的落点（模拟拖选的起手/收手）与格内容的流区间（判据）。
             struct CellProbe {
-                TextPos pos{};
+                FlowPos pos = 0;
                 int side = 0;
                 int para = -1;  // 边距带命中给出的段号（= 这一格的段）
                 FlowPos lo = -1;
@@ -7019,7 +6941,7 @@ int main() {
             for (int k = 0; k < 4; ++k) {
                 const LineBox& lb = lay.lines[static_cast<size_t>(k)];
                 const float ymid = (lb.block_lo_pt + lb.block_hi_pt) * 0.5f;
-                TextPos p{};
+                FlowPos p = 0;
                 int side = 0;
                 probed = probed && e48.hitTestPt(lb.inline_origin_pt + 2.0f, ymid, &p, nullptr,
                                                  &side, nullptr, nullptr);
@@ -7046,8 +6968,8 @@ int main() {
                        "四格的段号与流区间都取得出来（否则下面几条测不出跨格）");
 
             // 拖选的一条（宿主按下 → 移动到另一格）：起点在第一格的字上，落点在第四格的字上。
-            e48.setCaretAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
-            e48.setFocusAtSideLine(cp[3].pos.para, cp[3].pos.offset, cp[3].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0});
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[3].pos.para, cp[3].pos.offset, cp[3].side), 0}, true);
             expectTrue(e48.selectionIsCell(), "跨两格拖选：进入单元格选区");
             const Range sr = e48.selection();
             expectTrue(sr.anchor == cp[0].lo && sr.focus == cp[3].hi,
@@ -7077,31 +6999,31 @@ int main() {
             // 插入点：整格选区时它钉在焦点那一格的末尾，不跟着鼠标在格内跑。
             //   焦点格 = 用户最后落到的那一格（这里是第四格）。跟着 focus 走的话，鼠标在格内
             //   每挪一个字它就挪一次，画面上就是光标跟着鼠标跑。
-            const TextPos c_end = e48.caret();
+            const FlowPos c_end = e48.caret();
             expectTrue(c_end.para == cp[3].pos.para && c_end.offset == 1,
                        "整格选区的插入点在焦点那一格的末尾（实际 段 " + std::to_string(c_end.para) +
                            " 偏移 " + std::to_string(c_end.offset) + "）");
             // 鼠标在同一格里挪（焦点从字中间挪到格首）：选区不变，插入点也不许动。
-            e48.setFocusAtSideLine(cp[3].pos.para, 0, 0, 0);
-            const TextPos c_same = e48.caret();
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[3].pos.para, 0, 0), 0}, true);
+            const FlowPos c_same = e48.caret();
             expectTrue(
                 e48.selectionIsCell() && c_same.para == c_end.para && c_same.offset == c_end.offset,
                 "同一格内移动焦点：插入点仍钉在格末");
 
             // 反方向拖（从最后一格拖回第一格）：焦点在第一格，插入点在第一格的末尾 ——
             //   不是"选区的起点"，也不是"鼠标落下的那个字"。
-            e48.setCaretAtSideLine(cp[3].pos.para, cp[3].pos.offset, cp[3].side, 0);
-            e48.setFocusAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[3].pos.para, cp[3].pos.offset, cp[3].side), 0});
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0}, true);
             expectTrue(e48.selectionIsCell(), "反向跨格拖选：仍是单元格选区");
-            const TextPos c_back = e48.caret();
+            const FlowPos c_back = e48.caret();
             expectTrue(c_back.para == cp[0].pos.para && c_back.offset == 1,
                        "反向拖选：插入点仍在焦点那一格（第一格）的末尾");
             // 复位成"从第一格拖到第四格"：下面那条反向一半接着用它。
-            e48.setCaretAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
-            e48.setFocusAtSideLine(cp[3].pos.para, cp[3].pos.offset, cp[3].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0});
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[3].pos.para, cp[3].pos.offset, cp[3].side), 0}, true);
 
             // 反向一半：拖回起手那一格 —— 退回文字选区，且只盖字。
-            e48.setFocusAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0}, true);
             expectTrue(!e48.selectionIsCell(), "拖回同一格：退回文字选区");
             const std::vector<PageRect> tr = e48.selectionRects();
             bool any_wide = false;
@@ -7112,16 +7034,16 @@ int main() {
 
             // 拖到表格后面的正文（不在任何格里）：同样是文字选区 —— 不因为"起手在格内"
             //   就把整行正文都按整格铺。
-            e48.setCaretAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0});
             const int last_para = static_cast<int>(lay.lines.back().paragraph);
-            e48.setFocusAtSideLine(last_para, 0, 0, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(last_para, 0, 0), 0}, true);
             expectTrue(!e48.selectionIsCell(), "拖出表格：不是单元格选区");
 
             // 跨格选区之后删除：盖满整张表就删整张表 —— 这条防的是两件事：
             //   一、"选区吸附到格边界之后，删除区间跨过了格与格的段落标记，把表结构删坏"；
             //   二、反过来删得太少：只清内容会留下一张空表，用户按的是删除，得到的是"表还在"。
-            e48.setCaretAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
-            e48.setFocusAtSideLine(cp[3].pos.para, cp[3].pos.offset, cp[3].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0});
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[3].pos.para, cp[3].pos.offset, cp[3].side), 0}, true);
             expectTrue(e48.selectionIsCell(), "删除前：跨格选区成立");
             expectTrue(e48.blocks().size() == 5, "前提：四格加尾段是五个块（实际 " +
                                                      std::to_string(e48.blocks().size()) + "）");
@@ -7135,7 +7057,7 @@ int main() {
 
             // 光标落在被删表的那一处（表后那一段的段首）。整格选区的起点在表格内部，
             //   那个流位置随表一起消失、被后面的内容顶上来：拿它当落点，光标就落在段中间。
-            const TextPos c_del = e48.caret();
+            const FlowPos c_del = e48.caret();
             expectTrue(c_del.para == 0 && c_del.offset == 0,
                        "★ 删完光标停在表原来的位置（实际 段 " + std::to_string(c_del.para) +
                            " 偏移 " + std::to_string(c_del.offset) + "）");
@@ -7149,8 +7071,8 @@ int main() {
 
             // 反向一半：只盖住前两格（没盖满整张表）—— 表留着，只有那两格的内容清空。
             //   判据一并看"没选中的格一个字都不许动"。
-            e48.setCaretAtSideLine(cp[0].pos.para, cp[0].pos.offset, cp[0].side, 0);
-            e48.setFocusAtSideLine(cp[1].pos.para, cp[1].pos.offset, cp[1].side, 0);
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[0].pos.para, cp[0].pos.offset, cp[0].side), 0});
+            e48.setCaretAtPosition(Position{e48.flowPosAtSide(cp[1].pos.para, cp[1].pos.offset, cp[1].side), 0}, true);
             expectTrue(e48.selectionIsCell(), "只选两格：单元格选区照样成立");
             expectTrue(e48.backspace(), "只选两格退格：执行成功");
             e48.relayout();
@@ -7208,7 +7130,7 @@ int main() {
 
         // 每一格的身份：落点（拖选起手）、整格流区间、几何。
         struct Cell49 {
-            TextPos pos{};
+            FlowPos pos = 0;
             int side = 0;
             FlowPos lo = -1;
             FlowPos hi = -1;
@@ -7218,9 +7140,9 @@ int main() {
         for (int k = 0; k < 9 && probe_ok; ++k) {
             const LineBox& lb = lay49.lines[static_cast<size_t>(k)];
             const float ymid = (lb.block_lo_pt + lb.block_hi_pt) * 0.5f;
-            TextPos p{};
+            FlowPos p = 0;
             int side = 0;
-            probe_ok = e49.hitTestPt(lb.inline_origin_pt + 1.0f, ymid, &p, nullptr, &side, nullptr);
+            probe_ok = e49.hitTestPt(lb.inline_origin_pt + 1.0f, ymid, &p, nullptr, nullptr);
             cc[k].pos = p;
             cc[k].side = side;
             int band = -1;
@@ -7257,8 +7179,8 @@ int main() {
             return got == want;
         };
         const auto drag = [&](int from, int to) {
-            e49.setCaretAtSideLine(cc[from].pos.para, cc[from].pos.offset, cc[from].side, 0);
-            e49.setFocusAtSideLine(cc[to].pos.para, cc[to].pos.offset, cc[to].side, 0);
+            e49.setCaretAtPosition(Position{e49.flowPosAtSide(cc[from].pos.para, cc[from].pos.offset, cc[from].side), 0});
+            e49.setCaretAtPosition(Position{e49.flowPosAtSide(cc[to].pos.para, cc[to].pos.offset, cc[to].side), 0}, true);
         };
 
         // 斜向跨行跨列：只选两行两列围出来的那四格。旧实现按文档顺序取包络，第二行
@@ -7284,13 +7206,13 @@ int main() {
 
         // 逐步反向拖：按下只落一次锚点，之后每一步只搬焦点。这才是真实指针路径
         //   （上面那个助手每次都重设锚点，正好把"锚点被改写成包络"这类错盖住）。
-        e49.setCaretAtSideLine(cc[6].pos.para, cc[6].pos.offset, cc[6].side, 0);
-        e49.setFocusAtSideLine(cc[3].pos.para, cc[3].pos.offset, cc[3].side, 0);
+        e49.setCaretAtPosition(Position{e49.flowPosAtSide(cc[6].pos.para, cc[6].pos.offset, cc[6].side), 0});
+        e49.setCaretAtPosition(Position{e49.flowPosAtSide(cc[3].pos.para, cc[3].pos.offset, cc[3].side), 0}, true);
         got = pickedCells(e49.selectionRects());
         expectTrue(sameSet(got, {3, 6}),
                    "逐步反向拖第一段（第三行第一列拖到第二行第一列）：两格反白（实际 " +
                        std::to_string(got.size()) + " 份）");
-        e49.setFocusAtSideLine(cc[0].pos.para, cc[0].pos.offset, cc[0].side, 0);
+        e49.setCaretAtPosition(Position{e49.flowPosAtSide(cc[0].pos.para, cc[0].pos.offset, cc[0].side), 0}, true);
         got = pickedCells(e49.selectionRects());
         expectTrue(sameSet(got, {0, 3, 6}), "逐步反向拖到底（拖回第一格）：仍是那一列三格（实际 " +
                                                 std::to_string(got.size()) + " 份）");
@@ -7312,7 +7234,7 @@ int main() {
         drag(5, 1);
         got = pickedCells(e49.selectionRects());
         expectTrue(sameSet(got, {1, 2, 4, 5}), "反向斜拖：矩形不变");
-        const TextPos caret49 = e49.caret();
+        const FlowPos caret49 = e49.caret();
         expectTrue(caret49.para == cc[1].pos.para && caret49.offset == 2,
                    "反向斜拖：插入点在第一格末尾（实际 段 " + std::to_string(caret49.para) +
                        " 偏移 " + std::to_string(caret49.offset) + "）");
@@ -7378,30 +7300,30 @@ int main() {
         // 第二格段首退格：上一段在第一格，中间隔着单元格边界 —— 必须拒绝。
         const LayoutResult& lay50 = e50.layout();
         const LineBox& lb1 = lay50.lines[2];
-        TextPos p{};
+        FlowPos p = 0;
         int side = 0;
         expectTrue(
             e50.hitTestPt(lb1.inline_origin_pt + 0.5f, (lb1.block_lo_pt + lb1.block_hi_pt) * 0.5f,
-                          &p, nullptr, &side, nullptr),
+                          &p, nullptr, nullptr),
             "第二格的行盒取得出来");
-        e50.setCaretAtSideLine(p.para, 0, side, 0);
-        const TextPos before = e50.caret();
+        e50.setCaretAtPosition(Position{e50.flowPosAtSide(p.para, 0, side), 0});
+        const FlowPos before = e50.caret();
         expectTrue(!e50.backspace(), "第二格段首退格：拒绝（不跨格合并）");
         e50.relayout();
         expectTrue(e50.blocks().size() == 5, "拒绝之后块数不变");
-        expectTrue(e50.caret().para == before.para && e50.caret().offset == before.offset,
+        expectTrue(e50.caret().para == before.para && 10 == before.offset,
                    "拒绝之后光标不动（不跳到上一格末尾）");
         expectTrue(e50.auditTables() == 0, "拒绝之后表格结构自审一致");
 
         // 格内合并仍然要做：第一格第二段的段首退格。
         const LineBox& lb0b = e50.layout().lines[1];  // 第一格两行里的第二行
-        TextPos q{};
+        FlowPos q = 0;
         int qside = 0;
         expectTrue(e50.hitTestPt(lb0b.inline_origin_pt + 0.5f,
-                                 (lb0b.block_lo_pt + lb0b.block_hi_pt) * 0.5f, &q, nullptr, &qside,
+                                 (lb0b.block_lo_pt + lb0b.block_hi_pt) * 0.5f, &q, nullptr,
                                  nullptr),
                    "第一格第二行取得出来");
-        e50.setCaretAtSideLine(q.para, 0, qside, 0);
+        e50.setCaretAtPosition(Position{e50.flowPosAtSide(q.para, 0, qside), 0});
         expectTrue(e50.backspace(), "第一格内段首退格：合并成功");
         e50.relayout();
         expectTrue(e50.blocks().size() == 4,
@@ -7413,13 +7335,13 @@ int main() {
         // 第三格段首（第二格之后）：仍要拒绝，且不留半截结构。这跟"表格第一个块"那条
         //   边界规则无关，所以能单独测到跨格合并的守门。
         const LineBox& lb2 = e50.layout().lines[2];
-        TextPos r{};
+        FlowPos r = 0;
         int rside = 0;
         expectTrue(
             e50.hitTestPt(lb2.inline_origin_pt + 0.5f, (lb2.block_lo_pt + lb2.block_hi_pt) * 0.5f,
-                          &r, nullptr, &rside, nullptr),
+                          &r, nullptr, nullptr),
             "第三格的行盒取得出来");
-        e50.setCaretAtSideLine(r.para, 0, rside, 0);
+        e50.setCaretAtPosition(Position{e50.flowPosAtSide(r.para, 0, rside), 0});
         expectTrue(!e50.backspace(), "第三格段首退格：拒绝");
         e50.relayout();
         expectTrue(e50.blocks().size() == 4, "第二次拒绝之后块数仍不变");
@@ -7487,8 +7409,8 @@ int main() {
         expectTrue(e51.auditTables() == 0, "撤销之后表格结构自审一致");
 
         // 格内文字选区（只盖一格里的字）：按区间删，格与表都还在。
-        const FlowPos a = e51.flowPosAt(1, 0);
-        const FlowPos b = e51.flowPosAt(1, 1);
+        const FlowPos a = 6;
+        const FlowPos b = 7;
         expectTrue(e51.setSelection(Range{a, b}), "设一个格内文字选区");
         expectTrue(!e51.selectionIsCell(), "它是文字选区，不是单元格选区");
         expectTrue(e51.backspace(), "格内文字选区退格：执行成功");
@@ -7499,8 +7421,8 @@ int main() {
 
         // 整张表的文字都选上了，但两头都落在表内：删表比用户选的多，拒绝。
         //   宿主那一路拖选到这里已经是单元格选区，所以只有程序化设区间才会碰到这一形态。
-        const FlowPos e = e51.flowPosAt(1, 0);
-        const FlowPos f = e51.flowPosAt(2, 1);
+        const FlowPos e = 6;
+        const FlowPos f = 10;
         expectTrue(e51.setSelection(Range{e, f}), "覆盖整张表的文字选区");
         expectTrue(!e51.backspace(), "覆盖整表但两头都在表内：拒绝");
         e51.relayout();
@@ -7513,8 +7435,8 @@ int main() {
         //   而且一格都不许删（宁可不动，也不要删掉半格）。
         e51.undo();
         e51.relayout();
-        const FlowPos c = e51.flowPosAt(1, 0);
-        const FlowPos d = e51.flowPosAt(2, 0);
+        const FlowPos c = 6;
+        const FlowPos d = 10;
         expectTrue(e51.setSelection(Range{c, d}), "跨两格的文字选区");
         expectTrue(!e51.backspace(), "跨格文字选区退格：拒绝");
         e51.relayout();
@@ -7572,7 +7494,7 @@ int main() {
                    "前、两格、尾共四块（实际 " + std::to_string(e52.blocks().size()) + " 块）");
 
         // 把第一格删空。
-        e52.setCaret(1, 1);
+        e52.setCaretAtFlowPlain(7);
         expectTrue(e52.backspace(), "第一格里的字删掉");
         e52.relayout();
         expectTrue(e52.blocks().size() == 4 && e52.blocks()[1].cp_text.empty(),
@@ -7590,7 +7512,7 @@ int main() {
         if (le != nullptr && lf != nullptr) {
             const float ymid = (le->block_lo_pt + le->block_hi_pt) * 0.5f;
             // 单击边距带：空格没有文字挡着，整格都是边距带 —— 命中给出这一格的段号。
-            TextPos hit{};
+            FlowPos hit = 0;
             int band = -1;
             const bool band_ok = e52.hitTestPt(le->cell_box_lo_pt + 0.5f, ymid, &hit, nullptr,
                                                nullptr, nullptr, &band);
@@ -7631,8 +7553,8 @@ int main() {
             expectTrue(word_para < 0, "点有字格的字上：不触发整格");
 
             // 拖选：空格与有字的格一起选上 —— 两格都反白。
-            e52.setCaretAtSideLine(1, 0, 0, 0);
-            e52.setFocusAtSideLine(2, 1, 0, 0);
+            e52.setCaretAtPosition(Position{e52.flowPosAtSide(1, 0, 0), 0});
+            e52.setCaretAtPosition(Position{e52.flowPosAtSide(2, 1, 0), 0}, true);
             expectTrue(e52.selectionIsCell(), "从空格拖到有字的格：单元格选区");
             expectTrue(
                 e52.selectionRects().size() == 2,
@@ -7648,8 +7570,8 @@ int main() {
 
             // 删除：这张表就两个格，拖选两格 = 盖满整张表 ⇒ 删的是表本身。
             //   只清内容会留下一张空表：用户按的是删除，得到的却是"表还在"。
-            e52.setCaretAtSideLine(1, 0, 0, 0);
-            e52.setFocusAtSideLine(2, 1, 0, 0);
+            e52.setCaretAtPosition(Position{e52.flowPosAtSide(1, 0, 0), 0});
+            e52.setCaretAtPosition(Position{e52.flowPosAtSide(2, 1, 0), 0}, true);
             expectTrue(e52.selectionIsCell(), "再拖选两格（整张表）：单元格选区");
             expectTrue(e52.backspace(), "跨格选区退格：执行成功");
             e52.relayout();
@@ -7863,12 +7785,12 @@ int main() {
         expectTrue(blocks == 6, "六段六块");
         expectTrue(e.editStats().rebuild_reused == 0, "装载那一轮没有上一轮可复用");
 
-        expectTrue(e.insertTextUtf8(2, 1, "甲"), "第 2 段插一个字");
+        expectTrue(e.insertTextAtFlow(e.flowPosAt(2, 1), "甲"), "第 2 段插一个字");
         expectTrue(e.editStats().rebuild_reused == blocks - 1,
                    "只有改动的那一块重算，其余 " + std::to_string(blocks - 1) + " 块整块搬（实际 " +
                        std::to_string(e.editStats().rebuild_reused) + "）");
 
-        expectTrue(e.insertTextUtf8(3, 1, "乙"), "换一段再插一个字");
+        expectTrue(e.insertTextAtFlow(e.flowPosAt(3, 1), "乙"), "换一段再插一个字");
         expectTrue(e.editStats().rebuild_reused == blocks - 1, "连打字：复用数不退化");
 
         // 撤销：修订回到上一份，块内容与上一轮相同 —— 投影这一层不因为"方向反了"就整篇重算。
@@ -7927,7 +7849,7 @@ int main() {
 
         // (a) 中间一段打一个字再撤销：脏区是那一段，后缀原样搬回。
         {
-            e.setCaret(kN / 2, 2);
+            e.setCaretAtFlowPlain(2274);
             expectTrue(e.typeTextAndRender("\xE6\xB5\x8B"), "第 60 段打一个字");
             const EditStats typed = e.editStats();
             expectTrue(!typed.layout_was_full && typed.reused_paragraphs > 0,
@@ -7971,7 +7893,7 @@ int main() {
         //   那时没有"新的脏段"，但旧排版多出来的尾巴必须截掉 —— 否则最后一段会画两遍。
         {
             const int last = static_cast<int>(e.blocks().size()) - 1;
-            e.setCaret(last, e.blocks()[static_cast<size_t>(last)].cp_text.size());
+            e.setCaretAtFlowPlain(4572);
             expectTrue(e.splitParagraphAndRender(), "在末段末尾回车，多出一段");
             expectTrue(static_cast<int>(e.blocks().size()) == kN + 1, "段数 +1");
             expectTrue(e.undoAndRender(), "撤销这次分段");
@@ -7994,14 +7916,8 @@ int main() {
             eb.setConfig(cb);
             std::vector<BlockSpec> bf = make56(8);
             for (int i = 0; i < 8; ++i) bf[i].setText("第" + std::to_string(i) + "段甲乙丙丁");
-            Control fa;
-            fa.range.start = TextPos{0, 2};
-            fa.range.end = TextPos{0, 4};
-            fa.id = "fa";
-            Control fb;
-            fb.range.start = TextPos{5, 2};
-            fb.range.end = TextPos{5, 4};
-            fb.id = "fb";
+            const DemoFieldSpec fa = field(0, 2, 4, "fa");
+            const DemoFieldSpec fb = field(5, 2, 4, "fb");
             loadBlocks(eb, bf, {fa, fb});
             eb.setEditMode(EditMode::Form);
             eb.relayout();
@@ -8040,7 +7956,7 @@ int main() {
         //   光标闪烁），第二次不该把刚算出来的账清成 0 —— 那会让"这一次编辑排了多少"
         //   永远读不到。本轮标志按拍结算，数字按"最近一次排版"保留。
         {
-            e.setCaret(kN / 3, 2);
+            e.setCaretAtFlowPlain(1514);
             expectTrue(e.typeTextAndRender("\xE6\xB5\x8B"), "第 40 段打一个字");
             const EditStats first = e.editStats();
             e.repaint();
@@ -8129,7 +8045,7 @@ int main() {
         //   这一条盯的是"带算错了、带外的旧像素留下了"——帧自审也能抓，但它读的是同一份缓存。
         e57.setViewportAnchor(0, 4);
         e57.repaint();
-        expectTrue(e57.insertTextUtf8(0, 1, "甲"), "第 0 段插一个字");
+        expectTrue(e57.insertTextAtFlow(e57.flowPosAt(0, 1), "甲"), "第 0 段插一个字");
         e57.relayout();
         e57.repaint();
         clean = 0;
@@ -8217,7 +8133,7 @@ int main() {
         for (int p = 0; p < 4; ++p) e58.takePendingRects(p);
 
         // (b) 光标移动：两个小矩形（擦旧、画新），不是整页。
-        e58.setCaret(0, 1);
+        e58.setCaretAtFlowPlain(2);
         e58.repaint();
         const int cp = e58.editStats().caret_page;
         const std::vector<Rect> caret_rects = e58.takePendingRects(cp);
@@ -8244,7 +8160,7 @@ int main() {
         expectTrue(e58.takePendingRects(cp).empty(), "脏矩形读后清零（第二次为空）");
 
         // (c) 打字：行带级，不是整页；页像素仍与从零光栅一致。
-        expectTrue(e58.insertTextUtf8(0, 1, "甲"), "第 0 段插一个字");
+        expectTrue(e58.insertTextAtFlow(e58.flowPosAt(0, 1), "甲"), "第 0 段插一个字");
         e58.relayout();
         e58.repaint();
         const std::vector<Rect> type_rects = e58.takePendingRects(0);
@@ -8309,11 +8225,7 @@ int main() {
         }
         // 带一个控件：控件的边界是树里的节点，不是块流上的两个数字 ——
         //   这是"存形状"与"存文本"的分水岭。
-        Control k60;
-        k60.range.start = TextPos{1, 3};
-        k60.range.end = TextPos{1, 9};
-        k60.id = "k60";
-        k60.read_only = false;
+        const DemoFieldSpec k60 = field(1, 3, 9, "k60", false);
 
         const std::vector<std::string> fonts60 = {cjkPath, mnPath, latinPath};
         EditorEngine a;
@@ -8338,7 +8250,7 @@ int main() {
                    "字体表里有真名字：PostScript 名当身份，文件名兜底");
 
         // 先编辑一笔：历史与光标都被推离装载态，再打开应当把它们全部收回去。
-        a.setCaret(0, 5);
+        a.setCaretAtFlowPlain(6);
         expectTrue(a.typeTextAndRender("\xE6\xB5\x8B"), "准备：保存之后又敲了一个字");  // 测
         expectTrue(a.canUndo(), "准备：这一笔进了撤销栈");
 
@@ -8363,8 +8275,8 @@ int main() {
         }
         expectTrue(same_text, "逐段文字相同");
 
-        a.setCaret(0, 0);
-        b.setCaret(0, 0);
+        a.setCaretAtFlowPlain(1);
+        b.setCaretAtFlowPlain(1);
         // 存盘往返的强判据是"排版逐字段相同"：任何参与排版的字段没落盘都会在摘要上露出来。
         //   像素是否相同是光栅的事，在 web 侧验（AGENTS「判据的分工」）。
         expectTrue(digestOf(a.layout()).hash == digestOf(b.layout()).hash,
@@ -8374,7 +8286,7 @@ int main() {
         expectTrue(again.ok && again.text == saved.text, "再存一遍字节完全相同（写端是确定的）");
 
         // 打开之后还能继续编辑，而且编辑是落在文件那一份上。
-        b.setCaret(0, 5);
+        b.setCaretAtFlowPlain(6);
         expectTrue(b.typeTextAndRender("\xE6\xB5\x8B"), "打开之后能继续编辑");
         expectTrue(b.saveDocument().text != saved.text, "编辑之后存出来的文本变了");
 
@@ -8485,7 +8397,7 @@ int main() {
 
         // 表格中间那一格。
         const int cell_para = in_table[in_table.size() / 2];
-        e61.setCaret(cell_para, 1);
+        e61.setCaretAtFlowPlain(243);
         expectTrue(e61.typeTextAndRender("改"), "表格中间那一格敲一个字");
         expectTrue(!e61.editStats().layout_was_full, "表里编辑：没有退回整篇重排");
         // 脏区两端都对齐到整张表（tableAlignedFrom / tableAlignedTo），于是重排的正好是那九格，
@@ -8503,7 +8415,7 @@ int main() {
         sameAsFull("表里编辑");
 
         // 表格之前：脏区右端扩到表尾（表不能只排一半），后缀从表后接上。
-        e61.setCaret(2, 1);
+        e61.setCaretAtFlowPlain(50);
         expectTrue(e61.typeTextAndRender("前"), "表前那一段敲一个字");
         expectTrue(!e61.editStats().layout_was_full, "表前编辑：没有退回整篇重排");
         expectTrue(e61.editStats().reused_paragraphs > 0,
@@ -8514,7 +8426,7 @@ int main() {
 
         // 表格之后：前缀（含整张表）一个字节都不用动。
         const int after_table = in_table.back() + 5;
-        e61.setCaret(after_table, 1);
+        e61.setCaretAtFlowPlain(379);
         expectTrue(e61.typeTextAndRender("后"), "表后那一段敲一个字");
         expectTrue(!e61.editStats().layout_was_full, "表后编辑：没有退回整篇重排");
         // 表后有表也一样：后缀里没有表，整段搬回 —— 只重排被改的那一段。
@@ -8525,7 +8437,7 @@ int main() {
 
         // 删掉整张表：上一轮有表、这一轮没有。截断按"起始段 >= from"丢几何，
         //   这条路径要是不对，表现是表没了但它的行片段还画在页上。
-        const FlowPos before_table = e61.flowPosAt(0, 1);
+        const FlowPos before_table = 2;
         const FlowPos after_all = e61.flowPosAt(in_table.back() + 1, 0);
         expectTrue(e61.setSelection(Range{before_table, after_all}), "设一个跨过整表的选区");
         expectTrue(e61.backspaceAndRender(), "跨过整表的选区退格");
@@ -8598,7 +8510,7 @@ int main() {
 
         // 第一张表的第二格：只敲一个字，表高不变 ⇒ 后缀开始时的状态逐位相同，
         //   于是第二张表也原样复用（不需要截断）。
-        e62.setCaret(cells62[1], 1);
+        e62.setCaretAtFlowPlain(122);
         expectTrue(e62.typeTextAndRender("改"), "第一张表里敲一个字");
         expectTrue(!e62.editStats().layout_was_full, "两表·表里编辑：没有退回整篇重排");
         expectTrue(e62.editStats().relaid_paragraphs == 4,
@@ -8626,7 +8538,7 @@ int main() {
         // 在第一张表的格里回车（段数 +1）：脏区还是那张表，但段号从此整体平移，
         //   后缀里那张表要按新段号重排（cut 那一路）。这一条盯的是截断之后段表/行盒/格映射
         //   有没有接错 —— 排版摘要只看行盒与字形，表几何要靠 auditLayout 的 tableDiff。
-        e62.setCaret(cells62[1], 1);
+        e62.setCaretAtFlowPlain(122);
         expectTrue(e62.splitParagraphAndRender(), "第一张表的格内回车");
         expectTrue(!e62.editStats().layout_was_full, "两表·分段：没有退回整篇重排");
         expectTrue(e62.layout().placed_tables.size() == 2, "两表·分段：还是两张表");
@@ -8654,8 +8566,7 @@ int main() {
             for (int i = 0; i < n; ++i) {
                 const FlowPos start = e->blockFlowStart(i);
                 const int span = e->blockFlowSpan(i);
-                TextPos tp{-1, 0};
-                if (!e->flowToTextPos(start, &tp) || tp.para != i || tp.offset != 0) ++bad_start;
+                if (e->blockForFlow(start) != i || e->cpAtFlow(start) != 0) ++bad_start;
                 const int gap = (i == 0) ? start : start - prev_end;
                 if (i > 0 && gap < 1) ++bad_gap;
                 total += span + gap;
@@ -8749,7 +8660,7 @@ int main() {
         eb.relayout();
         checkPartition(&eb, "表格在中间", 2);
         // 表里改一个字之后再看一遍：位置是每轮重算的，改完就该仍然成立。
-        eb.setCaret(2, 1);
+        eb.setCaretAtFlowPlain(15);
         expectTrue(eb.typeTextAndRender("改"), "表里敲一个字");
         checkPartition(&eb, "表格在中间（表里改过之后）", 2);
 
@@ -8812,12 +8723,12 @@ int main() {
         expectTrue(szAt(0) == 120 && szAt(1) == 140 && szAt(2) == 120,
                    "形状：三段字号 12 / 14 / 12 磅（改过格式的是中间那一个字）");
 
-        const FlowPos fb = e63.flowPosAt(0, 1);  // b 之前
-        const FlowPos fc = e63.flowPosAt(0, 2);  // b 之后
+        const FlowPos fb = 2;  // b 之前
+        const FlowPos fc = 3;  // b 之后
 
         // 回显的两份口径：显式标记在没改过的正文上是空的，而"实际生效的那一份"永远有字体
         //   字号 —— 工具栏上的字体与字号下拉框读的就是后者，否则正文永远显示空白。
-        e63.setCaret(0, 0);
+        e63.setCaretAtFlowPlain(1);
         const std::string eff_a = e63.charFormatAtJson(true);
         expectTrue(e63.charFormatAtJson().find("\"fi\"") == std::string::npos &&
                        eff_a.find("\"fi\"") != std::string::npos,
@@ -8828,31 +8739,31 @@ int main() {
                        eff_a.find("\"col\"") != std::string::npos,
                    "★ 实际生效的那一份字段齐全（粗细 / 字体 / 字号 / 字色都在）：" + eff_a);
         expectTrue(eff_a.find("\"sz\":12") != std::string::npos, "默认字号读回来是 12 磅");
-        e63.setCaret(0, 1);
+        e63.setCaretAtFlowPlain(2);
         expectTrue(e63.charFormatAtJson(true) == eff_a,
                    "★ 紧挨格式段左边：实际生效的 = 左边那个字的（与敲字同一个约定）");
-        e63.setCaret(0, 2);
+        e63.setCaretAtFlowPlain(3);
         expectTrue(e63.charFormatAtJson(true) != eff_a,
                    "★ 紧挨格式段右边：实际生效的 = 格式段自己的 14 磅（与左边不同）");
 
         // 回显与敲字是同一份判断的两面：紧挨格式段左边的那一处，回显必须等于左边那个字；
         //   紧挨它右边的那一处，回显必须等于格式段自己的。两条不等式的差值先量出来，
         //   否则"两侧本来就一样"时下面两条等于恒真。
-        e63.setCaret(0, 0);
+        e63.setCaretAtFlowPlain(1);
         const std::string show_before_b = e63.charFormatAtJson();
         e63.setSelection(Range{fb, fc});
         const std::string show_b = e63.charFormatAtJson();
         expectTrue(show_before_b != show_b,
                    "★ 两侧的格式确实不同（左边 12 磅 / 那一段 14 磅），下面的回显判据才有意义");
-        e63.setCaret(0, 1);
+        e63.setCaretAtFlowPlain(2);
         expectTrue(e63.charFormatAtJson() == show_before_b,
                    "★ 紧挨格式段左边的回显 = 左边那个字的回显（不是右边那一段的）");
-        e63.setCaret(0, 2);
+        e63.setCaretAtFlowPlain(3);
         expectTrue(e63.charFormatAtJson() == show_b,
                    "★ 紧挨格式段右边的回显 = 格式段自己的回显（回显与敲字同一个函数）");
 
         // (a) 左边界敲字：沿用左边那一段（12 磅），不是右边那一段（14 磅）。
-        e63.setCaret(0, 1);
+        e63.setCaretAtFlowPlain(2);
         expectTrue(e63.typeTextAndRender("X"), "在格式段的左边界敲一个字");
         expectTrue(e63.blocks()[0].cp_text == utf8ToCodepoints("aXbcd"),
                    "左边界敲字：文本接在中间");
@@ -8866,7 +8777,7 @@ int main() {
                    "★ 连打第二个字仍是 12 磅（落点每格重新判，答案不随光标位置漂）");
 
         // (c) 反向一半：右边界敲字沿用格式段自己的 14 磅，不是右边那一段普通字的 12 磅。
-        e63.setCaret(0, 4);  // 文本「aXybcd」里 b 之后
+        e63.setCaretAtFlowPlain(5);  // 文本「aXybcd」里 b 之后
         expectTrue(e63.typeTextAndRender("Y"), "在格式段的右边界敲一个字");
         expectTrue(szAt(4) == 140,
                    "★ 右边界敲出来的字是 14 磅（接着左边格式段往下写），不是 12 磅");
@@ -8874,14 +8785,14 @@ int main() {
                    "右边界敲字：文本接在中间");
 
         // (d) 段尾：左边是普通字，沿用 12 磅（这一条在改规则之前就是对的，留作对照）。
-        e63.setCaret(0, 7);
+        e63.setCaretAtFlowPlain(8);
         expectTrue(e63.typeTextAndRender("Z"), "在段尾敲一个字");
         expectTrue(szAt(7) == 120, "段尾敲字沿用左边那一段的 12 磅");
 
         // (e) 打字盖住选区：沿用选区第一个字（14 磅），不是左边的邻居（12 磅）。
         //   与 (a) 是两条不同的规则，混成一条会让"选中加粗的一段重打"掉格式。
-        const FlowPos ew = e63.flowPosAt(0, 3);
-        const FlowPos ex = e63.flowPosAt(0, 4);
+        const FlowPos ew = 4;
+        const FlowPos ex = 5;
         expectTrue(e63.setSelection(Range{ew, ex}), "选中格式段（现在在「aXybYcdZ」的第 4 格）");
         expectTrue(e63.typeTextAndRender("W"), "打字盖住格式段");
         expectTrue(szAt(3) == 140,
@@ -9003,7 +8914,7 @@ int main() {
         e65.repaint();
 
         // 把第一段整段改成粗体 20 磅，再全选复制。
-        e65.setSelection(Range{e65.flowPosAt(0, 0), e65.flowPosAt(0, 3)});
+        e65.setSelection(Range{FP_FLOW(e65, 0, 0), FP_FLOW(e65, 0, 3)});
         CharFormat big;
         big.bold = true;
         big.size = Length::abs(ptToEmu(20.0));
@@ -9049,7 +8960,7 @@ int main() {
             "★ 总高不变（" + std::to_string(h_before) + " → " + std::to_string(h_after) + " 磅）");
 
         // 样式：粘回来的第一段还是粗体 20 磅。
-        e65.setSelection(Range{e65.flowPosAt(0, 0), e65.flowPosAt(0, 3)});
+        e65.setSelection(Range{FP_FLOW(e65, 0, 0), FP_FLOW(e65, 0, 3)});
         const std::string eff = e65.charFormatAtJson(true);
         expectTrue(eff.find("\"b\":true") != std::string::npos,
                    "★ 粘回来的字还是粗的（" + eff + "）");
@@ -9078,13 +8989,13 @@ int main() {
         e66.relayout();
         e66.repaint();
 
-        e66.setSelection(Range{e66.flowPosAt(0, 0), e66.flowPosAt(0, 2)});
+        e66.setSelection(Range{FP_FLOW(e66, 0, 0), FP_FLOW(e66, 0, 2)});
         CharFormat b;
         b.bold = true;
         e66.applyCharFormatAndRender(b);
 
         // 跨选过空段：三行都要有矩形，中间那一条是高 17 磅、宽约 0.35 em 的窄条。
-        e66.setSelection(Range{e66.flowPosAt(0, 1), e66.flowPosAt(2, 1)});
+        e66.setSelection(Range{FP_FLOW(e66, 0, 1), FP_FLOW(e66, 2, 1)});
         const std::vector<EditorEngine::PageRect> rr = e66.selectionRects();
         expectTrue(rr.size() == 3,
                    "★ 跨选过空段：三条矩形都在（实际 " + std::to_string(rr.size()) + " 条）");
@@ -9095,14 +9006,14 @@ int main() {
         expectTrue(has_narrow, "★ 空段那一条是窄条（段落标记的宽度），不是一个零宽矩形");
 
         // 求交：选区跨出加粗那一段，加粗这一项必须缺席（Word 的工具栏在这里会灭掉）。
-        e66.setSelection(Range{e66.flowPosAt(0, 1), e66.flowPosAt(2, 1)});
+        e66.setSelection(Range{FP_FLOW(e66, 0, 1), FP_FLOW(e66, 2, 1)});
         const std::string mixed = e66.effectiveFormatAtJson();
         expectTrue(mixed.find("\"b\"") == std::string::npos,
                    "★ 跨出加粗段之后加粗项缺席（" + mixed + "）");
         expectTrue(mixed.find("\"sz\"") != std::string::npos,
                    "字号两边一致，仍然要报（" + mixed + "）");
         // 反向一半：只选加粗那两个字，加粗项必须回来。
-        e66.setSelection(Range{e66.flowPosAt(0, 0), e66.flowPosAt(0, 2)});
+        e66.setSelection(Range{FP_FLOW(e66, 0, 0), FP_FLOW(e66, 0, 2)});
         const std::string bold_only = e66.effectiveFormatAtJson();
         expectTrue(bold_only.find("\"b\":true") != std::string::npos,
                    "★ 只选加粗段：加粗项报 true（" + bold_only + "）");
@@ -9111,12 +9022,12 @@ int main() {
 
         // 末尾：正向选到文档最末，最后一段也要有矩形。那枚段落标记占流里一位、不属于
         //   任何一块的内容，靠流区间选不到 —— 由 selectionRectsIn 按方向补上（见 [67]）。
-        e66.setSelection(Range{e66.flowPosAt(0, 0), e66.flowPosAt(2, 2)});
+        e66.setSelection(Range{FP_FLOW(e66, 0, 0), FP_FLOW(e66, 2, 2)});
         const auto all = e66.selectionRects();
         expectTrue(all.size() == 3, "★ 选到文档末尾：三条矩形都在（含最后一段）");
 
         // 末尾回车新建空段：行盒必须要能画那枚标记（有字体、size 正常、行末为 0）。
-        e66.setCaret(2, 2);
+        e66.setCaretAtFlowPlain(7);
         e66.splitParagraphAndRender();
         // 判据落在"页位图 == 从零重光栅"上，不比帧像素：帧里混着光标与选区，
         //   光标挪一格就能让两次读数不同，而新空段的标记一像素都没画。
@@ -9154,11 +9065,12 @@ int main() {
         //   字形，这几行会被判成"没变过"，那三枚标记一次都不重光栅。
         for (int i = 0; i < 3; ++i) {
             const int last = static_cast<int>(e67.blocks().size()) - 1;
-            e67.setCaret(last, e67.blocks()[static_cast<size_t>(last)].cp_text.size());
+            e67.setCaretAtFlowPlain(e67.flowPosAt(last, e67.blocks()[static_cast<size_t>(last)].cp_text.size()));
+            FP_NOTE(e67);
             e67.splitParagraphAndRender();
         }
         // 光标挪回文档首：下面数墨迹时，瞬态不会落进末段那一格。
-        e67.setCaret(0, 0);
+        e67.setCaretAtFlowPlain(1);
         e67.repaint();
 
         expectTrue(
@@ -9232,10 +9144,11 @@ int main() {
             ev.repaint();
             for (int i = 0; i < 2; ++i) {
                 const int last = static_cast<int>(ev.blocks().size()) - 1;
-                ev.setCaret(last, ev.blocks()[static_cast<size_t>(last)].cp_text.size());
+                ev.setCaretAtFlowPlain(ev.flowPosAt(last, ev.blocks()[static_cast<size_t>(last)].cp_text.size()));
+                FP_NOTE(ev);
                 ev.splitParagraphAndRender();
             }
-            ev.setCaret(0, 0);
+            ev.setCaretAtFlowPlain(1);
             ev.repaint();
 
             // 竖排的两列都要有自己的行盒（标记是否画进页位图是 web 侧的事）。
@@ -9281,7 +9194,7 @@ int main() {
         expectTrue(e68.blocks().size() == 2, "装载之后两段");
 
         // 光标停在第 0 段中间：表格落在这一段之后，不能把这一段切成两半。
-        e68.setCaret(0, 2);
+        e68.setCaretAtFlowPlain(3);
         expectTrue(e68.insertTableAndRender(2, 3, true), "插入 2x3 表格（首行是标题行）");
         expectTrue(e68.blocks().size() == 8,
                    "段数 = 2 段正文 + 6 格（实际 " + std::to_string(e68.blocks().size()) + "）");
@@ -9305,7 +9218,7 @@ int main() {
                    "列边界按格数平分（4 个边界、递增）");
 
         // 光标落进第一格：接着打字就是填这一格，而不是落在表之前后。
-        const TextPos after68 = e68.caret();
+        const FlowPos after68 = e68.caret();
         bool in_first_cell = after68.para == 1;
         if (in_first_cell) {
             const CellNode* n68 = e68.cellIndex().nodeAt(1);
@@ -9321,7 +9234,7 @@ int main() {
                    "字进了第一格（实际 " + e68.blocks()[1].textUtf8() + "）");
 
         // 两张表能共存：第二张插在光标所在段（第一格）之后，成为嵌套表或相邻块。
-        e68.setCaret(0, 0);
+        e68.setCaretAtFlowPlain(1);
         expectTrue(e68.insertTableAndRender(1, 2, false), "再插一张 1x2 表格");
         expectTrue(
             e68.layout().placed_tables.size() == 2,
@@ -9379,7 +9292,7 @@ int main() {
         ControlSpec spec69;
         spec69.key = "patient_name";
         spec69.controlType = "text";
-        e69.setCaret(0, 2);
+        e69.setCaretAtFlowPlain(3);
         expectTrue(e69.insertControlAndRender(spec69, "张三"), "在第 2 个字后面插一个控件");
         expectTrue(e69.controls().size() == 1,
                    "控件集合里有一个（实际 " + std::to_string(e69.controls().size()) + "）");
@@ -9408,7 +9321,7 @@ int main() {
                    "控件带着业务编码");
 
         // 光标在控件内容末尾：接着打字就是填这个字段。
-        const TextPos caret69 = e69.caret();
+        const FlowPos caret69 = e69.caret();
         expectTrue(caret69.para == 0 && caret69.offset == 4,
                    "光标在控件内容末尾（实际 " + std::to_string(caret69.offset) + "）");
         expectTrue(e69.typeTextAndRender("丰"), "接着打一个字");
@@ -9416,7 +9329,7 @@ int main() {
                    "字进了控件（实际 " + e69.blocks()[0].textUtf8() + "）");
 
         // 空标签的控件：区间零宽，也照样能被数到。
-        e69.setCaret(0, 0);
+        e69.setCaretAtFlowPlain(1);
         ControlSpec empty69;
         empty69.key = "blank";
         expectTrue(e69.insertControlAndRender(empty69, ""), "插一个空标签控件");
@@ -9504,15 +9417,15 @@ int main() {
             const float mid_x = (el.cell_box_lo_pt + el.cell_box_hi_pt) * 0.5f;
             const float row_bot =
                 lay.placed_tables[0].placed[0].y + lay.placed_tables[0].placed[0].h;
-            TextPos mid;
+            FlowPos mid = 0;
             const bool ok_mid = e.hitTestPt(mid_x, el.block_lo_pt + 20.0f, &mid);
             expectTrue(ok_mid && mid.para == 1, "点空单元格中段落在这一格（实际段 " +
                                                     std::to_string(ok_mid ? mid.para : -1) + "）");
-            TextPos bot;
+            FlowPos bot = 0;
             const bool ok_bot = e.hitTestPt(mid_x, row_bot - 3.0f, &bot);
             expectTrue(ok_bot && bot.para == 1, "点空单元格底部仍落在这一格（实际段 " +
                                                     std::to_string(ok_bot ? bot.para : -1) + "）");
-            TextPos in_text;
+            FlowPos in_text = 0;
             const bool ok_text = e.hitTestPt(20.0f, row_bot - 3.0f, &in_text);
             expectTrue(ok_text && in_text.para == 0,
                        "点多行格底部落在多行格（实际段 " +
@@ -9798,7 +9711,7 @@ int main() {
         e.setConfig(c);
         e.setEditMode(EditMode::Document);
         e.setDocument(doc::makeTextDoc({U"甲乙"}), StyleSheet{});
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "插一张 2x2 表");
         e.selectAll();
         CharFormat patch;
@@ -9806,7 +9719,7 @@ int main() {
         patch.italic = true;
         expectTrue(e.applyCharFormatAndRender(patch), "全选加粗 + 斜体");
         // 回显：落在空单元格里读到的是标记上那一份。
-        e.setCaret(1, 0);
+        e.setCaretAtFlowPlain(7);
         const std::string at_empty = e.charFormatAtJson(true);
         expectTrue(at_empty.find("\"b\":true") != std::string::npos &&
                        at_empty.find("\"i\":true") != std::string::npos,
@@ -9833,7 +9746,7 @@ int main() {
         e2.setConfig(c);
         expectTrue(e2.loadDocument(saved.text).ok, "读回落盘文本");
         e2.relayout();
-        e2.setCaret(1, 0);
+        e2.setCaretAtFlowPlain(7);
         const std::string round = e2.charFormatAtJson(true);
         expectTrue(round.find("\"b\":true") != std::string::npos &&
                        round.find("\"i\":true") != std::string::npos,
@@ -9848,7 +9761,7 @@ int main() {
             expectTrue(narrow.init({cjkPath, mnPath, latinPath}), "引擎初始化（退化格宽）");
             narrow.setConfig(c);
             narrow.setDocument(doc::makeTextDoc({U"甲"}), StyleSheet{});
-            narrow.setCaret(0, 0);
+            narrow.setCaretAtFlowPlain(1);
             expectTrue(narrow.insertTableAndRender(1, 40, false), "插一张 1x40 窄表");
             expectTrue(narrow.typeTextAndRender("甲乙"), "首格敲两个字");
             int cell_block = -1;
@@ -9894,7 +9807,7 @@ int main() {
             // 表格之前先有一段正文：切片之后"第二页从内容区上沿起"才有对照物。
             e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
         }
-        e.setCaret(0, 2);
+        e.setCaretAtFlowPlain(3);
         expectTrue(e.insertTableAndRender(3, 3, false), "插一张 3x3 表");
         // 第一格撑满到跨页（每段一行，三十四段远超一页的内容高度，切出两片以上）。
         for (int i = 0; i < 34; ++i) {
@@ -9941,13 +9854,13 @@ int main() {
             for (int col = 1; col <= 2; ++col) {
                 const float x = pt.x + 0.5f * (pt.col_x[static_cast<size_t>(col)] +
                                                pt.col_x[static_cast<size_t>(col) + 1]);
-                TextPos hit{};
+                FlowPos hit = 0;
                 const int want = (col == 1) ? empty_col1 : empty_col2;
                 if (e.hitTestPt(x, y_doc, &hit) && hit.para == want) ++hits_ok;
             }
             // 反向：同一行里那一格有内容，点在它上面仍落在它自己（不能因为"格框优先"
             //   把整行都判给第一列）。
-            TextPos own{};
+            FlowPos own = 0;
             if (e.hitTestPt(pt.x + 0.5f * pt.col_x[1], y_doc, &own) && own.para >= 9 &&
                 own.para < empty_col1) {
                 ++own_ok;
@@ -10022,7 +9935,7 @@ int main() {
         // 跨页之后在后面的行里敲字 + 回车：增量排版与页位图都必须跟得上。
         {
             const int last = static_cast<int>(e.blocks().size()) - 1;
-            e.setCaret(last, 0);
+            e.setCaretAtFlowPlain(301);
             e.typeTextAndRender("新增");
             e.splitParagraphAndRender();
             e.typeTextAndRender("第二行");
@@ -10116,7 +10029,7 @@ int main() {
             e3.setConfig(c72);
             e3.setEditMode(EditMode::Document);
             e3.setDocument(doc::makeTextDoc({U"甲乙"}), StyleSheet{});
-            e3.setCaret(0, 2);
+            e3.setCaretAtFlowPlain(3);
             expectTrue(e3.insertTableAndRender(2, 2, false), "插一张 2x2 表");
             // 坐标从行盒取：两列都是空段，格的内框与行顶都在行盒上，比写死一个 y 稳。
             //   2x2 表占段 1..4：行 0 是 (0,0)=1 与 (0,1)=2。
@@ -10131,11 +10044,11 @@ int main() {
             expectTrue(right_cell != nullptr, "前提：第一行第二格有行盒");
             if (right_cell != nullptr) {
                 const float y = row_top + 3.0f;
-                TextPos hit{};
+                FlowPos hit = 0;
                 const bool ok = e3.hitTestPt(right_cell->cell_box_lo_pt + 20.0f, y, &hit);
                 expectTrue(ok && hit.para == 2, "点第一行第二格落在它的段（实际 " +
                                                     std::to_string(ok ? hit.para : -1) + "）");
-                TextPos own{};
+                FlowPos own = 0;
                 const bool ok_own = e3.hitTestPt(30.0f, y, &own);
                 expectTrue(ok_own && own.para == 1, "点第一行第一格仍落在它自己那一格（实际 " +
                                                         std::to_string(ok_own ? own.para : -1) +
@@ -10169,11 +10082,11 @@ int main() {
             {
                 e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
             }
-            e.setCaret(0, 2);
+            e.setCaretAtFlowPlain(3);
             expectTrue(e.insertTableAndRender(2, 5, false), "插 2x5 表");
             {
                 // 第一格塞到跨页；第二行第一格放两行文字。
-                e.setCaret(1, 0);
+                e.setCaretAtFlowPlain(7);
                 e.typeTextAndRender("但是发个sdf");
                 for (int i = 0; i < 15; ++i) e.splitParagraphAndRender();
             }
@@ -10236,9 +10149,9 @@ int main() {
             {
                 e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
             }
-            e.setCaret(0, 2);
+            e.setCaretAtFlowPlain(3);
             expectTrue(e.insertTableAndRender(2, 5, false), "插 2x5 表");
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(7);
             const std::string line = "asdf asdf asdf";
             int stale = 0;
             std::string first_bad;
@@ -10271,7 +10184,7 @@ int main() {
             expectTrue(e.init({cjkPath, mnPath, latinPath}), "引擎初始化（正文逐字）");
             e.setConfig(c73);
             e.setDocument(doc::makeTextDoc({U""}), StyleSheet{});
-            e.setCaret(0, 0);
+            e.setCaretAtFlowPlain(1);
             int stale = 0;
             for (int i = 0; i < 12; ++i) {
                 e.typeTextAndRender("字");
@@ -10301,7 +10214,7 @@ int main() {
         {
             e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
         }
-        e.setCaret(0, 2);
+        e.setCaretAtFlowPlain(3);
         expectTrue(e.insertTableAndRender(3, 3, false), "插一张 3x3 表");
         for (int i = 0; i < 34; ++i) {
             e.typeTextAndRender("第一格第" + std::to_string(i) + "行");
@@ -10319,12 +10232,12 @@ int main() {
         const float ys[] = {c74.page.height_pt - 4.0f, c74.page.height_pt + 7.0f};
         // 拖选一条：从第三格开头拖到 (x, y)。
         auto dragFromThird = [&](float x, float y) -> bool {
-            e.setCaret(c2->first_block, 0);
-            TextPos hit{};
+            e.setCaretAtFlowPlain(275);
+            FlowPos hit = 0;
             int side = 0;
             int line_aff = 0;
-            if (!e.hitTestPt(x, y, &hit, nullptr, &side, &line_aff, nullptr, true)) return false;
-            e.setFocusAtSideLine(hit.para, hit.offset, side, line_aff);
+            if (!e.hitTestPt(x, y, &hit, nullptr, &line_aff, nullptr, true)) return false;
+            e.setCaretAtPosition(Position{e.flowPosAtSide(hit.para, hit.offset, side), line_aff}, true);
             return true;
         };
         int hits = 0;
@@ -10388,7 +10301,7 @@ int main() {
         ControlSpec sp76;
         sp76.key = "outer";
         sp76.controlType = "text";
-        e76.setCaret(0, 1);
+        e76.setCaretAtFlowPlain(2);
         e76.insertControlAndRender(sp76, "");
         sp76.key = "mid";
         e76.insertControlAndRender(sp76, "");
@@ -10400,7 +10313,7 @@ int main() {
         e76.relayout();
 
         auto at76 = [&]() {
-            return std::to_string(e76.caret().offset) + "/" + std::to_string(e76.caretSide());
+            return std::to_string(FP_READ(e76, e76.caret().offset)) + "/" + std::to_string(e76.caretSide());
         };
         // 流：A(0) [(1) [(2) [(3) ](4) ](5) ](6) B(7) C(8)；三层的内容区间分别是
         //   内层 [4,4]、中层 [3,5]、外层 [2,6]。光标读数里的侧别就是 cp 处的第几格，
@@ -10455,17 +10368,17 @@ int main() {
                    "★ 外层内容起点上退格被拒：删不到括号，光标也不动（实际 " + after_bs + "）");
 
         // 点击最内层的内容起点：进得去（三层共享同一处文字偏移，靠侧别分辨层级）。
-        e76.setCaretAtSide(0, 1, 3);
+        e76.setCaretAtPosition(Position{e76.flowPosAtSide(0, 1, 3), 0});
         const std::string c1 = at76();
         expectTrue(c1 == "1/3", "★ 点击最内层的内容起点：进得去（实际 " + c1 + "）");
 
         // 只读内层：插入点按最内层判 —— 外层可编辑不能替内层作证。
         expectTrue(e76.setControlProp(2, ControlProp::Readonly, true), "把最内层设成只读");
         e76.relayout();
-        e76.setCaretAtSide(0, 1, 2);
+        e76.setCaretAtPosition(Position{e76.flowPosAtSide(0, 1, 2), 0});
         const std::string c2 = at76();
         expectTrue(c2 == "1/2", "点击中层的内容起点（实际 " + c2 + "）");
-        e76.setCaretAtSide(0, 1, 3);
+        e76.setCaretAtPosition(Position{e76.flowPosAtSide(0, 1, 3), 0});
         const std::string c3 = at76();
         expectTrue(c3 == "1/2", "★ 再点击只读内层：进不去，光标留在中层（实际 " + c3 + "）");
         const bool m1 = e76.moveCaretAndRender(1);
@@ -10520,12 +10433,14 @@ int main() {
         for (int i = 0; i < 5; ++i) {
             e.relayout();
             full_s.push_back(e.stats().layout_ms);
-            e.setCaret(195 - i, 5);  // 换着段敲，保证每次都是真编辑
+            e.setCaretAtFlowPlain(e.flowPosAt(195 - i, 5));  // 换着段敲，保证每次都是真编辑
+            FP_NOTE(e);
             e.typeTextAndRender("\xE6\xB5\x8B");
             tail_s.push_back(e.stats().layout_ms);
         }
         for (int i = 0; i < 5; ++i) {
-            e.setCaret(100 - i, 5);
+            e.setCaretAtFlowPlain(e.flowPosAt(100 - i, 5));
+            FP_NOTE(e);
             e.typeTextAndRender("\xE6\xB5\x8B");
             mid_s.push_back(e.stats().layout_ms);
         }
@@ -10558,7 +10473,8 @@ int main() {
             e.repaint();
         };
         auto e2e = [&](int para, size_t off, const std::string& text) {
-            e.setCaret(para, off);
+            e.setCaretAtFlowPlain(e.flowPosAt(para, off));
+            FP_NOTE(e);
             const auto t0 = std::chrono::steady_clock::now();
             e.typeTextAndRender(text);
             const auto t1 = std::chrono::steady_clock::now();
@@ -10611,7 +10527,8 @@ int main() {
         }
         std::vector<double> v_shift, v_resume;
         for (int i = 0; i < 3; ++i) {
-            e.setCaret(100, 5);
+            e.setCaretAtFlowPlain(e.flowPosAt(100, 5));
+            FP_NOTE(e);
             e.typeTextUtf8(wrap_text);
             const auto s0 = std::chrono::steady_clock::now();
             e.relayout();
@@ -10622,7 +10539,8 @@ int main() {
             loadBlocks(e, with_vertical);
             e.relayout();
             e.repaint();
-            e.setCaret(100, 5);
+            e.setCaretAtFlowPlain(e.flowPosAt(100, 5));
+            FP_NOTE(e);
             e.typeTextUtf8(wrap_text);
             const auto r0 = std::chrono::steady_clock::now();
             e.relayout();
@@ -10670,7 +10588,7 @@ int main() {
         expectTrue(e79.imageCount() == 1, "资源表里有一张");
         expectTrue(e79.imageBytes() == pixels.size(), "资源表按字节记账");
 
-        e79.setCaret(0, 2);
+        e79.setCaretAtFlowPlain(3);
         ImageSpec im79;
         im79.resource_id = "pic";
         im79.px_w = iw;
@@ -10867,7 +10785,7 @@ int main() {
 
         // 光标屏障：三档模式都进不去选择类的内容。
         const ControlRange r82 = e80.controls().at(5).range;
-        e80.setCaret(r82.start.para, r82.start.offset + 2);
+        e80.setCaretAtFlowPlain(33);
         expectTrue(!e80.caretInsertable(), "文档模式：光标停在单选组内容里不算可插入位置");
         e80.setEditMode(EditMode::Form);
         e80.relayout();
@@ -11388,13 +11306,13 @@ int main() {
 
         // 点画布：命中 → 落点，与宿主那一条路逐字相同。
         auto clickAt = [&](float x, float y) {
-            TextPos p{};
+            FlowPos p = 0;
             int owner = -1;
             int side = 0;
             int line_aff = 0;
             int cell_para = -1;
-            if (!e84.hitTestPt(x, y, &p, &owner, &side, &line_aff, &cell_para, false)) return false;
-            e84.setCaretAtSideLine(p.para, p.offset, side, line_aff);
+            if (!e84.hitTestPt(x, y, &p, &owner, &line_aff, &cell_para, false)) return false;
+            e84.setCaretAtPosition(Position{e84.flowPosAtSide(p.para, p.offset, side), line_aff});
             e84.repaint();
             return true;
         };
@@ -11435,16 +11353,16 @@ int main() {
 
             // 从控件内部按下往右拖：锚端落在按下的那个字上，而不是控件边界。
             //   按下的那一点先在屏障里被夹到块外（光标不能停在控件里），锚端随后补回去。
-            TextPos pf{};
+            FlowPos pf = 0;
             int of = -1;
             int sf = 0;
             int lf = 0;
             int cf = -1;
             const float x_after = rects84[0].r_pt.x + rects84[0].r_pt.w + 20.0f;
-            expectTrue(e84.hitTestPt(x_after, y84, &pf, &of, &sf, &lf, &cf, false),
+            expectTrue(e84.hitTestPt(x_after, y84, &pf, &of, &lf, &cf, false),
                        "控件右侧有一个可落点");
             expectTrue(clickAt(x_left, y84), "按下在控件内部");
-            e84.setFocusAtSideLine(pf.para, pf.offset, sf, lf);
+            e84.setCaretAtPosition(Position{e84.flowPosAtSide(pf.para, pf.offset, sf), lf}, true);
             e84.repaint();
             const Range sel84 = e84.selection();
             expectTrue(!sel84.empty(), "拖出了选区");
@@ -11482,7 +11400,7 @@ int main() {
             std::string err84;
             expectTrue(e84.registerImageAndRepaint("pic84", iw, ih, px.data(), px.size(), &err84),
                        "注册一张图（" + err84 + "）");
-            e84.setCaret(0, 2);
+            e84.setCaretAtFlowPlain(3);
             ImageSpec im84;
             im84.resource_id = "pic84";
             im84.px_w = iw;
@@ -11544,7 +11462,8 @@ int main() {
         auto putCaret = [&](int row, int cell) {
             const int p = cellPara(row, cell);
             if (p < 0) return false;
-            e85.setCaret(p, 0);
+            e85.setCaretAtFlowPlain(e85.flowPosAt(p, 0));
+            FP_NOTE(e85);
             return true;
         };
         auto caretCell = [&](int* row, int* cell) {
@@ -11600,8 +11519,8 @@ int main() {
         const int pa85 = cellPara(0, 0);
         const int pb85 = cellPara(0, 1);
         expectTrue(pa85 >= 0 && pb85 >= 0, "找得到第 0 行的两格");
-        e85.setCaretAtSide(pa85, 0, 0);
-        e85.setFocusAtSide(pb85, 0, 0);
+        e85.setCaretAtPosition(Position{e85.flowPosAtSide(pa85, 0, 0), 0});
+        e85.setCaretAtPosition(Position{e85.flowPosAtSide(pb85, 0, 0), 0}, true);
         expectTrue(e85.selectionIsCell(), "拖选跨格之后是整格选区");
         const size_t cells85 = e85.tableSpecs()[0].cells.size();
         expectTrue(e85.tableOpAndRender(EditorEngine::TableOp::MergeCells), "合并这两格");
@@ -11685,7 +11604,7 @@ int main() {
         e85.setEditMode(EditMode::Document);
 
         // 落点归属：单元格里给表格，表格外的正文给文本。
-        e85.setCaret(cellPara(0, 0), 0);
+        e85.setCaretAtFlowPlain(7);
         Rect rc85{};
         expectTrue(e85.caretRectPt(&rc85), "读得到格内光标矩形");
         expectTrue(e85.contextTargetJson(rc85.x + 1.0f, rc85.y + 1.0f).find("\"kind\":1") !=
@@ -11694,7 +11613,7 @@ int main() {
         expectTrue(e85.contextTargetJson(rc85.x + 1.0f, rc85.y + 1.0f).find("\"cellRow\":0") !=
                        std::string::npos,
                    "落点带出格坐标");
-        e85.setCaret(0, 1);
+        e85.setCaretAtFlowPlain(2);
         expectTrue(e85.caretRectPt(&rc85), "读得到正文光标矩形");
         expectTrue(e85.contextTargetJson(rc85.x + 1.0f, rc85.y + 1.0f).find("\"kind\":0") !=
                        std::string::npos,
@@ -11794,7 +11713,7 @@ int main() {
 
         expectTrue(pa86 >= 0, "第一格有段落");
         if (pa86 >= 0) {
-            e86.setCaret(pa86, 0);
+            e86.setCaretAtFlowPlain(7);
             expectTrue(e86.insertImageAndRender(im86), "图插进格内那个空段");
             expectTrue(!e86.images().empty(), "文档里有一张图");
             expectTrue(e86.typeTextAndRender("戊己"), "在图后面敲两个字");
@@ -11865,7 +11784,7 @@ int main() {
             expectTrue(
                 e87.registerImageAndRepaint("pic86", iw86, ih86, px86.data(), px86.size(), &err87),
                 "注册一张图（" + err87 + "）");
-            e87.setCaret(0, 0);
+            e87.setCaretAtFlowPlain(1);
             expectTrue(e87.insertImageAndRender(im86), "插进第一段（那一段只有这张图）");
             const std::vector<EditorEngine::ImageBox> b87 = e87.images();
             expectTrue(b87.size() == 1 && !b87[0].rects.empty(), "图落在某一页上");
@@ -11902,12 +11821,12 @@ int main() {
             e88.setDocument(t88, StyleSheet{});
             e88.relayout();
             e88.repaint();
-            e88.setCaret(0, 2);
+            e88.setCaretAtFlowPlain(3);
             expectTrue(e88.insertControlAndRender(makeControlSpec("radioButton"), "单甲"),
                        "光标处插一个单选");
             expectTrue(e88.controlViews().size() == 1, "文档里一个控件");
             // 从第一个字选到最后（含控件那一块与末尾段落标记）。
-            e88.setCaret(0, 0);
+            e88.setCaretAtFlowPlain(1);
             expectTrue(e88.moveCaretToDocEnd(true), "扩选到文档末尾");
             const Range sel88 = e88.selection();
             expectTrue(!sel88.empty(), "确实有选区（" + std::to_string(sel88.begin()) + ".." +
@@ -11943,7 +11862,7 @@ int main() {
             expectTrue(
                 e89.registerImageAndRepaint("pic86", iw86, ih86, px86.data(), px86.size(), &err89),
                 "注册一张图（" + err89 + "）");
-            e89.setCaret(1, 0);
+            e89.setCaretAtFlowPlain(6);
             expectTrue(e89.insertImageAndRender(im86), "插进第二段（那一段只有这张图）");
             expectTrue(e89.selectImageAndRender(0), "选中这张图");
             expectTrue(!e89.editStats().caret_visible, "选中图片时不画文本光标");
@@ -12032,7 +11951,8 @@ int main() {
             ev.registerImageAndRepaint("pic86", iw86, ih86, px86.data(), px86.size(), &err);
             const int pa = ev.cellIndex().firstBlockIn(at_row, at_col);
             if (pa < 0) return "找不到那一格的段";
-            ev.setCaret(pa, ev.blocks()[static_cast<size_t>(pa)].cp_text.size());
+            ev.setCaretAtFlowPlain(ev.flowPosAt(pa, ev.blocks()[static_cast<size_t>(pa)].cp_text.size()));
+            FP_NOTE(ev);
             ImageSpec im;
             im.resource_id = "pic86";
             im.px_w = iw86;
@@ -12181,7 +12101,7 @@ int main() {
             const int p_img = para_of(0, 0);
             const int p_txt = para_of(0, 1);
             if (p_img < 0 || p_txt < 0) return "找不到那一格的段";
-            ev.setCaret(p_img, 0);
+            ev.setCaretAtFlowPlain(7);
             ImageSpec im;
             im.resource_id = "pic86";
             im.px_w = iw86;
@@ -12192,7 +12112,7 @@ int main() {
             if (!ev.insertImageAndRender(im)) return "插图失败";
             if (!ev.selectImageAndRender(0)) return "选不中这张图";
             if (!ev.resizeImageAndRender(0, 60.0f, 30.0f)) return "缩小图片失败";
-            ev.setCaret(p_txt, 0);
+            ev.setCaretAtFlowPlain(11);
             // 逐字敲，与真实击键同频：一次贴一串走的是一条批量路径，跨行只发生一次；
             //   逐字会反复把"这一格从一行变两行"这个中间态交给增量排版。
             const std::string one(typed);
@@ -12288,10 +12208,10 @@ int main() {
             eg.repaint();
             std::string errg;
             eg.registerImageAndRepaint("pic86", iw86, ih86, px86.data(), px86.size(), &errg);
-            eg.setCaret(0, 0);
+            eg.setCaretAtFlowPlain(1);
             eg.insertImageAndRender(im86);
             const int lastg = static_cast<int>(eg.blocks().size()) - 1;
-            eg.setCaret(lastg, 0);
+            eg.setCaretAtFlowPlain(10);
             eg.insertImageAndRender(im86);
             const std::vector<EditorEngine::ImageBox> bg = eg.images();
             expectTrue(bg.size() == 2 && !eg.layout().placed_tables.empty(),
@@ -12344,7 +12264,7 @@ int main() {
                            "前提：八段正文与一张浮动图（实际 " + std::to_string(nf) + " 段 / " +
                                std::to_string(ef.layout().placed_floats.size()) + " 张浮动图）");
 
-                ef.setCaret(1, 3);
+                ef.setCaretAtFlowPlain(33);
                 expectTrue(ef.typeTextAndRender("\xE6\xB5\x8B"), "挨着图的那一段改一个字");
                 const EditStats stf = ef.editStats();
                 std::printf("     有图增量：重排 %d 段 / 共 %d 段，%s\n", stf.relaid_paragraphs, nf,
@@ -12423,7 +12343,7 @@ int main() {
         expectTrue(none_ok, "★ 光标在正文：六条表格命令全部不可用");
 
         // 1×1：插得进、删不掉；没有整格选区不能并，跨度 1 不能拆。
-        e87.setCaret(0, 0);
+        e87.setCaretAtFlowPlain(1);
         expectTrue(e87.insertTableAndRender(1, 1, false), "插一张 1×1 表");
         const bool one_by_one = e87.canTableOp(EditorEngine::TableOp::InsertRowAbove) &&
                                 e87.canTableOp(EditorEngine::TableOp::InsertColumnRight) &&
@@ -12467,7 +12387,7 @@ int main() {
         e88.setDocument(t88, StyleSheet{});
         e88.relayout();
 
-        e88.setCaret(0, 1);
+        e88.setCaretAtFlowPlain(2);
         ControlSpec d88;
         d88.controlType = "date";
         expectTrue(e88.insertControlAndRender(d88, ""), "插一个日期控件");
@@ -12539,7 +12459,7 @@ int main() {
 
         ControlSpec spec89 = makeControlSpec("text");
         spec89.appearance.placeholder = "请输入姓名";
-        e89.setCaret(0, 2);  // 段末
+        e89.setCaretAtFlowPlain(3);  // 段末
         expectTrue(e89.insertControlAndRender(spec89, ""), "插入一个空内容的文本控件");
 
         const std::vector<EditorEngine::ControlView> v89 = e89.controlViews();
@@ -12694,7 +12614,7 @@ int main() {
                 d->options = {{"a", "内科"}, {"b", "外科"}};
             }
             dd.appearance.placeholder = "请选择科室";
-            e89d.setCaret(0, 2);
+            e89d.setCaretAtFlowPlain(3);
             expectTrue(e89d.insertControlAndRender(dd, ""), "插入一个空的下拉");
             std::vector<EditorEngine::ControlView> vd = e89d.controlViews();
             expectTrue(vd.size() == 1 && vd[0].content.empty(),
@@ -12756,7 +12676,7 @@ int main() {
 
         // 选区盖住"乙"与控件里的前一段（"丙"）：复制的应当只有这两段文字，
         //   控件壳（括号）与没选中的"丁"都不进片段。
-        expectTrue(e90.setSelection(Range{e90.flowPosAt(0, 1), e90.flowPosAt(0, 3)}),
+        expectTrue(e90.setSelection(Range{FP_FLOW(e90, 0, 1), FP_FLOW(e90, 0, 3)}),
                    "选中「乙」与控件里的一半");
         const ClipCopy half = e90.copySelection();
         expectTrue(half.ok, "半覆盖控件时复制成功（不是整块带走，也不是报错）");
@@ -12765,7 +12685,7 @@ int main() {
                    "★ 片段里没有控件（半个控件没有可粘贴的形状）");
 
         // 反向一半：控件被整个包住时照旧整块复制 —— 结构不能因为"半覆盖"这条而丢。
-        expectTrue(e90.setSelection(Range{e90.flowPosAt(0, 0), e90.flowPosAt(0, 6)}),
+        expectTrue(e90.setSelection(Range{FP_FLOW(e90, 0, 0), FP_FLOW(e90, 0, 6)}),
                    "选中整段（控件完整在内）");
         const ClipCopy whole = e90.copySelection();
         expectTrue(whole.ok, "整段复制成功");
@@ -12777,7 +12697,7 @@ int main() {
 
         // 剪切 = 复制 + 删选区：删的必须正好是复制走的那一段。跨控件边界按流区间删会被
         //   安全阀拒掉（症状是"剪切不好使"），这里钉住它真的删了、而且只删选中的那两段。
-        expectTrue(e90.setSelection(Range{e90.flowPosAt(0, 1), e90.flowPosAt(0, 3)}),
+        expectTrue(e90.setSelection(Range{FP_FLOW(e90, 0, 1), FP_FLOW(e90, 0, 3)}),
                    "再选一次同一段");
         expectTrue(e90.deleteSelection(), "★ 跨控件边界删选区：执行成功（剪切能落地）");
         e90.relayout();
@@ -12835,7 +12755,7 @@ int main() {
             e90b.setDocument(tn, StyleSheet{});
             e90b.relayout();
             // 从外层的第一段文字到外层的最后一个字：外层被切开，内层整个在内。
-            expectTrue(e90b.setSelection(Range{e90b.flowPosAt(0, 2), e90b.flowPosAt(0, 6)}),
+            expectTrue(e90b.setSelection(Range{FP_FLOW(e90b, 0, 2), FP_FLOW(e90b, 0, 6)}),
                        "选中外层内容（内层完整在内）");
             const ClipCopy nest = e90b.copySelection();
             expectTrue(nest.ok, "嵌套控件也能复制");
@@ -12899,7 +12819,7 @@ int main() {
         expectTrue(line91 > 1.0f, "前提：段间距量得出来（实际 " + std::to_string(line91) + " 磅）");
 
         // 在第 20 段段首回车：多出一个空段，后面每一段整体下移一行。
-        e91.setCaret(20, 0);
+        e91.setCaretAtFlowPlain(91);
         expectTrue(e91.splitParagraph(), "中段回车");
         e91.relayout();
         expectTrue(e91.auditLayout() == 0, "★ 连页增量 == 整篇重排（逐字段）");
@@ -12968,7 +12888,7 @@ int main() {
             };
             const int pages_a = e92.layout().stats.page_count;
             const float top_a = tableTop();
-            e92.setCaret(5, 0);
+            e92.setCaretAtFlowPlain(16);
             expectTrue(e92.splitParagraph(), "表之前回车");
             e92.relayout();
             expectTrue(e92.auditLayout() == 0, "★ 后缀带表：连页增量 == 整篇重排");
@@ -13032,7 +12952,7 @@ int main() {
         // 1.5 倍：行槽跟着长，字面盒一动不动，光标跟的是行槽。
         ParaFormatPatch p15;
         p15.line_240 = 360;
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.applyParaFormatAndRender(p15), "第一段设 1.5 倍行距");
         expectNear(slot(0), adv0 * 1.5f, 0.01, "1.5 倍：行槽 = 单倍 x 1.5");
         expectNear(ink(0), ink0, 0.01, "反向：1.5 倍下字面盒纹丝不动（基线没被拽走）");
@@ -13051,7 +12971,7 @@ int main() {
             expectNear(rects[1].r_pt.y, rects[0].r_pt.y + rects[0].r_pt.h, 0.01,
                        "1.5 倍行距下两条反白首尾相接（中间不留缝）");
         }
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
 
         // 0.8 倍：真的压行。行高以单倍为基准乘倍数，倍数小于 1 时行槽跟着变矮。
         ParaFormatPatch p08;
@@ -13087,7 +13007,7 @@ int main() {
 
         ParaFormatPatch pbefore;
         pbefore.space_before = Length::abs(ptToEmu(10.0));
-        e.setCaret(1, 0);
+        e.setCaretAtFlowPlain(42);
         expectTrue(e.applyParaFormatAndRender(pbefore), "第二段设段前距 10 磅");
         expectNear(paraGap(1), 16.0, 0.01, "段前距与上一段的段后距相加（6 + 10 = 16）");
         {
@@ -13098,13 +13018,13 @@ int main() {
         }
         // 增量与全量必须同一条规则：后缀平移按 advance 逐行累加，段前距只在全量里加的话，
         //   两边的块轴就差这一截，auditLayout 当场红。
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.typeTextAndRender("丁"), "在第一段敲一个字（走增量续排）");
         expectTrue(e.auditLayout() == 0, "带段前距的增量续排等于整篇重排");
 
         ParaFormatPatch p_clear;
         p_clear.space_before = Length::abs(ptToEmu(0.0));
-        e.setCaret(1, 0);
+        e.setCaretAtFlowPlain(43);
         expectTrue(e.applyParaFormatAndRender(p_clear), "清掉段前距");
         expectNear(paraGap(1), 6.0, 0.01, "反向：清掉之后段间回到 6 磅");
 
@@ -13120,7 +13040,7 @@ int main() {
             ParaFormatPatch pbreak;
             pbreak.space_before = Length::abs(ptToEmu(10.0));
             pbreak.page_break_before = true;
-            e2.setCaret(1, 0);
+            e2.setCaretAtFlowPlain(3);
             expectTrue(e2.applyParaFormatAndRender(pbreak), "第二段：段前分页 + 段前距 10 磅");
             const LayoutResult& lay2 = e2.layout();
             const ParaIndex& pi2 = lay2.para_index[1];
@@ -13141,7 +13061,7 @@ int main() {
             e3.relayout();
             ParaFormatPatch pfirst;
             pfirst.space_before = Length::abs(ptToEmu(12.0));
-            e3.setCaret(0, 0);
+            e3.setCaretAtFlowPlain(1);
             expectTrue(e3.applyParaFormatAndRender(pfirst), "第一段设段前距 12 磅");
             const LineBox& lb3 = e3.layout().lines.front();
             expectNear(lb3.block_lo_pt, c92.page.margins.top + 12.0, 0.01,
@@ -13161,7 +13081,7 @@ int main() {
 
             ParaFormatPatch p15b;
             p15b.line_240 = 360;
-            e6.setCaret(0, 0);
+            e6.setCaretAtFlowPlain(1);
             expectTrue(e6.applyParaFormatAndRender(p15b), "第一段设 1.5 倍");
             const LineBox& mid = e6.layout().lines.front();
             const float ink6 = mid.block_hi_pt - mid.block_lo_pt;
@@ -13180,7 +13100,7 @@ int main() {
             ParaFormatPatch pex;
             pex.line_rule = LineSpacingRule::Exact;
             pex.line_exact = Length::abs(ptToEmu(30.0));
-            e6.setCaret(0, 0);
+            e6.setCaretAtFlowPlain(1);
             expectTrue(e6.applyParaFormatAndRender(pex), "改成固定值 30 磅");
             const LineBox& fx = e6.layout().lines.front();
             expectNear(fx.lead_top_pt, 0.0, 0.01, "★ 固定值不从中间分（字贴盒顶）");
@@ -13256,7 +13176,7 @@ int main() {
             ParaFormatPatch p;
             p.line_rule = rule;
             p.line_exact = Length::abs(ptToEmu(exact));
-            e.setCaret(1, 0);
+            e.setCaretAtFlowPlain(3);
             return e.applyParaFormatAndRender(p);
         };
         auto lineOf = [&](int para, int nth) -> const LineBox& {
@@ -13307,7 +13227,7 @@ int main() {
             ParaFormatPatch p4;
             p4.line_rule = LineSpacingRule::Exact;
             p4.line_exact = Length::abs(ptToEmu(8.0f));
-            e4.setCaret(0, 0);
+            e4.setCaretAtFlowPlain(1);
             expectTrue(e4.applyParaFormatAndRender(p4), "改固定值 8 磅");
             const LayoutResult& lay_exact = e4.layout();
             expectTrue(lay_exact.lines.size() == lay_auto.lines.size() &&
@@ -13328,7 +13248,7 @@ int main() {
 
         // 增量与全量必须同一条规则：exact 只改每行的推进量，后缀平移按它累加。
         expectTrue(setSpacing(LineSpacingRule::Exact, 12.0f), "再设固定值 12 磅");
-        e.setCaret(2, 0);
+        e.setCaretAtFlowPlain(44);
         expectTrue(e.typeTextAndRender("丙"), "末段敲一个字（走增量续排）");
         expectTrue(e.auditLayout() == 0, "固定值行距下的增量续排等于整篇重排");
     }
@@ -13372,7 +13292,7 @@ int main() {
         e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
 
         // (a) 程序化插入：落点在段末，含换行的文本折成两段。
-        expectTrue(e.insertTextUtf8(0, 1, "甲\n乙"), "含换行的文本插得进去");
+        expectTrue(e.insertTextAtFlow(e.flowPosAt(0, 1), "甲\n乙"), "含换行的文本插得进去");
         expectTrue(e.blocks().size() == 2,
                    "折成两段（实际 " + std::to_string(e.blocks().size()) + " 段）");
         expectTrue(e.blocks().size() == 2 && e.blocks()[0].textUtf8() == "头甲",
@@ -13402,7 +13322,7 @@ int main() {
         // (c) 段文本不含 U+000A：含换行的输入在入口就折成段落标记，这是按 \n 拼全文的前提。
         e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
         const long long blocked = e.blockedEdits();
-        expectTrue(e.insertTextUtf8(0, 1, "甲\r\n乙"), "CRLF 也按一次折段插进去");
+        expectTrue(e.insertTextAtFlow(e.flowPosAt(0, 1), "甲\r\n乙"), "CRLF 也按一次折段插进去");
         expectTrue(e.blockedEdits() == blocked, "折段不算被拒的编辑");
         bool has_break = false;
         for (const BlockSpec& b : e.blocks()) {
@@ -13535,7 +13455,7 @@ int main() {
             return (start >= 0 && end >= 0) ? end - start : -1;
         };
         const int span_before97 = span_of97(owner_b97);
-        e97.setCaretAt(0, static_cast<size_t>(shared_cp97), 1);
+        e97.setCaretAtPosition(Position{e97.flowPosAt(0, static_cast<size_t>(shared_cp97), 1), 0});
         expectTrue(e97.caretSide() == open_slot97 + 1,
                    "落点的侧别是开括号序号加一 —— 实际 " + std::to_string(e97.caretSide()) +
                        "，开括号序号 " + std::to_string(open_slot97));

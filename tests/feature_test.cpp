@@ -17,6 +17,9 @@
 #include "core/layout/layout.h"
 #include "core/utils/units.h"
 
+#define FP_TAG 200000
+#include "flow_probe.h"
+
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
 #endif
@@ -62,17 +65,17 @@ std::string joinPath(const std::string& dir, const std::string& name) {
  */
 std::string selectedText(const EditorEngine& e) {
     const Range sel = e.selection();
-    TextPos a{};
-    TextPos b{};
-    if (!e.flowToTextPos(sel.begin(), &a) || !e.flowToTextPos(sel.end(), &b)) return std::string();
-    if (a.para != b.para) return std::string();
+    const int a_block = e.blockForFlow(sel.begin());
+    const int b_block = e.blockForFlow(sel.end());
+    if (a_block != b_block) return std::string();
     const std::vector<BlockSpec>& bs = e.blocks();
-    if (a.para < 0 || a.para >= static_cast<int>(bs.size())) return std::string();
-    const std::vector<uint32_t>& text = bs[static_cast<size_t>(a.para)].cp_text;
-    if (b.offset > text.size()) return std::string();
-    return codepointsToUtf8(
-        std::vector<uint32_t>(text.begin() + static_cast<std::ptrdiff_t>(a.offset),
-                              text.begin() + static_cast<std::ptrdiff_t>(b.offset)));
+    if (a_block < 0 || a_block >= static_cast<int>(bs.size())) return std::string();
+    const std::vector<uint32_t>& text = bs[static_cast<size_t>(a_block)].cp_text;
+    const size_t lo = static_cast<size_t>(e.cpAtFlow(sel.begin()));
+    const size_t hi = static_cast<size_t>(e.cpAtFlow(sel.end()));
+    if (hi > text.size() || lo > hi) return std::string();
+    return codepointsToUtf8(std::vector<uint32_t>(text.begin() + static_cast<std::ptrdiff_t>(lo),
+                                                  text.begin() + static_cast<std::ptrdiff_t>(hi)));
 }
 
 /**
@@ -138,7 +141,7 @@ int main() {
         e.setDocument(makeDoc({"患者主诉：反复心悸三天，加重一天。"}));
         e.relayout();
         // "患者主诉：反复心悸三天" —— 心在第 7 位、悸在第 8 位。
-        e.setCaret(0, 8);
+        e.setCaretAtFlowPlain(9);
         Rect r{};
         const Point c = caretCenter(e, &r);
         expectTrue(e.selectWordAtPt(c.x, c.y), "双击落在「悸」上选中了一个词");
@@ -146,14 +149,14 @@ int main() {
         expectTrue(selectedText(e) == "反复心悸三天",
                    "选中的是连续汉字段（实际「" + selectedText(e) + "」）");
         // 标点与汉字分属两类：双击落在逗号上只选标点。
-        e.setCaret(0, 11);
+        e.setCaretAtFlowPlain(12);
         const Point c2 = caretCenter(e, nullptr);
         expectTrue(e.selectWordAtPt(c2.x, c2.y), "双击落在逗号上");
         expectTrue(selectedText(e) == "，", "标点自成一类（实际「" + selectedText(e) + "」）");
         // 空段落没有可选内容：返回假，宿主据此退回落光标。
         e.setDocument(makeDoc({"", ""}));
         e.relayout();
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         const Point c3 = caretCenter(e, nullptr);
         expectTrue(!e.selectWordAtPt(c3.x, c3.y), "空段落双击没有词可选（返回假）");
     }
@@ -163,7 +166,7 @@ int main() {
     {
         e.setDocument(makeDoc({"第一段文字内容", "第二段文字"}));
         e.relayout();
-        e.setCaret(0, 3);
+        e.setCaretAtFlowPlain(4);
         const Point c = caretCenter(e, nullptr);
         expectTrue(e.selectParaAtPt(c.x, c.y), "三击选中整段");
         expectTrue(selectedText(e) == paraText(e, 0), "选中的就是这一段全部文字");
@@ -199,7 +202,7 @@ int main() {
     {
         e.setDocument(makeDoc({"表格前一段"}));
         e.relayout();
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "插入 2x2 表格");
         expectTrue(!e.layout().placed_tables.empty(), "排版里有这张表的几何");
         const PlacedTable pt0 = e.layout().placed_tables.front();
@@ -282,26 +285,25 @@ int main() {
         e.setDocument(makeDoc({"abcdefghij"}));
         e.relayout();
         // 目标点先取：段首那个字的位置。
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         const Point dest = caretCenter(e, nullptr);
         // 选中 "cde"（流位置上第 2..5 位）。
-        const FlowPos lo = e.flowPosAt(0, 2);
-        const FlowPos hi = e.flowPosAt(0, 5);
+        const FlowPos lo = 3;
+        const FlowPos hi = 6;
         expectTrue(e.setSelection(Range{lo, hi}), "选中 cde");
         const auto kindAt = [&e](float x, float y) -> int {
-            TextPos p{};
-            int side = 0;
-            if (!e.hitTestPt(x, y, &p, nullptr, &side)) return -1;
-            return e.dragKindAt(p, side, e.imageAtPt(x, y));
+            FlowPos p = 0;
+            if (!e.hitTestPt(x, y, &p, nullptr, nullptr, nullptr, true)) return -1;
+            return e.dragKindAt(p, 0, e.imageAtPt(x, y));
         };
         expectTrue(kindAt(dest.x, dest.y) == 0, "点在选区之外：不能拖（不会误把落点当起手）");
         // 点在选区里面 → 1。
-        e.setCaret(0, 3);
+        e.setCaretAtFlowPlain(4);
         const Point inside = caretCenter(e, nullptr);
         expectTrue(e.setSelection(Range{lo, hi}), "重新选中 cde");
         expectTrue(kindAt(inside.x, inside.y) == 1, "点在选区里：可以拖选区");
         // 起点那一格不算内部：从选区开头起手往外拖，表达的是"从这里重新选"。
-        e.setCaret(0, 2);
+        e.setCaretAtFlowPlain(3);
         const Point at_lo = caretCenter(e, nullptr);
         expectTrue(e.setSelection(Range{lo, hi}), "再选中 cde");
         expectTrue(kindAt(at_lo.x, at_lo.y) == 0,
@@ -314,8 +316,8 @@ int main() {
         expectTrue(paraText(e, 0) == "abcdefghij", "撤销之后回到原样（一次移动一步撤销）");
 
         // 目标落在选区内部：拒绝。
-        e.setSelection(Range{e.flowPosAt(0, 2), e.flowPosAt(0, 6)});
-        e.setCaret(0, 4);
+        e.setSelection(Range{FP_FLOW(e, 0, 2), FP_FLOW(e, 0, 6)});
+        e.setCaretAtFlowPlain(5);
         const Point same = caretCenter(e, nullptr);
         expectTrue(!e.moveSelectionToPt(same.x, same.y),
                    "目标落回选区内部：拒绝（原地搬没有意义）");
@@ -331,7 +333,7 @@ int main() {
         spec.dpi = 96;
         spec.width = Length::abs(ptToEmu(24.0f));
         spec.height = Length::abs(ptToEmu(24.0f));
-        e.setCaret(0, 10);
+        e.setCaretAtFlowPlain(11);
         const Point imgPt = caretCenter(e, nullptr);
         expectTrue(e.insertImageAndRender(spec), "在段末插图");
         expectTrue(e.imageCount() == 1, "文档里有一张图");
@@ -400,7 +402,7 @@ int main() {
         spec.dpi = 96;
         spec.width = Length::abs(ptToEmu(120.0f));
         spec.height = Length::abs(ptToEmu(80.0f));
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.insertImageAndRender(spec), "在段首插一张 120x80 的图");
         const size_t inline_floats = e.layout().placed_floats.size();
         expectTrue(inline_floats == 0, "行内图不进浮动表");
@@ -570,15 +572,13 @@ int main() {
         if (e.caretRectPt(&caret_rect)) {
             // 命中的落点身份由三样合成：(段, 偏移, 侧别)。侧别只有命中知道 —— 同一个
             //   偏移上压着几枚括号时，它是"点的到底是哪一个插入点"的答案。
-            TextPos at{};
-            int side = 0;
+            FlowPos hit_flow = -1;
             int hit_line = 0;
             const bool hit_ok =
                 e.hitTestPt(caret_rect.x + caret_rect.w * 0.5f, caret_rect.y + caret_rect.h * 0.5f,
-                            &at, nullptr, &side, &hit_line);
+                            &hit_flow, nullptr, &hit_line, nullptr, true);
             expectTrue(hit_ok, "Position：命中测试能返回落点");
             if (hit_ok) {
-                const FlowPos hit_flow = e.flowPosAtSide(at.para, at.offset, side);
                 expectTrue(hit_flow == pos.flow, "Position：光标处命中回到同一个流位置");
                 e.setCaretAtPosition(Position{hit_flow, hit_line});
                 expectTrue(e.caretFlowPos() == hit_flow, "Position：按位置落点摆到命中处");
@@ -616,7 +616,7 @@ int main() {
         // 普通位置：同一个流位置原样读回。
         e.setDocument(makeDoc({"甲乙丙丁"}));
         e.relayout();
-        e.setCaret(0, 2);
+        e.setCaretAtFlowPlain(3);
         const FlowPos f0 = e.caretFlowPos();
         expectTrue(e.setCaretAtPosition(Position{f0, 0}), "Position：普通位置摆得进去");
         expectTrue(e.caretPosition().flow == f0, "Position：普通位置往返恒等");
@@ -653,7 +653,7 @@ int main() {
         // 段间空隙：格边界那几位不是可停位置，归一化到下一段的段首。
         e.setDocument(makeDoc({"表前"}));
         e.relayout();
-        e.setCaret(0, 0);
+        e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "空隙：先插一张表");
         int cell_para = -1;
         if (!e.layout().placed_tables.empty()) {
@@ -698,31 +698,25 @@ int main() {
         inner.controlType = "text";
         e.setDocument(makeDoc({"甲乙丙丁"}));
         e.relayout();
-        e.setCaret(0, 2);
+        e.setCaretAtFlowPlain(3);
         expectTrue(e.insertControlAndRender(inner, "张三"), "等价：先插一个控件");
         e.relayout();
+        // 落一落再读回：写入路径不得把位置挪走（吸附、夹取、行别都不许改位置）。
         int place_diff = 0;
         int place_cases = 0;
-        // 六枚码点（甲乙 + 张三 + 丙丁）：0..6 是全部边界偏移，侧别取 0..2 覆盖三层槽。
-        for (int cp = 0; cp <= 6; ++cp) {
-            for (int side = 0; side <= 2; ++side) {
-                const FlowPos want = e.flowPosAtSide(0, static_cast<size_t>(cp), side);
-                e.setCaretAtSideLine(0, static_cast<size_t>(cp), side, 0);
-                const FlowPos by_text = e.caretFlowPos();
-                e.setCaretAtPosition(Position{want, 0});
-                const FlowPos by_pos = e.caretFlowPos();
-                ++place_cases;
-                if (by_text != want || by_pos != want) ++place_diff;
-            }
+        for (FlowPos f = e.blockFlowStart(0); f <= e.blockFlowStart(0) + 8; ++f) {
+            e.setCaretAtPosition(Position{f, 0});
+            ++place_cases;
+            if (e.caretFlowPos() != f) ++place_diff;
         }
-        expectTrue(place_diff == 0, "等价：定位两条入口落到同一处（" + std::to_string(place_cases) +
+        expectTrue(place_diff == 0, "定位落一次就读回同一个位置（" + std::to_string(place_cases) +
                                         " 个位置，分歧 " + std::to_string(place_diff) + "）");
 
         // 宿主拿这几个读数拼"光标有没有动"的变化键：段号与偏移在控件边界上会重合，
         //   侧别与行别不会。判据钉的是"这几个数确实来自同一次呈现，且和引擎自己的读数
         //   是同一份"——拼字符串的那一端不再有自己的算法。
         {
-            e.setCaret(0, 2);
+            e.setCaretAtFlowPlain(4);
             e.repaint();
             const EditStats st_a = e.editStats();
             expectTrue(st_a.caret_flow == e.caretPosition().flow, "变化键：位置与引擎读数一致");
@@ -740,27 +734,19 @@ int main() {
         // 拖选：anchor 不动，焦点端两条入口给出同一个选区。
         e.setDocument(makeDoc({"甲乙丙丁戊己庚辛"}));
         e.relayout();
-        e.setCaretAtPosition(Position{e.flowPosAt(0, 0), 0});
+        e.setCaretAtPosition(Position{1, 0});
         const TextSelection drag_anchor = e.selectionPositions();
         int drag_diff = 0;
         int drag_cases = 0;
-        for (int cp = 0; cp <= 8; ++cp) {
-            const FlowPos want = e.flowPosAt(0, static_cast<size_t>(cp));
+        for (FlowPos f = e.blockFlowStart(0); f <= e.blockFlowStart(0) + 8; ++f) {
             e.setSelectionPositions(drag_anchor);
-            e.setFocusAtSideLine(0, static_cast<size_t>(cp), 0, 0);
-            const TextSelection by_text = e.selectionPositions();
-            e.setSelectionPositions(drag_anchor);
-            e.setCaretAtPosition(Position{want, 0}, /*extend=*/true);
+            e.setCaretAtPosition(Position{f, 0}, /*extend=*/true);
             const TextSelection by_pos = e.selectionPositions();
             ++drag_cases;
-            if (by_text.focus.flow != by_pos.focus.flow ||
-                by_text.anchor.flow != by_pos.anchor.flow) {
-                ++drag_diff;
-            }
+            if (by_pos.focus.flow != f) ++drag_diff;
         }
-        expectTrue(drag_diff == 0, "等价：拖选两条入口给出同一个选区（" +
-                                       std::to_string(drag_cases) + " 个位置，分歧 " +
-                                       std::to_string(drag_diff) + "）");
+        expectTrue(drag_diff == 0, "拖选落到位就是那个位置（" + std::to_string(drag_cases) +
+                                       " 个位置，分歧 " + std::to_string(drag_diff) + "）");
     }
 
     // 页场景差异：同根不动、版本变一条带、身份变整页、页级项整页。

@@ -26,7 +26,6 @@
 #include "core/doc/flow_types.h"
 #include "core/doc/serialize.h"
 #include "core/doc/session.h"
-#include "core/doc/text_pos.h"
 #include "core/engine/caret.h"
 #include "core/engine/control_geometry.h"
 #include "core/engine/control_spans.h"
@@ -375,16 +374,6 @@ public:
     FlowPos flowPosAtSide(int para, size_t cp_offset, int side) const;
 
     /**
-     * 反向：流位置 → (段, 段内码点偏移)。落在段间（段落标记、节边界）上时归到相邻段的端点上
-     * —— 模型里的位置只有"内容上"的，没有"段间"的。不持树时返回 false。
-     *
-     * @param flow 全局流位置
-     * @param out 写回值
-     * @return true = 翻得出来（不持树时为 false）
-     */
-    bool flowToTextPos(FlowPos flow, TextPos* out) const;
-
-    /**
      * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
      * 两份独立的口径 —— 判据拿两者对拍（见 edit_test 的"位置划分"那一节）。
      *
@@ -494,97 +483,24 @@ public:
     int pageGapPx() const;
 
     /**
-     * 光标。对外坐标仍是 (段, 段内码点偏移)，任何设置入口都会先夹到合法范围、
-     * 再吸附到字素簇边界 —— 所以光标永远不会停在半个 é（e + U+0301）中间。
+     * 程序化定位：把光标摆到这个流位置（不夹屏障）。
      *
-     * 引擎内部的真源是一对全局流位置（selection_ 的 anchor 与 focus，见它的注释），
-     * 段号与段内流位置都由 focus 投影出来。下面这些入口都是"把别的坐标系翻成它"，
-     * 对外接口一个字没变。
+     * 与 setCaretAtPosition 的差别只有一处：这里不夹"用户点不到的地方"。宿主恢复光标、
+     *   判据摆位走这条路 —— 属性面板也要能把光标停进只读字段。
      *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
+     * @param flow 全局流位置
+     * @param line_aff 行别（-1 = 按位置推）
      */
-    void setCaret(int para, size_t offset);
+    void setCaretAtFlowPlain(FlowPos flow, int line_aff = -1);
 
     /**
-     * 按文本坐标定位（重载）。
+     * 摆一次落点并按新的括号计划收口（扩展时再重算整格粒度）。
      *
-     * @param p 文本坐标
+     * @param flow 目标流位置
+     * @param extend true = 只搬焦点端（拖选 / Shift）
+     * @param line_aff 行别（-1 = 按位置推）
      */
-    void setCaret(TextPos p) { setCaret(p.para, p.offset); }
-
-    /**
-     * 带"归属"的定位：点画布时用户点的是某个字段的括号，位置本身（共享边界上的
-     * 那个偏移）分不出是哪一侧，于是把结论一起带进来。归属是侧别的投影，见 setCaretAtSide。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param field 落点归属（控件下标）
-     */
-    void setCaretAt(int para, size_t offset, int field);
-
-    /**
-     * 带归属的定位（重载）。
-     *
-     * @param p 文本坐标
-     * @param field 落点归属（控件下标）
-     */
-    void setCaretAt(TextPos p, int field) { setCaretAt(p.para, p.offset, field); }
-
-    /**
-     * 带侧别的定位：点击（宿主把 hitTestPt 量到的侧别带回来）与文档重建后搬回光标走它。
-     * 侧别见 caretSide 的注释。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     */
-    void setCaretAtSide(int para, size_t offset, int side);
-
-    /**
-     * 带侧别的定位（重载）。
-     *
-     * @param p 文本坐标
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     */
-    void setCaretAtSide(TextPos p, int side) { setCaretAtSide(p.para, p.offset, side); }
-
-    /**
-     * 带侧别与行别的定位（点击落点）。
-     *
-     * 行别说的是"折行处贴哪一行"：一行排满折到下一行时，上一行的末尾与下一行的开头
-     * 是同一个位置（偏移与侧别都一样），光凭位置分不开。默认贴上一行行尾；点下一行的
-     * 行首时点明贴下一行，光标才画在点的地方。行别见 caretLineAffinity。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     * @param line_aff 行别（0 = 贴上一行，大于 0 = 贴下一行）
-     */
-    void setCaretAtSideLine(int para, size_t offset, int side, int line_aff);
-
-    /**
-     * 拖选时的焦点端定位：只搬 focus，anchor 不动。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     * @param line_aff 行别（0 = 贴上一行，大于 0 = 贴下一行）
-     */
-    void setFocusAtSideLine(int para, size_t offset, int side, int line_aff);
-
-    /**
-     * 拖选：把焦点端搬到点击位置，anchor 端不动。
-     *
-     * 与 setCaretAtSide 只差收尾方式：那边两端一起摆到新位置（定位），这边只动 focus。
-     * 按下时宿主先用 setCaretAtSide 定位，于是 anchor 落在按下点；拖动过程中的每一次
-     * 移动都走这里，选区就是从按下点到当前位置那一段。侧别的含义与 setCaretAtSide 相同。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     */
-    void setFocusAtSide(int para, size_t offset, int side);
+    void placeCaretAtFlow(FlowPos flow, bool extend = false, int line_aff = -1);
 
     /**
      * 把光标摆到一个流位置上（绝对）。编辑路径全用它：删除后的落点是删除区间的起点、
@@ -679,10 +595,10 @@ public:
      * 段号来自命中（hitTestPt 的 out_cell_para），因为"哪一格"是几何问题 —— 引擎不提供
      * 按表号行号列号选格那一层：跨页拆行时行的逻辑号与画面对不上，而用户点的是画面。
      *
-     * @param para 段号（块下标）
+     * @param flow 这一格里的任一个位置
      * @return true = 选好了
      */
-    bool selectCellAtPara(int para);
+    bool selectCellAtFlow(FlowPos flow);
 
     /**
      * 双击选词：按落点所在字符的类别向两侧扩边（空白、字母数字、汉字、标点各成一类）。
@@ -843,12 +759,12 @@ public:
     bool cellFlowRangeAt(int para, FlowPos* lo, FlowPos* hi) const;
 
     /**
-     * 光标位置（派生）。段号 + 段内码点偏移，由光标的流位置投影出来 —— 不是独立状态。
-     * 整格选区时它是焦点那一格的末尾（插入点不跟着鼠标在格内跑）。
+     * 光标位置（派生）= 光标的流位置。整格选区时它是焦点那一格的末尾
+     * （插入点不跟着鼠标在格内跑）。
      *
-     * @return 光标位置（段号 + 段内码点偏移）
+     * @return 全局流位置
      */
-    TextPos caret() const;
+    FlowPos caret() const;
 
     /**
      * 光标当前的归属（-1 = 不在任何控件里；LineBox::kInlineOffsetOuter = 在所有控件之外）。
@@ -864,6 +780,26 @@ public:
      * @return 光标的全局流位置
      */
     FlowPos caretFlowPos() const;
+
+    /**
+     * 光标落在哪一块（派生，块号是数组下标，不是位置）。
+     * @return 块号
+     */
+    int caretBlock() const;
+
+    /**
+     * 某个流位置落在哪一块（派生）。
+     * @param flow 全局流位置
+     * @return 块号
+     */
+    int blockForFlow(FlowPos flow) const;
+
+    /**
+     * 某个流位置在本块内的码点序号（派生，块内下标不是位置）。
+     * @param flow 全局流位置
+     * @return 块内码点序号
+     */
+    int cpAtFlow(FlowPos flow) const;
 
     /**
      * 光标位置（流位置 + 行别）。
@@ -984,17 +920,6 @@ public:
     bool confineCaret(FlowPos before, CaretConfine why = CaretConfine::Step);
 
     /**
-     * 一次落点的唯一实现：投影 → 夹到可插入位置 → 记下"拖选可以从这里起手"。
-     *
-     * 按下的那一点若落在屏障里，先存进 drag_anchor_，等拖选第一次搬焦点端时放到锚端上。
-     * @param para 段号
-     * @param offset 段内码点偏移
-     * @param side 侧别（-1 = 没有侧别信息）
-     * @param line_aff 行别（-1 = 按流位置自动判）
-     */
-    void placeCaretFromClick(int para, size_t offset, int side, int line_aff);
-
-    /**
      * 拖选第一次搬焦点端时，把锚端放回按下那一刻的位置。
      *
      * 锚端可以停在控件里（焦点端不行）：从选择类的标签上按下往右拖，选区就该从那个字
@@ -1045,15 +970,6 @@ public:
      * @return true = 列序反向（第一列在最右）
      */
     bool caretBlockReversed() const;
-
-    /**
-     * 按对外坐标（段, 段内码点偏移）写光标，侧别按"最内层含端点"投影一次。
-     * 这是文本坐标投影到流位置的唯一约定 —— 只给"没有侧别信息"的入口用（宿主程序化定位、
-     * 排版收口）；编辑路径一律走 setCaretAtFlow / setCaretRel，侧别由操作自己算出来。
-     *
-     * @param p 文本坐标
-     */
-    void setCaretByText(TextPos p);
 
     /**
      * 按"用户感知字符"（簇）移动。dcp > 0 向后、< 0 向前。
@@ -1135,27 +1051,14 @@ public:
     bool insertTextAtFlow(FlowPos flow, const std::string& utf8);
 
     /**
-     * 编辑入口：坐标是 (段, 段内码点偏移)，落地前吸附到字素簇边界。
+     * 插入并收尾（重排 + 重绘），与 typeTextAndRender 同一条路 —— 外部 API 的
+     * insertText(flow, text) 用它：模板填充要"一次调用、一个撤销步、画面立刻更新"。
      *
-     * 只剩判据在用：产品面与 wasm 都改收流位置（见 insertTextAtFlow）。含换行的文本按
-     * 段落标记折开插入（一次提交、一步撤销），段文本里不含 U+000A。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
+     * @param at 落点（全局流位置）
      * @param utf8 要插入的文本
      * @return true = 插进去了
      */
-    bool insertTextUtf8(int para, size_t offset, const std::string& utf8);
-
-    /**
-     * 插入并收尾（重排 + 重绘），与 typeTextAndRender 同一条路。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool insertTextAndRender(int para, size_t offset, const std::string& utf8);
+    bool insertTextAndRender(FlowPos at, const std::string& utf8);
 
     /**
      * 在光标处插字 / 删字（删除按簇，不是按码点）
@@ -1333,7 +1236,7 @@ public:
      * @param para 段号（块下标）
      * @return true = 选好了
      */
-    bool selectCellAtParaAndRender(int para);
+    bool selectCellAtFlowAndRender(FlowPos flow);
 
     /**
      * 控件集合。表单控件是文档流里的区间标注，不是矩形（模型见 core/doc/control.h）。
@@ -2121,7 +2024,7 @@ public:
      * @param img 同一时刻的图片命中（imageAtPt 的结果）
      * @return 0 不能拖 / 1 拖当前文字选区 / 2 拖已选中的那张图
      */
-    int dragKindAt(const TextPos& p, int side, const ImageHit& img) const;
+    int dragKindAt(FlowPos p, int side, const ImageHit& img) const;
 
     /**
      * 选中一张图片（画面上出拖拽框与八个把手）。
@@ -2440,7 +2343,7 @@ public:
      * @param side 落点侧别（hitTestPt 的同一份结果）
      * @return 选项下标；不在组控件上为 -1
      */
-    int controlOptionAtPos(TextPos p, int side) const;
+    int controlOptionAtPos(FlowPos f) const;
 
     /**
      * 帧自审：把当前这一帧与"整帧重画一遍"的结果逐字节比，返回
@@ -2646,9 +2549,9 @@ public:
      * @param clamp 落在页外或页间空隙时是否夹到最近的页边（拖选那一路要，单击那一路不要）
      * @return true = 点落在正文上（页间空隙且不夹时为 false）
      */
-    bool hitTestPt(float x_pt_doc, float y_pt_doc, TextPos* out, int* out_owner = nullptr,
-                   int* out_side = nullptr, int* out_line_aff = nullptr,
-                   int* out_cell_para = nullptr, bool clamp = false) const;
+    bool hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* out_owner = nullptr,
+                   int* out_line_aff = nullptr, int* out_cell_para = nullptr,
+                   bool clamp = false) const;
 
     /**
      * 按点选整格（三击的入口）：点在格里的任何位置都选中这一格。
@@ -2842,31 +2745,9 @@ public:
      */
     size_t documentWordCount() const;
 
-    /**
-     * 落点判定的唯一入口：一次编辑能不能落在这里 / 能不能删掉这个区间。
-     *
-     * 六个编辑入口（插入、退格、前删、分段、合并、反缩进）全部走它，所以"判定与动作
-     * 一致"是结构上的事实，不是一条要另外维护的约定。对外也开放：宿主拿它做禁用态提示，
-     * 判据拿它把"能不能编辑"与"光标能不能到"分开 —— 表单模式下 setCaret 会把光标
-     * 投影进最近的字段，"控件之外"那个位置根本到不了，只有直接问它才问得到。
-     *
-     * 落点的侧别由位置自己推（见 CaretResolver::flowAt）：光标那一处用光标自己的侧别，别处按
-     * "最内层含端点"归一次。不另收归属提示 —— 那是"控件下标"这套说话方式，只有
-     * 区间判定需要它，而落点判定已经改说侧别了。
-     *
-     * @param p 文本坐标
-     * @return 允许不允许，不允许时带原因
-     */
-    doc::EditCheck policyAt(TextPos p) const;
+    doc::EditCheck policyAtFlow(FlowPos f) const;
 
-    /**
-     * 删除区间 [a, b) 的判定。跨段删除一律拒（档 1 的删除不跨段，段落标记的删除走合并）。
-     *
-     * @param a 区间起点（含）
-     * @param b 区间终点（不含）
-     * @return 允许不允许，不允许时带原因
-     */
-    doc::EditCheck policyErase(TextPos a, TextPos b) const;
+    doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
 
 private:
 
@@ -2972,12 +2853,6 @@ private:
      * 整篇的选区矩形（页内像素坐标）。判据/取证用它，呈现不要用 —— 用 selectionRectsPxIn。
      */
     std::vector<PageRect> selectionRectsPx() const;
-
-    /**
-     * 把"文本坐标 + 侧别"投影成 rel 并摆好（含重排）。side < 0 = 按"最内层含端点"投影。
-     * extend 为真时不动锚点（Shift+Home/End 用）。line_aff 见 caretLineAffinity。
-     */
-    void projectCaret(int para, size_t offset, int side, bool extend = false, int line_aff = -1);
 
     /**
      * 光标矩形（页内像素坐标，出参 @p page 给它是哪一页）。caret_visible 为 false

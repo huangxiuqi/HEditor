@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/text_pos.h"
+#include "core/doc/flow_types.h"
 
 namespace heditor {
 /**
@@ -47,23 +47,22 @@ ControlKind controlKindFromCode(int code);
 
 /**
  * 区间：半开 [start, end)
- * 端点是 (段, 段内码点偏移)，与文档、整形 cluster、光标同一把尺子。
+ * 端点就是流位置，与光标、选区、事务同一把尺子 —— 控件区间只存位置，不存"第几段第几个字"。
  *
- * 允许跨段（start.para != end.para）：控件是容器，里面可以放文字、嵌套控件、甚至表格
- * （见 node.h 的 ContentControl 与 isContainer），所以它跨段落是正常形态而不是特例。
- * 端点的伸缩由各编辑入口按"内容归属"处理，不能拿段号做假设 —— 在控件内容里分段时，
- * 起止端点本来就该分落两段。
+ * 允许跨段：控件是容器，里面可以放文字、嵌套控件、甚至表格（见 node.h 的 ContentControl
+ * 与 isContainer），所以它跨段落是正常形态而不是特例。端点的伸缩由各编辑入口按"内容归属"
+ * 处理，不能拿块号做假设 —— 在控件内容里分段时，起止端点本来就该分落两段。
  */
 struct ControlRange {
     /**
-     * 区间起点（含）。
+     * 区间起点（含），全局流位置。
      */
-    TextPos start{};
+    FlowPos start = 0;
 
     /**
-     * 区间终点：内容范围是半开，插入点判定按闭区间看。
+     * 区间终点：内容范围是半开，插入点判定按闭区间看。全局流位置。
      */
-    TextPos end{};
+    FlowPos end = 0;
 };
 
 /**
@@ -72,7 +71,7 @@ struct ControlRange {
  * （"主诉"栏打到最后一个字之后继续打），插进去的内容仍然属于这个控件。
  * 而 [start, end) 是内容的范围，两者差一个位置，不能混用。
  */
-inline bool rangeAllowsInsert(const ControlRange& r, const TextPos& pos) {
+inline bool rangeAllowsInsert(const ControlRange& r, FlowPos pos) {
     if (pos < r.start) return false;
     if (r.end < pos) return false;
     return true;
@@ -81,7 +80,7 @@ inline bool rangeAllowsInsert(const ControlRange& r, const TextPos& pos) {
 /**
  * start <= pos < end（半开语义）：pos 落在控件内容里。
  */
-inline bool rangeContainsContent(const ControlRange& r, const TextPos& pos) {
+inline bool rangeContainsContent(const ControlRange& r, FlowPos pos) {
     if (pos < r.start) return false;
     if (!(pos < r.end)) return false;  // 用 !(pos < end) 表达 pos >= end
     return true;
@@ -219,7 +218,7 @@ public:
      * @param pos 位置
      * @return 最内层控件的下标；没有覆盖时为 -1
      */
-    int innermostContentAt(const TextPos& pos) const;
+    int innermostContentAt(FlowPos pos) const;
 
     /**
      * 覆盖 pos 的最内层控件，含内容区间末尾那个插入点。
@@ -229,7 +228,7 @@ public:
      * @param pos 位置
      * @return 最内层控件的下标；没有覆盖时为 -1
      */
-    int innermostInsertAt(const TextPos& pos) const;
+    int innermostInsertAt(FlowPos pos) const;
 
     /**
      * 与 [a, b) 有交集的控件（按 depth 降序 = 由内到外）。
@@ -246,7 +245,7 @@ private:
      * @param include_end 末尾那个插入点算不算命中
      * @return 最内层控件的下标；没有覆盖时为 -1
      */
-    int innermostAt(const TextPos& pos, bool include_end) const;
+    int innermostAt(FlowPos pos, bool include_end) const;
 
     /**
      * 全部控件（按 add 的顺序，不是区间顺序）。

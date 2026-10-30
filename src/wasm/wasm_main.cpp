@@ -475,11 +475,7 @@ bool selectAll() { return g_engine.selectAllAndRender(); }
  * 整格选区。段号来自 hitTest 的 cellPara 字段 —— 宿主原样搬回来，不自己算几何。
  * 与 setSelection 的区别只在粒度：它是"单元格选区"，渲染铺满整格（含内边距与显式行高）。
  */
-bool selectCellAtFlow(int flow) {
-    TextPos p{};
-    if (!g_engine.flowToTextPos(static_cast<FlowPos>(flow), &p)) return false;
-    return g_engine.selectCellAtParaAndRender(p.para);
-}
+bool selectCellAtFlow(int flow) { return g_engine.selectCellAtFlowAndRender(flow); }
 
 /**
  * 按点选整格（三击）。点用文档坐标（磅），与 hitTest 同一个坐标系。
@@ -699,23 +695,20 @@ std::string selectionReport() {
  *   之后仍要能选，单击那一路不夹（点在灰底上本来就不该挪光标）。
  */
 std::string hitTest(float x_pt, float y_pt, int clamp) {
-    TextPos p{};
+    FlowPos p = -1;
     int owner = -1;
-    int side = 0;
     int line_aff = 0;
     int cell_para = -1;
     // 图片先算：点在图或把手上时宿主不落光标，而是选中它（把手命中还要起拖）。
     //   与落点共用同一份坐标，所以不进 hitTestPt 的两个出口，另起两个键带出去。
     const EditorEngine::ImageHit img = g_engine.imageAtPt(x_pt, y_pt);
-    if (!g_engine.hitTestPt(x_pt, y_pt, &p, &owner, &side, &line_aff, &cell_para, clamp != 0)) {
+    if (!g_engine.hitTestPt(x_pt, y_pt, &p, &owner, &line_aff, &cell_para, clamp != 0)) {
         if (img.index < 0) return pk::checked(pk::hit_test::kSpec, "null");
         std::ostringstream bad;
         bad << "{\"position\":{\"flow\":-1,\"affinity\":0},\"field\":-1,\"img\":" << img.index
             << ",\"imgHandle\":" << img.handle;
         // 没有文字落点，但"按下去能不能拖"照样要回答（搬图那一半）。
-        TextPos none{};
-        none.para = -1;
-        const int dk = g_engine.dragKindAt(none, 0, img);
+        const int dk = g_engine.dragKindAt(-1, 0, img);
         if (dk > 0) {
             bad << ",\"drag\":" << dk << ",\"dragImage\":" << img.index;
         }
@@ -723,9 +716,9 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
         return pk::checked(pk::hit_test::kSpec, bad.str());
     }
     std::ostringstream o;
-    // position 是落点的完整身份，宿主搬运落点时原样带走 —— 不要把 (段, 偏移, 槽) 那套地址
-    //   解了又拼：中间隔着一次文本投影，段间那些位置（段落标记、格边界）投影不出来。
-    const FlowPos flow = g_engine.flowPosAtSide(p.para, p.offset, side);
+    // position 是落点的完整身份，宿主搬运落点时原样带走 —— 不要解了又拼：
+    //   中间隔着一次文本投影，段间那些位置（段落标记、格边界）投影不出来。
+    const FlowPos flow = p;
     o << "{\"position\":{\"flow\":" << flow << ",\"affinity\":" << line_aff
       << "},\"field\":" << owner;
     // cellPara：落点在某个格子的边距带上（格边框到文字左沿之间，空格则是整格）时给出
@@ -733,7 +726,7 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     //   与"落光标"不是同一件事。给段号而不是流区间：空格的内容长度为 0，它的流区间
     //   与下一格的第一段是同一个位置，按流区间分不出是哪一格。
     // 组控件：这一点落在第几个选项上。宿主拿它决定切换哪一项（互斥与多选规则在引擎里）。
-    const int option = (owner >= 0) ? g_engine.controlOptionAtPos(p, side) : -1;
+    const int option = (owner >= 0) ? g_engine.controlOptionAtPos(p) : -1;
     if (option >= 0) o << ",\"opt\":" << option;
     if (cell_para >= 0) {
         o << ",\"cellPara\":" << cell_para;
@@ -754,7 +747,7 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     //   能不能开始拖拽移动（drag / dragImage），以及是不是压在表格内部的格线上
     //   （gridTable / gridCol / gridRow）。分成三条命令问，宿主就要三次往返才轮得到
     //   落光标 —— 拖选与图片把手都来不及起手（按下到第一次移动只隔几毫秒）。
-    const int drag_kind = g_engine.dragKindAt(p, side, img);
+    const int drag_kind = g_engine.dragKindAt(p, 0, img);
     if (drag_kind > 0) {
         o << ",\"drag\":" << drag_kind << ",\"dragImage\":" << img.index;
     }

@@ -6,16 +6,20 @@
  */
 #include "core/engine/control_geometry.h"
 
+#include "core/engine/caret.h"
+
 #include <cstddef>
 #include <cstdint>
 
 namespace heditor {
 
 void ControlGeometry::bind(const ControlSet* controls, const LayoutResult* layout,
-                           const std::unordered_map<int, int>* owner_index) {
+                           const std::unordered_map<int, int>* owner_index,
+                           const CaretResolver* caret) {
     controls_ = controls;
     layout_ = layout;
     owner_index_ = owner_index;
+    caret_ = caret;
 }
 
 int ControlGeometry::indexOfOwner(int owner) const {
@@ -29,17 +33,23 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
     if (controls_ == nullptr || layout_ == nullptr) return out;
     if (index < 0 || index >= controls_->size()) return out;
     const ControlRange& cr = controls_->at(index).range;
+    if (caret_ == nullptr) return out;
+    // 区间是流位置，画之前先折成"哪一块的第几个码点" —— 排版只认块内下标。
+    const int start_block = caret_->blockForFlow(cr.start);
+    const int end_block = caret_->blockForFlow(cr.end);
+    const int start_cp = caret_->cpAtFlow(cr.start);
+    const int end_cp = caret_->cpAtFlow(cr.end);
 
     for (const LineBox& lb : layout_->lines) {
-        if (lb.paragraph < cr.start.para || lb.paragraph > cr.end.para) continue;
+        if (lb.paragraph < start_block || lb.paragraph > end_block) continue;
 
         // 这一行里被区间覆盖的码点范围 [lo, hi)
         uint32_t lo = lb.first_cp;
         uint32_t hi = lb.last_cp;
-        if (lb.paragraph == cr.start.para && cr.start.offset > lo)
-            lo = static_cast<uint32_t>(cr.start.offset);
-        if (lb.paragraph == cr.end.para && cr.end.offset < hi)
-            hi = static_cast<uint32_t>(cr.end.offset);
+        if (lb.paragraph == start_block && start_cp > lo)
+            lo = static_cast<uint32_t>(start_cp);
+        if (lb.paragraph == end_block && end_cp < hi)
+            hi = static_cast<uint32_t>(end_cp);
         // 没有码点的空控件：几何只剩提示槽那一段（见头文件）。
         if (lo >= hi) {
             for (size_t i = 0; i < lb.clusters.size(); ++i) {

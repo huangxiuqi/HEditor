@@ -17,25 +17,21 @@
 namespace heditor {
 
 /**
- * 把光标摆到 (段, 段内码点偏移, 侧别)。这是"文本坐标 → 流位置"的唯一约定，
- * 只给没有侧别信息的入口用（宿主程序化定位、Home/End、Tab 的目标）；编辑路径一律走
- * setCaretAtFlow / setCaretRel —— 侧别由操作自己算出来。
+ * 把光标摆到一个流位置上（吸附到字素簇边界）。只摆位置、不触发重排。
  *
- * 只摆位置、不触发重排：聚焦档下"显示哪些括号"由光标位置决定，摆一次之后占位集合可能变、
- * 对象表跟着变，而 rel 是按对象表算出来的 —— 所以"摆两次"这件事（先摆让重排看到新位置、
- * 重排换表之后再摆一次）留在引擎侧（EditorEngine::projectCaret）。
+ * "摆两次"留在引擎侧（见 EditorEngine::setCaret）：聚焦档下"显示哪些括号"由光标位置决定，
+ * 摆一次之后占位集合可能变，排版要按新表再收一次口。
+ *
+ * @param flow 目标流位置
+ * @param extend true = 扩展选区（锚点不动）
+ * @param line_aff 行别（-1 = 按位置推）
  */
-void CaretResolver::placeCaret(int para, size_t offset, int side, bool extend, int line_aff) {
+void CaretResolver::placeCaret(FlowPos flow, bool extend, int line_aff) {
     if (view_.blocks->empty()) {
-        setCaretRel(0, 0, !extend);
+        setCaretAtFlow(0, !extend);
         return;
     }
-    if (para < 0) para = 0;
-    if (para >= static_cast<int>(view_.blocks->size()))
-        para = static_cast<int>(view_.blocks->size()) - 1;
-    const size_t at = snapToCluster(para, offset);
-    setCaretRel(para, relAt(para, at, (side < 0) ? defaultSideAt(para, at) : side), !extend,
-                line_aff);
+    setCaretAtFlow(snapFlowToCluster(flow), !extend, line_aff);
 }
 
 /**
@@ -56,17 +52,9 @@ int CaretResolver::slotOwnerOf(int control_index) const {
     return static_cast<int>((*view_.control_node_ids)[static_cast<size_t>(control_index)]);
 }
 
-void CaretResolver::rebaseSelection(int anchor_para, int anchor_rel, int focus_para,
-                                    int focus_rel) {
-    setCaretRel(focus_para, focus_rel);
-    sel_.anchor.flow = flowForRel(anchor_para, anchor_rel);
-}
-
 void CaretResolver::reprojectCaret(bool extend) {
     if (view_.blocks->empty()) return;
-    const TextPos p = caret();
-    const size_t at = snapToCluster(p.para, p.offset);
-    setCaretRel(p.para, relAt(p.para, at, caretSide()), !extend);
+    setCaretAtFlow(snapFlowToCluster(caretFlow()), !extend);
 }
 
 /**
@@ -100,120 +88,91 @@ CaretResolver::BracketCounts CaretResolver::bracketCountsAt(int para, size_t cp)
     return bc;
 }
 
-int CaretResolver::relAt(int para, size_t cp, int side) const {
-    const BracketCounts bc = bracketCountsAt(para, cp);
+/**
+ * 块内第 cp 个码点处的第 side 槽 → 全局流位置。全仓唯一一处这个算式。
+ */
+FlowPos CaretResolver::flowInBlock(int block, size_t cp, int side) const {
+    if (!view_.hasFlow() || block < 0 || block >= static_cast<int>(view_.block_flow->size()))
+        return -1;
+    const size_t len = (*view_.blocks_full)[static_cast<size_t>(block)].cp_text.size();
+    if (cp > len) cp = len;
+    const BracketCounts bc = bracketCountsAt(block, cp);
     // 侧别夹到本偏移实际有的枚数：位置还在、边界却换了一批时（例如那个空字段被删掉），
     //   旧侧别可能指向已经不存在的格子 —— 夹到最后一格，而不是给出一个越界的流位置。
     const int max_side = bc.closes + bc.opens;
-    const int s = (side < 0) ? 0 : (side > max_side ? max_side : side);
-    return static_cast<int>(cp) + bc.before + s;
+    const int sd = (side < 0) ? 0 : (side > max_side ? max_side : side);
+    return (*view_.block_flow)[static_cast<size_t>(block)] + static_cast<FlowPos>(cp) + bc.before +
+           sd;
 }
 
 /**
- * 文本码点区间 [a, b) 在流里占的那一段（段内相对，半开）。
- *
- * 括号不是文本：它们只占位置、不进这个区间。所以起点是"a 那个字自己的位置"（＝跨过这个
- * 偏移上所有括号之后），终点是"b 那个字自己的位置"。两端都不猜 —— 用"最内层含端点"猜
- * 侧别的话，删除区间会多含一枚括号：删"天"把 ]中 也圈进去，删完光标就落到括号的另一侧。
- *
- * 判定（policyErase）与实际删除（eraseOnTree）共用它：两处一旦分叉，就会出现
- * "判据说能删、真删却越界"这种只在边界上冒出来的错。
+ * 把流位置夹进文档范围：越界的那一端收到能到的最远处。
  */
-bool CaretResolver::textSpanAt(int para, size_t a, size_t b, int* from, int* to) const {
-    if (!view_.hasFlow() || a > b) return false;
-    // 两端都由 relAt 给：起点跨过这个偏移上所有括号（最后一槽），终点停在第一个槽。
-    //   自己拼 cp + before + side 会形成第二份算式，与 relAt 的夹取规则迟早分叉。
-    if (from) {
-        const BracketCounts ba = bracketCountsAt(para, a);
-        *from = relAt(para, a, ba.closes + ba.opens);
-    }
-    if (to) *to = relAt(para, b, 0);
-    return true;
+FlowPos CaretResolver::clampFlow(FlowPos flow) const {
+    if (view_.block_flow->empty()) return 0;
+    const size_t last = view_.block_flow->size() - 1;
+    const FlowPos lo = (*view_.block_flow)[0];
+    const FlowPos hi = (*view_.block_flow)[last] + (*view_.block_flow_span)[last];
+    if (flow < lo) return lo;
+    if (flow > hi) return hi;
+    return flow;
 }
 
 /**
- * 不带侧别时的默认侧别。
- *
- * 规则是"最内层含端点" —— 与编辑归属同一条：区间树里包含这个
- * 偏移的最深那个控件，同深度取下标小者。于是"程序化定位到字段末尾"落在 ] 之内、
- * "定位到字段开头"落在 [ 之后，相邻空字段则进到它自己那一对括号之间。
- *
- * 为什么不由括号排布直接算：同一个偏移上有几个位置，光看"有几枚括号"分不出该停哪个 ——
- * 归属那套（区间包含 + 嵌套深度 + 下标次序）才是既有判据钉住的答案，两条口径必须同源。
- * 控件集合为空时没有可归的地方，停在所有括号之前。
+ * 一簇之后的第一个位置（簇上界）。已经落在簇边界上时原样返回。
  */
-int CaretResolver::defaultSideAt(int para, size_t cp) const {
-    // 归属按文字位置判，不能按流位置判：同一个文字偏移上已经压着好几个插入点，
-    //   靠里的那几格可能已经属于下一个控件（两个字段紧挨着时，],"["之后的第二格就在
-    //   后一个字段里）。区间树回答的正是"这个文字偏移归谁"，流位置回答"这一格在哪"，
-    //   两者是链的两端 —— 拿后者当默认侧别的输入会跳过字段边界。
-    if (view_.controls != nullptr && !view_.controls->empty()) {
-        const int ci = view_.controls->innermostInsertAt(TextPos{para, cp});
-        if (ci >= 0) return sideFromHint(para, cp, ci);
-    }
-    return bracketCountsAt(para, cp).closes;
-}
-
-int CaretResolver::sideFromHint(int para, size_t cp, int hint) const {
-    const BracketCounts bc = bracketCountsAt(para, cp);
-    if (hint == LineBox::kInlineOffsetOuter) return bc.closes;
-    if (hint < 0) return defaultSideAt(para, cp);
-    const int owner = slotOwnerOf(hint);
-    if (owner < 0) return bc.closes;
-    for (const InlineObject& o : objectsFor(para)) {
-        if (static_cast<size_t>(o.cp) < cp) continue;
-        if (static_cast<size_t>(o.cp) > cp) break;
-        if (o.owner != owner) continue;
-        // 序号是投影分好的同一份编码：开括号之后是它加一，闭括号就是它自己那一格。
-        //   按序号读，不再逐个 +1 数 —— 数一遍就要在这里再处理一次"谁占位"。
-        if (o.slot < 0) return bc.closes;
-        return (o.kind == InlineObjectKind::ControlStart) ? (o.slot + 1) : o.slot;
-    }
-    // 这个控件在这一处没有自己的边界（落点压在更内层的边界上）→ 位置在那些括号之外。
-    return bc.closes;
+FlowPos CaretResolver::clusterCeilFlow(FlowPos flow) const {
+    if (!view_.hasFlow()) return flow;
+    const int block = blockForFlow(flow);
+    const int cp = cpInBlock(block, relForFlow(flow));
+    const size_t ceil_cp = clusterCeilAt(block, static_cast<size_t>(cp));
+    if (static_cast<int>(ceil_cp) == cp) return flow;
+    return flowInBlock(block, ceil_cp, 0);
 }
 
 /**
- * 文本坐标 → 全局流位置：侧别在这里归一次，别处不再各自拼三件套。
- *
- * 光标那一处用光标自己存的侧别（可能来自一次点击），其余位置按默认归属。
+ * 前一簇的起点（退格删的那一段的左端）。块首没有"前一簇"，原样返回。
  */
-FlowPos CaretResolver::flowAt(TextPos p) const {
-    const int side = (p == caret()) ? caretSide() : defaultSideAt(p.para, p.offset);
-    return flowPosAtSide(p.para, p.offset, side);
+FlowPos CaretResolver::clusterPrevFlow(FlowPos flow) const {
+    if (!view_.hasFlow()) return flow;
+    const int block = blockForFlow(flow);
+    const int cp = cpInBlock(block, relForFlow(flow));
+    if (cp <= 0) return flow;
+    const size_t prev = snapToCluster(block, static_cast<size_t>(cp) - 1);
+    const BracketCounts bc = bracketCountsAt(block, prev);
+    // 侧别取这一处括号的最末一槽：删的是文字，不连括号一起删。
+    return flowInBlock(block, prev, bc.closes + bc.opens);
+}
+
+bool CaretResolver::atBlockEdge(FlowPos flow, bool at_end) const {
+    if (!view_.hasFlow()) return false;
+    const int block = blockForFlow(flow);
+    if (block < 0 || block >= static_cast<int>(view_.blocks_full->size())) return false;
+    const int cp = cpInBlock(block, relForFlow(flow));
+    if (!at_end) return cp <= 0;
+    return cp >= static_cast<int>((*view_.blocks_full)[static_cast<size_t>(block)].cp_text.size());
+}
+
+int CaretResolver::cpAtFlow(FlowPos flow) const {
+    if (!view_.hasFlow()) return 0;
+    return cpInBlock(blockForFlow(flow), relForFlow(flow));
 }
 
 FlowPos CaretResolver::snapFlowToCluster(FlowPos flow) const {
     if (view_.block_flow->empty()) return flow;
-    const int para = paraForFlow(flow);
+    const int para = blockForFlow(flow);
     const int rel = relForFlow(flow);
     // 段间那几格（段落标记、格边界）不是文本位置，没有簇可言：原样返回，交给写入路径归一。
     if (rel < 0 || rel > (*view_.block_flow_span)[static_cast<size_t>(para)]) return flow;
-    const int cp = cpOffsetInBlock(para, rel);
+    const int cp = cpInBlock(para, rel);
     if (cp < 0) return flow;
     const size_t snapped = snapToCluster(para, static_cast<size_t>(cp));
     if (static_cast<int>(snapped) == cp) return flow;
     // 侧别按原位置现算：吸附只把码点移到簇起点，槽序不变。
-    return flowPosAtSide(para, snapped, sideForFlow(flow));
+    return flowInBlock(para, snapped, sideForFlow(flow));
 }
 
-FlowPos CaretResolver::flowPosAtSide(int para, size_t cp_offset, int side) const {
-    if (!view_.hasFlow() || para < 0 || para >= static_cast<int>(view_.block_flow->size()))
-        return -1;
-    if (cp_offset > (*view_.blocks_full)[static_cast<size_t>(para)].cp_text.size())
-        cp_offset = (*view_.blocks_full)[static_cast<size_t>(para)].cp_text.size();
-    return (*view_.block_flow)[static_cast<size_t>(para)] + relAt(para, cp_offset, side);
-}
-
-FlowPos CaretResolver::flowPosAt(int para, size_t cp_offset, int owner_hint) const {
-    if (!view_.hasFlow() || para < 0 || para >= static_cast<int>(view_.block_flow->size()))
-        return -1;
-    if (cp_offset > (*view_.blocks_full)[static_cast<size_t>(para)].cp_text.size())
-        cp_offset = (*view_.blocks_full)[static_cast<size_t>(para)].cp_text.size();
-    return flowPosAtSide(para, cp_offset, sideFromHint(para, cp_offset, owner_hint));
-}
-
-int CaretResolver::cpOffsetInBlock(int para, int rel) const {
+int CaretResolver::cpInBlock(int para, int rel) const {
     const std::vector<InlineObject>& objs = objectsFor(para);
     int consumed = 0;
     for (size_t j = 0; j < objs.size(); ++j) {
@@ -226,53 +185,11 @@ int CaretResolver::cpOffsetInBlock(int para, int rel) const {
     return rel - consumed;
 }
 
-bool CaretResolver::flowToTextPos(FlowPos flow, TextPos* out) const {
-    if (!view_.hasFlow() || view_.block_flow->empty()) return false;
-    if (flow < 0) flow = 0;
-    const int n = static_cast<int>(view_.block_flow->size());
-    for (int i = 0; i < n; ++i) {
-        const FlowPos base = (*view_.block_flow)[static_cast<size_t>(i)];
-        if (flow < base) {
-            // 落在本块之前：那是段落标记或节边界，模型里没有"段间"的位置，归到本段段首。
-            if (out != nullptr) *out = TextPos{i, 0};
-            return true;
-        }
-        const int rel = flow - base;
-        if (rel > (*view_.block_flow_span)[static_cast<size_t>(i)]) continue;
-        if (out != nullptr) {
-            *out = TextPos{i, static_cast<size_t>(cpOffsetInBlock(i, rel))};
-        }
-        return true;
-    }
-    const size_t last = view_.block_flow->size() - 1;
-    if (out != nullptr)
-        *out = TextPos{static_cast<int>(last), (*view_.blocks_full)[last].cp_text.size()};
-    return true;
-}
-
-/**
- * 段内相对流位置 → 全局流位置（夹到本段跨度内）。
- *
- * 夹取只做范围收缩，不做簇吸附（簇表要排版之后才有，见 relayout 里的说明）。
- * 上界取 view_.block_flow_span（流索引给的权威段长）而不是显示名单筛过的那张对象表的长度：
- * 前者是树的口径，后者随聚焦档变化，拿它当上界会在换档时把光标往回拉。
- */
-FlowPos CaretResolver::flowForRel(int para, int rel) const {
-    if (view_.block_flow->empty()) return 0;
-    if (para < 0) para = 0;
-    if (para >= static_cast<int>(view_.block_flow->size()))
-        para = static_cast<int>(view_.block_flow->size()) - 1;
-    const int span = (*view_.block_flow_span)[static_cast<size_t>(para)];
-    if (rel > span) rel = span;
-    if (rel < 0) rel = 0;
-    return (*view_.block_flow)[static_cast<size_t>(para)] + rel;
-}
-
 /**
  * 任意流位置落在哪一块（派生）。view_.block_flow 单调，二分取最后一个起点不超过它的块。
- * caretPara 是它在 focus 上的特例 —— 选区另一端的段号也走这里。
+ * caretBlock 是它在 focus 上的特例 —— 选区另一端的段号也走这里。
  */
-int CaretResolver::paraForFlow(FlowPos f) const {
+int CaretResolver::blockForFlow(FlowPos f) const {
     if (view_.block_flow->empty()) return 0;
     const auto it = std::upper_bound(view_.block_flow->begin(), view_.block_flow->end(), f);
     const size_t i = static_cast<size_t>(it - view_.block_flow->begin());
@@ -284,7 +201,7 @@ int CaretResolver::paraForFlow(FlowPos f) const {
  */
 int CaretResolver::relForFlow(FlowPos f) const {
     if (view_.block_flow->empty()) return 0;
-    const int para = paraForFlow(f);
+    const int para = blockForFlow(f);
     const int rel = f - (*view_.block_flow)[static_cast<size_t>(para)];
     return rel < 0 ? 0 : rel;
 }
@@ -294,9 +211,9 @@ int CaretResolver::relForFlow(FlowPos f) const {
  * 没有"存着的侧别"可以失配，所以既不需要失效标记，也不需要拿边界枚数去卡它。
  */
 int CaretResolver::sideForFlow(FlowPos f) const {
-    const int para = paraForFlow(f);
+    const int para = blockForFlow(f);
     const int rel = relForFlow(f);
-    int off = cpOffsetInBlock(para, rel);
+    int off = cpInBlock(para, rel);
     if (off < 0) off = 0;
     const BracketCounts bc = bracketCountsAt(para, off);
     const int side = rel - off - bc.before;
@@ -348,10 +265,11 @@ int CaretResolver::caretFieldHint() const {
 }
 
 /**
- * 唯一写入点：段内流位置。其余入口都只是把它换算成全局流位置再调这里。
+ * 唯一写入点：把光标摆到一个流位置上。别的入口都只是算出流位置再调这里。
  */
-void CaretResolver::setCaretRel(int para, int rel, bool collapse, int line_aff) {
-    sel_.focus.flow = flowForRel(para, rel);
+bool CaretResolver::setCaretAtFlow(FlowPos flow, bool collapse, int line_aff) {
+    if (!view_.hasFlow()) return false;
+    sel_.focus.flow = clampFlow(flow);
     // 定位与扩展都按文字选区记：整格粒度只属于一次整格动作。
     //   跨格拖选的那一份由引擎在扩展之后补上（见 EditorEngine::syncCellSelection）。
     clearCellRange();
@@ -365,12 +283,12 @@ void CaretResolver::setCaretRel(int para, int rel, bool collapse, int line_aff) 
     //   画成上一行行尾 —— 键盘移过去看着像跳回上一行了。
     sel_.focus.affinity =
         (line_aff >= 0) ? (line_aff > 0 ? 1 : 0) : lineAffinityAtFlow(sel_.focus.flow);
+    return true;
 }
 
 int CaretResolver::lineAffinityAtFlow(FlowPos f) const {
     if (!view_.hasFlow() || view_.layout == nullptr || view_.layout->lines.empty()) return 0;
-    const int para = paraForFlow(f);
-    const FlowPos base = (*view_.block_flow)[static_cast<size_t>(para)];
+    const int para = blockForFlow(f);
     const int n = static_cast<int>(view_.layout->lines.size());
     int aff = 0;
     for (int i = 0; i < n; ++i) {
@@ -380,7 +298,7 @@ int CaretResolver::lineAffinityAtFlow(FlowPos f) const {
         // 段首那一行没有"上一行行尾"这回事：它前面就是段的开头。
         if (lb.first_cp == 0) continue;
         // 这一行从哪个流位置开始（行首若有括号占位，起点就是那枚括号的位置）。
-        const FlowPos start = base + relAt(para, lb.first_cp, 0);
+        const FlowPos start = flowInBlock(para, static_cast<size_t>(lb.first_cp), 0);
         if (f < start) break;
         // 正好压在行首那一格上 = 贴上一行行尾；越过它（括号之后）才是贴这一行。
         //   取"最后一行 start <= f"的答案，不是第一行 —— 折行点不止一处。
@@ -400,12 +318,9 @@ FlowPos CaretResolver::caretFlow() const {
 Position CaretResolver::position() const { return Position{caretFlow(), sel_.focus.affinity}; }
 
 /**
- * 光标那一段（派生）：focus 落在哪一块。
- *
- * 不能借 flowToTextPos：那个入口的职责是"把流位置翻成文本坐标"，段间的位置会被归到相邻段
- * 端点；这里要的是"focus 归属哪一块"，段尾那个位置（段落标记所在位）必须仍算本段。
+ * 光标落在哪一块（派生）：块号是数组下标，不是位置。
  */
-int CaretResolver::caretPara() const { return paraForFlow(caretFlow()); }
+int CaretResolver::caretBlock() const { return blockForFlow(caretFlow()); }
 
 /**
  * 段内流位置（派生）= 光标流位置减本段起点。
@@ -413,60 +328,20 @@ int CaretResolver::caretPara() const { return paraForFlow(caretFlow()); }
 int CaretResolver::caretRel() const { return relForFlow(caretFlow()); }
 
 /**
- * 光标位置（派生）：段号 + 段内码点偏移，由光标的流位置投影出来 —— 不是独立状态。
+ * 光标位置（派生）= 光标的流位置。整格选区时它是钉住的那一格末尾，其余就是 focus。
  */
-TextPos CaretResolver::caret() const {
-    int para = caretPara();
-    if (!view_.blocks->empty() && para >= static_cast<int>(view_.blocks->size()))
-        para = static_cast<int>(view_.blocks->size()) - 1;
-    int off = cpOffsetInBlock(para, caretRel());
-    if (off < 0) off = 0;
-    return TextPos{para, static_cast<size_t>(off)};
-}
+FlowPos CaretResolver::caret() const { return caretFlow(); }
 
 /**
- * 按对外坐标（段, 段内码点偏移）写光标，侧别按"最内层含端点"投影一次。
- * 这是文本坐标投影到流位置的唯一约定，只给"没有侧别信息"的入口用（宿主程序化定位、
- * 排版收口）；编辑路径一律走 setCaretAtFlow / setCaretRel —— 侧别由操作自己算出来。
- */
-void CaretResolver::setCaretByText(TextPos p) {
-    if (view_.blocks->empty()) {
-        setCaretRel(0, 0);
-        return;
-    }
-    int para = p.para;
-    if (para < 0) para = 0;
-    if (para >= static_cast<int>(view_.blocks->size()))
-        para = static_cast<int>(view_.blocks->size()) - 1;
-    size_t off = p.offset;
-    const size_t len = (*view_.blocks)[static_cast<size_t>(para)].cp_text.size();
-    if (off > len) off = len;
-    setCaretRel(para, relAt(para, off, defaultSideAt(para, off)));
-}
-
-/**
- * 把光标摆到一个流位置上（绝对）。位置与侧别一次算准 —— 不猜、不查区间。
+ * 把光标摆到一个流位置上。位置与侧别一次算准 —— 不猜、不查区间。
  *
  * 编辑路径全用它：删除后的落点是删除区间的起点、插入后是插入区间的终点、Tab 的目标、
- * 撤销恢复的位置，它们都已经是流位置。只留下一个码点偏移、再由"最内层含端点"猜回侧别的话，
- * 猜错的表象就是"删一个字光标跳一格"：删完"天"，落点会被猜成 ]中 之前，
- * 而它该在 ]中 之后（＝被删那个字所在的位置）。
+ * 撤销恢复的位置，它们都已经是流位置。
  */
-bool CaretResolver::setCaretAtFlow(FlowPos flow) {
-    return setPosition(Position{flow, -1}, /*collapse=*/true);
-}
-
 bool CaretResolver::setPosition(const Position& p, bool collapse) {
     if (!view_.hasFlow() || p.flow < 0) return false;
-    TextPos t{};
-    if (!flowToTextPos(p.flow, &t)) return false;
-    if (t.para < 0 || t.para >= static_cast<int>(view_.block_flow->size())) return false;
-    // 段内流位置 = 全局流位置 - 本段起点。位置、侧别、行别在这一处一次算准：
-    //   侧别是派生量（sideForFlow），行别要么听调用方（>= 0），要么按位置推（-1）。
-    const int rel = static_cast<int>(p.flow) - (*view_.block_flow)[static_cast<size_t>(t.para)];
     const int aff = p.affinity < -1 ? -1 : (p.affinity > 1 ? 1 : p.affinity);
-    setCaretRel(t.para, rel, collapse, aff);
-    return true;
+    return setCaretAtFlow(p.flow, collapse, aff);
 }
 
 TextSelection CaretResolver::selectionPositions() const { return sel_; }
@@ -658,22 +533,24 @@ bool CaretResolver::cellCoversPara(int para) const {
  * 不选的话点下一行行首会画到上一行行尾，连按两下 Down 也会"原地不动"（当前行取成
  * 上一行，Down 落到下一行，位置与光标一模一样）。
  */
-const LineBox* CaretResolver::findLineFor(const TextPos& pos, int aff) const {
+const LineBox* CaretResolver::findLineFor(FlowPos pos, int aff) const {
+    const int at_block = blockForFlow(pos);
+    const int at_cp = cpInBlock(at_block, relForFlow(pos));
     const LineBox* best = nullptr;
     const LineBox* first_hit = nullptr;
     const LineBox* last_hit = nullptr;
     const auto take = [&](const LineBox& lb) {
-        if (lb.paragraph != pos.para) return;
-        if (pos.offset >= lb.first_cp && pos.offset <= lb.last_cp) {
+        if (lb.paragraph != at_block) return;
+        if (at_cp >= lb.first_cp && at_cp <= lb.last_cp) {
             if (first_hit == nullptr) first_hit = &lb;
             last_hit = &lb;
         }
-        if (lb.first_cp <= pos.offset)
+        if (lb.first_cp <= at_cp)
             best = &lb;
         else if (best == nullptr)
             best = &lb;
     };
-    const std::vector<int>& block = view_.layout->linesOfBlock(pos.para);
+    const std::vector<int>& block = view_.layout->linesOfBlock(at_block);
     if (!block.empty()) {
         for (int index : block) take(view_.layout->lines[static_cast<size_t>(index)]);
     } else {
@@ -684,11 +561,12 @@ const LineBox* CaretResolver::findLineFor(const TextPos& pos, int aff) const {
     return best;
 }
 
-bool CaretResolver::caretRectResolved(const TextPos& pos, int line_aff, int side, int* page_out,
+bool CaretResolver::caretRectResolved(FlowPos pos, int line_aff, int side, int* page_out,
                                       Rect* out) const {
     const LineBox* lb = findLineFor(pos, line_aff);
     if (!lb) return false;
-    const float off = lb->offsetAtSide(static_cast<uint32_t>(pos.offset), side);
+    const int at_cp = cpInBlock(blockForFlow(pos), relForFlow(pos));
+    const float off = lb->offsetAtSide(static_cast<uint32_t>(at_cp), side);
     const float t = caret_width_pt_;
     Rect r;
     if (!lb->vertical) {
@@ -710,25 +588,21 @@ bool CaretResolver::caretRectResolved(const TextPos& pos, int line_aff, int side
     return true;
 }
 
-bool CaretResolver::caretRectFor(const TextPos& pos, int* page_out, Rect* out) const {
-    // 行别只对"当前光标"这一处有意义（它是点画布时定下来的，见 setCaretAtSideLine）。
+bool CaretResolver::caretRectFor(FlowPos pos, int* page_out, Rect* out) const {
+    // 行别只对"当前光标"这一处有意义（它是点画布时定下来的）。
     //   选区另一端与诊断打印没有这个信息，按"贴上一行"算。
-    const bool is_caret = (pos == caret());
+    const bool is_caret = (pos == caretFlow());
     const int line_aff = is_caret ? sel_.focus.affinity : 0;
-    // 侧别只对"当前光标"这一处有意义（它是点画布时定下来的，见 setCaretAtSide）。
-    //   其它位置（选区另一端、诊断打印）没有这个信息，按"最内侧"算。
-    // 侧别直接就是排版侧的"跨过几枚簇"，不再经过控件下标 —— 括号占位各占一枚簇，
-    //   两边说的是同一件事，中间那次翻译（下标 ↔ 节点 id）正是"画到另一侧去"的来源。
-    const int side = is_caret ? caretSide() : defaultSideAt(pos.para, pos.offset);
+    // 侧别本来就是流位置的一个投影（跨过几枚簇），不再经过控件下标 ——
+    //   中间那次翻译（下标 ↔ 节点 id）正是"画到另一侧去"的来源。
+    const int side = sideForFlow(pos);
     return caretRectResolved(pos, line_aff, side, page_out, out);
 }
 
 bool CaretResolver::caretRectFor(const Position& pos, int* page_out, Rect* out) const {
     if (!view_.hasFlow() || pos.flow < 0) return false;
-    TextPos p{};
-    if (!flowToTextPos(pos.flow, &p)) return false;
     const int aff = pos.affinity < -1 ? -1 : (pos.affinity > 1 ? 1 : pos.affinity);
-    return caretRectResolved(p, aff, sideForFlow(pos.flow), page_out, out);
+    return caretRectResolved(pos.flow, aff, sideForFlow(pos.flow), page_out, out);
 }
 
 bool CaretResolver::caretRectPt(Rect* out) const {
@@ -758,7 +632,7 @@ bool CaretResolver::caretVertical() const {
  * 与列序是两件事，拿它代用会在将来加"侧倒但列序反向"的组合时静默出错。
  */
 bool CaretResolver::caretBlockReversed() const {
-    const int para = caretPara();
+    const int para = caretBlock();
     if (para < 0 || para >= static_cast<int>(view_.blocks->size())) return false;
     return (*view_.blocks)[static_cast<size_t>(para)].wm.isBlockReversed();
 }
@@ -811,8 +685,8 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
     const FlowPos hi = vis.end();
     // 段范围按块区间取，不按流包络：空格的包络是个点，按它算出来只有一个段，
     //   而矩形选中几行时包络里夹着没被选中的格（多算的那些由循环自己筛掉）。
-    int pa_lo = paraForFlow(lo);
-    int pa_hi = paraForFlow(hi);
+    int pa_lo = blockForFlow(lo);
+    int pa_hi = blockForFlow(hi);
     if (cell_sel_span) {
         pa_lo = cell_blocks_.front().first;
         pa_hi = cell_blocks_.back().first + cell_blocks_.back().count - 1;
@@ -893,8 +767,8 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
             continue;
         }
 
-        const int off_lo = cpOffsetInBlock(para, static_cast<int>(seg_lo - base));
-        const int off_hi = cpOffsetInBlock(para, static_cast<int>(seg_hi - base));
+        const int off_lo = cpInBlock(para, static_cast<int>(seg_lo - base));
+        const int off_hi = cpInBlock(para, static_cast<int>(seg_hi - base));
         if (off_lo < 0 || off_hi < 0) continue;
         const uint32_t sel_lo = static_cast<uint32_t>(off_lo);
         const uint32_t sel_hi = static_cast<uint32_t>(off_hi);
@@ -1009,10 +883,10 @@ void CaretResolver::hitTestInLine(const LineBox& lb, float inline_page_pt, uint3
  * 光标沿行内轴的页面坐标 —— 上下键的列位就是它。找不到行盒返回 0。
  */
 float CaretResolver::caretInlineAxisPt() const {
-    const TextPos p = caret();
-    const LineBox* lb = findLineFor(p, sel_.focus.affinity);
+    const int at_cp = cpInBlock(caretBlock(), caretRel());
+    const LineBox* lb = findLineFor(caretFlow(), sel_.focus.affinity);
     if (!lb) return 0.0f;
-    const float off = lb->offsetAtSide(static_cast<uint32_t>(p.offset), caretSide());
+    const float off = lb->offsetAtSide(static_cast<uint32_t>(at_cp), caretSide());
     return lb->inline_origin_pt + off;
 }
 
@@ -1020,7 +894,7 @@ bool CaretResolver::moveCaretBy(int dcp, bool extend) {
     if (view_.blocks->empty() || dcp == 0) return false;
     if (!view_.hasFlow()) return false;
 
-    int para = caretPara();
+    int para = caretBlock();
     if (para >= static_cast<int>(view_.blocks->size()))
         para = static_cast<int>(view_.blocks->size()) - 1;
     int rel = caretRel();
@@ -1030,7 +904,7 @@ bool CaretResolver::moveCaretBy(int dcp, bool extend) {
     // 落点是不是字素簇边界：括号占位自己就是一枚簇，文本里的字素簇（e + 组合重音）
     //   占好几个码点，所以"一格"要一路挪到簇边界上才算数。
     const auto at_boundary = [&](int q, int r) {
-        const size_t off = static_cast<size_t>(cpOffsetInBlock(q, r));
+        const size_t off = static_cast<size_t>(cpInBlock(q, r));
         return snapToCluster(q, off) == off;
     };
 
@@ -1067,28 +941,33 @@ bool CaretResolver::moveCaretBy(int dcp, bool extend) {
         if (!moved) break;
     }
 
-    if (para == caretPara() && rel == caretRel()) return false;
-    setCaretRel(para, rel, !extend);
-    // 跨字段移动在聚焦档下会换占位集合、整行重排 —— 光标在 rel 上，重排不改变它。
+    const FlowPos at = (*view_.block_flow)[static_cast<size_t>(para)] + static_cast<FlowPos>(rel);
+    if (at == caretFlow()) return false;
+    setCaretAtFlow(at, !extend);
+    // 跨字段移动在聚焦档下会换占位集合、整行重排 —— 光标在那个流位置上，重排不改变它。
     return true;
 }
 
 bool CaretResolver::moveCaretToLineStart(bool extend) {
-    const LineBox* lb = findLineFor(caret(), sel_.focus.affinity);
+    const LineBox* lb = findLineFor(caretFlow(), sel_.focus.affinity);
     if (!lb) return false;
-    // 行首就是行首，不再往字段边界上收：光标位置不受控件约束（见 setCaret）。
-    const TextPos p{lb->paragraph, lb->first_cp};
-    if (p == caret()) return false;
-    placeCaret(p.para, p.offset, -1, extend);
+    // 行首就是行首，不再往字段边界上收：光标位置不受控件约束。
+    //   侧别取 0 = 停在这一处所有括号之前，行首本来就在所有边界之外。
+    const FlowPos at = flowInBlock(lb->paragraph, static_cast<size_t>(lb->first_cp), 0);
+    if (at == caretFlow()) return false;
+    placeCaret(at, extend, sel_.focus.affinity);
     return true;
 }
 
 bool CaretResolver::moveCaretToLineEnd(bool extend) {
-    const LineBox* lb = findLineFor(caret(), sel_.focus.affinity);
+    const LineBox* lb = findLineFor(caretFlow(), sel_.focus.affinity);
     if (!lb) return false;
-    const TextPos p{lb->paragraph, lb->last_cp};
-    if (p == caret()) return false;
-    placeCaret(p.para, p.offset, -1, extend);
+    // 行尾侧别取这一处括号的最末一槽：行尾之后没有内容，停在所有边界之后。
+    const BracketCounts bc = bracketCountsAt(lb->paragraph, static_cast<size_t>(lb->last_cp));
+    const FlowPos at = flowInBlock(lb->paragraph, static_cast<size_t>(lb->last_cp),
+                                   bc.closes + bc.opens);
+    if (at == caretFlow()) return false;
+    placeCaret(at, extend, sel_.focus.affinity);
     return true;
 }
 
@@ -1100,16 +979,17 @@ bool CaretResolver::moveCaretToLineEnd(bool extend) {
  */
 bool CaretResolver::moveCaretToDocStart(bool extend) {
     if (view_.block_flow->empty()) return false;
-    if (sel_.focus.flow == (*view_.block_flow)[0]) return false;
-    setCaretRel(0, 0, !extend);
+    if (caretFlow() == (*view_.block_flow)[0]) return false;
+    setCaretAtFlow((*view_.block_flow)[0], !extend);
     return true;
 }
 
 bool CaretResolver::moveCaretToDocEnd(bool extend) {
     if (view_.block_flow->empty()) return false;
     const size_t last = view_.block_flow->size() - 1;
-    if (sel_.focus.flow == (*view_.block_flow)[last] + (*view_.block_flow_span)[last]) return false;
-    setCaretRel(static_cast<int>(last), (*view_.block_flow_span)[last], !extend);
+    const FlowPos end = (*view_.block_flow)[last] + (*view_.block_flow_span)[last];
+    if (caretFlow() == end) return false;
+    setCaretAtFlow(end, !extend);
     return true;
 }
 
@@ -1123,10 +1003,10 @@ bool CaretResolver::moveCaretToDocEnd(bool extend) {
 bool CaretResolver::moveCaretVertical(int dir, bool extend) {
     if (view_.layout->lines.empty() || dir == 0) return false;
     const int n = static_cast<int>(view_.layout->lines.size());
-    const LineBox* cur_lb = findLineFor(caret(), sel_.focus.affinity);
+    const LineBox* cur_lb = findLineFor(caretFlow(), sel_.focus.affinity);
     if (!cur_lb) return false;
     int cur_i = -1;
-    const std::vector<int>& block = view_.layout->linesOfBlock(caretPara());
+    const std::vector<int>& block = view_.layout->linesOfBlock(caretBlock());
     if (!block.empty()) {
         for (int index : block) {
             if (&view_.layout->lines[static_cast<size_t>(index)] == cur_lb) {
@@ -1158,10 +1038,10 @@ bool CaretResolver::moveCaretVertical(int dir, bool extend) {
     uint32_t cp = 0;
     int side = 0;
     hitTestInLine(dst, goal, &cp, &side);
-    const int rel = relAt(dst.paragraph, cp, side);
-    if (dst.paragraph == caretPara() && rel == caretRel()) return false;
+    const FlowPos at = flowInBlock(dst.paragraph, cp, side);
+    if (at == caretFlow()) return false;
 
-    setCaretRel(dst.paragraph, rel, !extend);
+    setCaretAtFlow(at, !extend);
     // collapse 那一路会把列位清掉（它就是"别的定位"），这里再摆回去 —— 连续按要同一列。
     vertical_goal_pt_ = goal;
     vertical_goal_valid_ = true;

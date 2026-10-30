@@ -81,13 +81,14 @@ void EditorEngine::relayout() {
     //   这里只夹数值范围，不吸附簇：簇吸附需要簇表，而此刻尚未排版；用上一轮的簇表
     //     会把光标拉回旧簇边界，表现为"敲字后光标差一个位置"。簇吸附放在排版之后。
     if (!blocks().empty()) {
-        int para = edit_session_.caret.caretPara();
+        int para = edit_session_.caret.caretBlock();
         if (para >= static_cast<int>(blocks().size())) para = static_cast<int>(blocks().size()) - 1;
         // 上界取块流段长：流索引算过一遍括号占位，这里再按枚数拼一遍就是第二份算式。
-        const int span = blockFlowSpan(para);
-        if (edit_session_.caret.caretRel() > span) edit_session_.caret.setCaretRel(para, span);
+        const FlowPos span = blockFlowSpan(para);
+        if (edit_session_.caret.caretRel() > span)
+            edit_session_.caret.setCaretAtFlow(edit_session_.caret.caret() - edit_session_.caret.caretRel() + span);
     } else {
-        edit_session_.caret.setCaretRel(0, 0);
+        edit_session_.caret.setCaretAtFlow(0);
     }
 
     // 把要显示括号的那些字段的两个边界写进块流的行内对象表：排版据此插入
@@ -516,8 +517,9 @@ int EditorEngine::minControlParagraph() const {
     int lo = -1;
     for (int i = 0; i < controls_.size(); ++i) {
         const Control& c = controls_.at(i);
-        if (c.range.start.para < 0) continue;
-        if (lo < 0 || c.range.start.para < lo) lo = c.range.start.para;
+        if (c.range.start < 0) continue;
+        const int block = edit_session_.caret.blockForFlow(c.range.start);
+        if (lo < 0 || block < lo) lo = block;
     }
     return lo;
 }
@@ -678,9 +680,9 @@ void EditorEngine::markLayoutDirtyForBracketPlans(int prev, int cur) {
     int lo = -1;
     int hi = -1;
     for (const Control* c : {a, b}) {
-        if (c == nullptr || c->range.start.para < 0) continue;
-        const int s = c->range.start.para;
-        const int e = std::max(s, c->range.end.para);
+        if (c == nullptr || c->range.start < 0) continue;
+        const int s = edit_session_.caret.blockForFlow(c->range.start);
+        const int e = std::max(s, edit_session_.caret.blockForFlow(c->range.end));
         lo = (lo < 0) ? s : std::min(lo, s);
         hi = (hi < 0) ? e + 1 : std::max(hi, e + 1);
     }

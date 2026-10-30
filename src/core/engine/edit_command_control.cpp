@@ -189,7 +189,7 @@ bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_befo
         steps.push_back(Step{r});
     }
 
-    const int dirty = controls().at(index).range.start.para;
+    const int dirty = pos().blockForFlow(controls().at(index).range.start);
     // 段数可能变（控件里的段落标记没了，或者上提之后换了容器），所以走全量重编译。
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
@@ -220,7 +220,7 @@ EditCommand::PropResult EditCommand::setControlProp(int index, ControlProp prop,
     steps.push_back(Step{s});
     // hidden 改呈现态的流结构（整棵摘除），其余三项不改结构。
     const bool structural = (prop == ControlProp::Hidden);
-    const int dirty = controls().at(index).range.start.para;
+    const int dirty = pos().blockForFlow(controls().at(index).range.start);
     if (!commit(std::move(steps), dirty)) return PropResult::Failed;
     return structural ? PropResult::Structural : PropResult::Changed;
 }
@@ -267,7 +267,7 @@ bool EditCommand::commitInsert(FlowPos at, const NodeSpec& spec, FlowPos focus,
     pending_before_ = pos().selection();
     pending_after_ = Range{focus, focus};
     // 起始脏段按插入点算：表格带来的新段就从那里开始，之后的内容整体后移。
-    if (!commit(std::move(steps), pos().paraForFlow(at), merge)) {
+    if (!commit(std::move(steps), pos().blockForFlow(at), merge)) {
         noteBlocked();
         return false;
     }
@@ -289,7 +289,7 @@ bool EditCommand::insertTable(int rows, int cols, bool header) {
     }
 
     Pos at{};
-    if (!posAfterParagraph(pos().caret().para, &at)) {
+    if (!posAfterParagraph(pos().caretBlock(), &at)) {
         noteBlocked();
         return false;
     }
@@ -327,7 +327,7 @@ bool EditCommand::insertTable(int rows, int cols, bool header) {
     const Range keep{focus, focus};
     pending_before_ = keep;
     pending_after_ = keep;
-    if (commit(std::move(steps), pos().paraForFlow(table_hi), doc::MergeRun::Continue)) {
+    if (commit(std::move(steps), pos().blockForFlow(table_hi), doc::MergeRun::Continue)) {
         pos().setCaretAtFlow(focus);
     }
     return true;
@@ -514,7 +514,7 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = controls().at(index).range.start.para;
+    const int dirty = pos().blockForFlow(controls().at(index).range.start);
     return commit(std::move(steps), dirty);
 }
 
@@ -570,7 +570,7 @@ bool EditCommand::setControlValue(int index, const ControlValue& value) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = controls().at(index).range.start.para;
+    const int dirty = pos().blockForFlow(controls().at(index).range.start);
     return commit(std::move(steps), dirty);
 }
 
@@ -659,7 +659,7 @@ bool EditCommand::toggleControl(int index, int option) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = controls().at(index).range.start.para;
+    const int dirty = pos().blockForFlow(controls().at(index).range.start);
     return commit(std::move(steps), dirty);
 }
 
@@ -727,7 +727,7 @@ bool EditCommand::resizeImage(NodeId id, float w_pt, float h_pt, bool continue_r
     pending_after_ = pos().selection();
     // 图片在这一段里：行盒变高，从这一段起后面全部要重排。
     const FlowPos at = flowIndex().flowAt(Pos{id, 0});
-    const int dirty = (at >= 0) ? pos().paraForFlow(at) : 0;
+    const int dirty = (at >= 0) ? pos().blockForFlow(at) : 0;
     return commit(std::move(steps), dirty,
                   continue_run ? doc::MergeRun::Continue : doc::MergeRun::Start);
 }

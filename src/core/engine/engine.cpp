@@ -251,7 +251,7 @@ void EditorEngine::installDocument(doc::Doc doc) {
     session_.emplace(std::move(doc), cfg_.undo_limit);
     projection_.history = doc::BlockHistory{};
     loaded_ = true;
-    setCaretByText(TextPos{0, 0});
+    edit_session_.caret.setCaretAtFlow(0);
     render_.pages.clear();
     rebuildProjection();
     adoptPageFromDocument();
@@ -307,8 +307,7 @@ void EditorEngine::setDocument(doc::Doc doc, const StyleSheet& sheet) {
 }
 
 bool EditorEngine::replaceDocument(doc::Doc doc, const StyleSheet& sheet, bool keep_caret) {
-    const TextPos before = caret();
-    const int side = keep_caret ? caretSide() : -1;
+    const FlowPos before = caret();
     const int line_aff = keep_caret ? caretLineAffinity() : 0;
     std::string text_before;
     if (keep_caret) {
@@ -320,10 +319,8 @@ bool EditorEngine::replaceDocument(doc::Doc doc, const StyleSheet& sheet, bool k
     for (const BlockSpec& b : blocks()) text_after += b.textUtf8();
     // 换了内容：光标归零才是对的，硬搬会落到新文本的任意处。
     if (text_before != text_after) return false;
-    if (before.para < 0 || before.para >= static_cast<int>(blocks().size())) return false;
-    if (before.offset > blocks()[static_cast<size_t>(before.para)].cp_text.size()) return false;
-    setCaretAtSideLine(before.para, before.offset, side, line_aff);
-    return true;
+    // 文本一字未变 ⇒ 流位置一字未变，原样搬回去即可。
+    return setCaretAtPosition(Position{before, line_aff});
 }
 
 doc::SerializeOptions EditorEngine::fontWriteOptions() const {
@@ -587,23 +584,23 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     uint32_t cp_lo = 0;
     uint32_t cp_hi = 0;
     if (sel.empty()) {
-        const TextPos at = caret();
-        if (at.para < 0 || at.para >= static_cast<int>(bs.size())) return j.dump();
-        p_lo = p_hi = at.para;
-        const uint32_t len = static_cast<uint32_t>(bs[static_cast<size_t>(at.para)].cp_text.size());
-        const uint32_t cp = static_cast<uint32_t>(at.offset);
+        const FlowPos at = caret();
+        const int block = edit_session_.caret.blockForFlow(at);
+        if (block < 0 || block >= static_cast<int>(bs.size())) return j.dump();
+        p_lo = p_hi = block;
+        const uint32_t len = static_cast<uint32_t>(bs[static_cast<size_t>(block)].cp_text.size());
+        const uint32_t cp = static_cast<uint32_t>(edit_session_.caret.cpAtFlow(at));
         cp_lo = cp > 0 ? cp - 1 : 0;
         cp_hi = std::min(cp_lo + 1, len);
         if (len == 0) cp_hi = 0;
     } else {
-        TextPos a{-1, 0};
-        TextPos b{-1, 0};
-        if (!flowToTextPos(sel.begin(), &a) || !flowToTextPos(sel.end(), &b)) return j.dump();
-        if (a.para < 0 || b.para < 0) return j.dump();
-        p_lo = a.para;
-        p_hi = b.para;
-        cp_lo = static_cast<uint32_t>(a.offset);
-        cp_hi = static_cast<uint32_t>(b.offset);
+        const int a_block = edit_session_.caret.blockForFlow(sel.begin());
+        const int b_block = edit_session_.caret.blockForFlow(sel.end());
+        if (a_block < 0 || b_block < 0) return j.dump();
+        p_lo = a_block;
+        p_hi = b_block;
+        cp_lo = static_cast<uint32_t>(edit_session_.caret.cpAtFlow(sel.begin()));
+        cp_hi = static_cast<uint32_t>(edit_session_.caret.cpAtFlow(sel.end()));
     }
     all_runs.reserve(static_cast<size_t>(p_hi - p_lo + 1));
     for (int p = p_lo; p <= p_hi && p < static_cast<int>(bs.size()); ++p) {
@@ -765,10 +762,10 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis) {
     //   两个读数必须在覆盖 projection_.block_flow 之前取，assign 之后旧基就没了。
     //   选区落地之后 anchor 也要跟着落基：它现在是一个真位置，只落 focus 会把它收成空选区
     //   （症状是"Shift 扩展之后来一次重编译，选区就没了"）。
-    const int rebase_para = edit_session_.caret.caretPara();
+    const int rebase_para = edit_session_.caret.caretBlock();
     const int rebase_rel = edit_session_.caret.caretRel();
     const int rebase_anchor_para =
-        edit_session_.caret.paraForFlow(edit_session_.caret.selection().anchor);
+        edit_session_.caret.blockForFlow(edit_session_.caret.selection().anchor);
     const int rebase_anchor_rel =
         edit_session_.caret.relForFlow(edit_session_.caret.selection().anchor);
     // 绝对位置在这里由局部量累加出来：投影给的 span（本块几位）与 gap（前面那道边界几位）。
@@ -815,16 +812,68 @@ int EditorEngine::caretSide() const { return edit_session_.caret.caretSide(); }
 
 int EditorEngine::caretFieldHint() const { return edit_session_.caret.caretFieldHint(); }
 
-FlowPos EditorEngine::flowPosAtSide(int para, size_t cp_offset, int side) const {
-    return edit_session_.caret.flowPosAtSide(para, cp_offset, side);
+/**
+ * 过渡期桥：块内码点 + 槽序号 → 流位置。宿主判据还在用"第几块第几个字"摆位时由它换算，
+ * 产品面一个都不收（收流位置）。判据改完之后这条连同 flowPosAt 一起删除。
+ */
+FlowPos EditorEngine::flowPosAtSide(int block, size_t cp_offset, int side) const {
+    return edit_session_.caret.flowInBlock(block, cp_offset, side);
 }
 
-FlowPos EditorEngine::flowPosAt(int para, size_t cp_offset, int owner_hint) const {
-    return edit_session_.caret.flowPosAt(para, cp_offset, owner_hint);
-}
+/**
+ * 过渡期桥：块内码点 → 流位置，槽位按"最内层含端点"归一次（与旧口径逐字一致）。
+ *
+ * 为什么还要这条规则：文字坐标在控件边界上是多义的（同一个偏移压着 ] 与 [ 两枚括号），
+ *   而区间树能回答"这个文字偏移归谁"。判据改成直接说流位置之后，这条规则就没有输入了。
+ *
+ * @param block 块号（数组下标）
+ * @param cp_offset 块内码点序号
+ * @param owner_hint 归属提示（控件下标；-1 = 按区间树推）
+ * @return 全局流位置
+ */
+FlowPos EditorEngine::flowPosAt(int block, size_t cp_offset, int owner_hint) const {
+    const CaretResolver& cr = edit_session_.caret;
+    const CaretResolver::BracketCounts bc = cr.bracketCountsAt(block, cp_offset);
+    const int slots = bc.closes + bc.opens;
+    if (slots == 0 && owner_hint < 0) return cr.flowInBlock(block, cp_offset, 0);
 
-bool EditorEngine::flowToTextPos(FlowPos flow, TextPos* out) const {
-    return edit_session_.caret.flowToTextPos(flow, out);
+    // 归属：区间树里"含这个文字位置"的最深控件，同深度取下标小者。
+    const auto before = [](int ab, int acp, int bb, int bcp) {
+        return ab < bb || (ab == bb && acp <= bcp);
+    };
+    const auto text_block = [&](FlowPos f) { return cr.blockForFlow(f); };
+    const auto text_cp = [&](FlowPos f) { return cr.cpAtFlow(f); };
+    int hint = owner_hint;
+    if (hint < 0 && !controls_.empty()) {
+        int best = -1;
+        int best_depth = -1;
+        for (int i = 0; i < controls_.size(); ++i) {
+            const Control& c = controls_.at(i);
+            if (c.range.start < 0 || c.range.end < c.range.start) continue;
+            const int sb = text_block(c.range.start);
+            const int scp = text_cp(c.range.start);
+            const int eb = text_block(c.range.end);
+            const int ecp = text_cp(c.range.end);
+            if (!before(sb, scp, block, static_cast<int>(cp_offset))) continue;
+            if (!before(block, static_cast<int>(cp_offset), eb, ecp)) continue;
+            if (c.depth > best_depth || (c.depth == best_depth && (best < 0 || i < best))) {
+                best_depth = c.depth;
+                best = i;
+            }
+        }
+        hint = best;
+    }
+    if (hint < 0) return cr.flowInBlock(block, cp_offset, bc.closes);
+    // 这个控件在这一处的边界槽：开括号之后是 slot + 1，闭括号就是 slot 自己。
+    const NodeId owner = control_node_ids_[static_cast<size_t>(hint)];
+    for (const InlineObject& o : projection_.blocks_full[static_cast<size_t>(block)].objects) {
+        if (static_cast<size_t>(o.cp) < cp_offset) continue;
+        if (static_cast<size_t>(o.cp) > cp_offset) break;
+        if (o.owner != owner || o.slot < 0) continue;
+        return cr.flowInBlock(block, cp_offset,
+                              o.kind == InlineObjectKind::ControlStart ? (o.slot + 1) : o.slot);
+    }
+    return cr.flowInBlock(block, cp_offset, bc.closes);
 }
 
 FlowPos EditorEngine::flowSize() const { return flow_ ? flow_->size() : 0; }
@@ -856,10 +905,15 @@ void EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
     //   （见 doc::ControlSpan 的说明），所以这里照原序建，不重排 —— 换一种排法就等于把
     //   "第几个字段"换成"按区间排第几个"，而两者在嵌套与零宽字段上不是同一个答案。
     for (const doc::ControlSpan& s : spans) {
-        if (s.node == nullptr || s.block < 0 || s.end_block < 0) continue;
+        if (s.node == nullptr) continue;
+        // 区间直接从流索引取：两枚括号各占一格，退掉两头就是内容。不再由 (块, 码点) 现算 ——
+        //   那种算法要在这一层重新数一遍括号，数法一分叉就是"括号画在别处"而两边各自看都对。
+        FlowPos lo = 0;
+        FlowPos hi = 0;
+        if (!controlContentSpanOf(*flow_, s.node->id, &lo, &hi)) continue;
         Control c;
-        c.range.start = TextPos{s.block, static_cast<size_t>(s.cp)};
-        c.range.end = TextPos{s.end_block, static_cast<size_t>(s.end_cp)};
+        c.range.start = lo;
+        c.range.end = hi;
         // 标签刻意不填：它是内容。标识、种类与锁定态是节点上的数据。
         if (const auto* spec = std::get_if<ControlSpec>(&s.node->payload)) {
             c.id = spec->key;
@@ -894,7 +948,8 @@ void EditorEngine::refreshViews() {
     v.owner_index = &owner_index_;
     v.layout = &layout_service_.layout;
     edit_session_.caret.setView(v);
-    control_geometry_.bind(&controls_, &layout_service_.layout, &owner_index_);
+    control_geometry_.bind(&controls_, &layout_service_.layout, &owner_index_,
+                           &edit_session_.caret);
     edit_session_.caret.setCaretWidthPt(cfg_.caret_width_pt);
 
     EditView e;
@@ -1123,39 +1178,27 @@ std::vector<PageRect> EditorEngine::selectionRectsPxIn(int first_page, int count
     return out;
 }
 
-TextPos EditorEngine::caret() const { return edit_session_.caret.caret(); }
-
-void EditorEngine::setCaretByText(TextPos p) { edit_session_.caret.setCaretByText(p); }
+FlowPos EditorEngine::caret() const { return edit_session_.caret.caret(); }
 
 /**
- * 把"文本坐标 + 侧别"投影成 rel 并摆好，含重排。
+ * 摆一次落点并按新括号计划收口（扩展时再重算整格粒度）。
  *
- * 为什么摆两次：聚焦档下"显示哪些括号"由光标位置决定（见 bracketedControls），
- * 而 rel 是按对象表算出来的 —— 先摆一次让重排看到光标的新位置，重排换表之后再摆一次，
- * rel 才是按最终那张表算的。只摆一次的话，rel 描述的是重排前那一批格子。
- * 两次之间输入（文本坐标 + 侧别）不变，所以收敛：第二次不会再触发重排。
- *
- * side < 0 = 没有侧别信息，按"最内层含端点"投影一次（见 setCaretByText）。
+ * @param flow 目标流位置
+ * @param extend true = 只搬焦点端
+ * @param line_aff 行别（-1 = 按位置推）
  */
-void EditorEngine::projectCaret(int para, size_t offset, int side, bool extend, int line_aff) {
+void EditorEngine::placeCaretAtFlow(FlowPos flow, bool extend, int line_aff) {
     // 光标一动就说明用户在选文字，图片选区（对象选区）随之作废：两套选区同时存在，
     //   "按删除键删的是哪一段"就没有答案。
     image_sel_ = kInvalidNodeId;
     const int plan_before = bracketPlanId();
-    edit_session_.caret.placeCaret(para, offset, side, extend, line_aff);
+    edit_session_.caret.placeCaret(flow, extend, line_aff);
     relayoutIfBracketPlanChanged(plan_before);
-    edit_session_.caret.placeCaret(para, offset, side, extend, line_aff);
     // 落点换了，粒度跟着重算 —— 扩展跨过格边界就整格，回到同一格就退回文字。
     //   定位（非扩展）不吸附：一次点击落在字上是文字光标，清空由 placeCaret 自己做。
     if (extend) syncCellSelection();
 }
 
-/**
- * 拖选 / Shift 扩展之后重算选区粒度（见头文件）。
- *
- * 用 rawSelection：整格吸附过的端点会一直停在格边界上，拿它去判"还在不在同一格"
- * 就永远判得出来是同一格 —— 用户把鼠标拖回来时选区不会退回文字那一支。
- */
 void EditorEngine::syncCellSelection() {
     const Range sel = edit_session_.caret.rawSelection();
     if (sel.empty()) {
@@ -1164,8 +1207,8 @@ void EditorEngine::syncCellSelection() {
     }
     const LayoutTable* ta = nullptr;
     const LayoutTable* tf = nullptr;
-    const LayoutCell* ca = layoutCellAt(edit_session_.caret.paraForFlow(sel.anchor), &ta);
-    const LayoutCell* cf = layoutCellAt(edit_session_.caret.paraForFlow(sel.focus), &tf);
+    const LayoutCell* ca = layoutCellAt(edit_session_.caret.blockForFlow(sel.anchor), &ta);
+    const LayoutCell* cf = layoutCellAt(edit_session_.caret.blockForFlow(sel.focus), &tf);
     if (ca == nullptr || cf == nullptr || ta != tf) {
         edit_session_.caret.clearCellRange();
         return;
@@ -1187,107 +1230,19 @@ void EditorEngine::syncCellSelection() {
     range.focus_row = cf->row;
     range.focus_cell = cf->cell;
     // 只剩一格说明两端的格在矩形里对不上（表格结构刚变过），按文字选区算更安全。
-    //   单格选区不走这里，它由 selectCellAtPara 直接给矩形。
+    //   单格选区不走这里，它由 selectCellAtFlow 直接给矩形。
     if (!edit_session_.caret.setCellRange(range, cellIndex()) ||
         edit_session_.caret.cellBlocks().size() < 2) {
         edit_session_.caret.clearCellRange();
     }
 }
 
-void EditorEngine::setCaret(int para, size_t offset) {
-    // 这个入口是程序化定位（宿主恢复光标、测试摆位），不是用户的一次点击 —— 落点限制
-    //   不在这里生效。限制在"用户真的能点到哪"的那三个入口上：点击（setCaretAt）、
-    //   方向键（moveCaretBy）、Home/End 与 Tab。编辑被拒仍由 policyAt 兜住，
-    //   所以"摆到集合外再打字"得到的仍然是拒绝，不会静默越界。
-    projectCaret(para, offset, -1);
-}
-
-/**
- * 带侧别的定位（点画布）。
- *
- * 为什么偏移本身不够：同一个偏移上可能压着好几枚括号，"控件之前 / 进入控件 / 内容末尾 /
- * 控件之后"是互不相同的插入点。只存偏移，落点只能按"最内层、同深度取下标小者"来定，
- * 于是点后一个字段的开头时字会落进前一个字段；前一个字段只读时更直接 —— 编辑被拒，
- * 看起来就像点不进去。相邻的空字段（][][ ）更是整段位置都点不进去。
- *
- * 侧别就是被丢掉的那个分量，浏览器点画布时量得到：占位簇各占一枚，数格子即可。
- * 宿主把 hitTestPt 给的侧别原样带回来，这里与偏移合成 rel（唯一真源）。
- */
-void EditorEngine::setCaretAtSide(int para, size_t offset, int side) {
-    placeCaretFromClick(para, offset, side, /*line_aff=*/-1);
-}
-
-/**
- * 一次落点的唯一实现：投影 → 夹到可插入位置 → 记下"拖选可以从这里起手"。
- *
- * 这是"用户点到哪"，于是它受限（见 confineCaret）；拖选（setFocusAtSide）不受限 ——
- *   选区与光标是两件事，选区要能盖住只读区。按下的那一点若本身就在屏障里，先记下来，
- *   等拖选第一次搬焦点端时放到锚端上；夹这一步会清掉待定值，所以顺序不能反。
- */
-void EditorEngine::placeCaretFromClick(int para, size_t offset, int side, int line_aff) {
-    const FlowPos before = caretFlowPos();
-    projectCaret(para, offset, side, /*extend=*/false, line_aff);
-    const FlowPos pressed = caretFlowPos();
-    const bool in_barrier = barrierAtFlow(pressed);
-    confineCaret(before, CaretConfine::Place);
-    if (in_barrier) drag_anchor_ = pressed;
-}
-
-/**
- * 拖选的移动端：只搬 focus，anchor 留在按下点。
- *
- * projectCaret 的 extend 形参本来就有（键盘的 Shift 扩展族走它），拖选要的是同一个动作，
- * 只是位置来自命中测试而不是方向键。所以这里没有第二套几何：落点、吸附、侧别全部复用。
- */
-void EditorEngine::setFocusAtSide(int para, size_t offset, int side) {
-    applyDragAnchor();
-    projectCaret(para, offset, side, /*extend=*/true);
-}
-
-/**
- * 带行别的定位与拖选（点击落点）。
- *
- * 与上一对只差行别：折行处那个位置属于两行，点下一行行首时必须说清是哪一行，
- * 否则光标画到上一行行尾（见 caretLineAffinity）。
- */
-void EditorEngine::setCaretAtSideLine(int para, size_t offset, int side, int line_aff) {
-    placeCaretFromClick(para, offset, side, line_aff);
-}
-
-void EditorEngine::setFocusAtSideLine(int para, size_t offset, int side, int line_aff) {
-    applyDragAnchor();
-    projectCaret(para, offset, side, /*extend=*/true, line_aff);
-}
-
-/**
- * 拖选第一次搬焦点端时，把锚端放回按下那一刻的位置。
- *
- * 锚端与焦点端是两件事：焦点端夹不进控件，锚端可以停在控件里 —— 从选择类的标签上
- *   按下往右拖，选区就该从那个字开始，而不是从控件边界开始。
- * 待定值只在按下之后的第一次搬运用一次；它已经不在屏障里（内容被改短了）就丢掉。
- */
-void EditorEngine::applyDragAnchor() {
-    if (drag_anchor_ < 0) return;
-    const FlowPos anchor = drag_anchor_;
-    drag_anchor_ = -1;
-    if (!barrierAtFlow(anchor)) return;
-    edit_session_.caret.setAnchorAtFlow(anchor);
-}
-
-/**
- * 宿主与探针的说话方式：它们只知道控件下标，分不出共享边界的两侧，于是用
- * LineBox::kInlineOffsetOuter 说"贴外侧"。这里把它翻成侧别。
- */
-void EditorEngine::setCaretAt(int para, size_t offset, int field) {
-    if (blocks().empty()) {
-        setCaretAtSide(para, offset, -1);
-        return;
-    }
-    int p = para;
-    if (p < 0) p = 0;
-    if (p >= static_cast<int>(blocks().size())) p = static_cast<int>(blocks().size()) - 1;
-    const size_t at = edit_session_.caret.snapToCluster(p, offset);
-    setCaretAtSide(p, at, edit_session_.caret.sideFromHint(p, at, field));
+void EditorEngine::setCaretAtFlowPlain(FlowPos flow, int line_aff) {
+    if (!loaded_ || !flow_.has_value()) return;
+    image_sel_ = kInvalidNodeId;
+    const int plan_before = bracketPlanId();
+    if (!edit_session_.caret.setPosition(Position{flow, line_aff}, /*collapse=*/true)) return;
+    relayoutIfBracketPlanChanged(plan_before);
 }
 
 bool EditorEngine::setCaretAtFlow(FlowPos flow) { return edit_session_.caret.setCaretAtFlow(flow); }
@@ -1354,10 +1309,14 @@ bool EditorEngine::selectAll() {
 }
 
 /**
- * 按段号选一格：段的身份比流区间可靠 —— 空格的内容长度为 0，流区间是一个点，
- * 与下一格的第一段共用同一个流位置（见 CaretResolver::CellBlocks）。
+ * 选中这个位置所在的那一格。
+ *
+ * 格的身份是它占的块区间（块号是数组下标），不是流区间 —— 空格的内容长度为 0，
+ * 流区间退化成一个点，与下一格的第一段共用同一个流位置（见 CaretResolver::CellBlocks）。
  */
-bool EditorEngine::selectCellAtPara(int para) {
+bool EditorEngine::selectCellAtFlow(FlowPos flow) {
+    if (!loaded_ || !flow_.has_value()) return false;
+    const int para = edit_session_.caret.blockForFlow(flow);
     const LayoutTable* ta = nullptr;
     const LayoutCell* c = layoutCellAt(para, &ta);
     if (c == nullptr || ta == nullptr || c->block_count <= 0) return false;
@@ -1382,10 +1341,10 @@ bool EditorEngine::selectCellAtPara(int para) {
     return edit_session_.caret.setCellRange(range, cellIndex());
 }
 
-doc::EditCheck EditorEngine::policyAt(TextPos p) const { return edit_session_.edit.policyAt(p); }
+doc::EditCheck EditorEngine::policyAtFlow(FlowPos f) const { return edit_session_.edit.policyAtFlow(f); }
 
-doc::EditCheck EditorEngine::policyErase(TextPos a, TextPos b) const {
-    return edit_session_.edit.policyErase(a, b);
+doc::EditCheck EditorEngine::policyErase(FlowPos from, FlowPos to) const {
+    return edit_session_.edit.policyErase(from, to);
 }
 
 /**
@@ -1393,6 +1352,14 @@ doc::EditCheck EditorEngine::policyErase(TextPos a, TextPos b) const {
  * 这里不再经过"投影成地址再换回来"那一趟。
  */
 FlowPos EditorEngine::caretFlowPos() const { return edit_session_.caret.position().flow; }
+
+int EditorEngine::caretBlock() const { return edit_session_.caret.caretBlock(); }
+
+int EditorEngine::blockForFlow(FlowPos flow) const {
+    return edit_session_.caret.blockForFlow(flow);
+}
+
+int EditorEngine::cpAtFlow(FlowPos flow) const { return edit_session_.caret.cpAtFlow(flow); }
 
 Position EditorEngine::caretPosition() const { return edit_session_.caret.position(); }
 
@@ -1630,12 +1597,8 @@ bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
     return true;
 }
 
-bool EditorEngine::insertTextUtf8(int para, size_t offset, const std::string& utf8) {
-    return edit_session_.edit.insertTextUtf8(para, offset, utf8);
-}
-
-bool EditorEngine::insertTextAndRender(int para, size_t offset, const std::string& utf8) {
-    if (!insertTextUtf8(para, offset, utf8)) return false;
+bool EditorEngine::insertTextAndRender(FlowPos at, const std::string& utf8) {
+    if (!insertTextAtFlow(at, utf8)) return false;
     relayout();
     repaintAfterEdit();
     return true;
@@ -1749,8 +1712,8 @@ void EditorEngine::setEditMode(EditMode m) {
 }
 
 int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
-    TextPos p{};
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return -1;
+    FlowPos p = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return -1;
     // 只看内容区间：点要落在内容上才算"点进了这个控件"。点在字段末尾之后一位、
     // 视觉上已经在框外，就不该算。
     return controls_.innermostContentAt(p);
@@ -1803,8 +1766,7 @@ bool EditorEngine::focusControl(bool forward) {
         const Control& c = controls_.at(i);
         // 业务只读的不跳进去；内容只是投影的也不 —— 那里停不住光标，跳过去等于没动。
         if (c.read_only || !controlContentEditable(i)) continue;
-        const FlowPos f = flowPosAt(c.range.start.para, c.range.start.offset, i);
-        if (f >= 0) starts.push_back(f);
+        if (c.range.start >= 0) starts.push_back(c.range.start);
     }
     if (starts.empty()) return false;
     std::sort(starts.begin(), starts.end());
@@ -1968,8 +1930,8 @@ bool EditorEngine::setSelectionAndRender(const TextSelection& s) {
     return true;
 }
 
-bool EditorEngine::selectCellAtParaAndRender(int para) {
-    if (!selectCellAtPara(para)) return false;
+bool EditorEngine::selectCellAtFlowAndRender(FlowPos flow) {
+    if (!selectCellAtFlow(flow)) return false;
     repaint();
     return true;
 }
@@ -2112,9 +2074,9 @@ bool EditorEngine::cellFlowRangeOf(const LayoutCell& c, FlowPos* lo, FlowPos* hi
  * 变成整格），三击则明确是"我要这一格"，点在哪都成立。
  */
 bool EditorEngine::selectCellAtPt(float x_pt_doc, float y_pt_doc) {
-    TextPos p{};
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return false;
-    return selectCellAtPara(p.para);
+    FlowPos p = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
+    return selectCellAtFlow(p);
 }
 
 namespace {
@@ -2146,21 +2108,23 @@ int wordClassOf(uint32_t cp) {
  */
 bool EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
     if (!loaded_ || layout_service_.layout.lines.empty()) return false;
-    TextPos p{};
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return false;
+    FlowPos p = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
+    const int block = edit_session_.caret.blockForFlow(p);
     const std::vector<BlockSpec>& bs = blocks();
-    if (p.para < 0 || p.para >= static_cast<int>(bs.size())) return false;
-    const std::vector<uint32_t>& cps = bs[static_cast<size_t>(p.para)].cp_text;
+    if (block < 0 || block >= static_cast<int>(bs.size())) return false;
+    const std::vector<uint32_t>& cps = bs[static_cast<size_t>(block)].cp_text;
     const size_t n = cps.size();
     if (n == 0) return false;
-    const size_t i = (p.offset < n) ? p.offset : n - 1;
+    const int at_cp = edit_session_.caret.cpAtFlow(p);
+    const size_t i = (at_cp < static_cast<int>(n)) ? static_cast<size_t>(at_cp) : n - 1;
     const int cls = wordClassOf(cps[i]);
     size_t a = i;
     size_t b = i + 1;
     while (a > 0 && wordClassOf(cps[a - 1]) == cls) --a;
     while (b < n && wordClassOf(cps[b]) == cls) ++b;
-    const FlowPos lo = flowPosAtSide(p.para, a, 0);
-    const FlowPos hi = flowPosAtSide(p.para, b, 0);
+    const FlowPos lo = edit_session_.caret.flowInBlock(block, a, 0);
+    const FlowPos hi = edit_session_.caret.flowInBlock(block, b, 0);
     if (hi <= lo) return false;
     return setSelection(Range{lo, hi});
 }
@@ -2176,14 +2140,15 @@ bool EditorEngine::selectWordAtPtAndRender(float x_pt_doc, float y_pt_doc) {
  */
 bool EditorEngine::selectParaAtPt(float x_pt_doc, float y_pt_doc) {
     if (!loaded_ || layout_service_.layout.lines.empty()) return false;
-    TextPos p{};
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return false;
-    if (selectCellAtPara(p.para)) return true;
+    FlowPos p = 0;
+    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
+    if (selectCellAtFlow(p)) return true;
+    const int block = edit_session_.caret.blockForFlow(p);
     const std::vector<BlockSpec>& bs = blocks();
-    if (p.para < 0 || p.para >= static_cast<int>(bs.size())) return false;
-    const size_t n = bs[static_cast<size_t>(p.para)].cp_text.size();
-    const FlowPos lo = flowPosAtSide(p.para, 0, 0);
-    const FlowPos hi = flowPosAtSide(p.para, n, 0);
+    if (block < 0 || block >= static_cast<int>(bs.size())) return false;
+    const size_t n = bs[static_cast<size_t>(block)].cp_text.size();
+    const FlowPos lo = edit_session_.caret.flowInBlock(block, 0, 0);
+    const FlowPos hi = edit_session_.caret.flowInBlock(block, n, 0);
     if (hi <= lo) return false;
     return setSelection(Range{lo, hi});
 }
@@ -2201,11 +2166,9 @@ bool EditorEngine::selectParaAtPtAndRender(float x_pt_doc, float y_pt_doc) {
  *   拿窗口内坐标去反查会让页归属整体错位（页在文档里的位置 = 页号 x 步距）。
  */
 
-bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, TextPos* out, int* out_owner,
-                             int* out_side, int* out_line_aff, int* out_cell_para,
-                             bool clamp) const {
+bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* out_owner,
+                             int* out_line_aff, int* out_cell_para, bool clamp) const {
     if (out_owner) *out_owner = -1;
-    if (out_side) *out_side = 0;
     if (out_line_aff) *out_line_aff = 0;
     if (out_cell_para) *out_cell_para = -1;
     if (!out || layout_service_.layout.lines.empty()) return false;
@@ -2382,21 +2345,18 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, TextPos* out, int* 
     int side = 0;
     edit_session_.caret.hitTestInLine(*best, ip, &cp, &side);
 
-    TextPos p{best->paragraph, cp};
+    // 命中给出的就是完整位置：块内码点 + 侧别一起换算成流位置，一次算准。
+    //   归属只是它的一个投影，给宿主显示"当前在哪个字段"用。
+    const FlowPos hit_flow = edit_session_.caret.flowInBlock(
+        best->paragraph, static_cast<size_t>(cp), side);
     // 行别：命中的这一行是不是"以这个偏移开头"。是的话，同一个位置也是上一行的末尾
     //   （折行处一行有两个候选），落点必须贴着这一行 —— 否则点行首会画到上一行行尾。
-    //   段首那一行不算：它前面没有上一行，贴哪儿都一样。
+    //   块首那一行不算：它前面没有上一行，贴哪儿都一样。
     const int line_aff = (cp == best->first_cp && best->first_cp != 0) ? 1 : 0;
-    // 侧别是落点的完整身份（同一个偏移上有几个位置就看它）；归属只是它的一个投影，
-    //   给宿主显示"当前在哪个字段"用。两者一起交出去：宿主搬运的是侧别。
-    if (out_side) *out_side = side;
     if (out_line_aff) *out_line_aff = line_aff;
     int owner = -1;
     if (!control_node_ids_.empty() && flow_.has_value()) {
-        const size_t para = static_cast<size_t>(best->paragraph);
-        if (para < projection_.block_flow.size()) {
-            const FlowPos hit_flow =
-                projection_.block_flow[para] + edit_session_.caret.relAt(best->paragraph, cp, side);
+        {
             const int ci = resolveInnermostControl(&projection_.structure.controls, *flow_,
                                                    control_node_ids_, hit_flow);
             owner = ci >= 0 ? ci : LineBox::kInlineOffsetOuter;
@@ -2417,7 +2377,7 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, TextPos* out, int* 
     //   吸附会把"点字段外正文"改写成"停在字段端点"，于是画出来的光标不在点的地方，
     //   表象就是"点了没反应"。归属照实返回，编辑侧自己会按策略拒绝。
     if (out_owner) *out_owner = owner;
-    *out = p;
+    *out = hit_flow;
 
     // 格子的边距带：落在格内、且在文字左沿之前的那一条。点在这里是"选整格"，
     //   点在同一行的字上仍是文字光标 —— 两套操作靠这一条几何分开，而不是靠"选了多少"。

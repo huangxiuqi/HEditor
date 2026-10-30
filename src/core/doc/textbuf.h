@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/text_pos.h"
 #include "core/utils/utf8.h"
 
 namespace heditor {

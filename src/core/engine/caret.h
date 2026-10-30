@@ -25,7 +25,6 @@
 #include "core/doc/flow_types.h"
 #include "core/doc/node_id.h"
 #include "core/doc/range.h"
-#include "core/doc/text_pos.h"
 #include "core/layout/layout.h"
 #include "core/utils/types.h"
 
@@ -387,17 +386,6 @@ public:
     int lineAffinity() const { return sel_.focus.affinity; }
 
     /**
-     * 把光标摆到 (段, 段内码点偏移, 侧别)。侧别小于零 = 没有侧别信息，按"最内层含端点"
-     * 投影一次。只摆位置，不触发重排 —— 重排由引擎的转发层协调（见 projectCaret）。
-     * @param para 段号
-     * @param offset 段内码点偏移
-     * @param side 侧别（小于 0 = 没有信息，按最内层投影）
-     * @param extend true = 扩展选区
-     * @param line_aff 行别
-     */
-    void placeCaret(int para, size_t offset, int side, bool extend = false, int line_aff = -1);
-
-    /**
      * 整篇的选区矩形（页面坐标，磅）。判据与审计用它，呈现不要用 —— 用 selectionRectsIn。
      *
      * @return 整篇的选区矩形
@@ -454,74 +442,6 @@ public:
     BracketCounts bracketCountsAt(int para, size_t cp) const;
 
     /**
-     * 段内相对流位置：码点偏移加上压在这一处的对象枚数，再加侧别。
-     *
-     * @param para 段号（块下标）
-     * @param cp 段内码点下标
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     * @return 段内相对流位置
-     */
-    int relAt(int para, size_t cp, int side) const;
-
-    /**
-     * 文本码点区间 [a, b) 在流里占的那一段（段内相对，半开）。
-     *
-     * 括号不是文本：它们只占位置、不进这个区间。所以起点是"a 那个字自己的位置"（＝跨过这个
-     * 偏移上所有括号之后），终点是"b 那个字自己的位置"。两端都不猜 —— 用"最内层含端点"猜
-     * 侧别的话，删除区间会多含一枚括号：删"天"把 ]中 也圈进去，删完光标就落到括号的另一侧。
-     *
-     * 判定（policyErase）与实际删除（eraseOnTree）共用它：两处一旦分叉，就会出现
-     * "判据说能删、真删却越界"这种只在边界上冒出来的错。
-     *
-     * @param para 段号（块下标）
-     * @param a 区间起点（含）
-     * @param b 区间终点（不含）
-     * @param from 写回流起点（段内相对）
-     * @param to 写回流终点（不含，段内相对）
-     * @return true = 这个区间落在本段里
-     */
-    bool textSpanAt(int para, size_t a, size_t b, int* from, int* to) const;
-
-    /**
-     * 不带侧别时的默认侧别。
-     *
-     * 规则是"最内层含端点" —— 与编辑归属同一条：区间树里包含这个
-     * 偏移的最深那个控件，同深度取下标小者。于是"程序化定位到字段末尾"落在 ] 之内、
-     * "定位到字段开头"落在 [ 之后，相邻空字段则进到它自己那一对括号之间。
-     *
-     * 为什么不由括号排布直接算：同一个偏移上有几个位置，光看"有几枚括号"分不出该停哪个 ——
-     * 归属那套（区间包含 + 嵌套深度 + 下标次序）才是既有判据钉住的答案，两条口径必须同源。
-     * 控件集合为空时没有可归的地方，停在所有括号之前。
-     * @param para 段号
-     * @param cp 段内码点下标
-     * @return 默认侧别
-     */
-    int defaultSideAt(int para, size_t cp) const;
-
-    /**
-     * 归属提示 → 侧别：区间树里最内层含这个点的那一枚括号，落在它之前还是之后。
-     * 宿主只认控件下标，而引擎内部一律说侧别 —— 这是两者之间的那道翻译。
-     *
-     * @param para 段号（块下标）
-     * @param cp 段内码点下标
-     * @param hint 归属提示（控件下标）
-     * @return 侧别
-     */
-    int sideFromHint(int para, size_t cp, int hint) const;
-
-    /**
-     * 文本坐标 → 全局流位置：侧别由位置自己归一次。
-     *
-     * 同一个码点偏移上可能压着好几枚括号，只凭偏移定不出插入点，所以这里先按
-     * "最内层含端点"归一次侧别。光标那一处用光标自己存的侧别 —— 它可能来自一次点击，
-     * 比默认归属更准；其余位置（删除区间的两个端点、诊断打印）按默认归属。
-     * 只有按地址写的入口与命中/诊断用它：编辑命令手上已经有流位置，不再换回地址换回来。
-     * @param p 文本坐标
-     * @return 全局流位置；段号越界时为 -1
-     */
-    FlowPos flowAt(TextPos p) const;
-
-    /**
      * 流位置对齐到字素簇边界。
      *
      * 簇按码点定义，所以走一次"流位置 → 地址 → 簇边界 → 流位置"；侧别取这个位置自己的那一槽，
@@ -532,25 +452,64 @@ public:
     FlowPos snapFlowToCluster(FlowPos flow) const;
 
     /**
-     * 段内位置 + 侧别 → 全局流位置。侧别已定时这是纯加法（块起点 + 段内相对流位置）。
-     *
-     * @param para 段号（块下标）
-     * @param cp_offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     * @return 全局流位置
+     * 把光标摆到一个流位置上（吸附到字素簇边界）。只摆位置、不触发重排。
+     * @param flow 目标流位置
+     * @param extend true = 扩展选区（锚点不动）
+     * @param line_aff 行别（-1 = 按位置推）
      */
-    FlowPos flowPosAtSide(int para, size_t cp_offset, int side) const;
+    void placeCaret(FlowPos flow, bool extend = false, int line_aff = -1);
 
     /**
-     * 带归属提示的换算：侧别由提示投影一次，再走 flowPosAtSide。
-     * 只给"说话方式是控件下标"的入口用 —— 编辑路径一律自己算侧别。
+     * 块内第 cp 个码点处的第 side 槽 → 全局流位置。
      *
-     * @param para 段号（块下标）
-     * @param cp_offset 段内码点偏移
-     * @param owner_hint 归属提示（控件下标；-1 = 没有）
+     * 全仓唯一一处把"块内码点序号 + 槽序号"加成位置的算式。入参是排版自己的下标
+     *   （簇表按码点索引、行盒按块内下标切），不是坐标 —— 调用方一律先从流位置派生出
+     *   这两个数，算完立刻回到流位置，不让它们跨出这一层。
+     * @param block 块号（数组下标）
+     * @param cp 块内码点序号
+     * @param side 侧别（这一处跨过了几枚括号）
      * @return 全局流位置
      */
-    FlowPos flowPosAt(int para, size_t cp_offset, int owner_hint) const;
+    FlowPos flowInBlock(int block, size_t cp, int side) const;
+
+    /**
+     * 把流位置夹进文档范围：越界的那一端收到能到的最远处。
+     * @param flow 全局流位置
+     * @return 夹取后的流位置
+     */
+    FlowPos clampFlow(FlowPos flow) const;
+
+    /**
+     * 一簇之后的第一个位置（簇上界）。已经落在簇边界上时原样返回。
+     * @param flow 全局流位置
+     * @return 下一个插入点
+     */
+    FlowPos clusterCeilFlow(FlowPos flow) const;
+
+    /**
+     * 前一簇的起点（退格删的那一段的左端）。块首没有"前一簇"，原样返回。
+     *
+     * 侧别取这一处括号的最末一槽：退格删的是文字，不连括号一起删。
+     * @param flow 全局流位置
+     * @return 左端插入点
+     */
+    FlowPos clusterPrevFlow(FlowPos flow) const;
+
+    /**
+     * 这个位置是不是在本块内容的最前面 / 最后面（决定退格退成合并还是删字）。
+     * @param flow 全局流位置
+     * @param at_end true = 问"在末尾"，false = 问"在开头"
+     * @return true = 就是那个端点
+     */
+    bool atBlockEdge(FlowPos flow, bool at_end) const;
+
+    /**
+     * 这个位置在本块内的码点序号（块内下标，不是位置）。
+     * @param flow 全局流位置
+     * @return 块内码点序号
+     */
+    int cpAtFlow(FlowPos flow) const;
+
 
     /**
      * 段内相对流位置 → 段内码点偏移：减掉这一处对象占的位置。
@@ -559,29 +518,7 @@ public:
      * @param rel 段内相对流位置
      * @return 段内码点偏移
      */
-    int cpOffsetInBlock(int para, int rel) const;
-
-    /**
-     * 全局流位置 → 文本坐标。落在段间的位置归到相邻段的端点上（模型里没有"段间"这个位置）。
-     *
-     * @param flow 全局流位置
-     * @param out 写回值
-     * @return true = 翻得出来（不持树时为 false）
-     */
-    bool flowToTextPos(FlowPos flow, TextPos* out) const;
-
-    /**
-     * 段内相对流位置 → 全局流位置（夹到本段跨度内）。
-     *
-     * 夹取只做范围收缩，不做簇吸附（簇表要排版之后才有，见 relayout 里的说明）。
-     * 上界取 view_.block_flow_span（流索引给的权威段长）而不是显示名单筛过的那张对象表的长度：
-     * 前者是树的口径，后者随聚焦档变化，拿它当上界会在换档时把光标往回拉。
-     *
-     * @param para 段号（块下标）
-     * @param rel 段内相对流位置
-     * @return 全局流位置
-     */
-    FlowPos flowForRel(int para, int rel) const;
+    int cpInBlock(int block, int rel) const;
 
     /**
      * 任意流位置落在哪一块（派生）。view_.block_flow 单调，二分取最后一个起点不超过它的块。
@@ -589,7 +526,7 @@ public:
      * @param f 流位置
      * @return 块下标
      */
-    int paraForFlow(FlowPos f) const;
+    int blockForFlow(FlowPos f) const;
 
     /**
      * 任意流位置的段内流位置（派生）= 它减本段起点。
@@ -652,18 +589,6 @@ public:
     int caretFieldHint() const;
 
     /**
-     * 唯一写入点：段内流位置。其余入口都只是把它换算成全局流位置再调这里。
-     *
-     * @param para 段号（块下标）
-     * @param rel 段内相对流位置
-     * @param collapse true = 两端收到一起（否则保留锚点）
-     * @param line_aff 行别：0 = 贴上一行，大于 0 = 贴下一行，小于 0 = 按流位置自动判
-     *   （"贴着左边那一格所在的行"，见 lineAffinityAtFlow）。点击落点显式给 0/1，
-     *   其余入口走自动 —— 折行处只按偏移投影会把"闭括号之后"画到上一行去。
-     */
-    void setCaretRel(int para, int rel, bool collapse = true, int line_aff = -1);
-
-    /**
      * 折行处的行别：这个流位置该贴哪一行（0 = 上一行行尾，1 = 这一行行首）。
      *
      * 折行处同一个文字偏移压着两行，光看偏移分不出"上一行行尾"与"下一行行首"。
@@ -680,11 +605,11 @@ public:
     /**
      * 光标那一段（派生）：focus 落在哪一块。
      *
-     * 不能借 flowToTextPos：那个入口的职责是"把流位置翻成文本坐标"，段间的位置会被归到相邻段
+     * 不能借块内下标反推：段间的位置会被归到相邻段的端点，这里要的是"这个位置属哪一块"。
      * 端点；这里要的是"focus 归属哪一块"，段尾那个位置（段落标记所在位）必须仍算本段。
      * @return 光标所在块的下标
      */
-    int caretPara() const;
+    int caretBlock() const;
 
     /**
      * 段内流位置（派生）= focus 减本段起点。
@@ -697,15 +622,7 @@ public:
      * 光标的流位置通常就是 focus，整格选区例外：它是焦点那一格的末尾（见 cell_caret_）。
      * @return 光标位置（段号 + 段内码点偏移）
      */
-    TextPos caret() const;
-
-    /**
-     * 按对外坐标（段, 段内码点偏移）写光标，侧别按"最内层含端点"投影一次。
-     * 这是文本坐标投影到流位置的唯一约定，只给"没有侧别信息"的入口用（宿主程序化定位、
-     * 排版收口）；编辑路径一律走 setCaretAtFlow / setCaretRel —— 侧别由操作自己算出来。
-     * @param p 文本坐标
-     */
-    void setCaretByText(TextPos p);
+    FlowPos caret() const;
 
     /**
      * 把光标摆到一个流位置上（绝对）。位置与侧别一次算准 —— 不猜、不查区间。
@@ -717,7 +634,7 @@ public:
      * @param flow 目标流位置
      * @return true = 摆好了
      */
-    bool setCaretAtFlow(FlowPos flow);
+    bool setCaretAtFlow(FlowPos flow, bool collapse = true, int line_aff = -1);
 
     /**
      * 程序化设选区（宿主恢复、探针摆位）。两端各自夹到文档流的合法范围内 —— 越界的那
@@ -780,7 +697,7 @@ public:
      * @param aff 行别（0 = 取上一行，大于 0 取下一行）
      * @return 行盒；找不到为 nullptr
      */
-    const LineBox* findLineFor(const TextPos& pos, int aff = 0) const;
+    const LineBox* findLineFor(FlowPos pos, int aff = 0) const;
 
     /**
      * 某个位置的页号与页面矩形（磅）。光标那一处用它；任何位置都能问，与 caretRectPt 差一个入参。
@@ -790,7 +707,7 @@ public:
      * @param out 写回矩形（页面坐标，磅）
      * @return true = 找到了行盒
      */
-    bool caretRectFor(const TextPos& pos, int* page_out, Rect* out) const;
+    bool caretRectFor(FlowPos pos, int* page_out, Rect* out) const;
 
     /**
      * 任意 Position 的页面矩形（磅）。行别取 Position.affinity，侧别由流位置派生。
@@ -958,7 +875,7 @@ private:
      * @param out 写回矩形
      * @returns true = 找到了行盒
      */
-    bool caretRectResolved(const TextPos& pos, int line_aff, int side, int* page_out,
+    bool caretRectResolved(FlowPos pos, int line_aff, int side, int* page_out,
                            Rect* out) const;
 
     /**

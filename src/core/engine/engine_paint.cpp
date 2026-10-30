@@ -189,6 +189,7 @@ RenderInput EditorEngine::renderInput() {
     in.control_node_ids = &control_node_ids_;
     in.images = &images_;
     in.controls = &controls_;
+    in.caret = &edit_session_.caret;
     in.fonts = &fonts_;
     in.cfg = &cfg_;
     in.mode = mode_;
@@ -539,7 +540,6 @@ void EditorEngine::presentInternal(int first_page, int count) {
     //   给出两个数，读的一方还得再减一次才能还原）。
     int caret_page = -1;
     const Rect cr = caretRectPx(&caret_page);
-    const TextPos caret_now = caret();
     edit_stats_.caret_flow = edit_session_.caret.position().flow;
     edit_stats_.caret_line_aff = caretLineAffinity();
     {
@@ -568,8 +568,8 @@ void EditorEngine::presentInternal(int first_page, int count) {
     edit_stats_.edit_mode = static_cast<int>(mode_);
     edit_stats_.caret_control = focusedControlIndex();
     edit_stats_.blocked_edits = blocked_edits_;
-    edit_stats_.caret_index = caret_now.offset;
-    for (int i = 0; i < caret_now.para && i < static_cast<int>(blocks().size()); ++i)
+    edit_stats_.caret_index = edit_session_.caret.cpAtFlow(caret());
+    for (int i = 0; i < edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size()); ++i)
         edit_stats_.caret_index += blocks()[static_cast<size_t>(i)].cp_text.size();
 
     // 本轮有没有重排：只有呈现这一步能回答，所以这一格仍在这里结算。数字本身由

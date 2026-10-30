@@ -47,24 +47,11 @@ doc::EditCheck EditCommand::policyAtFlow(FlowPos f) const {
     return doc::canEditAt(doc(), mode(), f);
 }
 
-doc::EditCheck EditCommand::policyAt(TextPos p) const {
-    // 侧别由 flowAt 归一次：同一个偏移上压着好几枚括号时，从控件下标反推会猜错。
-    //   只有按地址写的入口走这一条，内部命令直接给流位置。
-    return policyAtFlow(pos().flowAt(p));
-}
-
-doc::EditCheck EditCommand::policyErase(TextPos a, TextPos b) const {
-    // 档 1 的删除不跨段；段落标记的删除走合并那条路（另有判定）。
-    if (a.para != b.para) return doc::EditCheck{false, "删除区间跨段"};
-    // 区间 = "这段文本码点自己占的那一段"，与实际删除（eraseOnTree）同一把尺子。
-    //   端点取错侧就会被判成越出控件而拒掉，表象是"删到只剩一个字就删不动了"；
-    //   取宽了又会把相邻的括号圈进来，表象是"删完光标跳一格"。
-    int rel_from = 0;
-    int rel_to = 0;
-    if (!pos().textSpanAt(a.para, a.offset, b.offset, &rel_from, &rel_to))
-        return doc::EditCheck{false, "删除区间不在文档流里"};
-    const FlowPos base = blockFlow()[static_cast<size_t>(a.para)];
-    return doc::canEditRange(doc(), mode(), Range{base + rel_from, base + rel_to});
+doc::EditCheck EditCommand::policyErase(FlowPos from, FlowPos to) const {
+    // 端点由 clusterPrevFlow / clusterCeilFlow 给：两端都不含括号，也不会跨块 ——
+    //   跨段的删除是"合并"，那是另一条命令，不从这里走。
+    if (from < 0 || to <= from) return doc::EditCheck{false, "删除区间不成立"};
+    return doc::canEditRange(doc(), mode(), Range{from, to});
 }
 
 bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>& cps) {
@@ -131,9 +118,6 @@ bool EditCommand::insertTextAtFlow(FlowPos at, const std::string& utf8) {
     return insertNodesAtFlow(at, {}, Range{}, nodes);
 }
 
-bool EditCommand::insertTextUtf8(int para, size_t offset, const std::string& utf8) {
-    return insertTextAtFlow(pos().flowAt(TextPos{para, offset}), utf8);
-}
 
 bool EditCommand::typeTextUtf8(const std::string& utf8) {
     if (!hasLineBreak(utf8)) {
@@ -234,7 +218,7 @@ bool EditCommand::eraseAtomBeside(FlowPos cur, bool left) {
     pending_before_ = Range{cur, cur};
     pending_after_ = Range{f, f};
     steps.push_back(nb.step);
-    if (!commit(std::move(steps), pos().paraForFlow(f))) return false;
+    if (!commit(std::move(steps), pos().blockForFlow(f))) return false;
     pos().setCaretAtFlow(f);
     return true;
 }
@@ -271,7 +255,7 @@ bool EditCommand::eraseAtom(NodeId id) {
     //   那一格指向的是它右边的内容，与按键前的光标不是一回事。
     pending_before_ = pos().selection();
     pending_after_ = Range{at, at};
-    if (!commit(std::move(steps), pos().paraForFlow(at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(at))) {
         noteBlocked();
         return false;
     }
@@ -459,42 +443,27 @@ bool EditCommand::eraseInControl(bool left) {
     // 紧邻的是一枚原子就整枚删掉：原子是内容，与一个字符同类。
     if (eraseAtomBeside(cur, left)) return true;
 
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para >= static_cast<int>(blocks().size())) return false;
-    p.offset = pos().snapToCluster(p.para, p.offset);
-    const size_t len = blocks()[static_cast<size_t>(p.para)].cp_text.size();
-
-    if (left && p.offset == 0) return mergeWithPreviousParagraph();
-    if (!left && p.offset >= len) return mergeWithNextParagraph();
-
-    const TextPos a = left ? TextPos{p.para, pos().snapToCluster(p.para, p.offset - 1)} : p;
-    TextPos b = p;
-    if (!left) {
-        size_t next = p.offset + 1;
-        const size_t ceil_cp = pos().clusterCeilAt(p.para, p.offset);
-        if (ceil_cp > p.offset) next = ceil_cp;
-        if (next > len) next = len;
-        b.offset = next;
+    // 块首 / 块末：退化成合并（控件跨段时那枚段落标记落在内容里，删它是内容删除；
+    //   控件之外的那一枚自然被能力表挡掉）。
+    if (pos().atBlockEdge(cur, /*at_end=*/!left)) {
+        return left ? mergeWithPreviousParagraph() : mergeWithNextParagraph();
     }
-    if (!policyErase(a, b).allowed) {
+
+    // 删的那一段就是流上的两个相邻插入点：左端是前一簇的起点（跨过这一处的括号），
+    //   右端是光标自己（前删时是这一簇的上界）。括号不在区间里 —— 它不在两端之间。
+    const FlowPos from = left ? pos().clusterPrevFlow(cur) : cur;
+    const FlowPos to = left ? cur : pos().clusterCeilFlow(cur);
+    if (!policyErase(from, to).allowed) {
         noteBlocked();
         return false;
     }
     // 端点可编辑还不够：两个字段紧挨着时，"光标在 c 的内容起点"与"删的是 b 的最后一个字"
-    //   是同一个偏移上的两件事 —— 判据必须落在光标所在的那个控件里，否则退格会从下一个
-    //   字段里偷字。
-    int rel_from = 0;
-    int rel_to = 0;
-    if (!pos().textSpanAt(a.para, a.offset, b.offset, &rel_from, &rel_to)) {
+    //   落在同一条流上 —— 判据必须落在光标所在的那个控件里，否则退格会从下一个字段里偷字。
+    if (!eraseInsideCaretControl(from, to)) {
         noteBlocked();
         return false;
     }
-    const FlowPos base = blockFlow()[static_cast<size_t>(a.para)];
-    if (!eraseInsideCaretControl(base + rel_from, base + rel_to)) {
-        noteBlocked();
-        return false;
-    }
-    return eraseOnTree(a, b, left ? "退格" : "前删", /*caret_at_end=*/left);
+    return eraseOnTree(from, to, left ? "退格" : "前删", /*caret_at_end=*/left);
 }
 
 /**
@@ -579,28 +548,25 @@ bool EditCommand::backspace() {
     }
     if (hit == BracketHit::MoveThenErase && at >= 0) pos().setCaretAtFlow(at);
 
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para >= static_cast<int>(blocks().size())) p.para = 0;
-    p.offset = pos().snapToCluster(p.para, p.offset);
+    const FlowPos cur = pos().position().flow;
 
-    // 段首退格 = 并入上一段（跨段编辑）。策略拒绝时返回 false，与其它被拒编辑同一口径：
+    // 块首退格 = 并入上一块（跨段编辑）。策略拒绝时返回 false，与其它被拒编辑同一口径：
     //   宿主据此判断"没变"，光标也不会动。按括号规则搬过光标的那一下同样算变过。
-    if (p.offset == 0) return mergeWithPreviousParagraph() || caret_before != pos().position().flow;
+    if (pos().atBlockEdge(cur, /*at_end=*/false))
+        return mergeWithPreviousParagraph() || caret_before != pos().position().flow;
 
     // 往回删一个簇，不是删一个码点。
     //   e + U+0301 会被一次删掉；只删 U+0301 会留下一个孤立的组合重音。
-    const size_t at_cp = pos().snapToCluster(p.para, p.offset - 1);
+    const FlowPos from = pos().clusterPrevFlow(cur);
     // 策略：整个删除区间必须落在同一个可编辑控件内。
     // 这一条同时挡掉两个方向 —— 从控件外往里删、从控件里往外删。
-    if (!policyErase(TextPos{p.para, at_cp}, TextPos{p.para, p.offset}).allowed) {
+    if (!policyErase(from, cur).allowed) {
         noteBlocked();
         // 光标已经搬过了（例如刚按括号规则进入控件）：搬了就是变了，别让宿主跳过重绘。
         return caret_before != pos().position().flow;
     }
-    // at_cp 与 p.offset 同段、且 at_cp < p.offset（簇吸附保证的），所以这是一个良构的
-    //   删除区间。光标在右端：撤销时它要回到被删的那个字后面。
-    return eraseOnTree(TextPos{p.para, at_cp}, TextPos{p.para, p.offset}, "退格",
-                       /*caret_at_end=*/true);
+    // 光标在右端：撤销时它要回到被删的那个字后面。
+    return eraseOnTree(from, cur, "退格", /*caret_at_end=*/true);
 }
 
 bool EditCommand::deleteForward() {
@@ -630,25 +596,20 @@ bool EditCommand::deleteForward() {
     }
     if (hit == BracketHit::MoveThenErase && at >= 0) pos().setCaretAtFlow(at);
 
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para >= static_cast<int>(blocks().size())) p.para = 0;
-    p.offset = pos().snapToCluster(p.para, p.offset);
+    const FlowPos cur = pos().position().flow;
 
-    const size_t len = blocks()[static_cast<size_t>(p.para)].cp_text.size();
-    // 段末 Delete = 把下一段并进来（与"段首退格并入上一段"对称）。
-    if (p.offset >= len) return mergeWithNextParagraph() || caret_before != pos().position().flow;
+    // 块末 Delete = 把下一块并进来（与"块首退格并入上一块"对称）。
+    if (pos().atBlockEdge(cur, /*at_end=*/true))
+        return mergeWithNextParagraph() || caret_before != pos().position().flow;
 
-    size_t next = p.offset + 1;
-    const size_t ceil_cp = pos().clusterCeilAt(p.para, p.offset);
-    if (ceil_cp > p.offset) next = ceil_cp;
-    if (next > len) next = len;
-
-    if (!policyErase(TextPos{p.para, p.offset}, TextPos{p.para, next}).allowed) {
+    // 一个簇，不是一个码点：e + U+0301 要一起删。
+    const FlowPos to = pos().clusterCeilFlow(cur);
+    if (!policyErase(cur, to).allowed) {
         noteBlocked();
         return caret_before != pos().position().flow;
     }
 
-    return eraseOnTree(TextPos{p.para, p.offset}, TextPos{p.para, next}, "前删");
+    return eraseOnTree(cur, to, "前删");
 }
 
 /**
@@ -818,11 +779,11 @@ bool EditCommand::mergeWithPreviousParagraph() {
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
     if (!plan.steps.empty()) return commitErase(plan, "合并");
-    TextPos p = pos().caret();
-    if (p.para <= 0 || p.para >= static_cast<int>(blocks().size())) return false;
-    // 只有光标确实在段首才合并（否则退格该删的是前一个簇）。
-    if (pos().snapToCluster(p.para, p.offset) != 0) return false;
-    return mergeParagraphInto(p.para - 1);
+    const int block = pos().caretBlock();
+    if (block <= 0 || block >= static_cast<int>(blocks().size())) return false;
+    // 只有光标确实在块首才合并（否则退格该删的是前一个簇）。
+    if (!pos().atBlockEdge(pos().position().flow, /*at_end=*/false)) return false;
+    return mergeParagraphInto(block - 1);
 }
 
 bool EditCommand::mergeWithNextParagraph() {
@@ -831,11 +792,10 @@ bool EditCommand::mergeWithNextParagraph() {
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
     if (!plan.steps.empty()) return commitErase(plan, "合并");
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para + 1 >= static_cast<int>(blocks().size())) return false;
-    const size_t len = blocks()[static_cast<size_t>(p.para)].cp_text.size();
-    if (pos().snapToCluster(p.para, p.offset) != len) return false;
-    return mergeParagraphInto(p.para);
+    const int block = pos().caretBlock();
+    if (block < 0 || block + 1 >= static_cast<int>(blocks().size())) return false;
+    if (!pos().atBlockEdge(pos().position().flow, /*at_end=*/true)) return false;
+    return mergeParagraphInto(block);
 }
 
 }  // namespace heditor

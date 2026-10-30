@@ -207,7 +207,7 @@ bool EditCommand::applyCharFormat(const CharFormat& patch) {
     // 撤销之后选区要回来：改的是格式，用户还会接着改别的格式。
     pending_before_ = sel;
     pending_after_ = sel;
-    return commit(std::move(steps), pos().caret().para);
+    return commit(std::move(steps), pos().caretBlock());
 }
 
 /**
@@ -273,7 +273,7 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
     if (steps.empty()) return false;
     pending_before_ = sel;
     pending_after_ = sel;
-    return commit(std::move(steps), pos().caret().para);
+    return commit(std::move(steps), pos().caretBlock());
 }
 
 /**
@@ -300,29 +300,32 @@ bool EditCommand::outdent() {
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
     if (!plan.steps.empty()) return commitErase(plan, "反缩进");
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para >= static_cast<int>(blocks().size())) p.para = 0;
-    p.offset = pos().snapToCluster(p.para, p.offset);
+    const int block = pos().caretBlock();
+    if (block < 0 || block >= static_cast<int>(blocks().size())) return false;
+    const FlowPos cur = pos().caret();
+    const size_t cp = static_cast<size_t>(pos().cpAtFlow(cur));
 
-    const std::vector<uint32_t>& cps = blocks()[static_cast<size_t>(p.para)].cp_text;
+    const std::vector<uint32_t>& cps = blocks()[static_cast<size_t>(block)].cp_text;
     // 光标前连续空格的起点（最多 tab_spaces 个；只在本段内找，
     // 不跨段回退 —— 跨段删空格会把上一段的段尾吃掉，那是不对的）。
-    size_t at = p.offset;
+    size_t from_cp = cp;
     int n = 0;
-    while (at > 0 && n < std::max(0, tabSpaces()) && cps[at - 1] == 0x20u) {
-        --at;
+    while (from_cp > 0 && n < std::max(0, tabSpaces()) && cps[from_cp - 1] == 0x20u) {
+        --from_cp;
         ++n;
     }
     if (n == 0) return false;
 
+    // 左端跨过这一处的括号：删的是空格，不连边界一起删。
+    const CaretResolver::BracketCounts bc = pos().bracketCountsAt(block, from_cp);
+    const FlowPos from = pos().flowInBlock(block, from_cp, bc.closes + bc.opens);
     // 与 backspace 同一条策略：删掉的区间必须落在同一个可编辑控件内。
-    if (!policyErase(TextPos{p.para, at}, TextPos{p.para, p.offset}).allowed) {
+    if (!policyErase(from, cur).allowed) {
         noteBlocked();
         return false;
     }
     // 与退格同一档：光标在右端，撤销要回到被删掉的空格后面。
-    return eraseOnTree(TextPos{p.para, at}, TextPos{p.para, p.offset}, "反缩进",
-                       /*caret_at_end=*/true);
+    return eraseOnTree(from, cur, "反缩进", /*caret_at_end=*/true);
 }
 
 bool EditCommand::hasBlockLevel(const std::vector<NodeSpec>& nodes) {
@@ -417,7 +420,7 @@ bool EditCommand::insertNodesAtFlow(FlowPos at, const std::vector<Step>& erase, 
 
     pending_before_ = erase.empty() ? Range{at, at} : before;
     pending_after_ = Range{cur, cur};
-    if (!commit(std::move(steps), pos().paraForFlow(at))) {
+    if (!commit(std::move(steps), pos().blockForFlow(at))) {
         noteBlocked();
         return false;
     }
