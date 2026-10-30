@@ -220,7 +220,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
         await H.flush();
         const c = CARET();
         const f = FRAME().getBoundingClientRect();
-        return { offset: c.offset, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
+        return { flow: c.flow, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
                  frame: { left: f.left, top: f.top }, dpr: H.geometry().dpr,
                  zoom: H.config().zoom };
       `);
@@ -234,11 +234,11 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       const back = await p.read(`
         await H.flush();
         const c = CARET();
-        return { offset: c.offset, para: c.para, visible: c.visible };
+        return { flow: c.flow, visible: c.visible };
       `);
-      check('★ 点自己刚才的位置，落回同一个偏移',
-        back.offset === at.offset && back.para === 0,
-        `点 (${cssX.toFixed(1)}, ${cssY.toFixed(1)}) → offset ${back.offset}，期望 ${at.offset}`);
+      check('★ 点自己刚才的位置，落回同一格',
+        back.flow === at.flow,
+        `点 (${cssX.toFixed(1)}, ${cssY.toFixed(1)}) → ${back.flow}，期望 ${at.flow}`);
       check('光标可见（DPR 换算错了会落到版心外）', back.visible === true, String(back.visible));
     });
   });
@@ -259,7 +259,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
         await H.flush();
         const c = CARET();
         const f = FRAME().getBoundingClientRect();
-        return { offset: c.offset, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
+        return { flow: c.flow, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
                  frame: { left: f.left, top: f.top }, dpr: H.geometry().dpr,
                  zoom: H.config().zoom };
       `);
@@ -272,11 +272,11 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       const back = await p.read(`
         await H.flush();
         const c = CARET();
-        return { offset: c.offset, para: c.para, visible: c.visible };
+        return { flow: c.flow, visible: c.visible };
       `);
-      check('★ 缩放 1.25 下点同一处仍落回同一个偏移',
-        back.offset === at.offset && back.para === 0,
-        `点 (${cssX.toFixed(1)}, ${cssY.toFixed(1)}) → offset ${back.offset}，期望 ${at.offset}`);
+      check('★ 缩放 1.25 下点同一处仍落回同一格',
+        back.flow === at.flow,
+        `点 (${cssX.toFixed(1)}, ${cssY.toFixed(1)}) → ${back.flow}，期望 ${at.flow}`);
       check('光标可见（缩放换算错了会落到版心外）', back.visible === true, String(back.visible));
     });
   });

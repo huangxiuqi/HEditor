@@ -346,34 +346,6 @@ public:
     std::string paraFormatAtJson() const;
 
     /**
-     * 段落坐标与模型流位置的桥接 —— 第十四节那条接缝的另一半。
-     *
-     * 引擎对外一直说 (段, 段内码点偏移)，模型层说流位置；两者不能靠算式互换 —— 控件与节这些
-     * 容器在流里各占起止两位，而段的码点里没有它们。所以换算只认一个权威：编译给出的块来源
-     * 身份（BlockSource）加 FlowIndex。桥是单向的：模型是真相，段坐标是它的一个视图。
-     * 树是唯一的装载入口，所以桥一直存在；没装载过（段流为空）时入口返回 -1 与 false。
-     *
-     * owner_hint 是宿主与探针的说话方式（它们只认控件下标）：同一处边界上"控件之前 /
-     * 进入控件"是两个位置，提示把它投影成一个控件下标。引擎内部一律说侧别，见 flowPosAtSide。
-     *
-     * @param para 段号（块下标）
-     * @param cp_offset 段内码点偏移
-     * @param owner_hint 归属提示（控件下标；-1 = 没有）
-     * @return 全局流位置；没装载过时为 -1
-     */
-    FlowPos flowPosAt(int para, size_t cp_offset, int owner_hint = -1) const;
-
-    /**
-     * 桥接的底层：位置 = (段, 码点偏移, 侧别)。侧别见 caretSide 的注释。
-     *
-     * @param para 段号（块下标）
-     * @param cp_offset 段内码点偏移
-     * @param side 侧别（这一处跨过了几枚括号；小于 0 = 没有信息）
-     * @return 全局流位置
-     */
-    FlowPos flowPosAtSide(int para, size_t cp_offset, int side) const;
-
-    /**
      * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
      * 两份独立的口径 —— 判据拿两者对拍（见 edit_test 的"位置划分"那一节）。
      *
@@ -1233,7 +1205,7 @@ public:
     /**
      * 选整格 + 收尾重绘。
      *
-     * @param para 段号（块下标）
+     * @param flow 格内任意一个流位置（落在哪一格就选哪一格）
      * @return true = 选好了
      */
     bool selectCellAtFlowAndRender(FlowPos flow);
@@ -2339,8 +2311,7 @@ public:
      * 同上，但落点已经由调用方量好（命中测试的同一次结果）。
      *
      * 宿主一次点击只会做一次命中：再来一次坐标查询等于把命中测试整个跑两遍。
-     * @param p 落点（段 + 段内偏移）
-     * @param side 落点侧别（hitTestPt 的同一份结果）
+     * @param f 落点（全局流位置）
      * @return 选项下标；不在组控件上为 -1
      */
     int controlOptionAtPos(FlowPos f) const;
@@ -2745,8 +2716,23 @@ public:
      */
     size_t documentWordCount() const;
 
+    /**
+     * 这个落点能不能插入（策略层的唯一判定）。
+     *
+     * 判据拿它问"这一段允许编辑吗"：表单模式、只读控件、结构锁定这些规则只住在策略层，
+     *   宿主与键盘路径都不能自己判。产品面不导出。
+     * @param f 落点（全局流位置）
+     * @return 判定结果（allowed 为假时带拒绝原因）
+     */
     doc::EditCheck policyAtFlow(FlowPos f) const;
 
+    /**
+     * 这段区间能不能删（策略层的唯一判定）。
+     *
+     * @param from 区间起点（全局流位置）
+     * @param to 区间终点（全局流位置）
+     * @return 判定结果（allowed 为假时带拒绝原因）
+     */
     doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
 
 private:

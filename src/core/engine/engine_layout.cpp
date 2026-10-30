@@ -86,7 +86,8 @@ void EditorEngine::relayout() {
         // 上界取块流段长：流索引算过一遍括号占位，这里再按枚数拼一遍就是第二份算式。
         const FlowPos span = blockFlowSpan(para);
         if (edit_session_.caret.caretRel() > span)
-            edit_session_.caret.setCaretAtFlow(edit_session_.caret.caret() - edit_session_.caret.caretRel() + span);
+            edit_session_.caret.setCaretAtFlow(edit_session_.caret.caret() -
+                                               edit_session_.caret.caretRel() + span);
     } else {
         edit_session_.caret.setCaretAtFlow(0);
     }

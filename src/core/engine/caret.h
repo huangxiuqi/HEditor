@@ -513,7 +513,7 @@ public:
     /**
      * 段内相对流位置 → 段内码点偏移：减掉这一处对象占的位置。
      *
-     * @param para 段号（块下标）
+     * @param block 块号（数组下标）
      * @param rel 段内相对流位置
      * @return 段内码点偏移
      */
@@ -631,6 +631,8 @@ public:
      * 猜错的表象就是"删一个字光标跳一格"：删完"天"，落点会被猜成 ]中 之前，
      * 而它该在 ]中 之后（＝被删那个字所在的位置）。
      * @param flow 目标流位置
+     * @param collapse 为真时把选区收成空选区（只挪焦点端）
+     * @param line_aff 行别（0 贴上一行、1 贴下一行、-1 = 不给）
      * @return true = 摆好了
      */
     bool setCaretAtFlow(FlowPos flow, bool collapse = true, int line_aff = -1);

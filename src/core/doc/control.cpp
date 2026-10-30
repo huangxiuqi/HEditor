@@ -130,10 +130,9 @@ int ControlSet::innermostAt(FlowPos pos, bool include_end) const {
             best = ci;
         }
     };
-    const auto it =
-        std::upper_bound(order_.begin(), order_.end(), pos, [this](FlowPos p, int idx) {
-            return p < items_[static_cast<size_t>(idx)].range.start;
-        });
+    const auto it = std::upper_bound(order_.begin(), order_.end(), pos, [this](FlowPos p, int idx) {
+        return p < items_[static_cast<size_t>(idx)].range.start;
+    });
     int oi = static_cast<int>(it - order_.begin()) - 1;
     if (oi >= 0) {
         int ci = order_[static_cast<size_t>(oi)];
@@ -144,9 +143,8 @@ int ControlSet::innermostAt(FlowPos pos, bool include_end) const {
     }
     if (include_end) {
         const auto by_end = std::lower_bound(
-            by_end_.begin(), by_end_.end(), pos, [this](int idx, FlowPos p) {
-                return items_[static_cast<size_t>(idx)].range.end < p;
-            });
+            by_end_.begin(), by_end_.end(), pos,
+            [this](int idx, FlowPos p) { return items_[static_cast<size_t>(idx)].range.end < p; });
         for (auto k = by_end; k != by_end_.end(); ++k) {
             const int ci = *k;
             if (!(items_[static_cast<size_t>(ci)].range.end == pos)) break;

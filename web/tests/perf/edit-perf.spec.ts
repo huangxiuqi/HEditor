@@ -27,7 +27,11 @@ test.describe('编辑面：耗时比值', () => {
     state.base = base;
 
     // 在脏段中间敲一个字（走真实键盘路径），量这一整轮。
-    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(${DIRTY}, 5, -19000)));`);
+    //   这一段是第 DIRTY 段：每段等长，段首那一格 = 1 + DIRTY × (每段字数 + 一枚标记)。
+    await probe.read(`
+      const plen = Array.from((await H.paragraphs())[0]).length;
+      await H.setCaret(1 + ${DIRTY} * (plen + 1) + 5);
+      return true;`);
     await probe.read(key('测'));
     const st = await probe.read('return D.editStats();');
     state.stats = st;

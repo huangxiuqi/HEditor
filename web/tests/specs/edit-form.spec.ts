@@ -287,10 +287,11 @@ test.describe('编辑面：表单控件', () => {
             if (x < cx - 3 && x > cx - ${Math.ceil(slotPx + 4)}) ++left;
             if (x > cx + 3 && x < cx + ${Math.ceil(slotPx + 4)}) ++right;
           }
-          return { caretX: cx, caretOff: st.caretOffset, left, right };
+          return { caretX: cx, flow: H.caret().flow, left, right };
         `);
-        check(' 前置：光标停在空字段里（偏移 5）',
-                  empty.caretOff === 5, `offset=${empty.caretOff}`);
+        // 空字段的内容起点是 7（段首 1，前面四个字与一枚开括号各占一格）。
+        check(' 前置：光标停在空字段里（内容起点那一格）',
+                  empty.flow === 7, `flow=${empty.flow}`);
         check('⭐ 空字段的左括号照样画出来了（在光标左边）',
                   empty.left > 0, `光标左 ${empty.left} px（caretX=${empty.caretX}）`);
         check('⭐ 空字段的右括号也画出来了（在光标右边）',
@@ -538,10 +539,10 @@ test.describe('编辑面：表单控件', () => {
             if (x > bracketX) bracketX = x;
           }
           return { caretX: st.caretX, caretW: st.caretW, bracketX,
-                   caretOff: st.caretOffset };
+                   flow: H.caret().flow };
         `);
-        check(' 光标确实停在字段末尾（偏移 16）',
-                  cmp.caretOff === 16, `offset=${cmp.caretOff}`);
+        check(' 光标确实停在字段末尾（就是放进去的那一格，没有被夹走）',
+                  cmp.flow === 22, `flow=${cmp.flow}`);
         check(' 字段末尾的光标落在 `]` 之内（光标右边缘在最右标记墨迹左边）',
                   cmp.bracketX > 0 && cmp.caretX + cmp.caretW <= cmp.bracketX + 1,
                   `光标 x∈[${cmp.caretX}, ${cmp.caretX + cmp.caretW}] ｜ ` +
@@ -557,27 +558,27 @@ test.describe('编辑面：表单控件', () => {
     {
       await probe.read('return await LOAD.form(0);');
       await probe.read('return await D.stopBlink();');
-      await probe.read('return await H.setCaret(18);');   // #2 = aggravate [12,16)
+      // #2 = aggravate：内容是第 12..15 个码点，落在第 18..21 格，末尾接在第 22 格。
+      await probe.read('return await H.setCaret(18);');
 
       await probe.read(key('ArrowLeft'));                          //  真实键盘
       const afterLeft = await probe.read('return CARET();');
       check('★ 在 #2 内容起点按左方向键：不退出字段（括号之间那一格不可插入）',
-                afterLeft.offset === 12 && afterLeft.side === 1,
-                `12/1 → ${afterLeft.offset}/${afterLeft.side}`);
+                afterLeft.flow === 18, `18 → ${afterLeft.flow}`);
 
-      // 右走 6 步：13 14 15 16（到内容末尾就停住），单步跨度恒为 1
+      // 右走 6 步：19 20 21 22（到内容末尾就停住，之后每一步都停在 22），单步跨度恒为 1
       await probe.read('return await H.setCaret(18);');
       const seq = [];
       for (let i = 0; i < 6; ++i) {
         await probe.read(key('ArrowRight'));
-        seq.push((await probe.read('return CARET();')).offset);
+        seq.push((await probe.read('return CARET();')).flow);
       }
       let worst = 0;
-      let prev = 12;
+      let prev = 18;
       for (const o of seq) { worst = Math.max(worst, o - prev); prev = o; }
       check('★ 从 #2 起点右走 6 步：一次一格，到内容末尾就停住',
-                seq.join(',') === '13,14,15,16,16,16',
-                `12 → ${seq.join(' → ')}`);
+                seq.join(',') === '19,20,21,22,22,22',
+                `18 → ${seq.join(' → ')}`);
       check(' 单步跨度恒为 1（没有任何一步瞬移）',
                 worst === 1, `最大单步跨度 ${worst}`);
     }
@@ -617,12 +618,13 @@ test.describe('编辑面：表单控件', () => {
     await probe.read('return await LOAD.form(0);');
     await probe.read('return await H.setCaret(8);');
     const len0 = await probe.read('return Array.from(H.paragraph(0)).length;');
+    const e0 = await probe.read('return D.controls().items[0].e;');
     await probe.read(key('测'));
     const len1 = await probe.read('return Array.from(H.paragraph(0)).length;');
     const ct2 = await probe.read('return D.controls();');
-    check(' 表单模式：字段内按键成功，且字段区间跟着变长（9 → 10）',
-              len1 === len0 + 1 && ct2.items[0].end[1] === 10,
-              `码点 ${len0} → ${len1}，字段 #0 end=${ct2.items[0].end[1]}`);
+    check(' 表单模式：字段内按键成功，且字段区间跟着变长（终点后移一格）',
+              len1 === len0 + 1 && ct2.items[0].e === e0 + 1,
+              `码点 ${len0} → ${len1}，字段 #0 终点 ${e0} → ${ct2.items[0].e}`);
 
     // 只读模式：标记必须一个像素都不剩。
     //   文档模式与表单模式都画括号（编辑态要一眼看出哪块是控件），只有只读不画 ——
@@ -653,19 +655,21 @@ test.describe('编辑面：表单控件', () => {
     //     "某个位置刚好漏掉"，而漏掉几乎总是"某个矩形和光标重叠、被后画的东西盖掉"
     //     造成的 —— 只有走遍位置才碰得到。
     //
-    // 整个循环放在一次 eval 里：否则 18 次 setCaret × N 个字段 = 几十次跨界，
+    // 整个循环放在一次 eval 里：否则几十次 setCaret × N 个字段 = 几十次跨界，
     // 每次还要拷一份 4.5 MB 的帧，慢到没法用。
     const exh = await probe.read(`
       const near = ${MARK};
-      const total = Array.from(H.paragraph(0)).length;
+      // 走遍这一段的每一格：从段首 1 走到最后一个字段的内容末尾之后再两格
+      //   （闭括号与段落标记各一枚）。
+      const end = Math.max(0, ...H.form().map((c) => c.end)) + 2;
       let checked = 0, bad = 0, firstBad = '';
       // 每字段的 min/max 存成对象（{ci: [lo, hi]}），不能存数组：
       //   只读字段会被跳过 → 稀疏数组在跨进程回传时被序列化成 null
       //   （「Cannot read properties of null (reading '0')」，而且栈里
       //    看不到是哪一行 —— 因为整段是 eval 的字符串）。
       const seen = {};
-      for (let off = 0; off <= total; ++off) {
-        await H.setCaret(Number(await H.diag.flowAt(0, off, -8015)));
+      for (let flow = 1; flow <= end; ++flow) {
+        await H.setCaret(flow);
         const cc = D.controls();
         const F = await PIX();
         const f = F.data;
@@ -683,16 +687,16 @@ test.describe('编辑面：表单控件', () => {
             if (near(f[i], f[i+1], f[i+2])) ++n;
           }
           ++checked;
-          if (n === 0) { ++bad; if (!firstBad) firstBad = \`off=\${off} 字段#\${ci} 应有括号却为 0\`; }
+          if (n === 0) { ++bad; if (!firstBad) firstBad = \`flow=\${flow} 字段#\${ci} 应有括号却为 0\`; }
           const cur = seen[ci] || [n, n];
           seen[ci] = [Math.min(cur[0], n), Math.max(cur[1], n)];
         }
       }
-      return { checked, bad, total, firstBad, perField: seen };
+      return { checked, bad, end, firstBad, perField: seen };
     `);
     check(' 穷尽不变式：光标走遍全部可停位置，每个字段的括号始终在（All 档常驻）',
               exh.checked > 20 && exh.bad === 0,
-              `${exh.checked} 项检查（走 ${exh.total + 1} 个位置），不符 ${exh.bad} 项` +
+              `${exh.checked} 项检查（走 ${exh.end} 个位置），不符 ${exh.bad} 项` +
                 (exh.firstBad ? `；首个：${exh.firstBad}` : ''));
     const pf = Object.entries(exh.perField)
       .map(([k, v]: [string, any]) => ({ ci: Number(k), lo: v[0], hi: v[1] }));
@@ -720,7 +724,7 @@ test.describe('编辑面：表单控件', () => {
     //     （的"光标走了、旧括号还在"）。
     {
       await probe.read('return await LOAD.form(0);');
-      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6, -8016)));');   // k1 内
+      await probe.read('return await H.setCaret(8);');   // 第一个字段的内容里（第 6 个码点那一格）
       await probe.read('await D.stopBlink(); await D.present(); return true;');
 
       const beforeTab = await probe.read('return await D.selfCheck();');
@@ -738,13 +742,14 @@ test.describe('编辑面：表单控件', () => {
                 nAfter === nBefore + 4 &&
                   (await probe.read('return H.paragraph(0).slice(6, 10) === "    ";')),
                 `码点 ${nBefore} → ${nAfter}`);
-      check(' Tab 之后光标停在新插入的空格之后（offset=10）',
-                postTab.caret.offset === 10, `offset=${postTab.caret.offset}`);
+      // 放进第 8 格，插四个空格，光标就落到第 12 格。
+      check(' Tab 之后光标停在新插入的空格之后（第 12 格）',
+                postTab.caret.flow === 12, `flow=${postTab.caret.flow}`);
       check(' Tab 之后"编辑统计里的光标"必须等于"引擎实时光标"'
                 + ' —— 即这个入口自己把画面收尾了，宿主不会拿到过期脏矩形',
-                postTab.caret.offset === liveOff,
-                `统计 ${postTab.caret.offset} ／ 实时 ${liveOff}` +
-                (postTab.caret.offset === liveOff ? '' : '  ← 有入口改了状态却没重绘'));
+                postTab.caret.flow === liveOff,
+                `统计 ${postTab.caret.flow} ／ 实时 ${liveOff}` +
+                (postTab.caret.flow === liveOff ? '' : '  ← 有入口改了状态却没重绘'));
       check(' Tab 之后屏幕像素必须等于引擎帧（不许出现"引擎对了、屏幕还是旧的"）',
                 postTab.screenVsEngineDiffPx === 0,
                 postTab.screenVsEngineDiffPx === 0
@@ -765,14 +770,14 @@ test.describe('编辑面：表单控件', () => {
     // 程序化跳字段（探针/自动化入口，不再绑键盘）
     {
       await probe.read('return await LOAD.form(0);');
-      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5, -8017)));');
+      await probe.read('return await H.setCaret(7);');   // 第一个字段的内容起点
       const f1 = await probe.read('await H.focusControl("next"); return D.editStats();');
       const c1 = await probe.read('return CARET();');
       const f2 = await probe.read('await H.focusControl("next"); return D.editStats();');
       const c2 = await probe.read('return CARET();');
-      check(' focusControl（程序化跳字段）：12 → 5 绕回第一个字段',
-                !!f1 && !!f2 && c1.offset === 12 && c2.offset === 5,
-                `${c1.offset} → ${c2.offset}`);
+      check(' focusControl（程序化跳字段）：跳到下一个字段、再绕回第一个',
+                !!f1 && !!f2 && c1.flow === 18 && c2.flow === 7,
+                `${c1.flow} → ${c2.flow}`);
       const post = await probe.read('return await D.selfCheck();');
       const audit = await probe.read('return await D.auditFrame();');
       check(' 跳字段之后：屏幕==引擎帧、且引擎帧==整帧重画',

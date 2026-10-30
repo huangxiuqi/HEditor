@@ -70,13 +70,6 @@ export function makeDiag(
     controls: () => read('controls'),
     bracketSlots: () => read('bracketSlots'),
     hit: (x: number, y: number) => read('hit', { x, y }),
-    // 两个换算：地址→位置、位置→地址。公开面只把前者当"唯一会猜的地方"，两条都在 diag 里
-    //   给判据与调试用 —— 没有它们，判据就只能拿 (段, 偏移) 当位置判等，而那正是要证伪的写法。
-    flowAt: (para: number, offset: number) => read('flowAt', { para, offset }),
-    // 同一个 (段, 偏移) 上压着好几槽时，用它点名某一槽 —— 位置入口收的是流位置，
-    //   这一条是把文字坐标换成位置的另一条通道。
-    flowAtSide: (para: number, offset: number, side: number) =>
-      read('flowAtSide', { para, offset, side }),
     controlAt: (x: number, y: number) => read('controlAt', { x, y }),
     describeControls: () => str('describeControls'),
     // 下面三条读的是随状态推过来的镜像：两种传输都是同步值。

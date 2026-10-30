@@ -569,7 +569,8 @@ void EditorEngine::presentInternal(int first_page, int count) {
     edit_stats_.caret_control = focusedControlIndex();
     edit_stats_.blocked_edits = blocked_edits_;
     edit_stats_.caret_index = edit_session_.caret.cpAtFlow(caret());
-    for (int i = 0; i < edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size()); ++i)
+    for (int i = 0; i < edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size());
+         ++i)
         edit_stats_.caret_index += blocks()[static_cast<size_t>(i)].cp_text.size();
 
     // 本轮有没有重排：只有呈现这一步能回答，所以这一格仍在这里结算。数字本身由

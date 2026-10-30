@@ -356,15 +356,16 @@ test.describe('格式', () => {
       await H.configure({ zoom: 2 });
       await H.setText('甲\\n乙\\n丙');
       await H.flush();
-      const top = async (para) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 0, -2017)));
+      // 三段的段首各占一格：1、3、5（每段一个字加一枚段落标记）。
+      const top = async (flow) => {
+        await H.setCaret(flow);
         await H.flush();
         const c = CARET();
         return { y: c.y, h: c.h, page: c.page };
       };
       const gap = async () => {
-        const a = await top(0);
-        const b = await top(1);
+        const a = await top(1);
+        const b = await top(3);
         return { v: (b.y - a.y - a.h) / ZOOM(), a };
       };
       // 段落格式挂在段末那枚标记上：选区要盖到下一段开头，那枚标记才在范围内。
@@ -381,11 +382,11 @@ test.describe('格式', () => {
       const cleared = (await H.paragraphFormatAt()).spaceBefore;
       await H.select(1, 3);
       const ok2 = await H.paragraphFormat({ spaceBefore: 12 });
-      const first = await top(0);
+      const first = await top(1);
       const ok3 = await setPara1({ pageBreakBefore: true, spaceBefore: 10 });
-      const paged = await top(1);
+      const paged = await top(3);
       const ok4 = await setPara1({ spaceBefore: 0 });
-      const pagedNo = await top(1);
+      const pagedNo = await top(3);
       return { before, after, kept, undone, cleared, first, paged, pagedNo, z: ZOOM(),
                ok: [ok1, ok2, ok3, ok4] };`);
     check('四条命令都返回 true', r.ok.every((v: boolean) => v === true), JSON.stringify(r.ok));
@@ -416,7 +417,7 @@ test.describe('格式', () => {
       const ok = await e.format({ bold: true });
       await e.flush();
       const at = async (o) => {
-        await e.setCaret(Number(await e.diag.flowAt(0, o, -2024)));
+        await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
       return { ok, text: e.text(), head: await at(0), in: await at(3), tail: await at(7) };`);
@@ -552,28 +553,28 @@ test.describe('格式', () => {
 
     /**
      * 在某一页上打开一种标记，回来之后拍一张。
-     * @param para 段号
+     * @param flow 段首那一格（三段的段首是 1、3、5）
      * @param key 哪个字段
      * @returns 这一拍与上一拍的两张摘要
      */
-    const apply = async (para: number, key: string): Promise<{ before: string; after: string }> => {
-      await p.ev(`const e = ${D}; await e.setCaret(Number(await e.diag.flowAt(${para}, 0, -2046))); await e.flush();`);
+    const apply = async (flow: number, key: string): Promise<{ before: string; after: string }> => {
+      await p.ev(`const e = ${D}; await e.setCaret(${flow}); await e.flush();`);
       await p.page.waitForTimeout(300);
       const before = await shot();
       await p.ev(`const e = ${D};
-        await e.select(Number(await e.diag.flowAt(${para}, 0, -2047)), Number(await e.diag.flowAt(${para}, 1, -2048)));
+        await e.select(${flow}, ${flow + 1});
         await e.format({ ${key}: true });
-        await e.setCaret(Number(await e.diag.flowAt(${para}, 0, -2049)));
+        await e.setCaret(${flow});
         await e.flush();`);
       await p.page.waitForTimeout(500);
       return { before, after: await shot() };
     };
 
-    const bold = await apply(0, 'bold');
+    const bold = await apply(1, 'bold');
     check('★ 加粗之后画面变了', bold.before !== bold.after, '两拍一模一样');
-    const italic = await apply(1, 'italic');
+    const italic = await apply(3, 'italic');
     check('★ 斜体之后画面变了', italic.before !== italic.after, '两拍一模一样');
-    const underline = await apply(2, 'underline');
+    const underline = await apply(5, 'underline');
     check('★ 下划线之后画面变了', underline.before !== underline.after, '两拍一模一样');
   });
 
@@ -581,33 +582,34 @@ test.describe('格式', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.ev<any>(`
       const e = ${D};
-      const bold = async (para, n) => {
-        await e.select(1, Number(await e.diag.flowAt(para, n, -2051)));
+      // 一段「甲乙丙丁」：块起点 1，第 o 个字前面那一格是 o + 1。
+      const bold = async (n) => {
+        await e.select(1, n + 1);
         await e.format({ bold: true });
         await e.flush();
       };
-      const read = async (para, o) => {
-        await e.setCaret(Number(await e.diag.flowAt(para, o, -2052)));
+      const read = async (o) => {
+        await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
       // 末尾接两个字：这两个字必须跟着前一个字变粗。
       //   先收起选区 —— 用户是"点一下末尾再敲"，点完选区就没了；带着选区敲字是替换，
       //   那是另一条路（Word 也一样）。
       await e.setText('甲乙丙丁');
-      await bold(0, 4);
+      await bold(4);
       await e.setCaret(5);
       await e.insertText(5, '戊己');
       await e.flush();
-      const tail = { text: e.text(), 0: await read(0, 0), 3: await read(0, 3),
-                     4: await read(0, 4), 5: await read(0, 5) };
+      const tail = { text: e.text(), 0: await read(0), 3: await read(3),
+                     4: await read(4), 5: await read(5) };
 
       // 段落开头敲字：左边没有字，沿用右边那一段（Word 同一条规则）。
       await e.setText('甲乙');
-      await bold(0, 2);
+      await bold(2);
       await e.setCaret(1);
       await e.insertText(1, '丙');
       await e.flush();
-      const head = { text: e.text(), 0: await read(0, 0), 2: await read(0, 2) };
+      const head = { text: e.text(), 0: await read(0), 2: await read(2) };
       return { tail, head };`);
     check('正文没丢没乱', r.tail.text === '甲乙丙丁戊己', r.tail.text);
     check('原来的字还是粗的', r.tail[0] === true && r.tail[3] === true,
@@ -636,14 +638,14 @@ test.describe('格式', () => {
       await e.flush();
       // 逐字读（单字选区报的就是那个字自己的标记）。
       const mark = async (o) => {
-        await e.select(Number(await e.diag.flowAt(0, o, -2063)), Number(await e.diag.flowAt(0, o + 1, -2064)));
+        await e.select(o + 1, o + 2);
         return (await e.formatAt()).bold === true;
       };
       const chars = [];
       for (let i = 0; i < 6; ++i) chars.push(await mark(i));
       // 工具栏回显：空选区落在哪一侧就报哪一侧 —— 与敲字同一个口径。
       const show = async (o) => {
-        await e.setCaret(Number(await e.diag.flowAt(0, o, -2065)));
+        await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
       const caret = { afterLeft: await show(2), afterBold: await show(3) };

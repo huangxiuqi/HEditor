@@ -34,7 +34,7 @@ const SNAP = `
            frame: au.diff, frameBox: au.box,
            caretBox: [c.x, c.y, c.x + c.w, c.y + c.h],
            repaint: sc.repainted, caretCtrl: ct ? ct.caret : -1,
-           caretOff: st.caretOffset, pages: st.repaintedPages };`;
+           caretFlow: c.flow, pages: st.repaintedPages };`;
 
 // 一次取证的读数。
 type Audit = {
@@ -45,7 +45,7 @@ type Audit = {
   caretBox: number[];
   repaint: unknown;
   caretCtrl: number;
-  caretOff: number;
+  caretFlow: number;
   pages: number;
 };
 
@@ -101,7 +101,7 @@ test.describe('交互压力', () => {
         const line = label + ' → 引擎帧自审差 ' + s.frame + ' px 盒=' + JSON.stringify(s.frameBox) +
           '；画布vs引擎差 ' + s.screen + ' px 盒=' + JSON.stringify(s.screenBox) +
           '；上报脏矩形=' + JSON.stringify(s.repaint) + ' 光标控件=' + s.caretCtrl +
-          ' off=' + s.caretOff;
+          ' flow=' + s.caretFlow;
         log.push(line);
         failures.push(line);
       }

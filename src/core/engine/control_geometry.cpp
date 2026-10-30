@@ -46,10 +46,8 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
         // 这一行里被区间覆盖的码点范围 [lo, hi)
         uint32_t lo = lb.first_cp;
         uint32_t hi = lb.last_cp;
-        if (lb.paragraph == start_block && start_cp > lo)
-            lo = static_cast<uint32_t>(start_cp);
-        if (lb.paragraph == end_block && end_cp < hi)
-            hi = static_cast<uint32_t>(end_cp);
+        if (lb.paragraph == start_block && start_cp > lo) lo = static_cast<uint32_t>(start_cp);
+        if (lb.paragraph == end_block && end_cp < hi) hi = static_cast<uint32_t>(end_cp);
         // 没有码点的空控件：几何只剩提示槽那一段（见头文件）。
         if (lo >= hi) {
             for (size_t i = 0; i < lb.clusters.size(); ++i) {

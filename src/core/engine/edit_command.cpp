@@ -118,7 +118,6 @@ bool EditCommand::insertTextAtFlow(FlowPos at, const std::string& utf8) {
     return insertNodesAtFlow(at, {}, Range{}, nodes);
 }
 
-
 bool EditCommand::typeTextUtf8(const std::string& utf8) {
     if (!hasLineBreak(utf8)) {
         return insertCodepointsAtFlow(pos().position().flow, utf8ToCodepoints(utf8));

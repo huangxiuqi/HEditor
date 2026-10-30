@@ -35,7 +35,7 @@ test.describe('插入控件', () => {
         type: afterToggle.type, sel: afterToggle.value.text, text: afterToggle.text,
         left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height, zoom: ZOOM(),
         qx: q.x, qy: q.y, qw: q.w, qh: q.h,
-        caret0: JSON.stringify(H.caret().pos),
+        caret0: H.caret().flow,
       };`);
 
     check('insertControl 返回 true', prep.ok === true, String(prep.ok));
@@ -73,7 +73,7 @@ test.describe('插入控件', () => {
     const third = at(0.8);
     await click(third.x, third.y);
     const denied = await p.read<any>(`
-      return { form: H.form()[0], sel: H.selection(), caret: JSON.stringify(H.caret().pos) };`);
+      return { form: H.form()[0], sel: H.selection(), caret: H.caret().flow };`);
     check('★ 异步拒绝：切换没有生效', denied.form.value.text === 'b', denied.form.value.text);
     check('★ 点控件内部清掉已有选区（落点照摆，只是光标进不去）', denied.sel.empty === true,
           JSON.stringify({ empty: denied.sel.empty, rects: denied.sel.rects?.length }));
@@ -105,7 +105,7 @@ test.describe('插入控件', () => {
       const q = D.controls().items[0].rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), start: it.start, end: it.end, qx: q.x, qy: q.y, qw: q.w, qh: q.h,
-               caret: JSON.stringify(H.caret().pos) };
+               caret: H.caret().flow };
     `);
     check('前置：控件有矩形', geo.qw > 0, JSON.stringify(geo));
 
@@ -126,19 +126,17 @@ test.describe('插入控件', () => {
     await p.page.waitForTimeout(150);
 
     const dragged = await p.read<any>(`
-      return { sel: H.selection(), caret: JSON.stringify(H.caret().pos),
+      return { sel: H.selection(), caret: H.caret().flow,
                visible: H.caret().visible, form: H.form()[0] };`);
     check('★ 从控件内部起手拖出了选区', dragged.sel.empty === false,
           JSON.stringify({ empty: dragged.sel.empty, rects: dragged.sel.rects?.length }));
-    // 起点必须真正落在"按下的那一点"上：夹到控件边界（= start.offset）也算错，
+    // 起点必须真正落在"按下的那一点"上：夹到控件边界（= start）也算错，
     //   那样从标签中间按下，选区却从控件开头开始。
     check('★ 选区起点落在按下的那个字上（不是控件边界）',
-          dragged.sel.anchor.para === geo.start.para &&
-              dragged.sel.anchor.offset > geo.start.offset &&
-              dragged.sel.anchor.offset <= geo.end.offset,
-          JSON.stringify(dragged.sel.anchor) + ' / 控件 ' + JSON.stringify([geo.start, geo.end]));
-    check('★ 焦点端已经拖到了控件右边', dragged.sel.focus.offset > geo.end.offset,
-          JSON.stringify(dragged.sel.focus));
+          dragged.sel.anchor > geo.start && dragged.sel.anchor <= geo.end,
+          dragged.sel.anchor + ' / 控件 [' + geo.start + ', ' + geo.end + ']');
+    check('★ 焦点端已经拖到了控件右边', dragged.sel.focus > geo.end,
+          String(dragged.sel.focus));
   });
 
   test('点控件同一处两次：光标停在同一边，不在控件左右来回跳', async ({ open }) => {
@@ -159,7 +157,7 @@ test.describe('插入控件', () => {
       x: geo.left + (geo.qx + geo.qw * fx) * geo.zoom * geo.sx,
       y: geo.top + (geo.qy + geo.qh / 2) * geo.zoom * geo.sy,
     });
-    const pos = () => p.read<string>(`return JSON.stringify(H.caret().pos);`);
+    const pos = () => p.read<string>(`return H.caret().flow;`);
     const click = async (x: number, y: number) => {
       await p.page.mouse.click(x, y);
       await p.page.waitForTimeout(80);
@@ -265,7 +263,7 @@ test.describe('插入表格', () => {
     //   否则表后面没有能停光标的地方。
     check('★ 段数 = 1 段正文 + 6 格 + 表后一段', r.paras.length === 8, JSON.stringify(r.paras));
     check('原段落没被表格切开', r.paras[0] === '甲乙丙丁', JSON.stringify(r.paras[0]));
-    check('★ 光标落在第一格（第 1 段）', r.caret.pos.para === 1, JSON.stringify(r.caret.pos));
+    check('★ 光标落在第一格（不在正文里）', r.caret.flow > 5, JSON.stringify(r.caret));
     check('★ 打字进的是第一格', r.typed === true && r.firstCell === '甲',
           JSON.stringify(r.firstCell));
     check('★ 保存的文档里有两行三列的表格结构',
@@ -469,21 +467,23 @@ test.describe('插入表格', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      const put = async (para, txt) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 0, -6010)));
+      // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17；
+      //   每打一个字后面的格起点就后移一格，所以落笔走 6、10、16、20。
+      const put = async (flow, txt) => {
+        await H.setCaret(flow);
         await H.flush();
         await H.type(txt);
         await H.flush();
       };
-      await put(1, 'A'); await put(2, 'B'); await put(3, 'C'); await put(4, 'D');
-      const at = async (para) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 1, -6011)));
+      await put(6, 'A'); await put(10, 'B'); await put(16, 'C'); await put(20, 'D');
+      const at = async (flow) => {
+        await H.setCaret(flow);
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
       };
       const fr = FRAME().getBoundingClientRect();
-      return { cell1: await at(1), cell2: await at(2), cell4: await at(4),
+      return { cell1: await at(7), cell2: await at(11), cell4: await at(21),
                left: fr.left, top: fr.top };`);
 
     // 拖选整张表：四个格全在选区里。
@@ -510,9 +510,9 @@ test.describe('插入表格', () => {
           JSON.stringify({ ok: all.ok, gone: all.gone }));
     // 光标落回被删表的那一处：表后那一段的段首。整格选区的起点在表格内部，那个流位置
     //   随表一起消失、被后面的内容顶上来：拿它当落点，光标就落在段中间。
+    // 删完只剩「甲」一段加表后那一段：第一段一个码点、一枚段落标记，第二段起于第 3 格。
     check('★ 删完光标停在表原来的位置（表后那一段的段首）',
-          all.gone.caret.para === 1 && all.gone.caret.offset === 0,
-          JSON.stringify({ para: all.gone.caret.para, offset: all.gone.caret.offset }));
+          all.gone.caret.flow === 3, `flow=${all.gone.caret.flow}`);
     check('★ 一步撤销把表整张恢复', all.back.inTable === true && all.back.paras === 6,
           JSON.stringify(all.back));
 
@@ -554,15 +554,15 @@ test.describe('插入控件', () => {
         await H.flush();
         const list = H.form();
         const mine = list[list.length - 1];
-        const caret = H.caret().pos;
-        // 光标在不在这一块里面：把它的区间 [start, end) 与光标位置比一下。
-        const inside = caret.offset > mine.end.offset === false &&
-                       caret.offset >= mine.start.offset && caret.offset < mine.end.offset;
+        const caret = H.caret().flow;
+        // 光标在不在这一块里面：把它的区间 [start, end] 与光标位置比一下。
+        const inside = caret >= mine.start && caret <= mine.end;
         out.push({ type: t, added: list.length - before, inside,
-                   start: mine.start.offset, end: mine.end.offset, caret: caret.offset });
+                   start: mine.start, end: mine.end, caret });
       }
       // 再插两个单选：两者必须是兄弟（第二个不能嵌进第一个）。
-      await H.setCaret(Number(await H.diag.flowAt(0, 4, -6013)));
+      //   四个屏障控件插在正文末尾（码点 4 之后一格）—— 那里现在是 6。
+      await H.setCaret(6);
       await H.flush();
       await H.insertControl({ type: 'radioButton', label: '甲' });
       await H.insertControl({ type: 'radioButton', label: '乙' });
@@ -570,7 +570,7 @@ test.describe('插入控件', () => {
       const list = H.form();
       const a = list[list.length - 2];
       const b = list[list.length - 1];
-      const nested = a.start.offset <= b.start.offset && b.end.offset <= a.end.offset;
+      const nested = a.start <= b.start && b.end <= a.end;
       return { out, nested };`);
 
     for (const item of r.out) {
@@ -624,7 +624,7 @@ test.describe('插入控件', () => {
       const e = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
       IME().dispatchEvent(e);
       await H.flush();
-      return { n: H.form().length, caret: H.caret().pos };`);
+      return { n: H.form().length, caret: H.caret().flow };`);
     check('★ 一次退格删掉整个控件', after.n === 0, JSON.stringify(after));
 
     // 再插一次，然后点控件内部再按退格：同样整块走，不进去删字。
@@ -667,8 +667,9 @@ test.describe('插入控件', () => {
 
     check('insertControl 返回 true', r.ok === true, String(r.ok));
     check('★ 控件不切断段落：文字是"甲乙张三丙丁"', r.text === '甲乙张三丙丁', r.text);
-    check('★ 光标落在控件内容末尾（偏移 4）', r.caret.pos.offset === 4,
-          JSON.stringify(r.caret.pos));
+    check('★ 光标落在控件内容末尾（就是这条控件的区间终点）',
+          !!r.form[0] && r.caret.flow === r.form[0].end,
+          JSON.stringify({ caret: r.caret.flow, end: r.form[0]?.end }));
     check('★ 表单清单里出现一个控件', Array.isArray(r.form) && r.form.length === 1,
           JSON.stringify(r.form));
     check('★ 光标在控件里（focused 为真）', r.focused === true, String(r.focused));

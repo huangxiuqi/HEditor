@@ -37,49 +37,48 @@ test.describe('表格：跨页切片', () => {
       const e = ${D};
       const LONG_TEXT = ${JSON.stringify(LONG)};
       ${BUILD}
-      // 段号固定：0 是正文，1 是第一格，2、3 是行 0 另外两格，4..6 / 7..9 是后面两行。
+      // 固定版式：这张 3x3 里第一格塞了长文，格 2..9 的起点依次是下面这些数
+      //   （格 2 就是 2210，与下面"整格选中空格子"那条用的是同一格）。
       const zp = await D.pagePx();
       const Z = ZOOM();
       const stepPt = (zp.h + zp.gap) / Z;
-      const at = async (para) => {
-        await e.setCaret(Number(await e.diag.flowAt(para, 0, -4001)));
+      const at = async (flow) => {
+        await e.setCaret(flow);
         await e.flush();
         const c = e.caret();
         // caret().rect 是设备像素，换成磅再送进 diag.hit。
         return { page: c.page, x: c.rect.x / Z, y: c.rect.y / Z };
       };
-      const c1 = await at(2);
-      const c2 = await at(3);
-      const row1 = await at(4);
+      const c1 = await at(2210);
+      const c2 = await at(2213);
+      const row1 = await at(2218);
       // 行 0 的续排片段横跨后面几页：点第 2 页那一片的中段。
       const page = 1;
       const localY = (zp.h / Z * 0.06 + row1.y) * 0.5;
       const yDoc = page * stepPt + localY;
       const hits = [];
       for (const c of [c1, c2]) {
-        // 命中给的是位置；这条判据要比"落在哪一段"，用诊断的换算读回地址。
+        // 命中给的是流位置：落在哪一格，就看它落在哪两个格起点之间。
         const q = await D.hit(c.x + 40, yDoc);
-        hits.push(q && q.position && q.position.flow >= 0
-          ? await D.textPosOf(q.position.flow)
-          : null);
+        hits.push(q && q.position ? q.position.flow : -1);
       }
       // 端到端：真的点一下，光标要跟着走。
       await D.clickAt({ x: (c1.x + 40) * Z, y: yDoc * Z });
       await e.flush();
       const after = e.caret();
       return { c1, c2, row1, page, localY, yDoc, hits,
-               after: { para: after.pos.para, page: after.page },
+               after: { flow: after.flow, page: after.page },
                pages: e.geometry().pages };`);
 
     check('前提：表格确实跨页了', r.pages >= 2, `${r.pages} 页`);
     check('前提：第二页那一片在行 1 的上面（点的确实是续排片段）', r.localY < r.row1.y,
           `局部 y=${r.localY}，行 1 顶=${r.row1.y}`);
-    check('命中：点续排片段第 2 列的空白区落在这一格', r.hits[0]?.para === 2,
-          JSON.stringify(r.hits[0]));
-    check('命中：点续排片段第 3 列的空白区落在这一格', r.hits[1]?.para === 3,
-          JSON.stringify(r.hits[1]));
-    check('端到端：点下去光标真的进了那一格（不是旁边有字的格）', r.after.para === 2,
-          JSON.stringify(r.after));
+    check('命中：点续排片段第 2 列的空白区落在这一格',
+          r.hits[0] >= 2210 && r.hits[0] < 2213, JSON.stringify(r.hits[0]));
+    check('命中：点续排片段第 3 列的空白区落在这一格',
+          r.hits[1] >= 2213 && r.hits[1] < 2218, JSON.stringify(r.hits[1]));
+    check('端到端：点下去光标真的进了那一格（不是旁边有字的格）',
+          r.after.flow >= 2210 && r.after.flow < 2213, JSON.stringify(r.after));
   });
 
   test('整格选中空格子：反白铺满这条行跨过的每一页', async ({ open }) => {
@@ -117,21 +116,24 @@ test.describe('表格：跨页切片', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      const put = async (para, txt) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 0, -4003)));
+      // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17；
+      //   每打一个字后面的格起点就后移一格，所以落笔走 6、10、16、20。
+      const put = async (flow, txt) => {
+        await H.setCaret(flow);
         await H.flush();
         await H.type(txt);
         await H.flush();
       };
-      await put(1, 'A'); await put(2, 'B'); await put(3, 'C'); await put(4, 'D');
-      const at = async (para) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, 1, -4004)));
+      await put(6, 'A'); await put(10, 'B'); await put(16, 'C'); await put(20, 'D');
+      // 四格各一个字之后，格起点是 6、10、16、20，格内那个字后面的一格是 7、11、17、21。
+      const at = async (flow) => {
+        await H.setCaret(flow);
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
       };
       const fr = FRAME().getBoundingClientRect();
-      return { a: await at(1), d: await at(4), left: fr.left, top: fr.top };`);
+      return { a: await at(7), d: await at(21), left: fr.left, top: fr.top };`);
 
     // 反向拖：从右下格（D）起手，落在左上格（A）。焦点是后松手的那一端。
     await p.page.mouse.move(geo.left + geo.d.x + 3, geo.top + geo.d.y + geo.d.h / 2);
@@ -148,9 +150,9 @@ test.describe('表格：跨页切片', () => {
                selRow: st.cellRow, selCol: st.cellCol,
                selRows: st.selRows, selCols: st.selCols };`);
     check('前提：拖选盖住了四格', r.cells === 4, String(r.cells));
-    check('\u2605 插入点在焦点格（左上，段 1）的末尾，不在矩形右下角',
-          r.caret.para === 1 && r.caret.offset === 1,
-          JSON.stringify({ para: r.caret.para, offset: r.caret.offset }));
+    check('\u2605 插入点在焦点格（左上那一格）的末尾，不在矩形右下角',
+          r.caret.flow === 7,
+          JSON.stringify(r.caret));
     // 矩形是选区的原值，读它而不是从端点或几何反算：行号列号不是几何量。
     check('前提：公开面的选区给出了整格矩形', !!r.range, JSON.stringify(r.range));
     check('\u2605 整格矩形是 2x2，行列都含两端',
@@ -192,16 +194,17 @@ test.describe('表格：跨页切片', () => {
       await e.flush();
       const text = e.paragraph(1);
       const cp = Array.from(text).length;
-      const at = async (off) => {
-        await e.setCaret(Number(await e.diag.flowAt(1, off, -4008)));
+      // 这一格起于 7，九十个字排完停在 97（格内那枚标记之前）。
+      const at = async (flow) => {
+        await e.setCaret(flow);
         await e.flush();
         const c = e.caret();
         return { page: c.page, x: c.rect.x, y: c.rect.y };
       };
-      const head = await at(0);
-      const tail = await at(cp);
+      const head = await at(7);
+      const tail = await at(97);
       await D.stopBlink();
-      await at(0);
+      await at(7);
       const FF = await PIX();
       const frame = FF.data;
       const w = FF.w;
@@ -250,13 +253,13 @@ test.describe('表格：跨页切片', () => {
       }
       await e.flush();
       const n = e.paragraphs().length;
-      // 行 1、行 2 的第一格：段号从末尾数（每行两格）。
+      // 三行第一格的起点（这张 3x2 打满 20 行之后的固定版式）：7、188、196。
       const ys = [];
-      for (const para of [1, n - 4, n - 2]) {
-        await e.setCaret(Number(await e.diag.flowAt(para, 0, -4010)));
+      for (const flow of [7, 188, 196]) {
+        await e.setCaret(flow);
         await e.flush();
         const c = e.caret();
-        ys.push({ para, page: c.page, y: c.rect.y });
+        ys.push({ flow, page: c.page, y: c.rect.y });
       }
       const layoutDiff = (await D.auditLayout()).diff;
       const pages = e.geometry().pages;
@@ -278,12 +281,13 @@ test.describe('表格：跨页切片', () => {
       ${BUILD}
       // 每个空格的插入点就是那一格空行的行首 —— 空行没有字，段落标记是这一格在版面上
       //   唯一画得出来的东西，所以"这个位置有没有墨"就是"标记画了没有"。
+      //   这张 3x3 的格 2..6 起点依次是 2210、2213、2218、2221、2224。
       const spots = [];
-      for (const para of [2, 3, 4, 5, 6]) {
-        await e.setCaret(Number(await e.diag.flowAt(para, 0, -4011)));
+      for (const flow of [2210, 2213, 2218, 2221, 2224]) {
+        await e.setCaret(flow);
         await e.flush();
         const c = e.caret();
-        spots.push({ para, page: c.page, x: c.rect.x, y: c.rect.y });
+        spots.push({ flow, page: c.page, x: c.rect.x, y: c.rect.y });
       }
       // 光标挪走再数墨：帧里那一条竖线会盖住采样区。
       await D.stopBlink();
@@ -663,8 +667,9 @@ test.describe('表格拖拽', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 3 });
       await H.flush();
-      for (const pg of [1, 2, 3]) {
-        await H.setCaret(Number(await H.diag.flowAt(pg, 0, -4025)));
+      // 前三个格各打一个 X：空格起点是 9、12、15，前格里多一个字，后面每格就后移一格。
+      for (const flow of [9, 13, 17]) {
+        await H.setCaret(flow);
         await H.flush();
         await H.type('X');
         await H.flush();

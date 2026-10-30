@@ -12,12 +12,11 @@ import { expect, test } from '../support/probe';
 type Step = {
   label: string;
   text: string;
-  para: number;
-  off: number;
+  flow: number;
   page: number;
   empty: boolean;
-  anchor: { para: number; offset: number };
-  focus: { para: number; offset: number };
+  anchor: number;
+  focus: number;
 };
 
 test.describe('输入层', () => {
@@ -39,7 +38,7 @@ test.describe('输入层', () => {
         const c = e.caret();
         const sel = e.selection();
         return { label: ${JSON.stringify(label)}, text: e.text(),
-                 page: c.page,
+                 page: c.page, flow: c.flow,
                  empty: sel.empty, anchor: sel.anchor, focus: sel.focus };`);
       trail.push(s);
       return s;
@@ -104,15 +103,15 @@ test.describe('输入层', () => {
     await test.step('一、真实点击落光标', async () => {
       await reset();
       const before = await snap('reset');
-      check('重置后光标在段 0 段首', before.para === 0 && before.off === 0,
-            'para=' + before.para + ' off=' + before.off);
+      check('重置后光标在第一段段首', before.flow === 1, 'flow=' + before.flow);
       // 段首往右 40 px：同一个 y、不同的 x，落点必然往后挪。
       const q = await caretPoint(40);
       await mouse('mousePressed', q.x, q.y);
       await mouse('mouseReleased', q.x, q.y);
       const after = await snap('click+40');
-      check('点击后光标仍在这一段', after.para === 0, 'para=' + after.para);
-      check('点击位置在段首右侧，偏移变大', after.off > 0, 'off=' + after.off);
+      // 第一段是「第一行 abc」七个字：格 1..7 是它的内容，8 是那枚段落标记。
+      check('点击后光标仍在这一段', after.flow <= 8, 'flow=' + after.flow);
+      check('点击位置在段首右侧，落点往后挪了', after.flow > 1, 'flow=' + after.flow);
       const ta = await p.ev<string | undefined>(
         'return document.activeElement && document.activeElement.className');
       check('键盘承接层拿到了焦点', ta === 'heditor-ime', String(ta));
@@ -126,13 +125,13 @@ test.describe('输入层', () => {
       await key(67, 'c', 'c');
       const typed = await snap('type abc');
       check('真实按键进入文档', typed.text.includes('第一行 abcabc'), typed.text.split('\n')[0]);
-      check('光标跟着走了三格', typed.off === 10, 'off=' + typed.off);
+      check('光标跟着走了三格', typed.flow === 11, 'flow=' + typed.flow);
 
       await key(8, 'Backspace');
       const bs = await snap('backspace');
       check('退格删掉一个字符', bs.text.includes('第一行 abcab') && !bs.text.includes('abcabc'),
             bs.text.split('\n')[0]);
-      check('退格后光标回退一格', bs.off === 9, 'off=' + bs.off);
+      check('退格后光标回退一格', bs.flow === 10, 'flow=' + bs.flow);
 
       await chord(90, 'z');
       const undone = await snap('ctrl+z');
@@ -147,11 +146,11 @@ test.describe('输入层', () => {
 
       await key(36, 'Home');
       const home = await snap('home');
-      check('Home 回到段首', home.off === 0 && home.empty === true, 'off=' + home.off);
+      check('Home 回到段首', home.flow === 1 && home.empty === true, 'flow=' + home.flow);
 
       await key(39, 'ArrowRight');
       const right = await snap('arrow-right');
-      check('方向键右移一格', right.off === 1, 'off=' + right.off);
+      check('方向键右移一格', right.flow === 2, 'flow=' + right.flow);
 
       // Shift+Right：modifiers 里带 8。
       await p.send('Input.dispatchKeyEvent', {
@@ -165,8 +164,9 @@ test.describe('输入层', () => {
       await page.waitForTimeout(40);
       const shifted = await snap('shift-right');
       check('Shift+方向键产生选区', shifted.empty === false, 'empty=' + shifted.empty);
-      check('选区从第一格拉到第二格',
-            shifted.anchor.offset === 1 && shifted.focus.offset === 2,
+      // Home 回段首后按了一次右移（停在 2），再 Shift+右 就是 2 → 3。
+      check('选区从第二格拉到第三格',
+            shifted.anchor === 2 && shifted.focus === 3,
             JSON.stringify([shifted.anchor, shifted.focus]));
     });
 
@@ -197,7 +197,7 @@ test.describe('输入层', () => {
       await mouse('mouseReleased', box.left + box.width + 160, p0.y + 4);
       const out = await snap('drag-outside');
       check('★ 拖出页外之后选区仍在延长（没有被夹停）',
-            out.empty === false && out.focus.offset > out.anchor.offset,
+            out.empty === false && out.focus > out.anchor,
             JSON.stringify([out.anchor, out.focus]));
 
       // 空段也要有选区效果：空段里没有一个字，几何上是零宽，但选中的是那枚段落标记。
@@ -239,7 +239,7 @@ test.describe('输入层', () => {
         return { text: e.text(), off: e.caret().flow };`);
       const s = await snap('ime');
       check('输入法上屏的字进了文档', r.text.includes('你'), r.text.split('\n')[0]);
-      check('上屏后光标在插入的字之后', r.off >= 1, 'off=' + r.off);
+      check('上屏后光标在插入的字之后', r.off >= 2, 'flow=' + r.off);
       check('上屏不产生选区', s.empty === true, 'empty=' + s.empty);
     });
 
@@ -271,7 +271,7 @@ test.describe('输入层', () => {
 
     await test.info().attach('trail', {
       body: JSON.stringify(trail.map(
-        (t) => [t.label, t.para, t.off, t.empty, t.anchor.offset, t.focus.offset])),
+        (t) => [t.label, t.flow, t.empty, t.anchor, t.focus])),
       contentType: 'application/json',
     });
     expect(trail.length).toBeGreaterThan(10);
@@ -286,7 +286,7 @@ test.describe('光标相位', () => {
       await H.setCaret(3);
       await H.flush();
       await D.stopBlink();
-      return { caret: JSON.stringify(H.caret().pos) };`);
+      return { caret: H.caret().flow };`);
     // 把相位摆到隐藏并呈现一次：这一刻画面上确实没有光标（闪烁正好停在暗的那半拍）。
     //   showCaret 是静默写（只改引擎状态、不回推），所以要自己 present 一次，
     //   主线程那份读数才跟着变。
@@ -302,8 +302,8 @@ test.describe('光标相位', () => {
     await p.send('Input.dispatchKeyEvent', { type: 'keyUp', ...left });
     await p.page.waitForTimeout(150);
     const after = await p.read<any>(`
-      return { visible: H.caret().visible, pos: JSON.stringify(H.caret().pos) };`);
+      return { visible: H.caret().visible, flow: H.caret().flow };`);
     check('★ 方向键移动之后光标立刻可见', after.visible === true, String(after.visible));
-    check('★ 光标确实移动了一格', after.pos !== start.caret, after.pos + ' vs ' + start.caret);
+    check('★ 光标确实移动了一格', after.flow !== start.caret, after.flow + ' vs ' + start.caret);
   });
 });

@@ -97,7 +97,7 @@ test.describe('属性面板', () => {
       await H.setCaret(2);
       await H.insertControl({ type: 'dropdownList', options: [{ value: 'a', label: '甲' }] });
       await H.flush();
-      await H.setCaret(2);
+      // 插完光标已经在整块之后，不必再摆位：在第 2 格再插一次会落到下拉之前。
       await H.insertControl({ type: 'date' });
       await H.flush();
       const list = await H.form();

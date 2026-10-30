@@ -1595,24 +1595,6 @@ export interface Diag {
   hit(x: number, y: number): unknown;
 
   /**
-   * 地址 -> 位置：段号 + 段内偏移换成全局流位置。
-   *
-   * 唯一的"猜归属"处：同一个文本偏移上可能压着几个插入点，这里取最内层那一个。
-   * @param para 段号
-   * @param offset 段内码点偏移
-   * @param field 归属提示（控件序号；不给 = -1）
-   */
-  flowAt(para: number, offset: number, field?: number): unknown;
-
-  /**
-   * 地址 + 槽序号 -> 位置：同一个文本偏移上压着几槽时，点名要哪一槽。
-   * @param para 段号
-   * @param offset 段内码点偏移
-   * @param side 槽序号（跨过了几枚边界）
-   */
-  flowAtSide(para: number, offset: number, side: number): unknown;
-
-  /**
    * 某个点上压着哪个控件（-1 = 不在任何控件里）。
    * @param x 横坐标（磅）
    * @param y 纵坐标（磅）

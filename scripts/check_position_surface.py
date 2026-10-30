@@ -13,8 +13,8 @@
 位置类的判定按名字：含 caret / position / select / extend / hit。按名字判会漏掉
 "叫别的名字但收位置"的新入口，这是已知边界：那种情况要在评审里拦，脚本拦不住。
 
-已知落在这条边界外的就是几个换算（`flowAt` / `flowAtSide` / `textPosOf`，名字里没有
-上面那些词）：它们是文字坐标与流位置之间唯一的桥，多出第四个才是要拦的事。
+名字落在边界外的换算（`flowAt` / `flowAtSide` / `textPosOf`）已经全删了：文字坐标与
+流位置之间不该有桥，验收判据是 `grep -rn 'flowAt\\|textPosOf' src web/src` 为 0。
 
 用法：
   python scripts/check_position_surface.py            # 报告，有问题退出码 1
@@ -51,7 +51,7 @@ WASM_EXPORTS = {
     'imageHit',
     'caretPositionJson',     # 读数
     'caretReport',
-    'caretOffsetLive',
+    'caretFlowLive',
     'caretVerticalNow',
     'caretBlockReversedNow',
     'moveCaret',             # 命令式移动（收方向，不收位置）
@@ -87,7 +87,7 @@ COMMANDS = {
     'imageHit',
     'caretPosition',
     'caretReport',
-    'caretOffsetLive',
+    'caretFlowLive',
     'caretVerticalNow',
     'caretBlockReversedNow',
     'tabCaret',

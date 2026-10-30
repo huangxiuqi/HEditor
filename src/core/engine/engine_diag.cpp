@@ -119,7 +119,8 @@ std::string EditorEngine::describeCaret() const {
     os << "\n";
     os << "  本偏移的沿轴位置="
        << lb->offsetAtSide(static_cast<uint32_t>(edit_session_.caret.cpAtFlow(caret())),
-                           caretSide()) << " pt\n";
+                           caretSide())
+       << " pt\n";
 
     Rect r{};
     if (caretRectPt(&r))

@@ -394,8 +394,6 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['caretFlowLive',         'r', ['caretFlowLive'],                                       'none'],
   ['caretVerticalNow',      'r', ['caretVerticalNow'],                                    'none'],
   ['caretBlockReversedNow', 'r', ['caretBlockReversedNow'],                               'none'],
-  ['flowAt',                'r', ['flowAt'],                                              'none'],
-  ['flowAtSide',            'r', ['flowAtSide'],                                          'none'],
   ['selectionReport',       'r', ['selectionReport'],                                     'none'],
   ['caretStyleJson',        'r', ['caretStyleJson'],                                      'none'],
   ['selectionStyleJson',    'r', ['selectionStyleJson'],                                  'none'],
@@ -1509,8 +1507,6 @@ const READ = collect('r', {
   // 流位置 -> 段内位置（选区两端的对外形状）。
   // 地址 -> 位置。位置入口一律收流位置，这两条是判据与诊断把文字坐标换成位置的唯一通道；
   //   带槽序号的那条只在同一个 (段, 偏移) 压着好几槽时用。
-  flowAt: (a) => mod.flowAt(a.para | 0, a.offset | 0, a.field === undefined ? -1 : a.field | 0),
-  flowAtSide: (a) => mod.flowAtSide(a.para | 0, a.offset | 0, a.side | 0),
   // 样式现状：写入口是 caretStyle / selectionStyle（缺字段按现状补），读是这两条。
   caretStyleJson: () => JSON.parse(mod.caretStyleJson()),
   selectionStyleJson: () => JSON.parse(mod.selectionStyleJson()),

@@ -125,11 +125,11 @@ test.describe('编辑面：选区与样式', () => {
     const cb = await probe.read('return CARET();');
     await probe.read(key('ArrowDown'));
     const cd = await probe.read('return CARET();');
-    check('★ ↓ 走到了别的行（位置变了）', !(cd.para === cb.para && cd.offset === cb.offset),
+    check('★ ↓ 走到了别的行（位置变了）', cd.flow !== cb.flow,
               `${JSON.stringify(cb)} → ${JSON.stringify(cd)}`);
     await probe.read(key('ArrowUp'));
     const cu = await probe.read('return CARET();');
-    check('★ ↓↑ 回到原位', cu.para === cb.para && cu.offset === cb.offset,
+    check('★ ↓↑ 回到原位', cu.flow === cb.flow,
               `${JSON.stringify(cb)} → ${JSON.stringify(cu)}`);
 
     // (i) Shift+↓ 扩展（与 Shift+左右 共用同一个 collapse 口径）
@@ -141,11 +141,13 @@ test.describe('编辑面：选区与样式', () => {
     const tp = await probe.read('return D.editStats().totalParagraphs;');
     await probe.read(key('End', ', ctrlKey: true'));
     const ce = await probe.read('return CARET();');
-    check('Ctrl+End 落在最后一段', ce.para === Number(tp) - 1, `para=${ce.para} 共 ${tp} 段`);
+    // 文末那一格：全文码点数 + 每段一枚段落标记（文档里没有控件与图）。
+    const totalCp = await probe.read<number>('return D.editStats().docCodepoints;');
+    check('Ctrl+End 落在文末那一格', ce.flow === Number(totalCp) + Number(tp),
+          `flow=${ce.flow}，期望 ${Number(totalCp) + Number(tp)}（${totalCp} 个码点 + ${tp} 段）`);
     await probe.read(key('Home', ', ctrlKey: true'));
     const chh = await probe.read('return CARET();');
-    check('Ctrl+Home 回到第一段段首', chh.para === 0 && chh.offset === 0,
-              JSON.stringify(chh));
+    check('Ctrl+Home 回到第一段段首', chh.flow === 1, JSON.stringify(chh));
   }
 
   log.section('[19] 编辑入口吃掉选区：替换、退格只删选区、跨段删除、撤销回两端');
@@ -348,8 +350,7 @@ test.describe('编辑面：选区与样式', () => {
     const c20a = await caret20();
     check('★ 按下不拖：没有选区（单击不等于选一个字）', s20a.empty === true,
               JSON.stringify(s20a));
-    check('按下点就是光标位置', Number(c20a.para) === 0 && Number(c20a.offset) === 0,
-              `${c20a.para},${c20a.offset}`);
+    check('按下点就是光标位置', c20a.flow === 1, `flow=${c20a.flow}`);
 
     // (c) 按下 → 拖到文档末尾 → 抬起：两端与键盘扩到同一处逐值相同
     await dragGesture(ptStart, ptEnd);
@@ -361,8 +362,8 @@ test.describe('编辑面：选区与样式', () => {
               Number(s20b.focus) === Number(ref20.focus),
               `拖 ${s20b.anchor}..${s20b.focus} vs 键盘 ${ref20.anchor}..${ref20.focus}`);
     check('★ 焦点端落在文档末尾（光标跟着焦点端走）',
-              Number(c20b.para) === 2 && Number(c20b.offset) === DOC20.length,
-              `${c20b.para},${c20b.offset}（末段长 ${DOC20.length}）`);
+              c20b.flow === Number(ref20.focus),
+              `光标 ${c20b.flow} vs 键盘扩到末尾 ${ref20.focus}`);
 
     // (d) 反向拖：从末尾按下、拖回开头 —— 两端不交换（选区带方向）
     await probe.read('await H.setCaret(1); return true;');
@@ -884,8 +885,9 @@ test.describe('编辑面：拖拽搬运', () => {
     const geo = await p.read<any>(`
       await H.setText('abcdef');
       await H.flush();
+      // 一段「abcdef」：块起点 1，第 off 个字前面那一格是 off + 1。
       const at = async (off) => {
-        await H.setCaret(Number(await H.diag.flowAt(0, off, -3019)));
+        await H.setCaret(off + 1);
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
@@ -935,15 +937,16 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.setText('一二三四五六七八九十\\n甲乙丙丁戊己庚辛壬癸');
       await H.flush();
       await D.stopBlink();
-      const at = async (para, offset) => {
-        await H.setCaret(Number(await H.diag.flowAt(para, offset, -3020)));
+      // 两段各十个字：段首在 1 与 12（1 + 10 个字 + 一枚段落标记）。
+      const at = async (flow) => {
+        await H.setCaret(flow);
         await H.flush();
         const c = CARET();
         return { x: c.x, y: c.y, h: c.h };
       };
-      const a = await at(0, 1);
-      const b = await at(0, 5);
-      const d = await at(1, 3);
+      const a = await at(2);
+      const b = await at(6);
+      const d = await at(15);
       const fr = FRAME().getBoundingClientRect();
       return { a, b, d, left: fr.left, top: fr.top };`);
     const P = (q: any) => ({ x: geo.left + q.x + 1, y: geo.top + q.y + q.h / 2 });
@@ -1020,7 +1023,7 @@ test.describe('编辑面：拖拽搬运', () => {
       let wrap = -1;
       let y0 = null;
       for (let i = 0; i <= 55 && wrap < 0; ++i) {
-        await H.setCaret(Number(await H.diag.flowAt(0, i, -3021)));
+        await H.setCaret(i + 1);
         await H.flush();
         const y = CARET().y;
         if (y0 === null) y0 = y;
@@ -1050,32 +1053,35 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.configure({ zoom: 2 });
       await H.setText('甲乙丙丁戊己庚辛壬癸'.repeat(6));
       await H.flush();
+      // 落点身份里，位置只是一项：软换行处上、下两个落点是同一个流位置，
+      //   只有行别分得开。少判一项就等于"换了落点而宿主不知道"，输入法与滚动都按
+      //   上一次的位置算。
       let wrap = -1;
       let y0 = null;
       for (let i = 0; i <= 55 && wrap < 0; ++i) {
-        await H.setCaret(Number(await H.diag.flowAt(0, i, -3026)));
+        await H.setCaret(i + 1);
         await H.flush();
         const y = CARET().y;
         if (y0 === null) y0 = y;
         else if (y > y0 + 1) wrap = i;
       }
       if (wrap < 0) return { wrap, same: false, events: -1, dy: 0 };
-      // 行别只在给了侧别时才下发（setCaret 的无侧别分支是 plain 落点，不看行别）。
-      await H.setCaret(Number(await H.diag.flowAtSide(0, wrap, 1)), { line: 'last' });
+      const f = wrap + 1;
+      await H.setCaret(f, { line: 'last' });
       await H.flush();
       const a = CARET();
       const la = D.editStats().caretLineAff;
       let events = 0;
       const off = H.on('caret', () => { ++events; });
-      await H.setCaret(Number(await H.diag.flowAtSide(0, wrap, 0)), { line: 'first' });
+      await H.setCaret(f, { line: 'first' });
       await H.flush();
       const b = CARET();
       const lb = D.editStats().caretLineAff;
       off();
-      const same = a.para === b.para && a.offset === b.offset && a.page === b.page;
+      const same = a.flow === b.flow && a.page === b.page;
       return { wrap, same, events, la, lb };`);
     check('前提：这一段确实折了行（找到换行点）', r.wrap > 0, '换行点在偏移 ' + r.wrap);
-    check('前提：两个插入点的段号、偏移、页完全相同', r.same === true, '同一处偏移 ' + r.wrap);
+    check('前提：两个落点是同一个流位置、同一页', r.same === true, '同一处偏移 ' + r.wrap);
     check('前提：行别确实分在两个上（其余几项都不动）', r.la !== r.lb,
           `行别 ${r.la} / ${r.lb}`);
     check('\u2605 只有行别不同也算换了落点：caret 事件照发', r.events > 0, '事件 ' + r.events);

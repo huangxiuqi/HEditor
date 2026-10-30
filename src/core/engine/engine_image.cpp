@@ -673,8 +673,7 @@ int EditorEngine::dragKindAt(FlowPos p, int side, const ImageHit& ih) const {
     //   正是这一手）。
     //   para 为 -1 是"这一点没有文字落点"，那就只剩搬图那一半。
     //   整格选区不搬：搬一串格子没有语义（表结构不是"一段文字"），照常拖选。
-    if (p >= 0 && edit_session_.caret.hasSelection() &&
-        edit_session_.caret.cellBlocks().empty()) {
+    if (p >= 0 && edit_session_.caret.hasSelection() && edit_session_.caret.cellBlocks().empty()) {
         const Range sel = edit_session_.caret.selection();
         // 选区只要压到表格里的块就不搬。跨格选的文字（撤销整格删除之后恢复的正是
         //   这一形态）落不到"搬家"上：搬进另一格要把表结构一起搬，搬进正文要把

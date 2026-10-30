@@ -131,8 +131,12 @@ test.describe('编辑面：长文档与跨段编辑', () => {
       const stage = EL('.heditor-stage');
       const dpr = window.devicePixelRatio || 1;
       // 挑一个真的落在第二页及以后的段：文档内容换了不该让这条判据退化成"在首页上验不乱滚"。
-      for (let para = 20; para < 2000; para += 20) {
-        await H.setCaret(Number(await H.diag.flowAt(para, 5, -11001)));
+      //   段首那几格按"每段文本 + 一枚段落标记"从文首数出来。
+      const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+      const starts = [1];
+      for (let k = 0; k < plen.length; ++k) starts.push(starts[k] + plen[k] + 1);
+      for (let para = 20; para < plen.length; para += 20) {
+        await H.setCaret(starts[para] + 5);
         if (CARET().page >= 1) break;
       }
       const cr0 = CARET();                      // 光标要页号与页内 y，公开面一次给全
@@ -268,6 +272,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read(key('Enter'));
 
     const after = await probe.read('return D.editStats();');
+    const afterFlow = await probe.read<number>('return H.caret().flow;');
     const textAfter = await probe.read('return H.text();');
     state.splits = { parasBefore: before.totalParagraphs, parasAfter: after.totalParagraphs };
     check('★ 真实回车让段数 +1', after.totalParagraphs === before.totalParagraphs + 1,
@@ -275,8 +280,8 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     check('★ 分段的字符账守恒（不丢不重）',
               textAfter.replace(/\n/g, '').length === textBefore.length,
               `前 ${textBefore.length} 字符 / 后 ${textAfter.replace(/\n/g, '').length} 字符（去换行）`);
-    check('★ 分段之后光标在新段段首', after.caretPara === 1 && after.caretOffset === 0,
-              `段 ${after.caretPara} 偏移 ${after.caretOffset}`);
+    // 在第 5 个码点处断开：前段五个字，接上一枚段落标记，新段就起于第 7 格。
+    check('★ 分段之后光标在新段段首', afterFlow === 7, `光标在第 ${afterFlow} 格`);
     check('段数变了不让后缀复用（后缀段号已经错位）', after.reusedParagraphs === 0,
               `重排 ${after.relaidParagraphs} 段 / 复用 ${after.reusedParagraphs} 段`);
 
@@ -297,11 +302,11 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read('return await H.setCaret(7);');
     await probe.read(key('Backspace'));
     const merged = await probe.read('return D.editStats();');
+    const mergedFlow = await probe.read<number>('return H.caret().flow;');
     check('★ 段首退格把两段并回去（段数 -1）',
               merged.totalParagraphs === after.totalParagraphs - 1,
               `${after.totalParagraphs} → ${merged.totalParagraphs} 段`);
-    check('★ 合并之后光标落在合并点上', merged.caretPara === 0 && merged.caretOffset === 5,
-              `段 ${merged.caretPara} 偏移 ${merged.caretOffset}`);
+    check('★ 合并之后光标落在合并点上', mergedFlow === 6, `光标在第 ${mergedFlow} 格`);
     const auMerge = await probe.read('return await D.auditLayout();');
     check('★★ 合并之后增量排版 == 全量重排（逐字段）', !!auMerge && auMerge.diff === 0,
               auMerge ? `diff ${auMerge.diff}` : 'null');
@@ -340,7 +345,11 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     // 段首的全局块轴位置 = 页号 × 步距 + 页内 y（页内 y 是设备像素、已取整，所以下面
     //   比"让出多少"时留 2 px 的余量）。
     const axis = (para: number) => probe.read<number>(`
-      await H.setCaret(Number(await H.diag.flowAt(${para}, 0, -11004)));
+      // 段首那一格：每段文本 + 一枚段落标记，从文首一路数过来。
+      const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+      let f = 1;
+      for (let k = 0; k < ${para}; ++k) f += plen[k] + 1;
+      await H.setCaret(f);
       await H.flush();
       const q = CARET();
       return q.page * ${prep.step} + q.y;`);
@@ -357,10 +366,13 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     // 回车插进第 150 段之后：该段内容整体后移一位，后缀从 152 段起。
     const tail1 = await axis(152);
     const back = await probe.read<number>(`
+      const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+      const starts = [1];
+      for (let k = 0; k < plen.length; ++k) starts.push(starts[k] + plen[k] + 1);
       let bad = 0;
       let prev = -1;
       for (let i = 0; i < 220; i += 7) {
-        await H.setCaret(Number(await H.diag.flowAt(i, 0, -11006)));
+        await H.setCaret(starts[i]);
         await H.flush();
         const q = CARET();
         const a = q.page * ${prep.step} + q.y;

@@ -116,6 +116,13 @@ test.describe('连页接缝', () => {
         return rows;
       };
       const ph = cvOf(0).height;
+      // 段首那几格：纯文本一段接一段，段与段之间只隔一枚段落标记。
+      const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+      const startOf = (i) => {
+        let f = 1;
+        for (let k = 0; k < i; ++k) f += plen[k] + 1;
+        return f;
+      };
       // 上边距一动，整篇就上下平移：总有一步让某一行的标记正好压在接缝上。
       //   步长要比命中窗口（标记高出页底的那几像素）小，才不会跳过去。
       let hit = null;
@@ -124,13 +131,12 @@ test.describe('连页接缝', () => {
                                     margins: { top, right: 72, bottom: 72, left: 72 } } });
         await H.flush();
         for (let i = 30; i < 38 && !hit; i++) {
-          const len = (await H.paragraph(i)).length;
-          await H.setCaret(Number(await H.diag.flowAt(i, len, -14001)));
+          await H.setCaret(startOf(i) + plen[i]);
           await H.flush();
           const c = CARET();
           if (c.page !== 0) continue;
           // 命中条件：横笔与三角那一段已经落到下一页，页 1 顶部至少能看到半枚。
-          if (c.y + 12 <= ph && c.y + 17 >= ph) hit = { para: i, x: c.x, y: c.y, top };
+          if (c.y + 12 <= ph && c.y + 17 >= ph) hit = { flow: c.flow, x: c.x, y: c.y, top };
         }
       }
       if (!hit) return { hit: null, ph };

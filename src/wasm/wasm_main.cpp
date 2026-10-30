@@ -525,34 +525,6 @@ bool setImageLayout(int index, int layout) {
 }
 
 /**
- * 文字坐标 -> 流位置。**单向**：只有这一头，没有往回换的那一条。
- *
- * 为什么还留着一个收段偏移的名字：判据的夹具是按"第几块第几个字"造的，摆位要说同一句话；
- *   引擎里不再有这种东西（位置一律是流位置），所以这一条只在诊断面上，给判据把夹具坐标
- *   换成位置用。产品面一个都不收。
- * @param para 块号
- * @param offset 块内码点序号
- * @param field 归属提示（控件下标；-1 = 不给）
- * @return 全局流位置
- */
-int flowAt(int para, int offset, int field) {
-    if (offset < 0) offset = 0;
-    return static_cast<int>(g_engine.flowPosAt(para, static_cast<size_t>(offset), field));
-}
-
-/**
- * 文字坐标 + 槽序号 -> 流位置。同一个偏移上压着好几枚括号时用它点名某一槽。
- * @param para 块号
- * @param offset 块内码点序号
- * @param side 槽序号
- * @return 全局流位置
- */
-int flowAtSide(int para, int offset, int side) {
-    if (offset < 0) offset = 0;
-    return static_cast<int>(g_engine.flowPosAtSide(para, static_cast<size_t>(offset), side));
-}
-
-/**
  * 摆选区：两端是流位置，焦点端带行别。
  *
  * anchor 的行别不进引擎 —— 画哪一行只由焦点端决定（反白的每一段按它自己的流位置投影，
@@ -1875,8 +1847,6 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("watermarkJson", &watermarkJson);
     emscripten::function("setWatermark", &setWatermark);
     emscripten::function("select", &select);
-    emscripten::function("flowAt", &flowAt);
-    emscripten::function("flowAtSide", &flowAtSide);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);
     emscripten::function("showCaret", &showCaret);

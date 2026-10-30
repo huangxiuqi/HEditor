@@ -107,7 +107,7 @@ test.describe('编辑面：基准与键盘', () => {
     await probe.read(key('Backspace'));
     const back = await probe.read(CP_LEN + 'return { n: cplen(H.paragraph(0)), o: CARET().flow };');
     check('两次退格把文档恢复原样', back.n === b.n && back.o === b.o,
-              `${back.n} / offset ${back.o}（期望 ${b.n} / ${b.o}）`);
+              `${back.n} / flow ${back.o}（期望 ${b.n} / ${b.o}）`);
   }
 
   log.section('[3] 方向键 = 真增量：不重排、0 脏页、写入量差两个数量级');
@@ -116,7 +116,7 @@ test.describe('编辑面：基准与键盘', () => {
     const beforeMove = await probe.read('return D.editStats();');
     await probe.read(key('ArrowRight'));
     const right = await probe.read('return { c: CARET(), st: D.editStats() };');
-    check('右移后光标偏移 +1', right.c.offset === 1, `offset=${right.c.offset}`);
+    check('右移后光标前进一格', right.c.flow === 2, `flow=${right.c.flow}`);
     check(' 光标移动不重排（layoutRan=false）', right.st.layoutRan === false);
     check(' 光标移动不抹掉排版账（仍是上一轮的重排行数）',
               right.st.relaidLines === beforeMove.relaidLines,
@@ -213,7 +213,8 @@ test.describe('编辑面：基准与键盘', () => {
           { clientX, clientY, bubbles: true, cancelable: true }));
         await H.flush();  // 异步宿主：命中+落光标要走往返，读之前必须先排空
         return CARET().flow;`);
-      if (hit === o) ++ok;
+      // 这一段起于第 1 格：第 o 个插入点就在第 o + 1 格。
+      if (hit === o + 1) ++ok;
     }
     check(` ${len + 1} 个插入点，点画布反查全部回到原位置（画光标与点选共用同一份行盒几何）`,
               ok === len + 1, `成功 ${ok} / ${len + 1}`);
@@ -224,18 +225,18 @@ test.describe('编辑面：基准与键盘', () => {
     const yPt = (g0.y + g0.h / 2) / z;
     let bok = 0;
     const bad = [];
-    const at = (x: number) => probe.read<{ para: number; offset: number } | null>(`
+    // 命中给的就是流位置：要断言"落到第几个插入点"，直接拿它与这一行的
+    //   流位置比 —— 这一段里第 o 个插入点就在第 o 格。
+    const at = (x: number) => probe.read<number | null>(`
         const q = await D.hit(${x}, ${yPt});
         if (!q || !q.position || q.position.flow < 0) return null;
-        return await D.textPosOf(q.position.flow);`);
+        return q.position.flow;`);
     for (let o = 0; o < len; ++o) {
       const mid = (absPt[o] + absPt[o + 1]) / 2;
-      // 命中给的是位置（流位置 + 行别）；要断言"落到第几个插入点"，用诊断的
-      //   位置→地址换算读回来 —— 不拿命中载荷里的地址键，那套键已经不再吐了。
       const left = await at(mid - 0.2);
       const right = await at(mid + 0.2);
-      if (left && right && left.offset === o && right.offset === o + 1) ++bok;
-      else bad.push(`o=${o}: 左→${left ? left.offset : 'null'} 右→${right ? right.offset : 'null'}`);
+      if (left === o + 1 && right === o + 2) ++bok;
+      else bad.push(`o=${o}: 左→${left === null ? 'null' : left} 右→${right === null ? 'null' : right}`);
     }
     check(` ${len} 对相邻插入点，中点左半→左边、右半→右边（势力范围 = 到邻居的中点）`,
               bok === len, `成立 ${bok} / ${len}${bad.length ? '；反例 ' + bad.slice(0, 3).join(' | ') : ''}`);
@@ -312,7 +313,7 @@ test.describe('编辑面：基准与键盘', () => {
     check('两次按 f → 文档 +2 个码点', a.n === b + 2, `${b} → ${a.n}`);
     check('两个 f 都真的写进了文本', Array.from(a.t).slice(0, 2).join('') === 'ff',
               JSON.stringify(Array.from(a.t).slice(0, 4).join('')));
-    check('光标停在 2 —— 每个 f 各占一格（不是 1）', a.o === 2, `offset=${a.o}`);
+    check('光标停在 3 —— 每个 f 各占一格（不是 2）', a.o === 3, `flow=${a.o}`);
 
     // 决定性判据：偏移 1（两个 f 之间）必须是一个合法插入点。
     //   连字一旦把 ff 合成一个簇，解析器给出的簇表里就没有偏移 1 的起点，
@@ -332,7 +333,7 @@ test.describe('编辑面：基准与键盘', () => {
     const d = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
                                                o: CARET().flow };`);
     check(' 一次退格只删掉一个 f（连字一合并这里会一下少两个）',
-              d.n === a.n - 1 && d.o === 1, `${a.n} → ${d.n}，offset=${d.o}`);
+              d.n === a.n - 1 && d.o === 2, `${a.n} → ${d.n}，flow=${d.o}`);
 
     // Delete 走的是另一条分支（clusterCeil），也得守。
     // 必须先把光标移回 0：退格之后光标停在 1，而 1 处是原文第一个字，
@@ -341,8 +342,8 @@ test.describe('编辑面：基准与键盘', () => {
     await probe.read(key('Delete'));
     const fwd = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
                                                  o: CARET().flow };`);
-    check(' Delete 也只删掉了那一个 f', fwd.n === d.n - 1 && fwd.o === 0,
-              `${d.n} → ${fwd.n}，offset=${fwd.o}`);
+    check(' Delete 也只删掉了那一个 f', fwd.n === d.n - 1 && fwd.o === 1,
+              `${d.n} → ${fwd.n}，flow=${fwd.o}`);
 
     // 收尾：把文档恢复成 reset 后的原样，后面几节才不会被这一节带偏
     await probe.read(`await LOAD.short(); await D.stopBlink(); return true;`);
@@ -380,7 +381,7 @@ test.describe('编辑面：基准与键盘', () => {
                                                   o: CARET().flow };`);
     check('commit 后文档 +1 码点', after.n === before.n + 1, `${before.n} → ${after.n}`);
     check('commit 落下的就是那个字（你）', after.t.startsWith('你') && after.t.length > 0);
-    check('commit 后光标停在新字之后', after.o === 1, `offset=${after.o}`);
+    check('commit 后光标停在新字之后', after.o === 2, `flow=${after.o}`);
     check('状态栏已退出"组合中"', (await probe.read('return document.getElementById("status").textContent;'))
               .indexOf('组合中') < 0);
   }
