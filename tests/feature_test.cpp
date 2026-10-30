@@ -725,7 +725,7 @@ int main() {
             e.setCaret(0, 2);
             e.repaint();
             const EditStats st_a = e.editStats();
-            expectTrue(st_a.caret_side == e.caretSide(), "变化键：侧别与引擎读数一致");
+            expectTrue(st_a.caret_flow == e.caretPosition().flow, "变化键：位置与引擎读数一致");
             expectTrue(st_a.caret_line_aff == e.caretLineAffinity(), "变化键：行别与引擎读数一致");
             expectTrue(st_a.selection_anchor == st_a.selection_focus, "变化键：空选区的两端相同");
             const FlowPos from = static_cast<FlowPos>(st_a.selection_focus);

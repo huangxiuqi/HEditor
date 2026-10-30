@@ -15,21 +15,6 @@
 import { PAPER_PT as PAPER_PT_GEN } from './codes.gen';
 
 /**
- * 文档内位置。offset 是段内码点序号（0 起）。
- */
-export interface Pos {
-  /**
-   * 段号（0 起）。
-   */
-  para: number;
-
-  /**
-   * 段内码点序号（0 起；不是 UTF-16 码元，星平面字符算一个）。
-   */
-  offset: number;
-}
-
-/**
  * 一块页面矩形（页内相对坐标）。
  *
  * 单位由持有它的字段决定，本类型只描述形状：selection().rects 是磅，caret().rect 是设备像素。
@@ -70,9 +55,9 @@ export type RGBA = [number, number, number, number];
  */
 export interface Caret {
   /**
-   * 位置（段号 + 段内偏移）。
+   * 位置（全局流位置）。
    */
-  pos: Pos;
+  flow: number;
 
   /**
    * 光标落在哪一页。
@@ -98,14 +83,14 @@ export interface Caret {
  */
 export interface Selection {
   /**
-   * 起点：按下鼠标那一端，拖选过程中不动。
+   * 起点：按下鼠标那一端，拖选过程中不动（全局流位置）。
    */
-  anchor: Pos;
+  anchor: number;
 
   /**
-   * 焦点端：跟着指针或 Shift 移动的那一端。
+   * 焦点端：跟着指针或 Shift 移动的那一端（全局流位置）。
    */
-  focus: Pos;
+  focus: number;
 
   /**
    * 两端相同（没有真的选中东西）。
@@ -1324,9 +1309,9 @@ export interface ContextTarget {
   kind: 'none' | 'text' | 'table' | 'control' | 'image';
 
   /**
-   * 落点吸附到的文档位置；none 时为 null。
+   * 落点吸附到的文档位置（全局流位置）；none 时为 null。
    */
-  pos: Pos | null;
+  flow: number | null;
 
   /**
    * 落在表格里时给出格坐标；不在表格里为 null。
@@ -1429,14 +1414,14 @@ export interface ControlSummary {
   dateUnits: Array<'year' | 'month' | 'day' | 'hour' | 'minute' | 'second'>;
 
   /**
-   * 区间起点（段号 + 段内码点偏移）。
+   * 内容区间起点（全局流位置，两端都含）。
    */
-  start: { para: number; offset: number };
+  start: number;
 
   /**
-   * 区间终点（段号 + 段内码点偏移）。
+   * 内容区间终点（全局流位置）。
    */
-  end: { para: number; offset: number };
+  end: number;
 
   /**
    * 光标是否在这个控件里。
@@ -1628,14 +1613,6 @@ export interface Diag {
   flowAtSide(para: number, offset: number, side: number): unknown;
 
   /**
-   * 位置 -> 地址：全局流位置换成段号 + 段内偏移。
-   *
-   * 只给读数与判据用（同一偏移上压着多个插入点，换回来会丢维）。
-   * @param flow 全局流位置
-   */
-  textPosOf(flow: number): unknown;
-
-  /**
    * 某个点上压着哪个控件（-1 = 不在任何控件里）。
    * @param x 横坐标（磅）
    * @param y 纵坐标（磅）
@@ -1756,21 +1733,6 @@ export interface Diag {
   dragSettled(): Promise<void>;
 
   // 光标与相位：复现手势、定格一帧
-
-  /**
-   * 带归属的定位（field 是控件序号）：复现"点后一个字段的开头"。
-   * @param para 段号
-   * @param offset 段内偏移
-   * @param field 控件序号（-1 = 不在控件里）
-   */
-  setCaretAt(para: number, offset: number, field?: number): Promise<unknown>;
-
-  /**
-   * 只改位置、不呈现 —— 给"改位置"与"呈现"分账的对照实验。
-   * @param para 段号
-   * @param offset 段内偏移
-   */
-  setCaretOnly(para: number, offset: number): unknown;
 
   /**
    * 直接设定光标可见相位（不重绘）。

@@ -239,7 +239,7 @@ export function createWorker(opts: WorkerOptions): {
           return mirror.pagesWrittenThisFrame;
         case 'caretReport':
           return mirror.caretReport;
-        case 'caretOffsetLive':
+        case 'caretFlowLive':
           return mirror.caretLive;
         // 这两个是键位映射的热读，必须是同步布尔：hot() 拿它分支，而 ask 返回的
         //   Promise 恒为真 —— 少了这两条，Worker 下方向键全部按竖排文档处理
@@ -270,17 +270,6 @@ export function createWorker(opts: WorkerOptions): {
           // 命中是输入层的必经之路，不是诊断：少了它，Worker 模式下单击不落光标、
           //   拖选永远是空的。它必须是一次真往返（ask），不能落进下面的 default。
           return ask('hit', args);
-        case 'textPosOf': {
-          // 选区两端的位置随 selection 一起推过来（同步镜像）；别的流位置没有镜像，
-          //   走一次真往返 —— 判据拿它把命中的流位置换成读数，不是每个位置都能预推。
-          const sel = mirror.selection;
-          const flow = Number(args?.flow ?? -1);
-          if (sel) {
-            if (flow === sel.anchor) return sel.anchorPos ?? null;
-            if (flow === sel.focus) return sel.focusPos ?? null;
-          }
-          return ask('textPosOf', args);
-        }
         default:
           // 其余读命令（审计、帧摘要、控件表……）没有本地镜像，走一次真往返。
           //   不能返回 null：诊断面在 worker 传输下会整体变成"读到 null 也算成功"，

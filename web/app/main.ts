@@ -236,17 +236,13 @@ function makeControlColorPicker(): () => void {
   const choiceTypes = new Set(['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']);
   input.addEventListener('change', () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
-    const caret = editor.caret().pos;
+    const caret = editor.caret().flow;
     // 选择类的光标停不进去（屏障三档都生效），所以不能只看 focused：插完或点完之后
-    //   光标在整块之后，要按区间找"光标贴着的那个控件"。
+    //   光标在整块之后，要按区间找"光标贴着的那个控件"。区间两端与光标同一把尺子 ——
+    //   直接比大小即可。
     const target = editor.form().find((c) => {
       if (!choiceTypes.has(c.type)) return false;
-      const afterStart =
-        caret.para > c.start.para ||
-        (caret.para === c.start.para && caret.offset >= c.start.offset);
-      const beforeEnd =
-        caret.para < c.end.para || (caret.para === c.end.para && caret.offset <= c.end.offset);
-      return (afterStart && beforeEnd) || c.focused;
+      return (caret >= c.start && caret <= c.end) || c.focused;
     });
     if (!target) {
       chrome.say('先把光标放到单选 / 复选 / 单选组 / 复选组里');

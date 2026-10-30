@@ -22,14 +22,14 @@ export const PRELUDE = `
   // 承接层：键盘与合成事件都落在这个 textarea 上。
   const IME = () => EL('.heditor-ime');
   const MODES = ['document', 'form', 'readOnly'];
-  // 扁平光标：段号 + 段内偏移 + 页号 + 页内插入点矩形 + 侧别 + 全文码点数。
+  // 扁平光标：流位置 + 页号 + 页内插入点矩形 + 全文码点数。
   const CARET = () => {
     const c = H.caret();
     const st = D.editStats() || {};
     return {
-      para: c.pos.para, offset: c.pos.offset, page: c.page,
+      flow: c.flow, page: c.page,
       x: c.rect.x, y: c.rect.y, w: c.rect.w, h: c.rect.h,
-      visible: c.visible, side: st.caretSide, docCodepoints: st.docCodepoints,
+      visible: c.visible, docCodepoints: st.docCodepoints,
     };
   };
   // 选区：判据比较的是全局流位置，公开面的 selection() 给的是两端 Pos。

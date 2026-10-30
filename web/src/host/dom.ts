@@ -512,24 +512,21 @@ export function createDomHost(o: DomHostOptions): DomHost {
   const view = (): HostView => link.geom();
 
   /**
-   * 光标在文本流里是否挪了（段、偏移、侧别）。
+   * 光标在文本流里是否挪了（流位置）。
    *
    * 滚动只认这三个字段，其余都是排版给的：页会随"文档变长"而变，行别会随"折行位置变了"
    *   而翻 —— 改一次行距，两者都可能变，而光标在文档里一步没动。少这一层，切样例时
    *   "全选 + 改行距"就会把视口拽到文末（8 页的样例从第 6 页跑到第 8 页，
    *   afterEdit 判成"挪了"，于是滚过去）。
-   * 侧别要留：相邻控件边界上段号与偏移会重合（两侧括号之间挪一格），那一步真的换了位置。
+   * 一个数就够了：每个边界各占一位，相邻控件之间挪一格就是流位置加一 ——
+   *   不需要再拿"段 / 偏移 / 侧别"三件套拼出"有没有动"。
    * @param a 上一次读数；空表示还没读过
    * @param b 这一次读数；空表示文档已卸载
    * @returns 位置是否变了
    */
   function caretsMovedInText(a: any, b: any): boolean {
     if (!a || !b) return a !== b;
-    return (
-      a.caretPara !== b.caretPara ||
-      a.caretOffset !== b.caretOffset ||
-      a.caretSide !== b.caretSide
-    );
+    return a.caretFlow !== b.caretFlow;
   }
 
   /**

@@ -1618,6 +1618,11 @@ bool EditorEngine::moveCaretVertical(int dir, bool extend) {
 
 void EditorEngine::showCaret(bool on) { edit_session_.caret_visible = on; }
 
+bool EditorEngine::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
+    return projection_.structure.controls.contentSpan(index, lo, hi);
+}
+
+
 bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
     if (!edit_session_.edit.insertTextAtFlow(flow, utf8)) return false;
     relayout();

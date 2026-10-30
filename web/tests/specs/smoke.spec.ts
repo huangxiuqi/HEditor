@@ -164,10 +164,10 @@ test.describe('工具栏', () => {
       out.field = await until(() => e.form().length === 1);
       // 插完控件之后光标必须还看得见、还点得动：文档模式没有落点限制。
       out.fieldCaret = e.caret().visible === true;
-      const p1 = e.caret().pos;
+      const p1 = e.caret().flow;
       await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();
-      out.fieldCaretMoves = e.caret().pos.offset === 0 && p1.offset > 0;
+      out.fieldCaretMoves = e.caret().flow === 1 && p1 > 1;
 
       // 视图：编辑模式三档。只读那一档要真的拒绝编辑 —— 下拉框换成"只读"、读回也是
       //   只读、而敲字不生效，三件事都算，才说明这一档接到引擎上了。
@@ -364,7 +364,7 @@ test.describe('公开面', () => {
       await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       out.caret = e.caret();
       await e.moveCaret('lineEnd');
-      out.moved = e.caret().pos.offset > 1;
+      out.moved = e.caret().flow > 2;
 
       // 选区：select / selection / selectAll / clearSelection
       await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
@@ -509,7 +509,7 @@ test.describe('公开面', () => {
       r.counts.chars === 6 && r.counts.words === 6, JSON.stringify(r.counts));
     check('paragraphs 分得开', Array.isArray(r.paragraphs) && r.paragraphs.length === 2,
           JSON.stringify(r.paragraphs));
-    check('caret 有位置与矩形', r.caret.pos.para === 0 && r.caret.rect.w > 0,
+    check('caret 有位置与矩形', r.caret.flow > 0 && r.caret.rect.w > 0,
           JSON.stringify(r.caret));
     check('moveCaret(lineEnd) 把光标推到段末', r.moved === true, String(r.moved));
     check('select 之后选区非空', r.sel.empty === false && r.sel.rects.length > 0,

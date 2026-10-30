@@ -527,13 +527,17 @@ bool moveImageTo(int index, float x_pt, float y_pt, int relative, float dx_pt, f
 bool setImageLayout(int index, int layout) {
     return g_engine.setImageLayoutAndRender(index, layout);
 }
+
 /**
- * 地址 -> 位置：{ 段号, 段内偏移 } 换成全局流位置（码点）。
+ * 文字坐标 -> 流位置。**单向**：只有这一头，没有往回换的那一条。
  *
- * 唯一的"猜侧别"处：地址里没有槽序号，同一偏移上压着几枚括号时按最内层投影取一个。
- *   要精确到某一枚括号，用 flowAtSide 的槽序号，或者 flowAt 的控件下标。
- * 选区两端（select）收的是全局流位置，而外部 API 收的是段内位置：这个换算只在引擎里做 ——
- *   段间分隔符算不算一个位置、表格格里怎么数，这些口径不该由宿主猜。
+ * 为什么还留着一个收段偏移的名字：判据的夹具是按"第几块第几个字"造的，摆位要说同一句话；
+ *   引擎里不再有这种东西（位置一律是流位置），所以这一条只在诊断面上，给判据把夹具坐标
+ *   换成位置用。产品面一个都不收。
+ * @param para 块号
+ * @param offset 块内码点序号
+ * @param field 归属提示（控件下标；-1 = 不给）
+ * @return 全局流位置
  */
 int flowAt(int para, int offset, int field) {
     if (offset < 0) offset = 0;
@@ -541,26 +545,15 @@ int flowAt(int para, int offset, int field) {
 }
 
 /**
- * 地址 + 槽序号 → 位置。只给诊断与判据：位置入口一律收流位置，槽序号在那里是多余的 ——
- *   每个边界各占一位，位置本身已经说清是哪一槽。同一个 (段, 偏移) 上要精确点某一槽时用它。
+ * 文字坐标 + 槽序号 -> 流位置。同一个偏移上压着好几枚括号时用它点名某一槽。
+ * @param para 块号
+ * @param offset 块内码点序号
+ * @param side 槽序号
+ * @return 全局流位置
  */
 int flowAtSide(int para, int offset, int side) {
     if (offset < 0) offset = 0;
     return static_cast<int>(g_engine.flowPosAtSide(para, static_cast<size_t>(offset), side));
-}
-
-/**
- * 位置 -> 地址：全局流位置换成 { 段号, 段内偏移 }。
- *
- * 与 flowAt 是同一件事的两个方向，只给读数与诊断用（公开面不再拿地址当位置）。
- *   选区两端在引擎里是流位置，对外 API 的 Pos 是段内位置，那一步换算也走它。
- */
-std::string textPosOf(int flow) {
-    TextPos p{};
-    if (!g_engine.flowToTextPos(static_cast<FlowPos>(flow), &p)) return "null";
-    std::ostringstream o;
-    o << "{\"para\":" << p.para << ",\"offset\":" << p.offset << "}";
-    return pk::checked(pk::text_pos_of::kSpec, o.str());
 }
 
 /**
@@ -595,14 +588,14 @@ bool undoEdit() { return g_engine.undoAndRender(); }
 bool redoEdit() { return g_engine.redoAndRender(); }
 
 /**
- * 引擎实时的光标偏移（直读，不经过编辑统计）。
+ * 引擎实时的光标流位置（直读，不经过编辑统计）。
  * 为什么需要它：editStats 是 presentInternal 里写下来的账 ——
  * 任何"改了状态却没重绘"的入口之后，这份账都停在上一次呈现上。
  * 于是"宿主持着过期脏矩形上屏"这类 bug 有一个精确的探测器：
- * editStats.caretOffset  !=  caretOffsetLive()  ⇒  有入口没给自己收尾
+ * editStats.caretFlow  !=  caretFlowLive()  ⇒  有入口没给自己收尾
  * 探针用这一条把整类问题一次性钉住（Tab 跳字段就是栽在这上面）。
  */
-int caretOffsetLive() { return static_cast<int>(g_engine.caret().offset); }
+int caretFlowLive() { return static_cast<int>(g_engine.caretPosition().flow); }
 
 /**
  * 光标位置：全局流位置 + 行别。宿主拖动、恢复与诊断都用这一份。
@@ -1391,9 +1384,17 @@ std::string controlsJson() {
                   << jsonEscape(v->options[k].label) << "\"]";
             }
         }
-        o << "],\"depth\":" << c.depth << ",\"parent\":" << c.parent << ",\"start\":["
-          << c.range.start.para << "," << c.range.start.offset << "]"
-          << ",\"end\":[" << c.range.end.para << "," << c.range.end.offset << "],\"rects\":[";
+        o << "],\"depth\":" << c.depth << ",\"parent\":" << c.parent << ",\"s\":";
+        {
+            FlowPos lo = 0;
+            FlowPos hi = 0;
+            if (g_engine.controlFlowSpan(i, &lo, &hi)) {
+                o << lo << ",\"e\":" << hi;
+            } else {
+                o << -1 << ",\"e\":" << -1;
+            }
+        }
+        o << ",\"rects\":[";
         const std::vector<EditorEngine::ControlRect> rs = g_engine.controlRects(i);
         for (size_t k = 0; k < rs.size(); ++k) {
             if (k) o << ",";
@@ -1737,8 +1738,7 @@ std::string editStatsJson() {
     o << "\"pageFpMs\":" << e.page_fp_ms << ",";
     o << "\"paintMs\":" << e.paint_ms << ",";
     o << "\"totalMs\":" << e.total_ms << ",";
-    o << "\"caretPara\":" << e.caret_para << ",";
-    o << "\"caretOffset\":" << e.caret_offset << ",";
+    o << "\"caretFlow\":" << e.caret_flow << ",";
     // 字体按需读的账在这里也带一份：探针取的是编辑统计，排版口那份（statsJson）
     //   它读不到。这些数实时取，不用 EngineStats 的快照 —— 快照是排版结束那一刻的，
     //   而字形光栅化发生在排版之后，正是按需读的大头，用快照会把它整个漏掉。
@@ -1758,7 +1758,7 @@ std::string editStatsJson() {
     o << "\"docCodepoints\":" << e.doc_codepoints << ",";
     // 字数：非空白码点数。口径在引擎里（engine.cpp 的 isSpaceCodepoint），宿主只显示。
     o << "\"wordCount\":" << e.word_count << ",";
-    o << "\"caretSide\":" << e.caret_side << ",";
+
     o << "\"caretLineAff\":" << e.caret_line_aff << ",";
     o << "\"selectionAnchor\":" << e.selection_anchor << ",";
     o << "\"selectionFocus\":" << e.selection_focus << ",";
@@ -1884,12 +1884,11 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("select", &select);
     emscripten::function("flowAt", &flowAt);
     emscripten::function("flowAtSide", &flowAtSide);
-    emscripten::function("textPosOf", &textPosOf);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);
     emscripten::function("showCaret", &showCaret);
     emscripten::function("present", &present);
-    emscripten::function("caretOffsetLive", &caretOffsetLive);
+    emscripten::function("caretFlowLive", &caretFlowLive);
     emscripten::function("caretPositionJson", &caretPositionJson);
     emscripten::function("setCaretPosition", &setCaretPosition);
     emscripten::function("extendTo", &extendTo);

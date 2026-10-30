@@ -1493,17 +1493,21 @@ int main() {
         {
             ef.setCaret(0, 5);  // 回到 k1 里
             ef.repaint();       // 先让统计与状态对齐
-            const size_t off_before = ef.editStats().caret_offset;
+            const FlowPos off_before = ef.editStats().caret_flow;
             const bool moved = ef.focusControl(true);
-            const size_t off_after = ef.editStats().caret_offset;
-            std::printf("     focusControl 后光标 %zu（统计里仍是 %zu）\n", ef.caret().offset,
-                        off_after);
-            expectTrue(moved && ef.caret().offset == 12, "focusControl 真的把光标挪到了下一个字段");
+            const FlowPos off_after = ef.editStats().caret_flow;
+            std::printf("     focusControl 后光标 %d（统计里仍是 %d）\n",
+                        ef.caretPosition().flow, off_after);
+            FlowPos next_lo = -1;
+            FlowPos next_hi = -1;
+            expectTrue(ef.controlFlowSpan(1, &next_lo, &next_hi), "第 2 个字段在流里");
+            expectTrue(moved && ef.caretPosition().flow == next_lo,
+                       "focusControl 真的把光标挪到了下一个字段");
             expectTrue(off_after == off_before,
                        "只改状态的 focusControl 不会更新统计 —— "
                        "这就是宿主拿到过期脏矩形的来源（不是缺陷，是它没承诺收尾）");
             ef.focusControlAndRender(false);
-            expectTrue(ef.editStats().caret_offset == ef.caret().offset,
+            expectTrue(ef.editStats().caret_flow == ef.caretPosition().flow,
                        "focusControlAndRender 必须把统计刷成当前状态"
                        "（== 它自己收尾了；删掉那行 repaint() 这条立刻红）");
         }

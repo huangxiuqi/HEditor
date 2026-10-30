@@ -2358,6 +2358,18 @@ public:
     std::vector<ControlView> controlViews() const;
 
     /**
+     * 第 index 个控件的内容区间（两端都含，全局流位置）。
+     *
+     * 区间从流索引取：两枚括号各占一格，退掉两头就是内容。不由文字坐标现算 ——
+     *   那要在调用处重新数一遍括号，"括号画在别处"就是这么来的。
+     * @param index 控件下标（文档顺序）
+     * @param lo 写回内容起点
+     * @param hi 写回内容末尾
+     * @return true = 这个控件在流里
+     */
+    bool controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const;
+
+    /**
      * 改一个控件的定义（选项表、标签、互斥组、自由输入、日期格式与单位、业务编码）。
      *
      * 只改 patch 里给出的项；改完按新定义重建内容，并把指向已删选项的值一起清掉。

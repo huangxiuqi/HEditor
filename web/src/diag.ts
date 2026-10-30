@@ -77,7 +77,6 @@ export function makeDiag(
     //   这一条是把文字坐标换成位置的另一条通道。
     flowAtSide: (para: number, offset: number, side: number) =>
       read('flowAtSide', { para, offset, side }),
-    textPosOf: (flow: number) => read('textPosOf', { flow }),
     controlAt: (x: number, y: number) => read('controlAt', { x, y }),
     describeControls: () => str('describeControls'),
     // 下面三条读的是随状态推过来的镜像：两种传输都是同步值。
@@ -99,7 +98,7 @@ export function makeDiag(
     },
     bench: () => read('bench'),
     caretReport: () => String(read('caretReport') ?? ''),
-    caretLive: () => Number(read('caretOffsetLive') ?? -1),
+    caretLive: () => Number(read('caretFlowLive') ?? -1),
     env: () => ({
       ua: navigator.userAgent,
       url: location.href,
@@ -129,15 +128,6 @@ export function makeDiag(
 
     // 光标与相位
 
-    // 定位收流位置；这两条是诊断面把文字坐标换过去的地方 —— 位置入口本身不收地址。
-    setCaretAt: async (para: number, offset: number, field: number) => {
-      const flow = Number(await link.read('flowAt', { para, offset, field }));
-      await settleAs('setCaretPosition', { flow });
-    },
-    setCaretOnly: async (para: number, offset: number) => {
-      const flow = Number(await link.read('flowAt', { para, offset, field: -1 }));
-      return link.write('setCaretPosition', { flow, plain: 1 });
-    },
     showCaret: (on) => link.write('phase', { on: !!on }),
     startBlink: () => dom.startBlink(),
     stopBlink: () => dom.stopBlink(),

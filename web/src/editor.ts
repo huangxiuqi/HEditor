@@ -29,7 +29,6 @@ import type {
   PageSetup,
   LineSpacingRule,
   ParaFormatPatch,
-  Pos,
   Selection,
   SetCaretOptions,
   TableCellOptions,
@@ -702,7 +701,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   function caretOf(l: EngineLink): Caret {
     const st = l.read('editStats') ?? {};
     return {
-      pos: { para: st.caretPara ?? 0, offset: st.caretOffset ?? 0 },
+      flow: st.caretFlow ?? 0,
       page: st.caretPage ?? 0,
       rect: { x: st.caretX ?? 0, y: st.caretY ?? 0, w: st.caretW ?? 0, h: st.caretH ?? 0 },
       visible: !!st.caretVisible,
@@ -742,13 +741,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
           focus: [raw.cells.focus?.[0] ?? 0, raw.cells.focus?.[1] ?? 0] as [number, number],
         }
       : null;
-    const at = (flow: number | undefined): Pos => {
-      if (flow === undefined) return { para: 0, offset: 0 };
-      // 两端的位置随 selection 一起推过来（Worker 传输下是镜像，同步值）。
-      const p = l.read('textPosOf', { flow }) as Pos | null;
-      return p && typeof p.para === 'number' ? p : { para: 0, offset: 0 };
-    };
-    return { anchor: at(raw.anchor), focus: at(raw.focus), empty: !!raw.empty, rects, cells };
+    // 两端本来就是流位置，照原样给 —— 不再折成"段 + 段内偏移"，那一步会丢掉"在哪一槽"。
+    return { anchor: raw.anchor ?? 0, focus: raw.focus ?? 0, empty: !!raw.empty, rects, cells };
   }
 
   const editor: Editor = {
@@ -1355,8 +1349,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
           glyphColor?: RGBA;
           selItems?: string[];
           opts?: Array<[string, string]>;
-          start?: [number, number];
-          end?: [number, number];
+          s?: number;
+          e?: number;
         }>;
         caret?: number;
       };
@@ -1383,8 +1377,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
           ? it.opts.map((pair) => ({ value: String(pair[0]), label: String(pair[1]) }))
           : [],
         // 区间照原样给出来：宿主画浮层、判"光标在不在这个字段里"都要它。
-        start: { para: Number(it.start?.[0] ?? 0), offset: Number(it.start?.[1] ?? 0) },
-        end: { para: Number(it.end?.[0] ?? 0), offset: Number(it.end?.[1] ?? 0) },
+        //   两端是流位置，与 caret().flow 同一把尺子，直接比大小即可。
+        start: Number(it.s ?? -1),
+        end: Number(it.e ?? -1),
         format: String(it.fmt ?? ''),
         dateUnits: dateUnitsOf(Number(it.du ?? 0)),
         glyphColor: (Array.isArray(it.glyphColor) && it.glyphColor.length === 4

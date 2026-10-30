@@ -540,9 +540,7 @@ void EditorEngine::presentInternal(int first_page, int count) {
     int caret_page = -1;
     const Rect cr = caretRectPx(&caret_page);
     const TextPos caret_now = caret();
-    edit_stats_.caret_para = caret_now.para;
-    edit_stats_.caret_offset = caret_now.offset;
-    edit_stats_.caret_side = caretSide();
+    edit_stats_.caret_flow = edit_session_.caret.position().flow;
     edit_stats_.caret_line_aff = caretLineAffinity();
     {
         const Range sel_now = selection();

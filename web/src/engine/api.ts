@@ -391,10 +391,9 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['windowPageCount',       'r', ['windowPageCount'],                                     'none'],
 
   // 查询：光标与选区
-  ['caretOffsetLive',       'r', ['caretOffsetLive'],                                     'none'],
+  ['caretFlowLive',         'r', ['caretFlowLive'],                                       'none'],
   ['caretVerticalNow',      'r', ['caretVerticalNow'],                                    'none'],
   ['caretBlockReversedNow', 'r', ['caretBlockReversedNow'],                               'none'],
-  ['textPosOf',             'r', ['textPosOf'],                                          'none'],
   ['flowAt',                'r', ['flowAt'],                                              'none'],
   ['flowAtSide',            'r', ['flowAtSide'],                                          'none'],
   ['selectionReport',       'r', ['selectionReport'],                                     'none'],
@@ -876,17 +875,10 @@ function sendState(ts: number, label: string, stats: any, changed?: boolean, wor
     caretReport: mod.caretReport(),
     // 选区取证（两端全局流位置 + 页面坐标矩形）。与 caretReport 同档：小字符串，
     //   随 state 推过去，主线程的 host.selection 于是仍是同步读。
-    //   两端同时推一份"段内位置"：对外 API 的 Pos 是 {段号, 段内偏移}，而这个换算
-    //   只有引擎会（段间分隔符算不算一个位置是引擎的口径），主线程不该拿全文去猜。
-    selection: (() => {
-      const sel = JSON.parse(mod.selectionReport());
-      sel.anchorPos = READ.textPosOf({ flow: sel.anchor });
-      sel.focusPos = READ.textPosOf({ flow: sel.focus });
-      return sel;
-    })(),
+    selection: JSON.parse(mod.selectionReport()),
     // 引擎实时光标偏移（直读，不经过 editStats 那本账）。宿主拿它和 editStats 里的
     //   光标位置比，就能判出"有没有哪个改了状态的入口忘了给自己收尾"。
-    caretLive: mod.caretOffsetLive(),
+    caretLive: mod.caretFlowLive(),
     // 键位映射要同步读这两个：Worker 少一次往返，方向键就不会按错分支。
     caretVertical: !!mod.caretVerticalNow(),
     caretBlockReversed: !!mod.caretBlockReversedNow(),
@@ -1417,7 +1409,7 @@ const READ = collect('r', {
     const inTable = kind === 'table';
     return {
       kind,
-      pos: raw.para >= 0 ? { para: raw.para | 0, offset: raw.offset | 0 } : null,
+      flow: raw.flow !== undefined && raw.flow >= 0 ? raw.flow | 0 : null,
       cell: inTable
         ? { table: raw.cellTable | 0, row: raw.cellRow | 0, col: raw.cellCol | 0 }
         : null,
@@ -1510,12 +1502,11 @@ const READ = collect('r', {
   windowPageCount: () => mod.windowPageCount(),
 
   // 光标与选区的即时读数。它们不经过 edit_stats 那本账，拿它当分母会读错。
-  caretOffsetLive: () => mod.caretOffsetLive(),
+  caretFlowLive: () => mod.caretFlowLive(),
   caretVerticalNow: () => mod.caretVerticalNow(),
   caretBlockReversedNow: () => mod.caretBlockReversedNow(),
   selectionReport: () => JSON.parse(mod.selectionReport()),
   // 流位置 -> 段内位置（选区两端的对外形状）。
-  textPosOf: (a) => JSON.parse(mod.textPosOf(a.flow | 0)),
   // 地址 -> 位置。位置入口一律收流位置，这两条是判据与诊断把文字坐标换成位置的唯一通道；
   //   带槽序号的那条只在同一个 (段, 偏移) 压着好几槽时用。
   flowAt: (a) => mod.flowAt(a.para | 0, a.offset | 0, a.field === undefined ? -1 : a.field | 0),
@@ -1634,7 +1625,7 @@ const READ = collect('r', {
     return {
       text: mod.documentText(0),
       docCodepoints: st.docCodepoints,
-      caret: { para: st.caretPara, offset: st.caretOffset, x: st.caretX, y: st.caretY,
+      caret: { flow: st.caretFlow, x: st.caretX, y: st.caretY,
                w: st.caretW, h: st.caretH, visible: st.caretVisible, page: st.caretPage },
       framePx: [fw, fh],
       window: { first, count, comparedPages },

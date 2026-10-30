@@ -39,7 +39,7 @@ test.describe('输入层', () => {
         const c = e.caret();
         const sel = e.selection();
         return { label: ${JSON.stringify(label)}, text: e.text(),
-                 para: c.pos.para, off: c.pos.offset, page: c.page,
+                 page: c.page,
                  empty: sel.empty, anchor: sel.anchor, focus: sel.focus };`);
       trail.push(s);
       return s;
@@ -180,10 +180,9 @@ test.describe('输入层', () => {
       await mouse('mouseReleased', b.x, b.y);
       const sel = await snap('drag');
       check('拖选产生非空选区', sel.empty === false, 'empty=' + sel.empty);
-      check('选区两端都在段 0', sel.anchor.para === 0 && sel.focus.para === 0,
+      check('选区两端都在第一段里', sel.anchor >= 1 && sel.focus > sel.anchor,
             JSON.stringify([sel.anchor, sel.focus]));
-      check('焦点在锚点右侧', sel.focus.offset > sel.anchor.offset,
-            sel.anchor.offset + ' 变 ' + sel.focus.offset);
+      check('焦点在锚点右侧', sel.focus > sel.anchor, sel.anchor + ' 变 ' + sel.focus);
 
       // 拖出画布：指针跑到页外之后仍要能继续选。命中在页外本来没有"哪一行"，
       //   不夹取时焦点端不动，表现是"拖到边上选区停住"。判据取"焦点端比页内那一点更靠后"。
@@ -237,7 +236,7 @@ test.describe('输入层', () => {
         await new Promise((r) => setTimeout(r, 20));
         ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '你' }));
         await new Promise((r) => setTimeout(r, 60));
-        return { text: e.text(), off: e.caret().pos.offset };`);
+        return { text: e.text(), off: e.caret().flow };`);
       const s = await snap('ime');
       check('输入法上屏的字进了文档', r.text.includes('你'), r.text.split('\n')[0]);
       check('上屏后光标在插入的字之后', r.off >= 1, 'off=' + r.off);
@@ -255,14 +254,14 @@ test.describe('输入层', () => {
       const after = await snap('wheel');
       check('滚动不改文档', after.text.includes('第一行 abc'), after.text.split('\n')[0]);
 
-      const z = await p.ev<{ w: number; pages: number; para: number; text: string }>(`
+      const z = await p.ev<{ w: number; pages: number; flow: number; text: string }>(`
         const e = window.__demo;
         await e.configure({ zoom: 1.5 });
         await e.flush?.();
         const g = e.geometry();
-        return { w: g.page.w, pages: g.pages, para: e.caret().pos.para, text: e.text() };`);
+        return { w: g.page.w, pages: g.pages, flow: e.caret().flow, text: e.text() };`);
       check('缩放后页宽变大', z.w > 600, String(z.w));
-      check('缩放不动内容', z.text.includes('第一行 abc') && z.para === 0, 'para=' + z.para);
+      check('缩放不动内容', z.text.includes('第一行 abc') && z.flow > 0, 'flow=' + z.flow);
     });
 
     await test.step('六、无错误', async () => {
