@@ -121,10 +121,13 @@ int CaretResolver::relAt(int para, size_t cp, int side) const {
  */
 bool CaretResolver::textSpanAt(int para, size_t a, size_t b, int* from, int* to) const {
     if (!view_.hasFlow() || a > b) return false;
-    const BracketCounts ba = bracketCountsAt(para, a);
-    const BracketCounts bb = bracketCountsAt(para, b);
-    if (from) *from = static_cast<int>(a) + ba.before + ba.closes + ba.opens;
-    if (to) *to = static_cast<int>(b) + bb.before;
+    // 两端都由 relAt 给：起点跨过这个偏移上所有括号（最后一槽），终点停在第一个槽。
+    //   自己拼 cp + before + side 会形成第二份算式，与 relAt 的夹取规则迟早分叉。
+    if (from) {
+        const BracketCounts ba = bracketCountsAt(para, a);
+        *from = relAt(para, a, ba.closes + ba.opens);
+    }
+    if (to) *to = relAt(para, b, 0);
     return true;
 }
 
@@ -178,6 +181,20 @@ int CaretResolver::sideFromHint(int para, size_t cp, int hint) const {
 FlowPos CaretResolver::flowAt(TextPos p) const {
     const int side = (p == caret()) ? caretSide() : defaultSideAt(p.para, p.offset);
     return flowPosAtSide(p.para, p.offset, side);
+}
+
+FlowPos CaretResolver::snapFlowToCluster(FlowPos flow) const {
+    if (view_.block_flow->empty()) return flow;
+    const int para = paraForFlow(flow);
+    const int rel = relForFlow(flow);
+    // 段间那几格（段落标记、格边界）不是文本位置，没有簇可言：原样返回，交给写入路径归一。
+    if (rel < 0 || rel > (*view_.block_flow_span)[static_cast<size_t>(para)]) return flow;
+    const int cp = cpOffsetInBlock(para, rel);
+    if (cp < 0) return flow;
+    const size_t snapped = snapToCluster(para, static_cast<size_t>(cp));
+    if (static_cast<int>(snapped) == cp) return flow;
+    // 侧别按原位置现算：吸附只把码点移到簇起点，槽序不变。
+    return flowPosAtSide(para, snapped, sideForFlow(flow));
 }
 
 FlowPos CaretResolver::flowPosAtSide(int para, size_t cp_offset, int side) const {
@@ -1001,17 +1018,15 @@ float CaretResolver::caretInlineAxisPt() const {
 
 bool CaretResolver::moveCaretBy(int dcp, bool extend) {
     if (view_.blocks->empty() || dcp == 0) return false;
+    if (!view_.hasFlow()) return false;
 
     int para = caretPara();
     if (para >= static_cast<int>(view_.blocks->size()))
         para = static_cast<int>(view_.blocks->size()) - 1;
     int rel = caretRel();
-    // 本段最后一个流位置 = 段长 + 本段边界枚数（＝ relAt(len, 全部边界)）。
-    const auto span_of = [&](int q) {
-        const size_t len = (*view_.blocks)[static_cast<size_t>(q)].cp_text.size();
-        const BracketCounts bc = bracketCountsAt(q, len);
-        return static_cast<int>(len) + bc.before + bc.closes + bc.opens;
-    };
+    // 本段最后一个流位置取流索引的段长：它已经把括号占位算进去了。按括号枚数现算一份，
+    //   与 block_flow_span 迟早分叉，分叉的表象是段尾那一格方向键到不了。
+    const auto span_of = [&](int q) { return (*view_.block_flow_span)[static_cast<size_t>(q)]; };
     // 落点是不是字素簇边界：括号占位自己就是一枚簇，文本里的字素簇（e + 组合重音）
     //   占好几个码点，所以"一格"要一路挪到簇边界上才算数。
     const auto at_boundary = [&](int q, int r) {

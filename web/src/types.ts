@@ -645,14 +645,14 @@ export type CaretStep =
 
 export interface SetCaretOptions {
   /**
-   * 落在字符前还是后（点击落在字的左半边还是右半边）。
-   */
-  side?: 'before' | 'after';
-
-  /**
    * 同一段里有多行时落第几行。
    */
   line?: 'first' | 'last';
+
+  /**
+   * false = 夹屏障（与点击同档）；缺省 true 只挪位置，属性面板靠它停进只读字段。
+   */
+  plain?: boolean;
 }
 
 /**
@@ -1615,8 +1615,17 @@ export interface Diag {
    * 唯一的"猜归属"处：同一个文本偏移上可能压着几个插入点，这里取最内层那一个。
    * @param para 段号
    * @param offset 段内码点偏移
+   * @param field 归属提示（控件序号；不给 = -1）
    */
-  flowAt(para: number, offset: number): unknown;
+  flowAt(para: number, offset: number, field?: number): unknown;
+
+  /**
+   * 地址 + 槽序号 -> 位置：同一个文本偏移上压着几槽时，点名要哪一槽。
+   * @param para 段号
+   * @param offset 段内码点偏移
+   * @param side 槽序号（跨过了几枚边界）
+   */
+  flowAtSide(para: number, offset: number, side: number): unknown;
 
   /**
    * 位置 -> 地址：全局流位置换成段号 + 段内偏移。
@@ -1711,10 +1720,10 @@ export interface Diag {
   clickAt(pt: { x: number; y: number }): Promise<void>;
 
   /**
-   * 选中 pos 所在单元格（自动化用）。
-   * @param pos 格内任一个位置
+   * 选中这个位置所在的那一格（自动化用）。
+   * @param flow 格内任一个位置（全局流位置）
    */
-  selectCell(pos: Pos): Promise<void>;
+  selectCell(flow: number): Promise<void>;
 
   /**
    * 删控件；keepContent = true 是拆壳（内容留下来变成普通正文）。
@@ -2159,11 +2168,11 @@ export interface Editor {
 
   /**
    * 在指定位置插入一段文本（模板填充），进撤销栈。
-   * @param pos 插入位置
+   * @param flow 插入位置（全局流位置）
    * @param text 要插入的文本
    * @returns 有没有改动
    */
-  insertText(pos: Pos, text: string): Promise<boolean>;
+  insertText(flow: number, text: string): Promise<boolean>;
 
   /**
    * 在当前段之后插一张空表格，光标落进第一格（接着打字就是填这一格）。
@@ -2515,10 +2524,10 @@ export interface Editor {
 
   /**
    * 程序化定位，并把光标滚进视野。
-   * @param pos 目标位置
-   * @param opts 侧别与行别（折行处同一个偏移压着两行）
+   * @param flow 目标位置（全局流位置）
+   * @param opts 行别与是否夹屏障（折行处同一个位置压着两行）
    */
-  setCaret(pos: Pos, opts?: SetCaretOptions): Promise<void>;
+  setCaret(flow: number, opts?: SetCaretOptions): Promise<void>;
 
   /**
    * 按档位移动光标。
@@ -2528,10 +2537,11 @@ export interface Editor {
 
   /**
    * 设置选区（不滚动：选区可以在任何地方）。
-   * @param anchor 起点
-   * @param focus 焦点端
+   * @param anchor 起点（全局流位置）
+   * @param focus 焦点端（全局流位置）
+   * @param affinity 焦点端的行别（0 贴上一行、1 贴下一行）
    */
-  select(anchor: Pos, focus: Pos): Promise<void>;
+  select(anchor: number, focus: number, affinity?: number): Promise<void>;
 
   /**
    * 全选。

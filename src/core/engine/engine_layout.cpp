@@ -83,9 +83,8 @@ void EditorEngine::relayout() {
     if (!blocks().empty()) {
         int para = edit_session_.caret.caretPara();
         if (para >= static_cast<int>(blocks().size())) para = static_cast<int>(blocks().size()) - 1;
-        const size_t len = blocks()[static_cast<size_t>(para)].cp_text.size();
-        const CaretResolver::BracketCounts bc = edit_session_.caret.bracketCountsAt(para, len);
-        const int span = static_cast<int>(len) + bc.before + bc.closes + bc.opens;
+        // 上界取块流段长：流索引算过一遍括号占位，这里再按枚数拼一遍就是第二份算式。
+        const int span = blockFlowSpan(para);
         if (edit_session_.caret.caretRel() > span) edit_session_.caret.setCaretRel(para, span);
     } else {
         edit_session_.caret.setCaretRel(0, 0);
@@ -213,13 +212,16 @@ void EditorEngine::relayout() {
     stats_.page_fp_ms = 0.0;
     edit_stats_.page_fp_ms = 0.0;
 
-    // 光标吸附到簇边界 —— 编辑可能让段落变短。吸附只改码点偏移，侧别跟着走
-    //   （rel 是唯一真源，见 setCaretRel）：已经落在簇边界上就一个字都别碰，
-    //   否则按"最内层"重投影一次。
+    // 光标吸附到簇边界 —— 编辑可能让段落变短。吸附只改位置、不改槽：已经落在簇边界上
+    //   就一个字都别碰；要挪的话用这个位置自己的侧别落回去，交给"最内层含端点"重猜会让
+    //   落在 ][ 之间那一槽的光标跳到相邻字段里。
     if (!blocks().empty()) {
-        const TextPos cp = caret();
-        const size_t snapped = edit_session_.caret.snapToCluster(cp.para, cp.offset);
-        if (snapped != cp.offset) setCaretByText(TextPos{cp.para, snapped});
+        const FlowPos now = edit_session_.caret.position().flow;
+        const FlowPos snapped = edit_session_.caret.snapFlowToCluster(now);
+        if (snapped != now) {
+            edit_session_.caret.setPosition(Position{snapped, caretLineAffinity()},
+                                            /*collapse=*/true);
+        }
     }
 
     // 这一轮排版的真实耗时（含截断/拼接/逐段汇总）—— 有些路径不经过

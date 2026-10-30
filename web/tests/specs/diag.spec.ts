@@ -190,7 +190,7 @@ test.describe('诊断面', () => {
         await window.__samples.run('long');
         await window.__demo.configure({ zoom: 1.0 });
         d.stopBlink();
-        await H.setCaret({ para: 0, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(0, 0)));
         await d.present();
         await H.flush();
         const stage = document.querySelector('.heditor-stage');
@@ -237,7 +237,7 @@ test.describe('诊断面', () => {
     await test.step('九、光标闪烁：点完一直闪，不是亮一下就灭', async () => {
       const r = await p.ev<{ text: string; flips: number; hasOn: boolean; hasOff: boolean }>(`
         const H = window.__demo;
-        await H.setCaret({ para: 0, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(0, 0)));
         await H.flush();
         const seen = [];
         for (let i = 0; i < 20; ++i) {

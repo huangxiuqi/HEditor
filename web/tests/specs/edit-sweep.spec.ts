@@ -164,7 +164,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
                 JSON.stringify(it2) === '[[5,8],[8,10],[10,12]]', JSON.stringify(it2));
 
       // 真实方向键：一次一格 —— 括号也占一格，所以共享边界 ][ 要按两下。
-      await probe.read('return await H.setCaret({ para: 0, offset: 5 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5)));');
       const walk = [];
       for (let k = 0; k < 6; ++k) {
         await probe.read(key('ArrowRight'));
@@ -176,7 +176,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
                 JSON.stringify(walk) ===
                   JSON.stringify(['6/0', '7/0', '8/0', '8/0', '8/0', '8/0']),
                 `落点 ${walk.join(' ')}`);
-      await probe.read('return await H.setCaret({ para: 0, offset: 12 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 12)));');
       const back = [];
       for (let k = 0; k < 4; ++k) {
         await probe.read(key('ArrowLeft'));
@@ -189,7 +189,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
 
       // 归属随位置换人（重新载入样例，让偏移回到干净的三连区间）
       await load(2);
-      await probe.read('return await H.setCaret({ para: 0, offset: 7 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
       const f7 = (await caretOf()).f;
       await probe.read(key('ArrowRight'));
       const mid = await caretOf();
@@ -202,7 +202,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
 
       // Home / End 是行首行尾，不是字段首尾
       const ncp = await probe.read('return CARET().docCodepoints;');
-      await probe.read('return await H.setCaret({ para: 0, offset: 9 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');
       await probe.read(key('Home'));
       const h = (await caretOf()).o;
       await probe.read(key('End'));
@@ -321,7 +321,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       check('★ 删空的内层画成一对相邻的 []，仍嵌在中层的边界之内',
                 JSON.stringify(it2) === '[[5,9],[6,8],[7,7]]' && sidesOf(s7b) === '[]',
                 `${JSON.stringify(it2)} ｜ 7:${sidesOf(s7b)}`);
-      await probe.read('return await H.setCaret({ para: 0, offset: 7 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
       const f7 = (await caretOf()).f;
       await probe.read(key('痛'));
       const it3 = await items();
@@ -551,7 +551,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const z = await zoomNow();
 
       // 先看开括号那一侧：外层 [ 之后（＝反字前面）→ 按一下左键，只该退到 [ 之前
-      await probe.read('return await H.setCaret({ para: 0, offset: 5 }, { side: (1) > 0 ? "after" : "before" });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 5, (1) > 0 ? 1 : 0)));');
       const x1 = (await probe.read('return CARET().x;')) / z;
       await probe.read(key('ArrowLeft'));
       const a1 = await caretOf();
@@ -562,7 +562,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
                   `（退 ${(x1 - x0).toFixed(2)} pt）`);
 
       // 闭括号那一侧同样：中层 ] 之后（＝天字前面）→ 按一下左键，只该退到 ] 之前
-      await probe.read('return await H.setCaret({ para: 0, offset: 10 }, { side: (1) > 0 ? "after" : "before" });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 10, (1) > 0 ? 1 : 0)));');
       const y1 = (await probe.read('return CARET().x;')) / z;
       await probe.read(key('ArrowLeft'));
       const a2 = await caretOf();
@@ -598,7 +598,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 判据落在 (偏移, 侧别) 上 —— 侧别就是"这个偏移上跨过了几枚括号"，是落点的完整身份；
       //   再加一条像素证据：光标要落在 ]中 之后，不是它之前。
       await load(3);
-      await probe.read('return await H.setCaret({ para: 0, offset: 11 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 11)));');
       await probe.read(key('Backspace'));
       const a = await caretOf();
       const s10 = await slotsOf(10);
@@ -613,7 +613,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 删控件是结构操作：表单模式默认被 structureLock 锁住（[16](c) 是它的对照），
       //   这一段要验"空控件被删掉"，所以切文档模式。
       await probe.read('return await SET_MODE(0);');
-      await probe.read('return await H.setCaret({ para: 0, offset: 11 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 11)));');
       for (let i = 0; i < 3; ++i) {
         await probe.read(key('Backspace'));
         await sleep(20);
@@ -646,13 +646,13 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 判据三层：文本（只少了「悸」）、控件区间（三条都还在，跨段那条的终点落在第二段）、
       //   以及屏幕 == 引擎帧 —— 半截产物会当场把括号画错。
       await load(2);
-      await probe.read('return await H.setCaret({ para: 0, offset: 11 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 11)));');
       await probe.read(key('Enter'));
       await sleep(30);
       const p1 = Array.from(await probe.read('return H.text();')).join('');
       check('回车在字段内容里分段：两段的文本都对（字段因此跨段）',
                 p1 === '患者主诉：反复心悸三天\n，加重一天。', JSON.stringify(p1));
-      await probe.read('return await H.setCaret({ para: 0, offset: 9 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');
       await probe.read(key('Backspace'));
       await sleep(30);
       const p2 = Array.from(await probe.read('return H.text();')).join('');
@@ -680,13 +680,13 @@ test.describe('编辑面：控件边界总覆盖', () => {
       //   没把它记进这段的来源身份，而增量重编译的形状判据正是靠那个身份判的。
       // 判据三层：文本与三条区间、产物与整树全量一致、屏幕 == 引擎帧。
       await load(2);
-      await probe.read('return await H.setCaret({ para: 0, offset: 11 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 11)));');
       await probe.read(key('Enter'));
       await sleep(30);
-      await probe.read('return await H.setCaret({ para: 0, offset: 9 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');
       await probe.read(key('Enter'));
       await sleep(30);
-      await probe.read('return await H.setCaret({ para: 1, offset: 2 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(1, 2)));');
       await probe.read(key('Backspace'));
       await sleep(30);
       const p3 = Array.from(await probe.read('return H.text();')).join('');

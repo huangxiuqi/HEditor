@@ -49,7 +49,7 @@ test.describe('输入层', () => {
     const reset = () => p.ev<string>(`
       const e = window.__demo;
       await e.setText('第一行 abc\\n第二行 def\\n第三行 ghi');
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(1);
       await e.flush?.();
       return true;`);
 
@@ -120,7 +120,7 @@ test.describe('输入层', () => {
 
     await test.step('二、真实键盘', async () => {
       await reset();
-      await p.ev('await window.__demo.setCaret({ para: 0, offset: 7 });');   // "第一行 abc" 的段尾
+      await p.ev('await window.__demo.setCaret(8);');   // "第一行 abc" 的段尾
       await key(65, 'a', 'a');
       await key(66, 'b', 'b');
       await key(67, 'c', 'c');
@@ -206,7 +206,7 @@ test.describe('输入层', () => {
       const rects = await p.ev<number>(`
         const e = window.__demo;
         await e.setText('甲\\n\\n乙');
-        await e.select({ para: 1, offset: 0 }, { para: 1, offset: 1 });
+        await e.select(3, 4);
         await e.flush();
         return e.selection().rects.length;`);
       check('★ 选中空段：选区矩形不是空的（看得见高亮）', rects > 0, String(rects));
@@ -284,7 +284,7 @@ test.describe('光标相位', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const start = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(3);
       await H.flush();
       await D.stopBlink();
       return { caret: JSON.stringify(H.caret().pos) };`);

@@ -42,7 +42,7 @@ test.describe('字体注册', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('甲乙丙');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       const before = e.fonts();
       const digest0 = await PIXH();
@@ -104,7 +104,7 @@ test.describe('字体注册', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       const text0 = e.text();
       const mark0 = (await e.formatAt()).font;

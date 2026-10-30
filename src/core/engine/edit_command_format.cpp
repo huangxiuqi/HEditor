@@ -371,7 +371,7 @@ bool EditCommand::deleteSelection() {
 bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
     if (nodes.empty() || !hasFlow()) return false;
     // 落点判定与打字同一条：表单模式下控件之外落不进去，被拒时与"按下的那一下没发生"同一口径。
-    if (!policyAt(pos().caret()).allowed) {
+    if (!policyAtFlow(pos().position().flow).allowed) {
         noteBlocked();
         return false;
     }
@@ -379,8 +379,7 @@ bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
     if (plan.blocked) return false;
 
     // 没有选区时落点就是光标；有选区时 plan.at 已经是区间起点（删除之后光标也落在那里）。
-    const TextPos caret = pos().caret();
-    const FlowPos at = plan.steps.empty() ? pos().flowAt(caret) : plan.at;
+    const FlowPos at = plan.steps.empty() ? pos().position().flow : plan.at;
     if (at < 0) {
         noteBlocked();
         return false;

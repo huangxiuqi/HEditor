@@ -25,5 +25,5 @@ export async function buildLong(ed: Editor): Promise<void> {
   // 全选再改段落格式：不带选区时 paragraphFormat 只作用于光标那一段。
   await ed.selectAll();
   await ed.paragraphFormat({ size: 12, spaceAfter: 6, lineSpacing: { rule: 'auto', factor: 1.5 } });
-  await ed.setCaret({ para: 0, offset: 0 });
+  await ed.setCaret(1);
 }

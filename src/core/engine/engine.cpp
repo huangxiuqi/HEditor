@@ -1320,6 +1320,15 @@ bool EditorEngine::setCaretAtPosition(const Position& p, bool extend) {
     return true;
 }
 
+bool EditorEngine::setCaretAtPositionPlain(const Position& p) {
+    if (!loaded_ || !flow_.has_value()) return false;
+    image_sel_ = kInvalidNodeId;
+    const int plan_before = bracketPlanId();
+    if (!edit_session_.caret.setPosition(p, /*collapse=*/true)) return false;
+    relayoutIfBracketPlanChanged(plan_before);
+    return true;
+}
+
 TextSelection EditorEngine::selectionPositions() const {
     return edit_session_.caret.selectionPositions();
 }
@@ -1380,12 +1389,10 @@ doc::EditCheck EditorEngine::policyErase(TextPos a, TextPos b) const {
 }
 
 /**
- * 光标此刻的流位置（派生）。整格选区时它是钉住的那一格末尾，与 caret() 同源。
+ * 光标此刻的流位置。整格选区时它是钉住的那一格末尾 —— position() 已经这么取，
+ * 这里不再经过"投影成地址再换回来"那一趟。
  */
-FlowPos EditorEngine::caretFlowPos() const {
-    const TextPos p = caret();
-    return flowPosAtSide(p.para, p.offset, caretSide());
-}
+FlowPos EditorEngine::caretFlowPos() const { return edit_session_.caret.position().flow; }
 
 Position EditorEngine::caretPosition() const { return edit_session_.caret.position(); }
 
@@ -1611,12 +1618,11 @@ bool EditorEngine::moveCaretVertical(int dir, bool extend) {
 
 void EditorEngine::showCaret(bool on) { edit_session_.caret_visible = on; }
 
-bool EditorEngine::insertCodepoints(int para, size_t offset, const std::vector<uint32_t>& cps) {
-    return edit_session_.edit.insertCodepoints(para, offset, cps);
-}
-
-bool EditorEngine::insertCodepoint(int para, size_t offset, uint32_t cp) {
-    return edit_session_.edit.insertCodepoint(para, offset, cp);
+bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
+    if (!edit_session_.edit.insertTextAtFlow(flow, utf8)) return false;
+    relayout();
+    repaintAfterEdit();
+    return true;
 }
 
 bool EditorEngine::insertTextUtf8(int para, size_t offset, const std::string& utf8) {
@@ -1785,22 +1791,25 @@ std::vector<EditorEngine::ControlRect> EditorEngine::controlRects(int index) con
 }
 
 bool EditorEngine::focusControl(bool forward) {
-    std::vector<TextPos> starts;
+    // 起点一律按流位置收集与比较：相邻两个字段的内容起点是同一个 (段, 偏移)，
+    //   拿地址排序与判等会把"进到下一个字段"当成"没动"（空字段紧挨着时必定发生）。
+    std::vector<FlowPos> starts;
     for (int i = 0; i < controls_.size(); ++i) {
         const Control& c = controls_.at(i);
         // 业务只读的不跳进去；内容只是投影的也不 —— 那里停不住光标，跳过去等于没动。
         if (c.read_only || !controlContentEditable(i)) continue;
-        starts.push_back(c.range.start);
+        const FlowPos f = flowPosAt(c.range.start.para, c.range.start.offset, i);
+        if (f >= 0) starts.push_back(f);
     }
     if (starts.empty()) return false;
-    std::sort(starts.begin(), starts.end(),
-              [](const TextPos& a, const TextPos& b) { return a < b; });
+    std::sort(starts.begin(), starts.end());
 
-    TextPos target{};
+    const FlowPos now = caretFlowPos();
+    FlowPos target = 0;
     bool found = false;
     if (forward) {
-        for (const TextPos& s : starts) {
-            if (caret() < s) {
+        for (FlowPos s : starts) {
+            if (s > now) {
                 target = s;
                 found = true;
                 break;
@@ -1809,7 +1818,7 @@ bool EditorEngine::focusControl(bool forward) {
         if (!found) target = starts.front();  // 到头绕回第一个（表单里 Tab 就该循环）
     } else {
         for (auto it = starts.rbegin(); it != starts.rend(); ++it) {
-            if (*it < caret()) {
+            if (*it < now) {
                 target = *it;
                 found = true;
                 break;
@@ -1817,9 +1826,9 @@ bool EditorEngine::focusControl(bool forward) {
         }
         if (!found) target = starts.back();
     }
-    if (target == caret()) return false;
+    if (target == now) return false;
     const int plan_before = bracketPlanId();
-    setCaretByText(target);
+    setCaretAtFlow(target);
     relayoutIfBracketPlanChanged(plan_before);
     return true;
 }
@@ -1865,18 +1874,18 @@ bool EditorEngine::tabCaret(bool backward) {
     if (mode_ != EditMode::Form) return false;
 
     const int plan_before = bracketPlanId();
-    const TextPos before = caret();
     if (!flow_.has_value()) return false;
-    const FlowPos from = flowPosAtSide(caret().para, caret().offset, caretSide());
-    if (from < 0) return false;
-    const doc::TabStop stop = doc::tabFrom(document(), mode_, from, backward);
+    const FlowPos before = caretFlowPos();
+    const doc::TabStop stop = doc::tabFrom(document(), mode_, before, backward);
     // handled 为假 = 已经没有下一个（上一个）可编辑控件了：放行给宿主，不绕回第一个。
     if (!stop.handled) return false;
     // 目标落在控件的内容起点上，共享边界上"前一个控件的末尾"与"这个控件的开头"是
     //   同一个偏移 —— 位置与侧别都由目标流位置一次算准（重推会推成前一个控件，
     //   Tab 跳过去就打不进字）。
     setCaretAtFlow(stop.target);
-    if (caret() == before) return false;
+    // 判等按流位置：相邻两个字段的内容起点是同一个 (段, 偏移)，按地址比会把
+    //   "从甲的末尾跳到乙的开头"判成没动，宿主于是跳过重绘并把 Tab 让给浏览器。
+    if (caretFlowPos() == before) return false;
     relayoutIfBracketPlanChanged(plan_before);
     return true;
 }

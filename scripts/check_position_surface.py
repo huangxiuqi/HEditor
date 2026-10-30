@@ -13,8 +13,8 @@
 位置类的判定按名字：含 caret / position / select / extend / hit。按名字判会漏掉
 "叫别的名字但收位置"的新入口，这是已知边界：那种情况要在评审里拦，脚本拦不住。
 
-已知落在这条边界外的就是两个换算 `flowAt` / `textPosOf`（名字里没有上面那些词）：
-它们是坐标之间唯一的桥，多出第三个才是要拦的事，而那种"第三个换算"同样得靠评审。
+已知落在这条边界外的就是几个换算（`flowAt` / `flowAtSide` / `textPosOf`，名字里没有
+上面那些词）：它们是文字坐标与流位置之间唯一的桥，多出第四个才是要拦的事。
 
 用法：
   python scripts/check_position_surface.py            # 报告，有问题退出码 1
@@ -33,14 +33,13 @@ POSITION_WORDS = re.compile(r'caret|position|select|extend|hit', re.IGNORECASE)
 # wasm 导出（src/wasm/wasm_main.cpp 的 emscripten::function）。
 # 分四族：落点（位置 / 地址 / 选区）、读写读数、命令式的移动与选择、外观与呈相。
 WASM_EXPORTS = {
-    'setCaretAt',            # 地址入口（唯一的地址坐标）
-    'setCaretPosition',      # 位置入口：定位
+    'setCaretPosition',      # 位置入口：定位（唯一落光标的地方）
     'extendTo',              # 位置入口：拖选
     'select',                # 选区入口（两端流位置 + 焦点端行别）
     'clearSelection',
     'selectionReport',
     'selectAll',
-    'selectCellAtPara',
+    'selectCellAtFlow',
     'cellSelectAt',
     'selectWordAt',
     'selectParaAt',
@@ -71,15 +70,13 @@ WASM_EXPORTS = {
 
 # 命令表（web/src/engine/api.ts 的 COMMANDS 第一列）。
 COMMANDS = {
-    'setCaretAt',
     'setCaretPosition',
     'extendTo',
     'select',
-    'selectByTextPos',
     'clearSelection',
     'selectionReport',
     'selectAll',
-    'selectCellAtPara',
+    'selectCellAtFlow',
     'cellSelectAt',
     'selectWord',
     'selectPara',

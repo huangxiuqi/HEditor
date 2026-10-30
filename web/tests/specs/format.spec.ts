@@ -33,16 +33,16 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       const before = await e.formatAt();
       const ok = await e.format({ bold: true });
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const after = await e.formatAt();
       const text = e.text();
       await e.undo();
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const undone = await e.formatAt();
       return { before, ok, after, text, undone };`);
     check('加粗之前没有显式标记', r.before.bold === undefined, JSON.stringify(r.before));
@@ -57,13 +57,13 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       const first = await e.format({ italic: true });
       const second = await e.format({ italic: true });
       await e.flush();
       await e.undo();
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const undone = await e.formatAt();
       return { first, second, undone };`);
     check('第一次设成功', r.first === true, String(r.first));
@@ -77,15 +77,15 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       await e.format({ underline: true });
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const a = await e.formatAt();
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       await e.format({ underline: false });
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const b = await e.formatAt();
       return { a, b };`);
     check('下划线写进去了', r.a.underline === true, JSON.stringify(r.a));
@@ -107,7 +107,7 @@ test.describe('格式', () => {
       const ok = await e.format({ size: 24 });
       await e.flush();
       const after = e.geometry().pages;
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const mark = await e.formatAt();
       return { before, after, ok, mark };`);
     check('命令返回 true', r.ok === true, String(r.ok));
@@ -128,7 +128,7 @@ test.describe('格式', () => {
       const ok = await e.paragraphFormat({ lineSpacing: { rule: 'auto', factor: 2 } });
       await e.flush();
       const after = e.geometry().pages;
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const para = await e.paragraphFormatAt();
       return { before, after, ok, para };`);
     check('命令返回 true', r.ok === true, String(r.ok));
@@ -145,7 +145,7 @@ test.describe('格式', () => {
     //   屏幕上仍是旧帧。
     const r = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await D.stopBlink();
       await H.flush();
       const pm = await D.pageMetrics();
@@ -260,7 +260,7 @@ test.describe('格式', () => {
         await H.selectAll();
         await H.flush();
         const rs = SEL().rects;
-        await H.setCaret({ para: 0, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(0, 0)));
         await H.flush();
         const back = (await H.paragraphFormatAt()).lineSpacing;
         return { h: rs[0] ? rs[0].h : 0, back };
@@ -357,7 +357,7 @@ test.describe('格式', () => {
       await H.setText('甲\\n乙\\n丙');
       await H.flush();
       const top = async (para) => {
-        await H.setCaret({ para, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(para, 0)));
         await H.flush();
         const c = CARET();
         return { y: c.y, h: c.h, page: c.page };
@@ -369,7 +369,7 @@ test.describe('格式', () => {
       };
       // 段落格式挂在段末那枚标记上：选区要盖到下一段开头，那枚标记才在范围内。
       const setPara1 = async (patch) => {
-        await H.select({ para: 1, offset: 0 }, { para: 2, offset: 0 });
+        await H.select(Number(await H.diag.flowAt(1, 0)), Number(await H.diag.flowAt(2, 0)));
         return H.paragraphFormat(patch);
       };
       const before = await gap();
@@ -379,7 +379,7 @@ test.describe('格式', () => {
       await H.undo();
       const undone = await gap();
       const cleared = (await H.paragraphFormatAt()).spaceBefore;
-      await H.select({ para: 0, offset: 0 }, { para: 1, offset: 0 });
+      await H.select(Number(await H.diag.flowAt(0, 0)), Number(await H.diag.flowAt(1, 0)));
       const ok2 = await H.paragraphFormat({ spaceBefore: 12 });
       const first = await top(0);
       const ok3 = await setPara1({ pageBreakBefore: true, spaceBefore: 10 });
@@ -412,11 +412,11 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁戊己庚辛');
-      await e.select({ para: 0, offset: 2 }, { para: 0, offset: 5 });
+      await e.select(Number(await e.diag.flowAt(0, 2)), Number(await e.diag.flowAt(0, 5)));
       const ok = await e.format({ bold: true });
       await e.flush();
       const at = async (o) => {
-        await e.setCaret({ para: 0, offset: o });
+        await e.setCaret(Number(await e.diag.flowAt(0, o)));
         return (await e.formatAt()).bold === true;
       };
       return { ok, text: e.text(), head: await at(0), in: await at(3), tail: await at(7) };`);
@@ -432,17 +432,17 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁戊己庚辛');
-      await e.select({ para: 0, offset: 2 }, { para: 0, offset: 5 });
+      await e.select(Number(await e.diag.flowAt(0, 2)), Number(await e.diag.flowAt(0, 5)));
       await e.format({ bold: true });
       await e.flush();
       // 完全落在粗体里
-      await e.select({ para: 0, offset: 2 }, { para: 0, offset: 4 });
+      await e.select(Number(await e.diag.flowAt(0, 2)), Number(await e.diag.flowAt(0, 4)));
       const inside = await e.formatAt();
       // 一半粗一半不粗
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 7 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 7)));
       const mixed = await e.formatAt();
       // 完全落在普通字里
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       const outside = await e.formatAt();
       return { inside, mixed, outside };`);
     check('★ 整段都在粗体里：报粗', r.inside.bold === true, JSON.stringify(r.inside));
@@ -456,14 +456,14 @@ test.describe('格式', () => {
       const e = ${D};
       const btn = document.querySelector('.heditor-ribbon__button[data-act="grow"]');
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       await e.format({ size: 14 });
       await e.flush();
       // 两下之间不等：这正是"读到旧值就只走一档"的那条路。
       btn.click();
       btn.click();
       await new Promise((r) => setTimeout(r, 800));
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const mark = await e.formatAt();
       return { mark };`);
     check('★ 两下就是两档（14 → 16 → 18）', r.mark.size === 18, JSON.stringify(r.mark));
@@ -474,12 +474,12 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁戊己庚辛');
-      await e.select({ para: 0, offset: 2 }, { para: 0, offset: 5 });
+      await e.select(Number(await e.diag.flowAt(0, 2)), Number(await e.diag.flowAt(0, 5)));
       await e.format({ bold: true });
       await e.flush();
       await e.undo();
       await e.flush();
-      await e.setCaret({ para: 0, offset: 3 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 3)));
       const mark = await e.formatAt();
       return { text: e.text(), mark };`);
     check('文本还是那八个字', r.text === '甲乙丙丁戊己庚辛', r.text);
@@ -502,15 +502,15 @@ test.describe('格式', () => {
       });
       const start = await audit();
       // 整段选中：文本与 run 边界都不变，只有标记变。
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 13 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 13)));
       await e.format({ bold: true });
       await e.flush();
       const bold = await audit();
-      await e.select({ para: 1, offset: 0 }, { para: 1, offset: 13 });
+      await e.select(Number(await e.diag.flowAt(1, 0)), Number(await e.diag.flowAt(1, 13)));
       await e.format({ italic: true });
       await e.flush();
       const italic = await audit();
-      await e.select({ para: 2, offset: 0 }, { para: 2, offset: 13 });
+      await e.select(Number(await e.diag.flowAt(2, 0)), Number(await e.diag.flowAt(2, 13)));
       await e.format({ underline: true, size: 20 });
       await e.flush();
       const both = await audit();
@@ -531,7 +531,7 @@ test.describe('格式', () => {
       await e.setText('甲\\n乙\\n丙');
       // 光标是瞬态、会闪：设成全透明，截图里只剩内容像素。
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();`);
 
     const clip = await p.ev<any>(`
@@ -557,13 +557,13 @@ test.describe('格式', () => {
      * @returns 这一拍与上一拍的两张摘要
      */
     const apply = async (para: number, key: string): Promise<{ before: string; after: string }> => {
-      await p.ev(`const e = ${D}; await e.setCaret({ para: ${para}, offset: 0 }); await e.flush();`);
+      await p.ev(`const e = ${D}; await e.setCaret(Number(await e.diag.flowAt(${para}, 0))); await e.flush();`);
       await p.page.waitForTimeout(300);
       const before = await shot();
       await p.ev(`const e = ${D};
-        await e.select({ para: ${para}, offset: 0 }, { para: ${para}, offset: 1 });
+        await e.select(Number(await e.diag.flowAt(${para}, 0)), Number(await e.diag.flowAt(${para}, 1)));
         await e.format({ ${key}: true });
-        await e.setCaret({ para: ${para}, offset: 0 });
+        await e.setCaret(Number(await e.diag.flowAt(${para}, 0)));
         await e.flush();`);
       await p.page.waitForTimeout(500);
       return { before, after: await shot() };
@@ -582,12 +582,12 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       const bold = async (para, n) => {
-        await e.select({ para, offset: 0 }, { para, offset: n });
+        await e.select(Number(await e.diag.flowAt(para, 0)), Number(await e.diag.flowAt(para, n)));
         await e.format({ bold: true });
         await e.flush();
       };
       const read = async (para, o) => {
-        await e.setCaret({ para, offset: o });
+        await e.setCaret(Number(await e.diag.flowAt(para, o)));
         return (await e.formatAt()).bold === true;
       };
       // 末尾接两个字：这两个字必须跟着前一个字变粗。
@@ -595,8 +595,8 @@ test.describe('格式', () => {
       //   那是另一条路（Word 也一样）。
       await e.setText('甲乙丙丁');
       await bold(0, 4);
-      await e.setCaret({ para: 0, offset: 4 });
-      await e.insertText({ para: 0, offset: 4 }, '戊己');
+      await e.setCaret(Number(await e.diag.flowAt(0, 4)));
+      await e.insertText(Number(await e.diag.flowAt(0, 4)), '戊己');
       await e.flush();
       const tail = { text: e.text(), 0: await read(0, 0), 3: await read(0, 3),
                      4: await read(0, 4), 5: await read(0, 5) };
@@ -604,8 +604,8 @@ test.describe('格式', () => {
       // 段落开头敲字：左边没有字，沿用右边那一段（Word 同一条规则）。
       await e.setText('甲乙');
       await bold(0, 2);
-      await e.setCaret({ para: 0, offset: 0 });
-      await e.insertText({ para: 0, offset: 0 }, '丙');
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
+      await e.insertText(Number(await e.diag.flowAt(0, 0)), '丙');
       await e.flush();
       const head = { text: e.text(), 0: await read(0, 0), 2: await read(0, 2) };
       return { tail, head };`);
@@ -624,26 +624,26 @@ test.describe('格式', () => {
       const e = ${D};
       // 一段里只有一个字改了格式：左右两边界各敲一次，答案必须落在各自左边那一段上。
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 1 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 1)), Number(await e.diag.flowAt(0, 2)));
       await e.format({ bold: true });
       await e.clearSelection();
       // 左边界敲：沿用左边「甲」的普通格式，不是右边「乙」的加粗。
-      await e.setCaret({ para: 0, offset: 1 });
-      await e.insertText({ para: 0, offset: 1 }, 'X');
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
+      await e.insertText(Number(await e.diag.flowAt(0, 1)), 'X');
       // 右边界敲：接在「乙」后面往下写，沿用加粗，不是右边「丙」的普通格式。
-      await e.setCaret({ para: 0, offset: 3 });
-      await e.insertText({ para: 0, offset: 3 }, 'Y');
+      await e.setCaret(Number(await e.diag.flowAt(0, 3)));
+      await e.insertText(Number(await e.diag.flowAt(0, 3)), 'Y');
       await e.flush();
       // 逐字读（单字选区报的就是那个字自己的标记）。
       const mark = async (o) => {
-        await e.select({ para: 0, offset: o }, { para: 0, offset: o + 1 });
+        await e.select(Number(await e.diag.flowAt(0, o)), Number(await e.diag.flowAt(0, o + 1)));
         return (await e.formatAt()).bold === true;
       };
       const chars = [];
       for (let i = 0; i < 6; ++i) chars.push(await mark(i));
       // 工具栏回显：空选区落在哪一侧就报哪一侧 —— 与敲字同一个口径。
       const show = async (o) => {
-        await e.setCaret({ para: 0, offset: o });
+        await e.setCaret(Number(await e.diag.flowAt(0, o)));
         return (await e.formatAt()).bold === true;
       };
       const caret = { afterLeft: await show(2), afterBold: await show(3) };
@@ -662,11 +662,11 @@ test.describe('格式', () => {
     const r = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.clearSelection();
       const ok = await e.format({ bold: true });
       await e.flush();
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       const mark = await e.formatAt();
       return { ok, mark };`);
     check('空选区返回 false（没有可改的字符）', r.ok === false, String(r.ok));

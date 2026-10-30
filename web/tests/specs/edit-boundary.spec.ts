@@ -43,7 +43,7 @@ test.describe('编辑面：控件边界归属', () => {
                 ` #1 [${b11.items[1].start[1]},${b11.items[1].end[1]})`);
 
     // 光标停在这个边界上，然后派一个真实按键（不是 type()，见 [4] 的说明）
-    await probe.read(`return await H.setCaret({ para: 0, offset: ${b11.items[0].end[1]} });`);
+    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${b11.items[0].end[1]})));`);
     const cc11 = await probe.read('return D.controls();');
     check('光标停在边界上时归前一个字段（末尾算在区间内）', cc11.caret === 0,
               `caret-control=${cc11.caret}`);
@@ -78,7 +78,7 @@ test.describe('编辑面：控件边界归属', () => {
     check('边界上打字之后屏幕 == 引擎帧', sc11.screenVsEngineDiffPx === 0,
               `差 ${sc11.screenVsEngineDiffPx} px`);
 
-    await probe.read('return await H.setCaret({ para: 0, offset: 10 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 10)));');
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('shared-boundary');
@@ -96,7 +96,7 @@ test.describe('编辑面：控件边界归属', () => {
                 v3.items[1].end[1] === v3.items[2].start[1],
               v3.items.map((it: any) => `[${it.start[1]},${it.end[1]})`).join(' '));
 
-    await probe.read('return await H.setCaret({ para: 0, offset: 7 });');  // 第一条共享边界
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');  // 第一条共享边界
     await probe.read(key('痛'));
     const v3b = await probe.read('return D.controls();');
     state.chain3.afterType = v3b.items.map((it: any) => [...it.start, ...it.end]);
@@ -113,7 +113,7 @@ test.describe('编辑面：控件边界归属', () => {
     //   已经往左字段里打过字，它变长成了 [5,8)，量出来的就不是这条边界了。
     await probe.read('return await LOAD.form(2);');
     await probe.read('return await D.stopBlink();');
-    await probe.read('return await H.setCaret({ para: 0, offset: 9 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');
     await probe.read(key('Backspace'));
     await probe.read(key('Backspace'));
     const v3c = await probe.read('return D.controls();');
@@ -134,7 +134,7 @@ test.describe('编辑面：控件边界归属', () => {
               caretAt === mid.start[1], `光标 ${caretAt}，空字段 ${mid.start[1]}`);
     // 方向键一次一格 —— 括号也是格（占位簇各占一枚），所以共享边界 ][ 要按两下：
     //   一格一格地走过"字与开括号之间""两枚括号之间"那些位置，不许整段跳过去。
-    await probe.read('return await H.setCaret({ para: 0, offset: 5 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5)));');
     const walk = [];
     for (let i = 0; i < 5; ++i) {
       await probe.read(key('ArrowRight'));
@@ -148,7 +148,7 @@ test.describe('编辑面：控件边界归属', () => {
               JSON.stringify(walk) === JSON.stringify(['6/0', '7/0', '7/0', '7/0', '7/0']),
               `落点 ${walk.join(' ')}`);
     // 回到那个零宽字段的位置上：打字应该进它自己，左右两个字段不许被撑大
-    await probe.read('return await H.setCaret({ para: 0, offset: 7 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
     await probe.read(key('痛'));
     const v3d = await probe.read('return D.controls();');
     state.chain3.afterFill = v3d.items.map((it: any) => [...it.start, ...it.end]);
@@ -163,7 +163,7 @@ test.describe('编辑面：控件边界归属', () => {
     const sc3 = await probe.read('return await D.selfCheck();');
     check('三连样例：屏幕 == 引擎帧', sc3.screenVsEngineDiffPx === 0,
               `差 ${sc3.screenVsEngineDiffPx} px`);
-    await probe.read('return await H.setCaret({ para: 0, offset: 7 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 7)));');
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('three-adjacent-fields');
@@ -252,7 +252,7 @@ test.describe('编辑面：控件边界归属', () => {
               n.items.map((it: any) => `#${it.depth}p${it.parent}[${it.start[1]},${it.end[1]})`).join(' '));
 
     // 归属取最内层：在内层中间打字，三层一起变长（父子区间不许互相穿过）。
-    await probe.read('return await H.setCaret({ para: 0, offset: 8 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 8)));');
     const ownerN = await probe.read('return D.controls().caret;');
     await probe.read(key('痛'));
     const n2 = await probe.read('return D.controls();');
@@ -275,7 +275,7 @@ test.describe('编辑面：控件边界归属', () => {
               `差 ${sc13.screenVsEngineDiffPx} px`);
 
     await probe.read('return await LOAD.form(3);');
-    await probe.read('return await H.setCaret({ para: 0, offset: 8 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 8)));');
     await probe.read('await D.present(); return true;');
     await sleep(150);
     await probe.shot('nested-three-levels');
@@ -326,7 +326,7 @@ test.describe('编辑面：控件边界归属', () => {
               (await text15()) === tForm15, JSON.stringify(await text15()));
 
     // All 档下括号常驻：光标跨字段移动不改变占位集合，也不该重排（这是 All 档的意义）
-    await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
     check('文档模式：光标跨字段移动不改变占位集合（All 档括号常驻）',
               (await slots15()) === cnt15 * 2, `${await slots15()} 槽`);
 
@@ -372,7 +372,7 @@ test.describe('编辑面：控件边界归属', () => {
               JSON.stringify(base16.ids));
 
     // (a) 对照组：侧别 0 —— 还在 part2 的内容里，退格删的是「悸」这个字
-    await probe.read('return await H.setCaret({ para: 0, offset: 9 }, { side: (0) > 0 ? "after" : "before" });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (0) > 0 ? 1 : 0)));');
     check('前置：侧别 0 是 part2 的内容末尾', (await side16()) === 0, `侧别 ${await side16()}`);
     await probe.read(key('Backspace'));
     check('★ 侧别 0（内容末尾）退格删的是「悸」，控件一个都没少',
@@ -383,7 +383,7 @@ test.describe('编辑面：控件边界归属', () => {
     //   控件本身要等它空了才删得掉（"删一个字符或空控件"）。
     await load16(2);
     await probe.read('return await SET_MODE(0);');
-    await probe.read('return await H.setCaret({ para: 0, offset: 9 }, { side: (1) > 0 ? "after" : "before" });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (1) > 0 ? 1 : 0)));');
     check('前置：侧别 1 是 part2 的闭括号之后', (await side16()) === 1, `侧别 ${await side16()}`);
     await probe.read(key('Backspace'));
     state.removeControl.afterBackspace = { ids: await ids16(), t: await text16() };
@@ -434,7 +434,7 @@ test.describe('编辑面：控件边界归属', () => {
     //   不可插入，见 docs/文档模型设计.md 第七节。）
     await load16(2);
     const b16 = await blocked16();
-    await probe.read('return await H.setCaret({ para: 0, offset: 9 }, { side: (1) > 0 ? "before" : "after" });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAtSide(0, 9, (1) > 0 ? 0 : 1)));');
     await probe.read(key('Backspace'));
     check('★ 表单模式：内容末尾退格删掉 part2 的「悸」（删的是内容，不是结构）',
               (await n16()) === 3 && (await text16()) === '患者主诉：反复心三天，加重一天。' &&
@@ -493,7 +493,7 @@ test.describe('编辑面：控件边界归属', () => {
     await load16(2);
     await probe.read('return await SET_MODE(0);');
     const L16 = (await text16()).length;
-    await probe.read(`return await H.setCaret({ para: 0, offset: ${L16} });`);
+    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${L16})));`);
     await probe.read(key('X'));
     await probe.read(key('Y'));
     const typed16 = await text16();
@@ -555,7 +555,7 @@ test.describe('编辑面：控件边界归属', () => {
     await load16(2);
     await probe.read('return await SET_MODE(0);');
     await probe.read('return await UNDO_LIMIT(2);');
-    await probe.read(`return await H.setCaret({ para: 0, offset: ${L16} });`);
+    await probe.read(`return await H.setCaret(Number(await H.diag.flowAt(0, ${L16})));`);
     for (const ch of ['X', 'Y', 'Z']) await probe.read(key(ch));
     check('前置：敲进三个字符', (await text16()) === base16.t + 'XYZ',
               JSON.stringify(await text16()));

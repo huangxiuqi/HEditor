@@ -1,7 +1,7 @@
 import { simdProbeBytes, simdSupported } from './engine/simd';
 import type { EngineLink, DomHost } from './host/dom';
 import { then1, type Args, type Maybe } from './input/keymap';
-import type { Diag, Direct, PageMetricsPt, Pos } from './types';
+import type { Diag, Direct, PageMetricsPt } from './types';
 
 /**
  * diag 是"debug 开关下的公开面"：成员不承诺稳定，所以参数与返回暂时是 unknown。
@@ -73,6 +73,10 @@ export function makeDiag(
     // 两个换算：地址→位置、位置→地址。公开面只把前者当"唯一会猜的地方"，两条都在 diag 里
     //   给判据与调试用 —— 没有它们，判据就只能拿 (段, 偏移) 当位置判等，而那正是要证伪的写法。
     flowAt: (para: number, offset: number) => read('flowAt', { para, offset }),
+    // 同一个 (段, 偏移) 上压着好几槽时，用它点名某一槽 —— 位置入口收的是流位置，
+    //   这一条是把文字坐标换成位置的另一条通道。
+    flowAtSide: (para: number, offset: number, side: number) =>
+      read('flowAtSide', { para, offset, side }),
     textPosOf: (flow: number) => read('textPosOf', { flow }),
     controlAt: (x: number, y: number) => read('controlAt', { x, y }),
     describeControls: () => str('describeControls'),
@@ -111,8 +115,8 @@ export function makeDiag(
       const { x, y } = pt as { x: number; y: number };
       await Promise.resolve(dom.input.placeAt({ x, y }));
     },
-    selectCell: async (pos: Pos) => {
-      await Promise.resolve(link.write('selectCellAtPara', { para: pos.para }));
+    selectCell: async (flow: number) => {
+      await Promise.resolve(link.write('selectCellAtFlow', { flow }));
       dom.finish();
     },
     removeControl: async (index: number, keepContent?: boolean) => {
@@ -125,8 +129,15 @@ export function makeDiag(
 
     // 光标与相位
 
-    setCaretAt: (para, offset, field) => settleAs('setCaretAt', { para, offset, field }),
-    setCaretOnly: (para, offset) => link.write('setCaretAt', { para, offset, plain: 1 }),
+    // 定位收流位置；这两条是诊断面把文字坐标换过去的地方 —— 位置入口本身不收地址。
+    setCaretAt: async (para: number, offset: number, field: number) => {
+      const flow = Number(await link.read('flowAt', { para, offset, field }));
+      await settleAs('setCaretPosition', { flow });
+    },
+    setCaretOnly: async (para: number, offset: number) => {
+      const flow = Number(await link.read('flowAt', { para, offset, field: -1 }));
+      return link.write('setCaretPosition', { flow, plain: 1 });
+    },
     showCaret: (on) => link.write('phase', { on: !!on }),
     startBlink: () => dom.startBlink(),
     stopBlink: () => dom.stopBlink(),

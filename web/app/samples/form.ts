@@ -8,6 +8,8 @@
  */
 import type { Editor } from '../../src/index';
 
+import { flowOf } from './flow';
+
 const TITLE = '门诊登记';
 
 /**
@@ -46,20 +48,22 @@ export async function buildForm(ed: Editor): Promise<void> {
   await ed.setText([TITLE, ...ROWS.map((r) => r.text)].join('\n'));
 
   // 标题加粗；其余行给一份统一的段后距（表单要一眼看清一行一项）。
-  await ed.select({ para: 0, offset: 0 }, { para: 0, offset: TITLE.length });
+  const texts = [TITLE, ...ROWS.map((r) => r.text)];
+  await ed.select(flowOf(texts, 0, 0), flowOf(texts, 0, TITLE.length));
   await ed.format({ bold: true, size: 16 });
-  await ed.select({ para: 0, offset: 0 }, { para: ROWS.length, offset: ROWS[ROWS.length - 1].text.length });
+  await ed.select(flowOf(texts, 0, 0), flowOf(texts, ROWS.length, ROWS[ROWS.length - 1].text.length));
   await ed.paragraphFormat({ size: 12, spaceAfter: 10, lineSpacing: { rule: 'auto', factor: 1.4 } });
 
   // 逐行插控件：插入点就是光标，所以先把光标放到那一行的末尾。
   //   从下往上插也一样 —— 控件插在本段内，不会挪动后面段落的编号。
-  for (let i = 0; i < ROWS.length; ++i) {
+  // 从下往上插：控件给这一段加两枚括号位，先插下面那些段，前面各段的位置就不受影响。
+  for (let i = ROWS.length - 1; i >= 0; --i) {
     const row = ROWS[i];
     if (!row.control) continue;
     const para = i + 1;
-    await ed.setCaret({ para, offset: row.text.length });
+    await ed.setCaret(flowOf(texts, para, row.text.length));
     await ed.insertControl(row.control);
   }
 
-  await ed.setCaret({ para: 1, offset: ROWS[0].text.length });
+  await ed.setCaret(flowOf(texts, 1, ROWS[0].text.length));
 }

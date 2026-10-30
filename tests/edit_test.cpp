@@ -3894,6 +3894,14 @@ int main() {
             expectTrue(e.tabCaret(false) && e.focusedControlIndex() == 1,
                        "★ Tab：光标从 #0 跳到 #1（跨字段的动作只有它）");
 
+            // 相邻字段：甲的末尾与乙的开头是同一个 (段, 偏移)，只有流位置分得开。
+            //   按地址判"动没动"的话这一下会报 false，宿主于是跳过重绘并把 Tab 让给浏览器。
+            reset(kText, {mk21(5, 7, false), mk21(7, 9, false)});
+            e.setCaretAtSideLine(0, 7, 0, 0);
+            expectTrue(e.focusedControlIndex() == 0, "起点在 #0 的内容末尾（] 之内那一槽）");
+            expectTrue(e.tabCaret(false) && e.focusedControlIndex() == 1,
+                       "★ 相邻字段：Tab 从甲的末尾跳进乙的开头，返回值必须是 true");
+
             e.setCaret(0, 9);
             e.moveCaretToLineStart();
             expectTrue(e.caret().offset == 7 && e.caretSide() == 2,
@@ -7851,12 +7859,12 @@ int main() {
         expectTrue(blocks == 6, "六段六块");
         expectTrue(e.editStats().rebuild_reused == 0, "装载那一轮没有上一轮可复用");
 
-        expectTrue(e.insertCodepoint(2, 1, 0x7532), "第 2 段插一个字");
+        expectTrue(e.insertTextUtf8(2, 1, "甲"), "第 2 段插一个字");
         expectTrue(e.editStats().rebuild_reused == blocks - 1,
                    "只有改动的那一块重算，其余 " + std::to_string(blocks - 1) + " 块整块搬（实际 " +
                        std::to_string(e.editStats().rebuild_reused) + "）");
 
-        expectTrue(e.insertCodepoint(3, 1, 0x4e59), "换一段再插一个字");
+        expectTrue(e.insertTextUtf8(3, 1, "乙"), "换一段再插一个字");
         expectTrue(e.editStats().rebuild_reused == blocks - 1, "连打字：复用数不退化");
 
         // 撤销：修订回到上一份，块内容与上一轮相同 —— 投影这一层不因为"方向反了"就整篇重算。
@@ -8117,7 +8125,7 @@ int main() {
         //   这一条盯的是"带算错了、带外的旧像素留下了"——帧自审也能抓，但它读的是同一份缓存。
         e57.setViewportAnchor(0, 4);
         e57.repaint();
-        expectTrue(e57.insertCodepoint(0, 1, 0x7532), "第 0 段插一个字");
+        expectTrue(e57.insertTextUtf8(0, 1, "甲"), "第 0 段插一个字");
         e57.relayout();
         e57.repaint();
         clean = 0;
@@ -8232,7 +8240,7 @@ int main() {
         expectTrue(e58.takePendingRects(cp).empty(), "脏矩形读后清零（第二次为空）");
 
         // (c) 打字：行带级，不是整页；页像素仍与从零光栅一致。
-        expectTrue(e58.insertCodepoint(0, 1, 0x7532), "第 0 段插一个字");
+        expectTrue(e58.insertTextUtf8(0, 1, "甲"), "第 0 段插一个字");
         e58.relayout();
         e58.repaint();
         const std::vector<Rect> type_rects = e58.takePendingRects(0);
@@ -13387,12 +13395,16 @@ int main() {
         //   原有的字前面。
         expectTrue(byType == "[甲][乙头]", "两段各是半截 —— 实际 " + byType);
 
-        // (c) 码点入口拒绝换行：段文本里不留 U+000A，这是按 \n 拼全文的前提。
+        // (c) 段文本不含 U+000A：含换行的输入在入口就折成段落标记，这是按 \n 拼全文的前提。
         e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
         const long long blocked = e.blockedEdits();
-        expectTrue(!e.insertCodepoints(0, 1, {0x0A}), "码点入口拒绝 U+000A");
-        expectTrue(e.blockedEdits() == blocked + 1, "会计一笔被拒的编辑");
-        expectTrue(e.blocks().size() == 1 && e.blocks()[0].textUtf8() == "头", "被拒时文档不动");
+        expectTrue(e.insertTextUtf8(0, 1, "甲\r\n乙"), "CRLF 也按一次折段插进去");
+        expectTrue(e.blockedEdits() == blocked, "折段不算被拒的编辑");
+        bool has_break = false;
+        for (const BlockSpec& b : e.blocks()) {
+            if (b.textUtf8().find('\n') != std::string::npos) has_break = true;
+        }
+        expectTrue(!has_break, "任何一段的文本里都不含 U+000A");
     }
     if (runSection(96)) {
         std::printf("\n[96] 磅 → 设备像素：取整盖住整个矩形，两档保底各按自己的语义\n");

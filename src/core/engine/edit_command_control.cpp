@@ -369,8 +369,7 @@ bool EditCommand::insertControl(const ControlSpec& spec, const std::string& labe
         node.children.push_back(std::move(run));
     }
 
-    const TextPos caret = pos().caret();
-    const FlowPos at = pos().flowAt(caret);
+    const FlowPos at = pos().position().flow;
     if (at < 0) {
         noteBlocked();
         return false;
@@ -683,8 +682,7 @@ bool EditCommand::insertImage(const ImageSpec& spec) {
     NodeSpec node;
     node.kind = NodeKind::Image;
     node.image = spec;
-    const TextPos caret = pos().caret();
-    const FlowPos at = pos().flowAt(caret);
+    const FlowPos at = pos().position().flow;
     if (at < 0) {
         noteBlocked();
         return false;

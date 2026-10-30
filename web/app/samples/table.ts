@@ -20,7 +20,7 @@ export async function buildTable(ed: Editor): Promise<void> {
   await ed.paragraphFormat({ size: 12, spaceAfter: 8 });
 
   // 表插在光标所在处（这一段之后）；插完光标进第一格。
-  await ed.setCaret({ para: 0, offset: LEAD.length });
+  await ed.setCaret(1 + LEAD.length);
   await ed.insertTable({ rows: 3, cols: 3, header: true });
 
   // 表头第一格：此时光标已经在这一格里，直接打字。

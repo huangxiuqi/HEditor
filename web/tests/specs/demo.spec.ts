@@ -87,7 +87,7 @@ test.describe('示例页的公开面', () => {
         return false;
       };
       await e.setText('甲乙丙丁');
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(2);
       await e.flush();
       const eff = await e.formatAt({ effective: true });
       const size = pick('size');
@@ -124,7 +124,7 @@ test.describe('示例页的公开面', () => {
       await e.setText('甲乙 丙\\n丁');
       // 光标是瞬态、会闪：设成全透明，截图里只剩内容像素。
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(1);
       await e.flush();`);
 
     const clip = await p.ev<any>(`
@@ -288,7 +288,7 @@ test.describe('示例页的公开面', () => {
       const r = await p.ev<PublicApi>(`
         const e = window.__demo;
         const before = e.paragraphs().length;
-        await e.setCaret({ para: 0, offset: 0 });
+        await e.setCaret(1);
         const typed = await e.type('AB');
         const text = e.text();
         const saved = await e.save();

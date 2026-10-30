@@ -41,10 +41,10 @@ test.describe('属性面板', () => {
     const geo = await p.read<any>(`
       await H.setText('甲乙');
       await H.flush();
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.insertTable({ rows: 1, cols: 2 });
       await H.flush();
-      await H.setCaret({ para: 1, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
       await H.flush();
       await D.stopBlink();
       const c = H.caret();
@@ -94,10 +94,10 @@ test.describe('属性面板', () => {
     const r = await p.read<any>(`
       const out = {};
       await H.setText('甲');
-      await H.setCaret({ para: 0, offset: 1 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 1)));
       await H.insertControl({ type: 'dropdownList', options: [{ value: 'a', label: '甲' }] });
       await H.flush();
-      await H.setCaret({ para: 0, offset: 99 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 99)));
       await H.insertControl({ type: 'date' });
       await H.flush();
       const list = await H.form();
@@ -124,7 +124,7 @@ test.describe('属性面板', () => {
     //   判据走面板那条路（applyControlForm）而不是 updateControl —— 两条路径各写一半时，
     //   只有面板那一条会漏。
     const ph = await p.read<any>(`
-      await H.setCaret({ para: 0, offset: 99 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 99)));
       await H.insertControl({ type: 'text', key: 'n', placeholder: '请填写' });
       await H.flush();
       const list = await H.form();
@@ -152,7 +152,7 @@ test.describe('属性面板', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const step1 = await p.read<any>(`
       await H.setText('甲');
-      await H.setCaret({ para: 0, offset: 1 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 1)));
       await H.insertControl({ type: 'dropdownList', options: [{ value: 'a', label: '甲' }] });
       await H.flush();
       const c = (await H.form())[0];
@@ -257,7 +257,7 @@ test.describe('属性面板', () => {
     const r = await p.read<any>(`
       await H.setText('甲乙');
       await H.flush();
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.insertControl({ type: 'date' });
       await H.flush();
       const c0 = (await H.form())[0];
@@ -300,7 +300,7 @@ test.describe('属性面板', () => {
     const r = await p.read<any>(`
       await H.setText('甲乙');
       await H.flush();
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.insertControl({ type: 'date' });
       await H.flush();
       const c0 = (await H.form())[0];

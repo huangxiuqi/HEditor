@@ -76,7 +76,7 @@ test.describe('多实例', () => {
       const r = await p.ev<Pair>(`
         const a = window.__demoA, b = window.__demoB;
         const before = { a: a.text(), b: b.text() };
-        await a.setCaret({ para: 0, offset: 6 });
+        await a.setCaret(Number(await a.diag.flowAt(0, 6)));
         await a.type('X');
         await a.flush();
         return { before, after: { a: a.text(), b: b.text() } };`);
@@ -113,7 +113,7 @@ test.describe('多实例', () => {
         let rejected = false;
         try { a.text(); } catch (e) { rejected = true; }
         // B 在 A 被拆掉之后仍然能编辑：两个实例共享的只有字体字节与 wasm 内存那一层。
-        await b.setCaret({ para: 0, offset: 6 });
+        await b.setCaret(Number(await b.diag.flowAt(0, 6)));
         const ok = await b.type('Y');
         await b.flush();
         return { rejected, ok, grew: b.text().length === bBefore.length + 1,

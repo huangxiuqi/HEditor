@@ -68,7 +68,7 @@ test.describe('缩放与滚动', () => {
       await H.paragraphFormat({ size: 12, spaceAfter: 6, lineSpacing: { rule: 'auto', factor: 1.4 } });
       await H.flush();
       const afterFmt = sc.scrollTop;
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await H.flush();
       const afterCaret = sc.scrollTop;
       return { start, afterAll, afterFmt, afterCaret, pages: H.geometry().pages };`);
@@ -125,7 +125,7 @@ test.describe('连页接缝', () => {
         await H.flush();
         for (let i = 30; i < 38 && !hit; i++) {
           const len = (await H.paragraph(i)).length;
-          await H.setCaret({ para: i, offset: len });
+          await H.setCaret(Number(await H.diag.flowAt(i, len)));
           await H.flush();
           const c = CARET();
           if (c.page !== 0) continue;
@@ -138,7 +138,7 @@ test.describe('连页接缝', () => {
       // 跨缝那一枚落在下一页顶部的那一截；对照是同字号、整行在页内的另一枚。
       const seam = profile(grab(cvOf(1)), hit.x + 2, hit.x + 14, 0, 30);
       const len0 = (await H.paragraph(5)).length;
-      await H.setCaret({ para: 5, offset: len0 });
+      await H.setCaret(Number(await H.diag.flowAt(5, len0)));
       await H.flush();
       const c0 = CARET();
       const plain = profile(grab(cvOf(0)), c0.x + 2, c0.x + 14, c0.y + 4, c0.y + 24);

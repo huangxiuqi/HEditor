@@ -16,7 +16,7 @@ test.describe('插入图片', () => {
     //   合成事件也能"看起来生效"，但它跳过了坐标换算与按下时的按下记账。
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.flush();
       const data = new Uint8Array(32 * 16 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 32, height: 16, data });
@@ -87,7 +87,7 @@ test.describe('插入图片', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
 
       // 32 x 16 的纯色块（RGBA）。像素由宿主解码之后交给引擎，文档里只留资源 id。
@@ -185,7 +185,7 @@ test.describe('插入图片', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁戊己庚辛壬癸');
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.flush();
       const data = new Uint8Array(32 * 16 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 32, height: 16, data });
@@ -249,7 +249,7 @@ test.describe('插入图片', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.flush();
       const data = new Uint8Array(400 * 300 * 4).fill(180);
       await H.registerImage({ id: 'big', width: 400, height: 300, data });
@@ -325,7 +325,7 @@ test.describe('插入图片', () => {
     //   画布这侧收不到，于是把手在那条带子里失效。判据直接看命中层，不只看尺寸变没变。
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 2 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 2)));
       await H.flush();
       const data = new Uint8Array(32 * 16 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 32, height: 16, data });
@@ -398,7 +398,7 @@ test.describe('插入图片', () => {
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
       // 光标进第一格，插一张"按版心宽度"的大图（宿主就是这么算的）：版心比格宽得多。
-      await e.setCaret({ para: 1, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
       await e.flush();
       const g = e.geometry();
       const page = e.config().page;
@@ -429,7 +429,7 @@ test.describe('插入图片', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁戊己');
-      await H.setCaret({ para: 0, offset: 4 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
       await H.flush();
       const w = 40;
       const h = 20;
@@ -438,7 +438,7 @@ test.describe('插入图片', () => {
       await H.insertImage({ resourceId: 'p1', pxWidth: w, pxHeight: h });
       await H.flush();
       // 光标挪到行首：选中图片之后按退格，删的必须是图片（顺着光标找左邻就删错东西）。
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await H.flush();
       await D.stopBlink();
       const box = (await H.images())[0];
@@ -467,7 +467,7 @@ test.describe('图片环绕', () => {
       for (let i = 0; i < 40; i++) s += '文字内容';
       await H.setText(s);
       await H.flush();
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await H.flush();
       const data = new Uint8Array(400 * 300 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 400, height: 300, data });
@@ -477,7 +477,7 @@ test.describe('图片环绕', () => {
       const box = (await H.images())[0];
       // 段末那个光标的纵向位置：四周型下文字绕到图旁边，整个段落矮下来，它就往上走。
       const readEnd = async (n) => {
-        await H.setCaret({ para: 0, offset: n });
+        await H.setCaret(Number(await H.diag.flowAt(0, n)));
         await H.flush();
         return CARET().y;
       };
@@ -489,7 +489,7 @@ test.describe('图片环绕', () => {
       await H.setImageLayout(0, 'square');
       await H.flush();
       const box = (await H.images())[0];
-      await H.setCaret({ para: 0, offset: (await H.paragraph(0)).length });
+      await H.setCaret(Number(await H.diag.flowAt(0, (await H.paragraph(0)).length)));
       await H.flush();
       return { layout: box.layout, y: CARET().y, w: box.w, h: box.h };`);
     check('★ 换成四周型，读回的档位就是四周型', square.layout === 'square', String(square.layout));
@@ -522,7 +522,7 @@ test.describe('图片环绕', () => {
       const text = [];
       for (let i = 0; i < 6; i++) text.push('第一段文字内容' + i + '，用来观察文字在图片周围怎么排。');
       await H.setText(text.join('\\n'));
-      await H.setCaret({ para: 1, offset: 3 });
+      await H.setCaret(Number(await H.diag.flowAt(1, 3)));
       await H.flush();
       const data = new Uint8Array(200 * 150 * 4).fill(150);
       await H.registerImage({ id: 'p1', width: 200, height: 150, data });
@@ -530,10 +530,10 @@ test.describe('图片环绕', () => {
       await H.flush();
       await D.stopBlink();
       const probe = async () => {
-        await H.setCaret({ para: 1, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(1, 0)));
         await H.flush();
         const a = CARET();
-        await H.setCaret({ para: 2, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(2, 0)));
         await H.flush();
         const b = CARET();
         return { a: [a.x, a.y], b: [b.x, b.y] };
@@ -547,7 +547,7 @@ test.describe('图片环绕', () => {
         const n = (await H.paragraph(1)).length;
         const pts = [];
         for (let off = 0; off <= n; off += 2) {
-          await H.setCaret({ para: 1, offset: off });
+          await H.setCaret(Number(await H.diag.flowAt(1, off)));
           await H.flush();
           const c = CARET();
           pts.push({ x: c.x / ZOOM(), y: c.y / ZOOM(), h: c.h / ZOOM() });
@@ -612,7 +612,7 @@ test.describe('图片环绕', () => {
       for (let i = 0; i < 240; i++) s += '环绕测试';
       await H.setText(s);
       await H.flush();
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
       await H.registerImage({ id: 'mid', width: 120, height: 90, data });
@@ -640,7 +640,7 @@ test.describe('图片环绕', () => {
       const n = (await H.paragraph(0)).length;
       const pts = [];
       for (let off = 0; off <= n; off += 2) {
-        await H.setCaret({ para: 0, offset: off });
+        await H.setCaret(Number(await H.diag.flowAt(0, off)));
         await H.flush();
         const c = CARET();
         pts.push({ off, x: c.x / ZOOM(), y: c.y / ZOOM(), h: c.h / ZOOM() });
@@ -670,7 +670,7 @@ test.describe('图片拖动', () => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
     const geo = await p.read<any>(`
       await H.setText('第一段文字内容很多很多\\n第二段文字内容也很多');
-      await H.setCaret({ para: 0, offset: 3 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 3)));
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
       await H.registerImage({ id: 'pic', width: 120, height: 90, data });
@@ -724,7 +724,7 @@ test.describe('图片拖动', () => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
     const geo = await p.read<any>(`
       await H.setText('第一段文字内容很多很多\\n第二段文字内容也很多');
-      await H.setCaret({ para: 0, offset: 3 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 3)));
       await H.flush();
       const data = new Uint8Array(100 * 80 * 4).fill(170);
       await H.registerImage({ id: 'pic', width: 100, height: 80, data });
@@ -775,7 +775,7 @@ test.describe('图片拖动', () => {
       for (let i = 0; i < 150; i++) s += '拖动只重画一页的正文内容，用来撑出多页文档。';
       await H.setText(s);
       await H.flush();
-      await H.setCaret({ para: 5, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(5, 0)));
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
       await H.registerImage({ id: 'one', width: 120, height: 90, data });
@@ -819,7 +819,7 @@ test.describe('图片拖动', () => {
       for (let i = 0; i < 60; i++) s += '拖动时文字要跟着让开的正文内容，一行排满才有绕排可言。';
       await H.setText(s);
       await H.flush();
-      await H.setCaret({ para: 2, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(2, 0)));
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
       await H.registerImage({ id: 'w', width: 120, height: 90, data });
@@ -845,7 +845,7 @@ test.describe('图片拖动', () => {
       const n = (await H.paragraph(2)).length;
       const pts = [];
       for (let off = 0; off <= n; off += 2) {
-        await H.setCaret({ para: 2, offset: off });
+        await H.setCaret(Number(await H.diag.flowAt(2, off)));
         await H.flush();
         const c = CARET();
         pts.push({ x: c.x / ZOOM(), y: c.y / ZOOM(), h: c.h / ZOOM() });
@@ -872,14 +872,14 @@ test.describe('图片拖动', () => {
       await H.flush();
       const data = new Uint8Array(100 * 80 * 4).fill(170);
       await H.registerImage({ id: 's', width: 100, height: 80, data });
-      await H.setCaret({ para: 3, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(3, 0)));
       await H.flush();
       await H.insertImage({ resourceId: 's', pxWidth: 100, pxHeight: 80 });
       await H.flush();
       await H.setImageLayout(0, 'square');
       await H.flush();
       // 光标放到文档末尾，视口滚回第一页：松手时两者分居两端，一拽就看得出来。
-      await H.setCaret({ para: 399, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(399, 0)));
       await H.flush();
       await D.stopBlink();
       const stage = document.querySelector('.heditor-stage');
@@ -922,7 +922,7 @@ test.describe('图片拖动', () => {
 
     // 反向：光标真的挪了的时候，视口照样要跟过去 —— 证明上面那条不是"把滚动关了"。
     await p.read<any>(`
-      await H.setCaret({ para: 399, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(399, 0)));
       await H.flush();
       return 1;`);
     await p.page.keyboard.type('x');
@@ -940,7 +940,7 @@ test.describe('图片拖动', () => {
     const geo = await p.read<any>(`
       await H.setText('四周型拖到页边');
       await H.flush();
-      await H.setCaret({ para: 0, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 0)));
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
       await H.registerImage({ id: 'edge', width: 120, height: 90, data });

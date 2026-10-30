@@ -21,7 +21,7 @@ const D = 'window.__demo';
 const LONG = '一二三四五六七八九十'.repeat(220);
 const BUILD = `
   await e.setText('首段');
-  await e.setCaret({ para: 0, offset: 2 });
+  await e.setCaret(Number(await e.diag.flowAt(0, 2)));
   await e.flush();
   await e.insertTable({ rows: 3, cols: 3 });
   await e.flush();
@@ -42,7 +42,7 @@ test.describe('表格：跨页切片', () => {
       const Z = ZOOM();
       const stepPt = (zp.h + zp.gap) / Z;
       const at = async (para) => {
-        await e.setCaret({ para, offset: 0 });
+        await e.setCaret(Number(await e.diag.flowAt(para, 0)));
         await e.flush();
         const c = e.caret();
         // caret().rect 是设备像素，换成磅再送进 diag.hit。
@@ -89,7 +89,7 @@ test.describe('表格：跨页切片', () => {
       const e = ${D};
       const LONG_TEXT = ${JSON.stringify(LONG)};
       ${BUILD}
-      await D.selectCell({ para: 2, offset: 0 });
+      await D.selectCell(Number(await H.diag.flowAt(2, 0)));
       await e.flush();
       const sel = SEL();
       return { rects: sel.rects, pages: sel.rects.map((x) => x.page),
@@ -118,14 +118,14 @@ test.describe('表格：跨页切片', () => {
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       const put = async (para, txt) => {
-        await H.setCaret({ para, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(para, 0)));
         await H.flush();
         await H.type(txt);
         await H.flush();
       };
       await put(1, 'A'); await put(2, 'B'); await put(3, 'C'); await put(4, 'D');
       const at = async (para) => {
-        await H.setCaret({ para, offset: 1 });
+        await H.setCaret(Number(await H.diag.flowAt(para, 1)));
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
@@ -167,7 +167,7 @@ test.describe('表格：跨页切片', () => {
           JSON.stringify({ focus: r.range?.focus, row: r.selRow, col: r.selCol }));
 
     const text = await p.read<any>(`
-      await H.select({ para: 0, offset: 0 }, { para: 0, offset: 1 });
+      await H.select(Number(await H.diag.flowAt(0, 0)), Number(await H.diag.flowAt(0, 1)));
       await H.flush();
       const sel = H.selection();
       return { range: sel.cells, empty: sel.empty };`);
@@ -182,7 +182,7 @@ test.describe('表格：跨页切片', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       await e.insertTable({ rows: 2, cols: 2 });
       await e.flush();
@@ -193,7 +193,7 @@ test.describe('表格：跨页切片', () => {
       const text = e.paragraph(1);
       const cp = Array.from(text).length;
       const at = async (off) => {
-        await e.setCaret({ para: 1, offset: off });
+        await e.setCaret(Number(await e.diag.flowAt(1, off)));
         await e.flush();
         const c = e.caret();
         return { page: c.page, x: c.rect.x, y: c.rect.y };
@@ -240,7 +240,7 @@ test.describe('表格：跨页切片', () => {
       const e = ${D};
       await e.configure({ pageMode: 'continuous' });
       await e.setText('首段');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       await e.insertTable({ rows: 3, cols: 2 });
       await e.flush();
@@ -253,7 +253,7 @@ test.describe('表格：跨页切片', () => {
       // 行 1、行 2 的第一格：段号从末尾数（每行两格）。
       const ys = [];
       for (const para of [1, n - 4, n - 2]) {
-        await e.setCaret({ para, offset: 0 });
+        await e.setCaret(Number(await e.diag.flowAt(para, 0)));
         await e.flush();
         const c = e.caret();
         ys.push({ para, page: c.page, y: c.rect.y });
@@ -280,14 +280,14 @@ test.describe('表格：跨页切片', () => {
       //   唯一画得出来的东西，所以"这个位置有没有墨"就是"标记画了没有"。
       const spots = [];
       for (const para of [2, 3, 4, 5, 6]) {
-        await e.setCaret({ para, offset: 0 });
+        await e.setCaret(Number(await e.diag.flowAt(para, 0)));
         await e.flush();
         const c = e.caret();
         spots.push({ para, page: c.page, x: c.rect.x, y: c.rect.y });
       }
       // 光标挪走再数墨：帧里那一条竖线会盖住采样区。
       await D.stopBlink();
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();
       const FF = await PIX();
       const frame = FF.data;
@@ -343,7 +343,7 @@ test.describe('表格：跨页切片', () => {
       const digests = [];
       for (let pg = 0; pg < pages; pg++) digests.push(await D.auditPage(pg));
       await D.stopBlink();
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();
       const before = await PIXH();
       await e.configure({ pageMode: 'paged', zoom: 1 });
@@ -368,11 +368,11 @@ test.describe('表格：跨页切片', () => {
     const geo = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
-      await e.setCaret({ para: 1, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
       await e.flush();
       await H.insertControl({ type: 'radioButton', key: 'r1', label: '甲' });
       await e.flush();
@@ -416,11 +416,11 @@ test.describe('表格：跨页切片', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
-      await e.setCaret({ para: 1, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
       await e.flush();
       const data = new Uint8Array(32 * 16 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 32, height: 16, data });
@@ -429,7 +429,7 @@ test.describe('表格：跨页切片', () => {
       // 光标此刻在图片之后：接着敲的字落在同一段、图片右边。
       await e.type('戊己庚辛壬癸子丑寅卯');
       await e.flush();
-      await e.setCaret({ para: 2, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(2, 0)));
       await e.type('右格的字');
       await e.flush();
       await D.stopBlink();
@@ -472,13 +472,13 @@ test.describe('表格：跨页切片', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       await e.flush();
       await H.insertTable({ rows: 3, cols: 3 });
       await e.flush();
       const ts0 = await H.tableState();
       // 第一格（表格第一行第一列的那一段）
-      await e.setCaret({ para: 1, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
       await e.flush();
       const data = new Uint8Array(32 * 16 * 4).fill(180);
       await H.registerImage({ id: 'pic', width: 32, height: 16, data });
@@ -490,7 +490,7 @@ test.describe('表格：跨页切片', () => {
       await e.flush();
       const box = (await H.images())[0];
       // 第二格（表格第一行第二列）：段号 = 第一格之后的那一段。
-      await e.setCaret({ para: 2, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(2, 0)));
       await e.flush();
       const keys = 'asdfa asdf a a asdf asdf asdf asf asf as asdf asdf';
       const first = [];
@@ -555,7 +555,7 @@ test.describe('表格拖拽', () => {
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       // 光标进第一格：格几何从 tableGrid 拿。
-      await H.setCaret({ para: 1, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
       await H.flush();
       const box = await H.images();
       const q = CARET();
@@ -607,7 +607,7 @@ test.describe('表格拖拽', () => {
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      await H.setCaret({ para: 1, offset: 0 });
+      await H.setCaret(Number(await H.diag.flowAt(1, 0)));
       await H.flush();
       const q = CARET();
       const Z = ZOOM();
@@ -659,17 +659,17 @@ test.describe('表格拖拽', () => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
     const geo = await p.read<any>(`
       await H.setText('甲乙丙丁');
-      await H.setCaret({ para: 0, offset: 4 });
+      await H.setCaret(Number(await H.diag.flowAt(0, 4)));
       await H.flush();
       await H.insertTable({ rows: 2, cols: 3 });
       await H.flush();
       for (const pg of [1, 2, 3]) {
-        await H.setCaret({ para: pg, offset: 0 });
+        await H.setCaret(Number(await H.diag.flowAt(pg, 0)));
         await H.flush();
         await H.type('X');
         await H.flush();
       }
-      await H.setCaret({ para: 1, offset: 1 });
+      await H.setCaret(Number(await H.diag.flowAt(1, 1)));
       await H.flush();
       const c = CARET();
       const z = ZOOM();

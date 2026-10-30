@@ -178,27 +178,32 @@ public:
     void setView(const EditView& v) { view_ = v; }
 
     /**
-     * 编辑入口：坐标是 (段, 段内码点偏移)，落地前吸附到字素簇边界。
-     * @param para 段号
-     * @param offset 段内码点偏移
+     * 编辑入口：落点是全局流位置，落地前吸附到字素簇边界。
+     *
+     * 光标路径直接拿光标的流位置进来，按地址写的入口在边界上换一次就不再出现 ——
+     *   中途换回地址会让"第几个槽"重新靠猜，猜错的表现是字插到相邻括号的另一侧。
+     *
+     * @param at 落点（全局流位置）
      * @param cps 要插入的码点
      * @return true = 插进去了
      */
-    bool insertCodepoints(int para, size_t offset, const std::vector<uint32_t>& cps);
+    bool insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>& cps);
 
     /**
-     * 插入一个码点。与插入一串的那条同一条路，只是参数少一个。
+     * 在指定流位置插入一段 UTF-8 文本（落点先吸附到簇边界）。
      *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param cp 一个码点
+     * 程序化插入只有这一条：坐标就是位置本身，不再经过地址那一步。
+     *
+     * @param at 落点（全局流位置）
+     * @param utf8 要插入的文本
      * @return true = 插进去了
      */
-    bool insertCodepoint(int para, size_t offset, uint32_t cp);
+    bool insertTextAtFlow(FlowPos at, const std::string& utf8);
 
     /**
      * 按 UTF-8 文本插入（落点先吸附到簇边界）。
      *
+     * 全仓唯一"按地址写"的入口：调用方只有 (段, 偏移)，流位置在这一层换一次就往下走。
      * 含换行的文本折成节点走插入节点那条路：换行在文档里只能是段落标记，把一个 U+000A
      *   塞进段文本会让段号出现两套算法。落点正好在光标上且有选区时，这一次输入是
      *   "替换选中内容"，与不含换行时同一语义。
@@ -219,18 +224,6 @@ public:
      * @return true = 插进去了
      */
     bool typeTextUtf8(const std::string& utf8);
-
-    /**
-     * 在指定文本位置插入一串节点（文本 run、段落标记、表格……）。
-     *
-     * 与 pasteNodes 的差别只有一处：落点由参数给定，且不动选区 —— 程序化插入的坐标是
-     *   按调用时的文档算出来的，删掉一段会让它整批一起过期。
-     *
-     * @param at 落点（段号 + 段内码点偏移）
-     * @param nodes 节点序列，非空
-     * @return true = 插进去了
-     */
-    bool insertNodesAt(const TextPos& at, const std::vector<NodeSpec>& nodes);
 
     /**
      * 退格：删光标左边一个字簇。段首时退成合并前一段（见 mergeWithPreviousParagraph）。
@@ -295,6 +288,17 @@ public:
      * @return true = 删了
      */
     bool outdent();
+
+    /**
+     * 落点判定的流位置入口：内部命令都走它。
+     *
+     * 地址入口在外层换一次流位置，换完就不再回来 —— 否则判定用的位置与落笔的位置
+     * 会各走一遍换算，边界上差一格。
+     *
+     * @param f 全局流位置
+     * @return 允许不允许，不允许时带原因
+     */
+    doc::EditCheck policyAtFlow(FlowPos f) const;
 
     /**
      * 落点判定的唯一入口：一次编辑能不能落在这里 / 能不能删掉这个区间。

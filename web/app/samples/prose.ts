@@ -7,6 +7,8 @@
  */
 import type { Editor } from '../../src/index';
 
+import { flowOf } from './flow';
+
 const TITLE = 'HEditor 示例文档';
 
 const BODY = [
@@ -26,7 +28,8 @@ export async function buildProse(ed: Editor): Promise<void> {
   await ed.setText([TITLE, ...BODY].join('\n'));
 
   // 标题：加粗、18 磅、段后 12 磅。字符格式与段落格式是两个命令，各管一层。
-  await ed.select({ para: 0, offset: 0 }, { para: 0, offset: TITLE.length });
+  const texts = [TITLE, ...BODY];
+  await ed.select(flowOf(texts, 0, 0), flowOf(texts, 0, TITLE.length));
   await ed.format({ bold: true, size: 18 });
   await ed.paragraphFormat({
     size: 18,
@@ -36,12 +39,12 @@ export async function buildProse(ed: Editor): Promise<void> {
 
   // 正文：12 磅、1.6 倍行距、段后 6 磅。选区跨段时 paragraphFormat 作用于选中的每一段。
   const last = BODY.length;
-  await ed.select({ para: 1, offset: 0 }, { para: last, offset: BODY[last - 1].length });
+  await ed.select(flowOf(texts, 1, 0), flowOf(texts, last, BODY[last - 1].length));
   await ed.paragraphFormat({
     size: 12,
     spaceAfter: 6,
     lineSpacing: { rule: 'auto', factor: 1.6 },
   });
 
-  await ed.setCaret({ para: 0, offset: 0 });
+  await ed.setCaret(flowOf(texts, 0, 0));
 }

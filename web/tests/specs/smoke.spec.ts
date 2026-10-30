@@ -40,7 +40,7 @@ test.describe('工具栏', () => {
       };
       const reset = async () => {
         await e.setText('甲乙丙丁戊己庚辛\\n第二段文字');
-        await e.select({ para: 0, offset: 2 }, { para: 0, offset: 5 });
+        await e.select(Number(await e.diag.flowAt(0, 2)), Number(await e.diag.flowAt(0, 5)));
         await e.flush();
       };
       const status = () => document.querySelector('#status').textContent || '';
@@ -100,7 +100,7 @@ test.describe('工具栏', () => {
 
       // 缩进：首行起点该往右挪。
       await reset();
-      await e.setCaret({ para: 1, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(1, 0)));
       await e.flush();
       const x0 = e.caret().rect.x;
       const before = e.text();
@@ -114,7 +114,7 @@ test.describe('工具栏', () => {
 
       // 编辑：撤销 / 重做 / 全选。
       await reset();
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.type('新');
       await e.flush();
       const typed = e.text();
@@ -165,7 +165,7 @@ test.describe('工具栏', () => {
       // 插完控件之后光标必须还看得见、还点得动：文档模式没有落点限制。
       out.fieldCaret = e.caret().visible === true;
       const p1 = e.caret().pos;
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();
       out.fieldCaretMoves = e.caret().pos.offset === 0 && p1.offset > 0;
 
@@ -188,7 +188,7 @@ test.describe('工具栏', () => {
         words: document.querySelector('[data-count="words"]').textContent,
       });
       const c0 = counts();
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.type('三个字');
       await e.flush();
       const c1 = counts();
@@ -304,7 +304,7 @@ test.describe('工具栏', () => {
     const pt = await p.ev<any>(`
       const e = ${D};
       await e.setText('甲乙丙丁');
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.flush();
       const r = e.caret().rect;
       const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
@@ -361,13 +361,13 @@ test.describe('公开面', () => {
       out.counts = e.counts();
 
       // 光标：caret / setCaret / moveCaret
-      await e.setCaret({ para: 0, offset: 1 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 1)));
       out.caret = e.caret();
       await e.moveCaret('lineEnd');
       out.moved = e.caret().pos.offset > 1;
 
       // 选区：select / selection / selectAll / clearSelection
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       out.sel = e.selection();
       await e.selectAll();
       out.selAll = e.selection().rects.length > 0;
@@ -379,15 +379,15 @@ test.describe('公开面', () => {
 
       // 编辑：type / insertText / deleteBackward / deleteForward / split / merge
       await e.setText('abcd');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       out.type = await e.type('XY');
       out.afterType = e.text();
-      out.insert = await e.insertText({ para: 0, offset: 0 }, '头');
+      out.insert = await e.insertText(Number(await e.diag.flowAt(0, 0)), '头');
       out.afterInsert = e.text();
       out.back = await e.deleteBackward();
       out.forward = await e.deleteForward();
       out.afterDeletes = e.text();
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       out.split = await e.splitParagraph();
       out.afterSplit = e.paragraphs().length;
       out.merge = await e.mergeParagraph('prev');
@@ -399,7 +399,7 @@ test.describe('公开面', () => {
 
       // 格式：写读对称。段落格式取一个与当前值不同的档 —— 同值会被幂等判定挡成 false。
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 3 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 3)));
       out.format = await e.format({ bold: true, size: 18 });
       out.formatAt = await e.formatAt();
       const lf0 = (await e.paragraphFormatAt()).lineSpacing?.factor;
@@ -414,7 +414,7 @@ test.describe('公开面', () => {
 
       // 点按命令：取反两次回到原样，字号按阶梯上下各走一档。
       //   先要有选区 —— 字符格式只作用在选区上，光标态（空选区）下两条都返回 false。
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       out.toggleFirst = await e.toggleFormat('italic');
       out.toggleSecond = await e.toggleFormat('italic');
       out.italicAfterPair = e.formatAt({ effective: true }).italic === true;
@@ -424,12 +424,12 @@ test.describe('公开面', () => {
 
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 2 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 2)));
       out.copy = await e.copy();
-      await e.setCaret({ para: 0, offset: 4 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 4)));
       out.paste = await e.paste();
       out.afterPaste = e.text();
-      await e.select({ para: 0, offset: 0 }, { para: 0, offset: 1 });
+      await e.select(Number(await e.diag.flowAt(0, 0)), Number(await e.diag.flowAt(0, 1)));
       out.cut = await e.cut();
       await settle();
       out.afterCut = e.text();
@@ -441,12 +441,12 @@ test.describe('公开面', () => {
       out.focusControl = await e.focusControl('next');
 
       // 插入结构：表格与字段都走 InsertNode，段数与控件清单该立刻跟上。
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       out.insertTable = await e.insertTable({ rows: 2, cols: 2 });
       await settle();
       out.afterTable = e.paragraphs().length;
       await e.setText('控件');
-      await e.setCaret({ para: 0, offset: 2 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 2)));
       out.insertControl = await e.insertControl({ type: 'text', key: 'k', label: '值' });
       await settle();
       out.afterControl = e.text();
@@ -477,7 +477,7 @@ test.describe('公开面', () => {
       // 事件：订阅之后打字要收到 change
       let changes = 0;
       const off = e.on('change', () => { ++changes; });
-      await e.setCaret({ para: 0, offset: 0 });
+      await e.setCaret(Number(await e.diag.flowAt(0, 0)));
       await e.type('Z');
       await settle();
       off();

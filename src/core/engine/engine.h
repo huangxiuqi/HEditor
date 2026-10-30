@@ -605,6 +605,14 @@ public:
     bool setCaretAtPosition(const Position& p, bool extend = false);
 
     /**
+     * 与 setCaretAtPosition 同一条路，但不夹屏障：属性面板要能把光标停进只读字段。
+     *
+     * @param p 位置
+     * @returns true = 摆好了；未装载文档时为空
+     */
+    bool setCaretAtPositionPlain(const Position& p);
+
+    /**
      * 选区两端的位置。
      * @returns 选区
      */
@@ -1116,9 +1124,21 @@ public:
     void showCaret(bool on);
 
     /**
+     * 程序化插入：落点是全局流位置，插完重排重绘。
+     *
+     * 外部 API 的 insertText(flow, text) 走它：模板填充要"一次调用、一个撤销步、画面立刻更新"。
+     *
+     * @param flow 落点（全局流位置）
+     * @param utf8 要插入的文本
+     * @return true = 插进去了
+     */
+    bool insertTextAtFlow(FlowPos flow, const std::string& utf8);
+
+    /**
      * 编辑入口：坐标是 (段, 段内码点偏移)，落地前吸附到字素簇边界。
      *
-     * 含换行的文本按段落标记折开插入（一次提交、一步撤销），段文本里不含 U+000A。
+     * 只剩判据在用：产品面与 wasm 都改收流位置（见 insertTextAtFlow）。含换行的文本按
+     * 段落标记折开插入（一次提交、一步撤销），段文本里不含 U+000A。
      *
      * @param para 段号（块下标）
      * @param offset 段内码点偏移
@@ -1128,8 +1148,7 @@ public:
     bool insertTextUtf8(int para, size_t offset, const std::string& utf8);
 
     /**
-     * 插入并收尾（重排 + 重绘），与 typeTextAndRender 同一条路 —— 外部 API 的
-     * insertText(pos, text) 用它：模板填充要"一次调用、一个撤销步、画面立刻更新"。
+     * 插入并收尾（重排 + 重绘），与 typeTextAndRender 同一条路。
      *
      * @param para 段号（块下标）
      * @param offset 段内码点偏移
@@ -1137,26 +1156,6 @@ public:
      * @return true = 插进去了
      */
     bool insertTextAndRender(int para, size_t offset, const std::string& utf8);
-
-    /**
-     * 在指定位置插入一串码点。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param cps 要插入的码点
-     * @return true = 插进去了
-     */
-    bool insertCodepoints(int para, size_t offset, const std::vector<uint32_t>& cps);
-
-    /**
-     * 在指定位置插入一个码点。
-     *
-     * @param para 段号（块下标）
-     * @param offset 段内码点偏移
-     * @param cp 一个码点
-     * @return true = 插进去了
-     */
-    bool insertCodepoint(int para, size_t offset, uint32_t cp);
 
     /**
      * 在光标处插字 / 删字（删除按簇，不是按码点）

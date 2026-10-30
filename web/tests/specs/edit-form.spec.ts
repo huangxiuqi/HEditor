@@ -155,7 +155,7 @@ test.describe('编辑面：表单控件', () => {
 
       await probe.read('return await LOAD.form(0);');
       await probe.read('return await D.stopBlink();');
-      await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
       await probe.read('await D.present(); return true;');
       const form = await probe.read(lastInkLeft);
 
@@ -208,11 +208,11 @@ test.describe('编辑面：表单控件', () => {
         return cc.items[i] && cc.items[i].rects[0] ? cc.items[i].rects[0].x : 0;
       };
 
-      await probe.read('return await H.setCaret({ para: 0, offset: 6 });');  // 在 #0 里
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');  // 在 #0 里
       const a0 = await probe.read(bandAt(await rectX(0)));
       const a2 = await probe.read(bandAt(await rectX(2)));
 
-      await probe.read('return await H.setCaret({ para: 0, offset: 13 });');  // 在 #2 里
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 13)));');  // 在 #2 里
       const b0 = await probe.read(bandAt(await rectX(0)));
       const b2 = await probe.read(bandAt(await rectX(2)));
 
@@ -258,7 +258,7 @@ test.describe('编辑面：表单控件', () => {
       {
         await probe.read('return await LOAD.form(0);');
         await probe.read('return await D.stopBlink();');
-        await probe.read('return await H.setCaret({ para: 0, offset: 9 });');   // complaint [5,9) 的末尾
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 9)));');   // complaint [5,9) 的末尾
         for (let i = 0; i < 4; ++i) await probe.read(key('Backspace'));  // 真实键盘删光它
         await probe.read('await D.present(); return true;');
 
@@ -316,7 +316,7 @@ test.describe('编辑面：表单控件', () => {
       {
         await probe.read('return await LOAD.form(0);');
         await probe.read('return await D.stopBlink();');
-        await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
         await probe.read('await D.present(); return true;');
 
         const ord = await probe.read(`
@@ -360,7 +360,7 @@ test.describe('编辑面：表单控件', () => {
       {
         await probe.read('return await LOAD.form(0);');
         await probe.read('return await D.stopBlink();');
-        await probe.read('return await H.setCaret({ para: 0, offset: 6 });');   // 光标在 #0
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');   // 光标在 #0
         await probe.read('await D.present(); return true;');
         const on0 = await probe.read(bandAt(await rectX(0)));
         const on2 = await probe.read(bandAt(await rectX(2)));
@@ -387,7 +387,7 @@ test.describe('编辑面：表单控件', () => {
       // 小点：独立开关，与括号无关。它不占宽度 → 开关不该重排，只改像素。
       {
         await probe.read('return await LOAD.form(0);');
-        await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
         await probe.read('await D.present(); return true;');
         await probe.read('return await SET_DOTS(true);');
         const stDot = await probe.read('return D.editStats();');
@@ -443,7 +443,7 @@ test.describe('编辑面：表单控件', () => {
       //   旧的 Focused 档已经删掉，不能再靠"换字段"制造重排。
       await probe.read('return await LOAD.form(0);');
       await probe.read('return await D.stopBlink();');
-      await probe.read('return await H.setCaret({ para: 0, offset: 6 });');   // 光标在 #0（反复心悸）
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');   // 光标在 #0（反复心悸）
 
       // 把相位摆到"隐藏"，并且让引擎的账也进入隐藏态
       await probe.read('await D.showCaret(false); await D.present(); return true;');
@@ -487,10 +487,10 @@ test.describe('编辑面：表单控件', () => {
         await probe.read('return await SET_BRACKETS(true);');   // 括号开回来
         await probe.read('return await LOAD.form(0);');
         await probe.read('return await D.stopBlink();');
-        await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
         await probe.read('await D.present(); return true;');
 
-        await probe.read('return await H.setCaret({ para: 0, offset: 14 });');      // 换字段
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 14)));');      // 换字段
         const cst = await probe.read('return D.editStats();');
         // 整帧的尺寸：页宽就是帧宽，帧高 = 窗口页数 x 步距（与引擎的 frameHeight 同口径）。
         const fr = await probe.read(`const g = H.geometry(); const p = D.pagePx();
@@ -519,7 +519,7 @@ test.describe('编辑面：表单控件', () => {
         await probe.read('return await D.stopBlink();');
         // 表单样例：complaint[5,9) / duration[9,11) 只读 / aggravate[12,16)
         // aggravate 是最右一个可编辑字段 → 它行内最右的标记墨迹就是它的 ]。
-        await probe.read('return await H.setCaret({ para: 0, offset: 16 });');   // 「天」右边、`]` 左边
+        await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 16)));');   // 「天」右边、`]` 左边
         await probe.read('await D.present(); return true;');
 
         const cmp = await probe.read(`
@@ -557,7 +557,7 @@ test.describe('编辑面：表单控件', () => {
     {
       await probe.read('return await LOAD.form(0);');
       await probe.read('return await D.stopBlink();');
-      await probe.read('return await H.setCaret({ para: 0, offset: 12 });');   // #2 = aggravate [12,16)
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 12)));');   // #2 = aggravate [12,16)
 
       await probe.read(key('ArrowLeft'));                          //  真实键盘
       const afterLeft = await probe.read('return CARET();');
@@ -566,7 +566,7 @@ test.describe('编辑面：表单控件', () => {
                 `12/1 → ${afterLeft.offset}/${afterLeft.side}`);
 
       // 右走 6 步：13 14 15 16（到内容末尾就停住），单步跨度恒为 1
-      await probe.read('return await H.setCaret({ para: 0, offset: 12 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 12)));');
       const seq = [];
       for (let i = 0; i < 6; ++i) {
         await probe.read(key('ArrowRight'));
@@ -585,7 +585,7 @@ test.describe('编辑面：表单控件', () => {
       // 同一件事用"敲字"再走一遍（这条路径由打字触发）
       await probe.read('return await LOAD.form(0);');
       await probe.read('return await D.stopBlink();');
-      await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
       await probe.read('await D.showCaret(false); await D.present(); return true;');
       await probe.read(key('x'));                     //  真实键盘路径
       await probe.read('return await D.stopBlink();');
@@ -615,7 +615,7 @@ test.describe('编辑面：表单控件', () => {
 
     // 表单模式：可编辑字段内能打进去，且区间跟着变长
     await probe.read('return await LOAD.form(0);');
-    await probe.read('return await H.setCaret({ para: 0, offset: 6 });');
+    await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');
     const len0 = await probe.read('return Array.from(H.paragraph(0)).length;');
     await probe.read(key('测'));
     const len1 = await probe.read('return Array.from(H.paragraph(0)).length;');
@@ -665,7 +665,7 @@ test.describe('编辑面：表单控件', () => {
       //    看不到是哪一行 —— 因为整段是 eval 的字符串）。
       const seen = {};
       for (let off = 0; off <= total; ++off) {
-        await H.setCaret({ para: 0, offset: off });
+        await H.setCaret(Number(await H.diag.flowAt(0, off)));
         const cc = D.controls();
         const F = await PIX();
         const f = F.data;
@@ -720,7 +720,7 @@ test.describe('编辑面：表单控件', () => {
     //     （的"光标走了、旧括号还在"）。
     {
       await probe.read('return await LOAD.form(0);');
-      await probe.read('return await H.setCaret({ para: 0, offset: 6 });');   // k1 内
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 6)));');   // k1 内
       await probe.read('await D.stopBlink(); await D.present(); return true;');
 
       const beforeTab = await probe.read('return await D.selfCheck();');
@@ -765,7 +765,7 @@ test.describe('编辑面：表单控件', () => {
     // 程序化跳字段（探针/自动化入口，不再绑键盘）
     {
       await probe.read('return await LOAD.form(0);');
-      await probe.read('return await H.setCaret({ para: 0, offset: 5 });');
+      await probe.read('return await H.setCaret(Number(await H.diag.flowAt(0, 5)));');
       const f1 = await probe.read('await H.focusControl("next"); return D.editStats();');
       const c1 = await probe.read('return CARET();');
       const f2 = await probe.read('await H.focusControl("next"); return D.editStats();');

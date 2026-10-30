@@ -24,16 +24,33 @@ using namespace detail;
 
 using namespace detail;
 
+namespace {
+
+/**
+ * 流位置所属的段号。
+ *
+ * 块起点升序，二分即得；为了一个段号再投影一次文本坐标，等于把位置换回地址再换回来。
+ */
+int paraOfFlow(const std::vector<FlowPos>& bases, FlowPos f) {
+    const auto it = std::upper_bound(bases.begin(), bases.end(), f);
+    return it == bases.begin() ? 0 : static_cast<int>(it - bases.begin()) - 1;
+}
+
+}  // namespace
+
 /**
  * 落点判定：走模型层的能力表（树 + 流位置）。
  * 六个编辑入口与四个光标入口都调它，免得十来处各写一遍。
  */
-doc::EditCheck EditCommand::policyAt(TextPos p) const {
-    // 侧别再往下传了：位置自己归一次（见 flowAt）。不从控件下标反推 ——
-    //   同一个偏移上可能压着好几枚括号，反推会猜错。
-    const FlowPos f = pos().flowAt(p);
+doc::EditCheck EditCommand::policyAtFlow(FlowPos f) const {
     if (f < 0) return doc::EditCheck{false, "落点不在文档流里"};
     return doc::canEditAt(doc(), mode(), f);
+}
+
+doc::EditCheck EditCommand::policyAt(TextPos p) const {
+    // 侧别由 flowAt 归一次：同一个偏移上压着好几枚括号时，从控件下标反推会猜错。
+    //   只有按地址写的入口走这一条，内部命令直接给流位置。
+    return policyAtFlow(pos().flowAt(p));
 }
 
 doc::EditCheck EditCommand::policyErase(TextPos a, TextPos b) const {
@@ -50,11 +67,10 @@ doc::EditCheck EditCommand::policyErase(TextPos a, TextPos b) const {
     return doc::canEditRange(doc(), mode(), Range{base + rel_from, base + rel_to});
 }
 
-bool EditCommand::insertCodepoints(int para, size_t offset, const std::vector<uint32_t>& cps) {
-    if (cps.empty()) return false;
-    if (para < 0 || para >= static_cast<int>(blocks().size())) return false;
+bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>& cps) {
+    if (cps.empty() || at < 0 || !hasFlow()) return false;
     // 换行不能进段文本：段落边界只由段落标记表达，塞进一个 U+000A 会让段号出现两套算法
-    //   （按块取与按分隔符切），同一份文档给出不同的段数。吃字符串的两条公开入口已经在
+    //   （按块取与按分隔符切），同一份文档给出不同的段数。吃字符串的公开入口已经在
     //   含换行时折成节点，走到这里的换行只剩非法调用，整批拒绝。
     if (std::any_of(cps.begin(), cps.end(), [](uint32_t cp) { return cp == '\n' || cp == '\r'; })) {
         noteBlocked();
@@ -63,95 +79,68 @@ bool EditCommand::insertCodepoints(int para, size_t offset, const std::vector<ui
     // 落点就是光标（打字与缩进都走这里）而选区非空：这一次输入是"替换选中内容"。
     //   落到别处的插入（程序化插入）不动选区 —— 那种调用的坐标是按调用时的文档算出来
     //   的，删掉一段会让它整批一起过期。
-    if (pos().hasSelection()) {
-        const TextPos here = pos().caret();
-        if (para == here.para && offset == here.offset) return replaceSelectionWithText(cps);
-    }
+    if (at == pos().position().flow && pos().hasSelection()) return replaceSelectionWithText(cps);
     // 插入前必须吸附：否则一串 e + U+0301 中间被插进字符，基字与标记就分家了。
-    const size_t at = pos().snapToCluster(para, offset);
-
-    // 策略判定用的是吸附之后的位置 —— 判定用的位置和真正落笔的位置
-    //   必须是同一个。否则会出现"策略放行了一个它根本没看过的位置"这种漏洞：
-    //   吸附把 at 挪到簇边界之后，落笔点可能已经跨到另一个控件里去了。
-    const TextPos ins{para, at};
-    if (!policyAt(ins).allowed) {
-        noteBlocked();
-        return false;
-    }
-
-    // 落笔在树上：插入是一条步骤，经事务提交，块流随后由新树重编译出来。
-    // 落点的流位置由 (偏移, 侧别) 给出 —— 侧别取光标自己存的那个。
-    //   从控件下标反推（老的 flowPosAt）在多枚括号压在同一个偏移上时会猜错：空嵌套里
-    //   "最后一枚右括号之前"会被猜成"第一枚左括号之后"，字与光标一起插到别处去。
-    const FlowPos at_flow = pos().flowAt(ins);
-    if (at_flow < 0) {
+    //   判定用的位置与真正落笔的位置必须是同一个，所以吸附先做、判定后做。
+    const FlowPos landing = pos().snapFlowToCluster(at);
+    if (!policyAtFlow(landing).allowed) {
         noteBlocked();
         return false;
     }
     // 落点判定过了，再看这个控件收不收这些字：数值字段把非数字挡在入口，
     //   一个都没留下时按"这一下没成立"返回（不静默地吞掉整次输入）。
     std::vector<uint32_t> typed;
-    if (!filterTypedText(at_flow, cps, &typed)) {
+    if (!filterTypedText(landing, cps, &typed)) {
         noteBlocked();
         return false;
     }
     InsertText s;
-    s.at = at_flow;
+    s.at = landing;
     s.cps = typed;
     // 沿用落点左侧的字符格式：否则在粗体字中间敲出来的字不是粗的。
-    s.marks = marksAtFlow(at_flow, &s.styleRef);
+    s.marks = marksAtFlow(landing, &s.styleRef);
     std::vector<Step> steps;
-    pending_before_ = Range{};
-    pending_after_ = Range{};
-    pending_before_ = Range{at_flow, at_flow};
-    const FlowPos after = at_flow + static_cast<FlowPos>(typed.size());
+    const FlowPos after = landing + static_cast<FlowPos>(typed.size());
+    pending_before_ = Range{landing, landing};
     pending_after_ = Range{after, after};
     steps.push_back(Step{s});
-    if (!commit(std::move(steps), para)) {
+    if (!commit(std::move(steps), paraOfFlow(blockFlow(), landing))) {
         noteBlocked();
         return false;
     }
     // 落点 = 插入区间的终点，事务里已经算好了（tx.selection_after）—— 直接摆过去，
     //   不再"丢成一个码点偏移再猜侧别"。
-    // 段号不变、段内码点偏移整体后移：控件的开闭括号会跟着内容走，而段的码点里
-    //   没有它们，所以区间端点不必手工修。
     pos().setCaretAtFlow(after);
     return true;
 }
 
-bool EditCommand::insertCodepoint(int para, size_t offset, uint32_t cp) {
-    return insertCodepoints(para, offset, std::vector<uint32_t>{cp});
+bool EditCommand::insertTextAtFlow(FlowPos at, const std::string& utf8) {
+    if (!hasFlow() || at < 0) {
+        noteBlocked();
+        return false;
+    }
+    if (!hasLineBreak(utf8)) return insertCodepointsAtFlow(at, utf8ToCodepoints(utf8));
+    const std::vector<NodeSpec> nodes = nodesFromPlainText(utf8);
+    // 落点正好是光标且有选区：这一次输入是"替换选中内容"，与不含换行时同一条分派。
+    //   判等按流位置 —— 同一个 (段, 偏移) 上压着好几个插入点。
+    if (at == pos().position().flow && pos().hasSelection()) return pasteNodes(nodes);
+    if (!policyAtFlow(at).allowed) {
+        noteBlocked();
+        return false;
+    }
+    return insertNodesAtFlow(at, {}, Range{}, nodes);
 }
 
 bool EditCommand::insertTextUtf8(int para, size_t offset, const std::string& utf8) {
-    if (!hasLineBreak(utf8)) return insertCodepoints(para, offset, utf8ToCodepoints(utf8));
-    const TextPos at{para, offset};
-    const std::vector<NodeSpec> nodes = nodesFromPlainText(utf8);
-    // 落点正好是光标且有选区：这一次输入是"替换选中内容"，与不含换行时同一条分派。
-    if (at == pos().caret() && pos().hasSelection()) return pasteNodes(nodes);
-    return insertNodesAt(at, nodes);
+    return insertTextAtFlow(pos().flowAt(TextPos{para, offset}), utf8);
 }
 
 bool EditCommand::typeTextUtf8(const std::string& utf8) {
     if (!hasLineBreak(utf8)) {
-        return insertCodepoints(pos().caret().para, pos().caret().offset, utf8ToCodepoints(utf8));
+        return insertCodepointsAtFlow(pos().position().flow, utf8ToCodepoints(utf8));
     }
     // 落点就是光标，先把选区删掉再插 —— 与打字替换选中内容同一口径。
     return pasteNodes(nodesFromPlainText(utf8));
-}
-
-bool EditCommand::insertNodesAt(const TextPos& at, const std::vector<NodeSpec>& nodes) {
-    if (nodes.empty() || !hasFlow()) return false;
-    if (!policyAt(at).allowed) {
-        noteBlocked();
-        return false;
-    }
-    const FlowPos af = pos().flowAt(at);
-    if (af < 0) {
-        noteBlocked();
-        return false;
-    }
-    return insertNodesAtFlow(af, {}, Range{}, nodes);
 }
 
 bool EditCommand::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
@@ -362,7 +351,7 @@ void EditCommand::expandWholeUnits(FlowPos* from, FlowPos* to) const {
 EditCommand::BracketHit EditCommand::bracketBackspace(FlowPos* at) {
     if (at == nullptr || !hasFlow() || controls().empty()) return BracketHit::None;
     *at = -1;
-    const FlowPos cur = pos().selection().focus;
+    const FlowPos cur = pos().position().flow;
 
     const int open_before = controlStartingAt(cur - 1);
     if (open_before >= 0) {
@@ -409,7 +398,7 @@ EditCommand::BracketHit EditCommand::bracketBackspace(FlowPos* at) {
 EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
     if (at == nullptr || !hasFlow() || controls().empty()) return BracketHit::None;
     *at = -1;
-    const FlowPos cur = pos().selection().focus;
+    const FlowPos cur = pos().position().flow;
 
     // 闭括号左面：闭括号占 cur 那一格，于是这个控件的区间终点是 cur + 1。
     int ci = controlEndingAt(cur + 1);
@@ -462,7 +451,7 @@ EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
  * @return true = 删了
  */
 bool EditCommand::eraseInControl(bool left) {
-    const FlowPos cur = pos().selection().focus;
+    const FlowPos cur = pos().position().flow;
     if (!doc::canEditAt(doc(), mode(), cur).allowed) {
         noteBlocked();
         return false;
@@ -523,7 +512,7 @@ bool EditCommand::eraseInsideCaretControl(FlowPos from, FlowPos to) const {
     if (!hasFlow()) return false;
     // "光标在哪个控件里"与落点判据同一个查询面（ControlSpans）—— 两处各写一遍遍历的话，
     //   嵌套时"取最内层"的规则迟早会有一边写反。
-    const int ci = innermostControl(pos().selection().focus);
+    const int ci = innermostControl(pos().position().flow);
     if (ci < 0) return false;
     FlowPos lo = 0;
     FlowPos hi = 0;
@@ -563,7 +552,7 @@ bool EditCommand::backspace() {
     if (plan.blocked) return false;
     if (plan.handled) return true;
     if (!plan.steps.empty()) return commitErase(plan, "退格");
-    const FlowPos caret_before = pos().selection().focus;
+    const FlowPos caret_before = pos().position().flow;
 
     // 表单模式：一次删除只能发生在光标所在控件的内容里（见 eraseInControl）。
     //   它必须排在括号那四条规则之前 —— 那四条规则的"退到开括号左面""删掉空控件"在
@@ -596,8 +585,7 @@ bool EditCommand::backspace() {
 
     // 段首退格 = 并入上一段（跨段编辑）。策略拒绝时返回 false，与其它被拒编辑同一口径：
     //   宿主据此判断"没变"，光标也不会动。按括号规则搬过光标的那一下同样算变过。
-    if (p.offset == 0)
-        return mergeWithPreviousParagraph() || caret_before != pos().selection().focus;
+    if (p.offset == 0) return mergeWithPreviousParagraph() || caret_before != pos().position().flow;
 
     // 往回删一个簇，不是删一个码点。
     //   e + U+0301 会被一次删掉；只删 U+0301 会留下一个孤立的组合重音。
@@ -607,7 +595,7 @@ bool EditCommand::backspace() {
     if (!policyErase(TextPos{p.para, at_cp}, TextPos{p.para, p.offset}).allowed) {
         noteBlocked();
         // 光标已经搬过了（例如刚按括号规则进入控件）：搬了就是变了，别让宿主跳过重绘。
-        return caret_before != pos().selection().focus;
+        return caret_before != pos().position().flow;
     }
     // at_cp 与 p.offset 同段、且 at_cp < p.offset（簇吸附保证的），所以这是一个良构的
     //   删除区间。光标在右端：撤销时它要回到被删的那个字后面。
@@ -622,7 +610,7 @@ bool EditCommand::deleteForward() {
     if (plan.blocked) return false;
     if (plan.handled) return true;
     if (!plan.steps.empty()) return commitErase(plan, "前删");
-    const FlowPos caret_before = pos().selection().focus;
+    const FlowPos caret_before = pos().position().flow;
 
     // 与退格同一条：表单模式的删除不越过控件边界。
     if (mode() == EditMode::Form) return eraseInControl(/*left=*/false);
@@ -648,7 +636,7 @@ bool EditCommand::deleteForward() {
 
     const size_t len = blocks()[static_cast<size_t>(p.para)].cp_text.size();
     // 段末 Delete = 把下一段并进来（与"段首退格并入上一段"对称）。
-    if (p.offset >= len) return mergeWithNextParagraph() || caret_before != pos().selection().focus;
+    if (p.offset >= len) return mergeWithNextParagraph() || caret_before != pos().position().flow;
 
     size_t next = p.offset + 1;
     const size_t ceil_cp = pos().clusterCeilAt(p.para, p.offset);
@@ -657,7 +645,7 @@ bool EditCommand::deleteForward() {
 
     if (!policyErase(TextPos{p.para, p.offset}, TextPos{p.para, next}).allowed) {
         noteBlocked();
-        return caret_before != pos().selection().focus;
+        return caret_before != pos().position().flow;
     }
 
     return eraseOnTree(TextPos{p.para, p.offset}, TextPos{p.para, next}, "前删");
@@ -680,13 +668,20 @@ bool EditCommand::splitParagraph() {
     //   重绘，症状是"选中的内容已经没了，屏幕上还留着"。
     const bool consumed = !plan.steps.empty();
     if (consumed && !commitErase(plan, "分段")) return false;
-    TextPos p = pos().caret();
-    if (p.para < 0 || p.para >= static_cast<int>(blocks().size())) p.para = 0;
-    p.offset = pos().snapToCluster(p.para, p.offset);
+    const FlowPos at_flow = pos().snapFlowToCluster(pos().position().flow);
+    if (at_flow < 0) {
+        noteBlocked();
+        return consumed;
+    }
+    const int at_para = paraOfFlow(blockFlow(), at_flow);
+    if (at_para < 0 || at_para >= static_cast<int>(blocks().size())) {
+        noteBlocked();
+        return consumed;
+    }
 
     // 分段 = 在断点处插入一个段落分隔符，所以判据与"在这里插字"完全相同。
     //   判定用的位置与真正插标记的位置必须是同一个，安全阀也只该有一处。
-    if (!policyAt(p).allowed) {
+    if (!policyAtFlow(at_flow).allowed) {
         noteBlocked();
         return consumed;
     }
@@ -695,8 +690,8 @@ bool EditCommand::splitParagraph() {
     //   同格式），只有一条例外 —— 拆出来的后半段不该跟着强制分页。
     //   后半段由被替代的那枚标记结束，所以那一条例外要落到它身上；原段不带强制
     //   分页时不必动它（那样会平白多出一条内联覆盖）。
-    const NodeId mark_a = (p.para < static_cast<int>(blockSrc().size()))
-                              ? blockSrc()[static_cast<size_t>(p.para)].mark
+    const NodeId mark_a = (at_para < static_cast<int>(blockSrc().size()))
+                              ? blockSrc()[static_cast<size_t>(at_para)].mark
                               : kInvalidNodeId;
     const doc::Node* mk = doc::findNode(doc(), mark_a);
     ParaFormatPatch patch;
@@ -709,16 +704,7 @@ bool EditCommand::splitParagraph() {
             mark_marks = mp->marks;
         }
     }
-    // 位置由 (偏移, 侧别) 给出，不从控件下标反推。
-    //   反推在空控件处会猜错侧别，于是标记插到了别的控件里（"回车之后光标跑进第三个控件"）。
-    const FlowPos at_flow = pos().flowAt(p);
-    if (at_flow < 0) {
-        noteBlocked();
-        return consumed;
-    }
     std::vector<Step> steps;
-    pending_before_ = Range{};
-    pending_after_ = Range{};
     pending_before_ = Range{at_flow, at_flow};
     pending_after_ = Range{at_flow + 1, at_flow + 1};
     InsertParaMark s;
@@ -728,7 +714,7 @@ bool EditCommand::splitParagraph() {
     s.marks = mark_marks;
     steps.push_back(Step{s});
     if (mk != nullptr && isParagraphMark(mk->kind) &&
-        blocksFull()[static_cast<size_t>(p.para)].page_break_before) {
+        blocksFull()[static_cast<size_t>(at_para)].page_break_before) {
         SetParaMarkFormat clear_pbb;
         clear_pbb.id = mark_a;
         clear_pbb.para = patch;
@@ -740,7 +726,7 @@ bool EditCommand::splitParagraph() {
         clear_pbb.beforeMarks = mark_marks;
         steps.push_back(Step{clear_pbb});
     }
-    if (!commit(std::move(steps), p.para)) {
+    if (!commit(std::move(steps), at_para)) {
         noteBlocked();
         return consumed;
     }

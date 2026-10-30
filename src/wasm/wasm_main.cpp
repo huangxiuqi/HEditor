@@ -436,11 +436,11 @@ std::string benchRelayoutPaint(int runs) {
 bool typeText(const std::string& utf8) { return g_engine.typeTextAndRender(utf8); }
 
 /**
- * 在指定位置插入一段文本（模板填充）。与 typeText 一样自带重排与重绘，
+ * 在指定流位置插入一段文本（模板填充）。与 typeText 一样自带重排与重绘，
  *   所以命令表里它的呈现归属是 'self'。
  */
-bool insertTextAt(int para, int offset, const std::string& utf8) {
-    return g_engine.insertTextAndRender(para, static_cast<size_t>(offset), utf8);
+bool insertTextAtFlow(int flow, const std::string& utf8) {
+    return g_engine.insertTextAtFlow(static_cast<FlowPos>(flow), utf8);
 }
 bool backspaceText() { return g_engine.backspaceAndRender(); }
 bool deleteForwardText() { return g_engine.deleteForwardAndRender(); }
@@ -475,7 +475,11 @@ bool selectAll() { return g_engine.selectAllAndRender(); }
  * 整格选区。段号来自 hitTest 的 cellPara 字段 —— 宿主原样搬回来，不自己算几何。
  * 与 setSelection 的区别只在粒度：它是"单元格选区"，渲染铺满整格（含内边距与显式行高）。
  */
-bool selectCellAtPara(int para) { return g_engine.selectCellAtParaAndRender(para); }
+bool selectCellAtFlow(int flow) {
+    TextPos p{};
+    if (!g_engine.flowToTextPos(static_cast<FlowPos>(flow), &p)) return false;
+    return g_engine.selectCellAtParaAndRender(p.para);
+}
 
 /**
  * 按点选整格（三击）。点用文档坐标（磅），与 hitTest 同一个坐标系。
@@ -527,13 +531,22 @@ bool setImageLayout(int index, int layout) {
  * 地址 -> 位置：{ 段号, 段内偏移 } 换成全局流位置（码点）。
  *
  * 唯一的"猜侧别"处：地址里没有槽序号，同一偏移上压着几枚括号时按最内层投影取一个。
- *   要精确到某一枚括号，用地址入口 setCaretAt 的 field / side 修饰。
+ *   要精确到某一枚括号，用 flowAtSide 的槽序号，或者 flowAt 的控件下标。
  * 选区两端（select）收的是全局流位置，而外部 API 收的是段内位置：这个换算只在引擎里做 ——
  *   段间分隔符算不算一个位置、表格格里怎么数，这些口径不该由宿主猜。
  */
-int flowAt(int para, int offset) {
+int flowAt(int para, int offset, int field) {
     if (offset < 0) offset = 0;
-    return static_cast<int>(g_engine.flowPosAt(para, static_cast<size_t>(offset)));
+    return static_cast<int>(g_engine.flowPosAt(para, static_cast<size_t>(offset), field));
+}
+
+/**
+ * 地址 + 槽序号 → 位置。只给诊断与判据：位置入口一律收流位置，槽序号在那里是多余的 ——
+ *   每个边界各占一位，位置本身已经说清是哪一槽。同一个 (段, 偏移) 上要精确点某一槽时用它。
+ */
+int flowAtSide(int para, int offset, int side) {
+    if (offset < 0) offset = 0;
+    return static_cast<int>(g_engine.flowPosAtSide(para, static_cast<size_t>(offset), side));
 }
 
 /**
@@ -602,12 +615,18 @@ std::string caretPositionJson() {
 }
 
 /**
- * 按 Position 摆光标；成功之后补一次呈现。
+ * 按 Position 摆光标。
+ *
+ * 不在这里上屏：命令表把这条的呈现归给宿主（host），宿主收尾时统一 present。
+ *   这里再画一次会把脏矩形吃掉，宿主那一拍读到的是 0 x 0。
+ *
+ * plain 非零表示程序化定位：只把光标挪过去，不夹屏障（属性面板要能把光标停在只读字段里）。
+ *   用户落点那一路必须夹，否则"点不进去"与"摆得进去"两套规则并存。
  */
-bool setCaretPosition(int flow, int affinity) {
-    if (!g_engine.setCaretAtPosition(Position{static_cast<FlowPos>(flow), affinity})) return false;
-    g_engine.repaint();
-    return true;
+bool setCaretPosition(int flow, int affinity, int plain) {
+    const Position p{static_cast<FlowPos>(flow), affinity};
+    if (plain != 0) return g_engine.setCaretAtPositionPlain(p);
+    return g_engine.setCaretAtPosition(p);
 }
 
 /**
@@ -618,9 +637,8 @@ bool setCaretPosition(int flow, int affinity) {
  * 这边不夹屏障 —— 选区要能盖住只读区，否则拖不进去。
  */
 bool extendTo(int flow, int affinity) {
-    g_engine.setCaretAtPosition(Position{static_cast<FlowPos>(flow), affinity}, /*extend=*/true);
-    g_engine.repaint();
-    return true;
+    return g_engine.setCaretAtPosition(Position{static_cast<FlowPos>(flow), affinity},
+                                       /*extend=*/true);
 }
 
 /**
@@ -756,27 +774,6 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     }
     o << "}";
     return pk::checked(pk::hit_test::kSpec, o.str());
-}
-
-/**
- * 地址入口：按 (段, 偏移) 摆光标，修饰按需给。
- *
- * plain 非零表示程序化定位：只是把光标挪过去，不夹屏障（属性面板要能把光标停在只读字段里，
- *   判据也要能摆到任意位置）。用户落点那一路必须夹，否则"点不进去"与"摆得进去"两套规则并存。
- * field 是控件下标 —— 按归属定侧别，比槽序号稳（文档改短也不失配），判据与自动化用它；
- * side 是槽序号，折行处再用 line 说清哪一行。两者都给时归属优先。
- */
-void setCaretAt(int para, int offset, int field, int side, int line_aff, int plain) {
-    const size_t at = static_cast<size_t>(offset < 0 ? 0 : offset);
-    if (plain != 0) {
-        g_engine.setCaret(para, at);
-        return;
-    }
-    if (field != -1) {
-        g_engine.setCaretAt(para, at, field);
-        return;
-    }
-    g_engine.setCaretAtSideLine(para, at, side, line_aff);
 }
 
 /**
@@ -1861,7 +1858,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
 
     // 档 1：编辑与光标
     emscripten::function("typeText", &typeText);
-    emscripten::function("insertTextAt", &insertTextAt);
+    emscripten::function("insertTextAt", &insertTextAtFlow);
     emscripten::function("backspace", &backspaceText);
     emscripten::function("deleteForward", &deleteForwardText);
     emscripten::function("splitParagraph", &splitParagraph);
@@ -1874,7 +1871,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("caretToDocEnd", &caretToDocEnd);
     emscripten::function("moveCaretVertical", &moveCaretVertical);
     emscripten::function("selectAll", &selectAll);
-    emscripten::function("selectCellAtPara", &selectCellAtPara);
+    emscripten::function("selectCellAtFlow", &selectCellAtFlow);
     emscripten::function("cellSelectAt", &cellSelectAt);
     emscripten::function("selectWordAt", &selectWordAt);
     emscripten::function("selectParaAt", &selectParaAt);
@@ -1886,10 +1883,10 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("setWatermark", &setWatermark);
     emscripten::function("select", &select);
     emscripten::function("flowAt", &flowAt);
+    emscripten::function("flowAtSide", &flowAtSide);
     emscripten::function("textPosOf", &textPosOf);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);
-    emscripten::function("setCaretAt", &setCaretAt);
     emscripten::function("showCaret", &showCaret);
     emscripten::function("present", &present);
     emscripten::function("caretOffsetLive", &caretOffsetLive);

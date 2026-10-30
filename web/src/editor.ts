@@ -853,8 +853,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       return (Array.isArray(raw) ? raw : []) as FontInfo[];
     },
 
-    async insertText(pos, text) {
-      return edit('insertText', { para: pos.para, offset: pos.offset, s: String(text) });
+    async insertText(flow, text) {
+      return edit('insertText', { flow: flow | 0, s: String(text) });
     },
 
     async insertTable(opts) {
@@ -1238,12 +1238,11 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       // 先收起到选区左端：引擎那两条命令（Tab / Shift+Tab）改的是"把选区换成缩进"，
       //   而这里是"给这一段加缩进"。带着选区过去等于把用户选中的字删掉；收到右端则
       //   会把空格插进句子中间。两种都不对，所以收到左端再插。
-      const sel = selectionOf(link);
-      if (!sel.empty) {
-        const a = sel.anchor;
-        const f = sel.focus;
-        const left = a.para < f.para || (a.para === f.para && a.offset <= f.offset) ? a : f;
-        await caretOp('setCaretAt', { para: left.para, offset: left.offset, plain: 1 }, true);
+      const raw = (link.read('selectionReport') ?? {}) as { anchor?: number; focus?: number; empty?: boolean };
+      if (!raw.empty) {
+        const a = raw.anchor ?? 0;
+        const f = raw.focus ?? 0;
+        await caretOp('setCaretPosition', { flow: Math.min(a, f), plain: 1 }, true);
       }
       let changed = false;
       for (let i = 0; i < n; ++i) {
@@ -1260,18 +1259,14 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       return caretOf(link);
     },
 
-    async setCaret(pos, o?: SetCaretOptions) {
+    async setCaret(flow, o?: SetCaretOptions) {
       alive();
-      // 地址入口一条就够：给了侧别走"槽序号 + 行别"那支（夹屏障，与点击同档）；
-      //   没给就是 plain —— 只挪位置，属性面板要能把光标停进只读字段。
-      const args: Args = { para: pos.para, offset: pos.offset };
-      if (o?.side) {
-        args.side = o.side === 'after' ? 1 : 0;
-        args.line = o.line === 'last' ? 1 : 0;
-      } else {
-        args.plain = 1;
-      }
-      await caretOp('setCaretAt', args, true);
+      // 位置就是流位置：没有段号与偏移要换，也没有侧别要猜 —— 每个边界各占一位。
+      //   缺省 plain（只挪位置、不夹屏障）：属性面板要能把光标停进只读字段。
+      const args: Args = { flow: flow | 0 };
+      if (o?.line) args.affinity = o.line === 'last' ? 1 : 0;
+      args.plain = o?.plain === false ? 0 : 1;
+      await caretOp('setCaretPosition', args, true);
     },
 
     async moveCaret(step: CaretStep) {
@@ -1304,15 +1299,10 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       }
     },
 
-    async select(anchor, focus) {
+    async select(anchor, focus, affinity = 0) {
       // 只读只是"不许改文档"，光标与选区照样能动 —— 所以这里不看 readOnly。
-      // 段内位置 -> 流位置的换算在引擎里（selectByTextPos）；宿主不碰这个口径。
-      await caretOp('selectByTextPos', {
-        anchorPara: anchor.para,
-        anchorOffset: anchor.offset,
-        focusPara: focus.para,
-        focusOffset: focus.offset,
-      });
+      // 两端都是流位置，焦点端带行别（折行处它决定末端画在上一行还是下一行）。
+      await caretOp('select', { anchor: anchor | 0, focus: focus | 0, affinity });
     },
 
     async selectAll() {

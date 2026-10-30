@@ -323,18 +323,15 @@ const COMMANDS: Array<[string, string, string[], string]> = [
 
   // 选区与光标：选区的几条自己收尾；落光标、拖选、闪烁只改状态，要宿主补呈现
   ['selectAll',             'w', ['selectAll'],                                           'self'],
-  ['selectCellAtPara',      'w', ['selectCellAtPara'],                                    'self'],
+  ['selectCellAtFlow',      'w', ['selectCellAtFlow'],                                    'self'],
   ['cellSelectAt',          'w', ['cellSelectAt'],                                        'self'],
   ['selectWord',            'w', ['selectWordAt'],                                        'self'],
   ['selectPara',            'w', ['selectParaAt'],                                        'self'],
   // 拖拽移动：两条命令。能不能拖由 hit 一起答（同一次命中里带 drag 那两个键）。
   ['moveSelection',         'w', ['moveSelectionTo'],                                     'self'],
   ['moveImage',             'w', ['moveImageTo'],                                         'self'],
-  ['selectByTextPos',       'w', ['select', 'flowAt'],                                    'self'],
   ['select',                'w', ['select'],                                             'self'],
   ['clearSelection',        'w', ['clearSelection'],                                      'self'],
-  // 地址入口就这一条：修饰按需给（控件下标 / 槽序号 + 行别），都不给就是程序化定位。
-  ['setCaretAt',            'w', ['setCaretAt', 'showCaret'],                             'host'],
   ['caretPosition',         'r', ['caretPositionJson'],                                    'none'],
   ['setCaretPosition',      'w', ['setCaretPosition', 'showCaret'],                       'host'],
   ['extendTo',              'w', ['extendTo', 'showCaret'],                                'host'],
@@ -398,6 +395,8 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['caretVerticalNow',      'r', ['caretVerticalNow'],                                    'none'],
   ['caretBlockReversedNow', 'r', ['caretBlockReversedNow'],                               'none'],
   ['textPosOf',             'r', ['textPosOf'],                                          'none'],
+  ['flowAt',                'r', ['flowAt'],                                              'none'],
+  ['flowAtSide',            'r', ['flowAtSide'],                                          'none'],
   ['selectionReport',       'r', ['selectionReport'],                                     'none'],
   ['caretStyleJson',        'r', ['caretStyleJson'],                                      'none'],
   ['selectionStyleJson',    'r', ['selectionStyleJson'],                                  'none'],
@@ -1080,7 +1079,7 @@ const WRITE = collect('w', {
    */
   addFont: async (a) => { await loadFonts(a.list || [], a.mode || 'full'); },
 
-  insertText: (a) => mod.insertTextAt(a.para | 0, a.offset | 0, a.s),
+  insertText: (a) => mod.insertTextAt(a.flow | 0, a.s),
   type: (a) => mod.typeText(a.s),
   /**
    * 粘贴：片段（自家格式）与纯文本各一条，两条都自带重排与呈现。
@@ -1151,7 +1150,7 @@ const WRITE = collect('w', {
    */
   selectAll: () => mod.selectAll(),
   // 整格选区：段号来自 hit 的 cellPara 字段（引擎的几何结论），宿主原样搬回来。
-  selectCellAtPara: (a) => mod.selectCellAtPara(a.para | 0),
+  selectCellAtFlow: (a) => mod.selectCellAtFlow(a.flow | 0),
   // 三击：按点选整格。点不在表格里返回 false，宿主退回落光标。
   //   必须留在这里（命令表）：它会重画帧，而查询那条路不重贴脏页 —— 画面要等下一次
   //   闪烁相位才更新，那就是"点了要等一秒才选中"。
@@ -1166,30 +1165,14 @@ const WRITE = collect('w', {
   moveImage: (a) =>
     mod.moveImageTo(a.i | 0, Number(a.x), Number(a.y), a.rel ? 1 : 0, Number(a.dx || 0),
                     Number(a.dy || 0)),
-  // 外部 API 收 {段号, 段内偏移}；换算成全局流位置只在引擎里做（见 flowAt）。
-  //   地址解析出来的位置没有行别，给 0 让引擎按位置自己推。
-  selectByTextPos: (a) =>
-    mod.select(
-      mod.flowAt(a.anchorPara | 0, a.anchorOffset | 0),
-      mod.flowAt(a.focusPara | 0, a.focusOffset | 0),
-      0,
-    ),
   // 选区两端是流位置，焦点端带行别：折行处的末端靠它决定画在上一行还是下一行。
   select: (a) => mod.select(a.anchor | 0, a.focus | 0, a.affinity | 0),
   clearSelection: () => mod.clearSelection(),
   // 落光标的每一条入口都要无条件把相位拉回可见：宿主的落点路径就是"写位置、相位置可见、
   //   呈现"三步。漏掉相位那一步的症状是相位停在隐藏那半拍时落一次光标，光标不出现 ——
   //   这正是"点画布换字段后光标看不见"那个用户 bug 的一半。
-  // 地址入口：plain 是"只挪位置"（不夹屏障），其余三个是落点修饰。缺省值要在取整之前判：
-  //   undefined | 0 是 0，会把"没给"读成"给了一个默认修饰"，落点的夹取规则就反了。
-  setCaretAt: (a) => {
-    const field = a.field === undefined ? -1 : a.field | 0;
-    const side = a.side === undefined ? -1 : a.side | 0;
-    mod.setCaretAt(a.para | 0, a.offset | 0, field, side, a.line | 0, a.plain ? 1 : 0);
-    mod.showCaret(true);
-  },
   setCaretPosition: (a) => {
-    mod.setCaretPosition(a.flow | 0, a.affinity | 0);
+    mod.setCaretPosition(a.flow | 0, a.affinity | 0, a.plain ? 1 : 0);
     mod.showCaret(true);
   },
   // 拖选：把选区移动的那一端挪过去。与 setCaretPosition 同一对不变量（那边夹屏障，这边不夹）。
@@ -1533,6 +1516,10 @@ const READ = collect('r', {
   selectionReport: () => JSON.parse(mod.selectionReport()),
   // 流位置 -> 段内位置（选区两端的对外形状）。
   textPosOf: (a) => JSON.parse(mod.textPosOf(a.flow | 0)),
+  // 地址 -> 位置。位置入口一律收流位置，这两条是判据与诊断把文字坐标换成位置的唯一通道；
+  //   带槽序号的那条只在同一个 (段, 偏移) 压着好几槽时用。
+  flowAt: (a) => mod.flowAt(a.para | 0, a.offset | 0, a.field === undefined ? -1 : a.field | 0),
+  flowAtSide: (a) => mod.flowAtSide(a.para | 0, a.offset | 0, a.side | 0),
   // 样式现状：写入口是 caretStyle / selectionStyle（缺字段按现状补），读是这两条。
   caretStyleJson: () => JSON.parse(mod.caretStyleJson()),
   selectionStyleJson: () => JSON.parse(mod.selectionStyleJson()),

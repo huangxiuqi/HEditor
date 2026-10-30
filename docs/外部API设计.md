@@ -28,15 +28,15 @@
 | **A 只读展示** | 合同预览、报告归档页 | `createEditor` `open` `geometry` `scrollTo` `configure({mode:'readOnly'})` `on('error')` `destroy` |
 | **B 表单填写** | 病历、审批单、报关单 | `open` `focusControl` `setControlProp` `form` `on('change')` `save` `destroy` |
 | **C 富文本编辑** | 笔记、工单、模板 | `open` `setText` `type` `deleteBackward/Forward` `splitParagraph` `mergeParagraph` `undo/redo` `setIndent` `caret` `setCaret` `moveCaret` `select` `selectAll` `selection` `insertText` `on('change'/'selection'/'caret')` `save` |
-| **D 数据填充** | 批量生成合同、套打 | `open` `insertText(pos, text)` `setControlProp` `save` |
+| **D 数据填充** | 批量生成合同、套打 | `open` `insertText(flow, text)` `setControlProp` `save` |
 | **E 自动化与测试** | 无头探针、审计 | `editor.diag.*` |
 
 由此得出两条取舍：
 
 - **`clickAt` / `selectCell` / `hit` 不是产品 API**。现实里没有人"用坐标点一下"，那是输入层的活；
-  自动化要的是 `setCaret(pos)` 与 `focusControl(index)`。它们进 `diag`。
-- **`insertText(pos, text)` 是产品 API**（场景 D）—— 引擎里本来就有 `insertTextUtf8(para, offset)`，
-  只是没暴露。模板填充是最常见的集成方式，缺了它，使用者只能"先 setCaret 再 type"。
+  自动化要的是 `setCaret(flow)` 与 `focusControl(index)`。它们进 `diag`。
+- **`insertText(flow, text)` 是产品 API**（场景 D）—— 位置就是流位置，一次调用完成插入、
+  一步撤销、画面立刻更新。模板填充是最常见的集成方式，缺了它，使用者只能"先 setCaret 再 type"。
 
 ---
 
@@ -142,7 +142,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | `paragraph(i)` | D | 越界返回 `''`，读操作不抛 |
 | `paragraphs()` | D | 分段数组（导出 / 统计） |
 | `save()` | A B C D | 序列化成 JSON 文本 |
-| `insertText(pos, text)` | **D** | 在指定位置插入，进撤销栈 |
+| `insertText(flow, text)` | **D** | 在指定位置插入，进撤销栈 |
 
 ### 5.2 编辑（用户输入由输入层走同一条路）
 
@@ -205,9 +205,9 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | 签名 | 备注 |
 | --- | --- |
 | `caret()` | 同步读本地镜像 |
-| `setCaret(pos, opts?)` | `{ side?: 'before'\|'after', line?: 'first'\|'last' }` —— 合并原来 4 个方法 |
+| `setCaret(flow, opts?)` | `{ plain?: boolean, line?: 'first'\|'last' }` —— 缺省只挪位置、不夹屏障 |
 | `moveCaret(step)` | `'left'\|'right'\|'up'\|'down'\|'lineStart'\|'lineEnd'\|'docStart'\|'docEnd'`，合并 6 个 |
-| `select(anchor, focus)` / `selectAll()` / `clearSelection()` | |
+| `select(anchor, focus, affinity?)` / `selectAll()` / `clearSelection()` | 两端是流位置，第三个是焦点端行别 |
 | `focus()` | 把键盘焦点交回编辑器（工具栏、菜单用完要还回来；不滚视口） |
 | `selection()` | 同步读，含跨页矩形与单元格区间 |
 
