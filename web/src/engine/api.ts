@@ -286,13 +286,16 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['setRowSpec',            'w', ['setRowSpecAt'],                                         'self'],
   ['setTableSpec',          'w', ['setTableSpecAt'],                                       'self'],
   ['tableState',            'r', ['tableStateJson'],                                       'none'],
-  // 列宽 / 行高的拖拽：几何查询 + 两次落地。改列宽收整份宽度数组（拖一条边界改相邻两列），
-  //   与表格属性那三条同一档 —— 都是设计动作，只在文档模式放行。
+  // 列宽 / 行高的拖拽：先查栅格，拖动中问"实际会挪多少"，松手才落地。落地收的是
+  //   "第几条边界 + 位移" —— 相邻两列总宽不变、最右那条只加宽最后一列、尺寸下限都在
+  //   引擎里，宿主只报指针走了多少。
   ['tableGrid',             'r', ['tableGrid'],                                           'none'],
+  ['tableColShift',         'r', ['tableColShift'],                                       'none'],
+  ['tableRowShift',         'r', ['tableRowShift'],                                       'none'],
   // 拖动搬运的落点指示：跟着指针走，每帧问一次，但只读不写。
   ['dropSpot',              'r', ['dropSpot'],                                            'none'],
-  ['setTableColWidths',     'w', ['setTableColWidths'],                                   'self'],
-  ['setTableRowHeight',     'w', ['setTableRowHeight'],                                   'self'],
+  ['setTableColBoundary',   'w', ['setTableColBoundary'],                                 'self'],
+  ['setTableRowBoundary',   'w', ['setTableRowBoundary'],                                 'self'],
   // 水印跟着节记录走：读一条回填面板，写一条落成 SetSectionSpec（一步撤销）。
   ['watermark',             'r', ['watermarkJson'],                                       'none'],
   ['setWatermark',          'w', ['setWatermark'],                                        'self'],
@@ -1312,9 +1315,9 @@ const WRITE = collect('w', {
    */
   previewImageMove: (a) => mod.previewImageMoveAt(a.i | 0, Number(a.dx) || 0, Number(a.dy) || 0),
   clearImagePreview: () => mod.clearImagePreview(),
-  // 拖拽落地：列宽整份给（<= 0 的那一列保持自动），行高给磅值（<= 0 回到按内容）。
-  setTableColWidths: (a) => mod.setTableColWidths(a.handle | 0, a.widths || []),
-  setTableRowHeight: (a) => mod.setTableRowHeight(a.handle | 0, a.row | 0, Number(a.h) || 0),
+  // 拖拽落地：列边界给"第几条 + 磅位移"，行高同理。
+  setTableColBoundary: (a) => mod.setTableColBoundary(a.handle | 0, a.boundary | 0, Number(a.dx) || 0),
+  setTableRowBoundary: (a) => mod.setTableRowBoundary(a.handle | 0, a.row | 0, Number(a.dy) || 0),
   // 水印：颜色四个通道原样给（alpha 就是半透明），角度为负是逆时针。
   setWatermark: (a) => {
     const c = Array.isArray(a.color) ? a.color : [128, 128, 128, 128];
@@ -1374,6 +1377,11 @@ const READ = collect('r', {
    * 换算指针位置。不在表里时 ok 为假。
    */
   tableGrid: (a) => JSON.parse(mod.tableGrid(Number(a.x), Number(a.y))),
+  /**
+   * 指示线用：这个位移实际会挪多少（被下限挡住时小于指针位移）。
+   */
+  tableColShift: (a) => mod.tableColShift(a.handle | 0, a.boundary | 0, Number(a.dx) || 0),
+  tableRowShift: (a) => mod.tableRowShift(a.handle | 0, a.row | 0, Number(a.dy) || 0),
   dropSpot: (a) => JSON.parse(mod.dropSpot(Number(a.x), Number(a.y))),
   /**
    * 水印记录。键名与 setWatermark 的参数同一套，面板回填不必再翻译一次。

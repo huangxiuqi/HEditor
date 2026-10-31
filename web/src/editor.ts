@@ -937,15 +937,22 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       )) as TableGrid;
     },
 
-    async setTableColWidths(grid, widths) {
+    async setTableColBoundary(grid, boundary, dxPt) {
       alive();
-      const cols = Array.isArray(widths) ? widths.map((w) => Number(w)) : [];
-      // 列数对不上就不发：引擎照给定列宽排，多一条少一条都会把表排歪，
-      //   而"少一条"在画面上只表现为最后一列被拉满，看不出是宿主算错了。
-      if (cols.length !== Number(grid.cols.length) - 1) {
-        throw new Error('列宽数量与栅格列数不符：' + cols.length + ' / ' + (grid.cols.length - 1));
-      }
-      return edit('setTableColWidths', { handle: Number(grid.table), widths: cols });
+      return edit('setTableColBoundary', {
+        handle: Number(grid.table),
+        boundary: Number(boundary) | 0,
+        dx: Number(dxPt) || 0,
+      });
+    },
+
+    async setTableRowBoundary(grid, row, dyPt) {
+      alive();
+      return edit('setTableRowBoundary', {
+        handle: Number(grid.table),
+        row: Number(row) | 0,
+        dy: Number(dyPt) || 0,
+      });
     },
 
     async setWatermark(opts) {

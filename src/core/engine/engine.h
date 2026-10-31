@@ -1591,58 +1591,86 @@ public:
     std::string dropSpotJson(float x_pt_doc, float y_pt_doc) const;
 
     /**
-     * 这一点是不是压在表格内部的某条格线上（拖列宽 / 行高用）。
+     * 这一点是不是压在表格的某条格线上（拖列宽 / 行高用）。
      *
-     * 只有"内部"格线算：表格的左、右、下三条边是表格自己的宽高，不是两条相邻列（行）
-     * 之间的分界，拖它们没有"两边和不变"可说。判据与命中同一条 —— 命中在按下那一刻
-     * 只算一次，格线判定跟着它一起回来。
+     * 含表格的右边框与底边框：前者只有左边一列可改、表宽跟着走，后者改最后一行的高度。
+     * 判据与命中同一条 —— 命中在按下那一刻只算一次，格线判定跟着它一起回来。
      *
      * @param x_pt_doc 文档坐标 x（磅）
      * @param y_pt_doc 文档坐标 y（磅）
      * @param table 写回这张表的身份
-     * @param col 写回列边界序号（0 表示没有；n 表示第 n 条内部列边界）
+     * @param col 写回列边界序号（0 表示没有；n 表示第 n 条列边界，等于列数表示右边框）
      * @param row 写回行边界序号（-1 表示没有；n 表示第 n 行与第 n+1 行之间）
-     * @return true = 压在某条内部格线上
+     * @return true = 压在某条格线上
      */
     bool tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* table, int* col, int* row) const;
 
     /**
-     * 拖拽结束：把一张表的全部列宽钉成显式值（<= 0 的那一列保持自动）。
+     * 拖一条列边界：boundary 是第几条边界（1 起，等于列数表示右边框），dx 是磅位移。
      *
-     * @param handle 表格身份（tableGridJson 给的 table）
-     * @param widths 每列宽度（磅），按网格列序
+     * 收"拖了哪条线、走了多少"而不是一份算好的宽度：相邻两列总宽不变、最右那条只加宽
+     * 最后一列、列宽下限，都是文档模型对表格的约束（见 doc::shiftTableColumnBoundary）。
+     * 拖之前各列的实际宽度取自排版产物 —— 自动列宽在文档里没有磅值。
+     *
+     * @param handle 表格身份
+     * @param boundary 边界序号（1..列数）
+     * @param dx_pt 位移（磅，向右为正）
      * @return true = 改成了
      */
-    bool setTableColWidths(uint64_t handle, const std::vector<float>& widths);
+    bool setTableColBoundary(uint64_t handle, int boundary, float dx_pt);
 
     /**
      * 同上 + 重排 + 呈现。
      *
      * @param handle 表格身份
-     * @param widths 每列宽度（磅）
+     * @param boundary 边界序号
+     * @param dx_pt 位移（磅）
      * @return true = 改成了
      */
-    bool setTableColWidthsAndRender(uint64_t handle, const std::vector<float>& widths);
+    bool setTableColBoundaryAndRender(uint64_t handle, int boundary, float dx_pt);
 
     /**
-     * 拖拽结束：改一行的高度（<= 0 回到按内容）。
+     * 拖一条行边界：row 是逻辑行号，dy 是磅位移。
+     *
+     * 高度从排版产物的实际值起算，不取行记录里的设定值：行高是"不小于"，字多的时候实际
+     * 高度大于设定值，从设定值起算会让第一次拖动跳一下。
      *
      * @param handle 表格身份
      * @param row 逻辑行号
-     * @param h_pt 新高度（磅）
+     * @param dy_pt 位移（磅，向下为正）
      * @return true = 改成了
      */
-    bool setTableRowHeight(uint64_t handle, int row, float h_pt);
+    bool setTableRowBoundary(uint64_t handle, int row, float dy_pt);
 
     /**
      * 同上 + 重排 + 呈现。
      *
      * @param handle 表格身份
      * @param row 逻辑行号
-     * @param h_pt 新高度（磅）
+     * @param dy_pt 位移（磅）
      * @return true = 改成了
      */
-    bool setTableRowHeightAndRender(uint64_t handle, int row, float h_pt);
+    bool setTableRowBoundaryAndRender(uint64_t handle, int row, float dy_pt);
+
+    /**
+     * 同样的位移实际会挪多少：被下限挡住时小于指针位移。拖动过程中画指示线用。
+     *
+     * @param handle 表格身份
+     * @param boundary 边界序号（1..列数）
+     * @param dx_pt 指针位移（磅）
+     * @return 实际位移（磅）；表或边界不存在时为 NaN
+     */
+    float tableColShift(uint64_t handle, int boundary, float dx_pt) const;
+
+    /**
+     * 行边界版本：实际会加高多少。
+     *
+     * @param handle 表格身份
+     * @param row 逻辑行号
+     * @param dy_pt 指针位移（磅）
+     * @return 实际位移（磅）；表或行不存在时为 NaN
+     */
+    float tableRowShift(uint64_t handle, int row, float dy_pt) const;
 
     /**
      * 一个点上压着什么（右键菜单的判定）。
@@ -3120,6 +3148,27 @@ private:
      * 跨行拖选要按行列取矩形包络，光有流区间是取不出来的。
      */
     const LayoutCell* layoutCellAt(int para, const LayoutTable** table_out = nullptr) const;
+
+    /**
+     * 一张表当前各列的实际宽度（磅，按网格列序）。
+     *
+     * 取自排版产物：grid_cols 为空（自动列宽）时文档里没有磅值，只有排版算过之后才有。
+     *
+     * @param handle 表格身份
+     * @param widths 写回各列宽度
+     * @return true = 这张表已排进版面
+     */
+    bool tableColWidthsOf(uint64_t handle, std::vector<float>* widths) const;
+
+    /**
+     * 一行当前的实际高度（磅）。分页切开的几段加起来。
+     *
+     * @param handle 表格身份
+     * @param row 逻辑行号
+     * @param h_pt 写回高度
+     * @return true = 这一行已排进版面
+     */
+    bool tableRowHeightOf(uint64_t handle, int row, float* h_pt) const;
 
     /**
      * 重建结构索引（控件区间与段到格）。

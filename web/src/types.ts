@@ -2185,16 +2185,25 @@ export interface Editor {
   tableGrid(xPt: number, yPt: number): Promise<TableGrid>;
 
   /**
-   * 把一张表的列宽钉成显式值（拖完列边界之后落地用）。
+   * 拖一条列边界：boundary 是第几条边界（1 起，等于列数表示右边框），dxPt 是磅位移。
    *
-   * 传 tableGrid() 的那一份和每列一个宽度（磅，按栅格列序）。列数必须与栅格的列边界
-   * 数减一相同 —— 多一条少一条都会把表排歪，而"少一条"在画面上只表现为最后一列被
-   * 拉满，看不出是宿主算错了，所以这里直接拒绝。
+   * 收位移而不是一份算好的宽度：相邻两列总宽不变、最右那条只加宽最后一列、列宽下限
+   * 都是文档模型对表格的约束，在引擎里判；宿主只报指针走了多少。
    * @param grid 这一张表的栅格（tableGrid 的返回值）
-   * @param widths 每列宽度（磅）
+   * @param boundary 边界序号（1..列数）
+   * @param dxPt 位移（磅，向右为正）
    * @returns 有没有改
    */
-  setTableColWidths(grid: TableGrid, widths: number[]): Promise<boolean>;
+  setTableColBoundary(grid: TableGrid, boundary: number, dxPt: number): Promise<boolean>;
+
+  /**
+   * 拖一条行边界：row 是逻辑行号，dyPt 是磅位移。行高落成"不小于"。
+   * @param grid 这一张表的栅格
+   * @param row 逻辑行号
+   * @param dyPt 位移（磅，向下为正）
+   * @returns 有没有改
+   */
+  setTableRowBoundary(grid: TableGrid, row: number, dyPt: number): Promise<boolean>;
 
   /**
    * 改水印（第一节的页面设置）。只给要改的项，其余保持现状。

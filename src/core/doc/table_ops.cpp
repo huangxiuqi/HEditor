@@ -719,4 +719,28 @@ TableSteps splitCell(const Doc& doc, const FlowIndex& flow, const CellRef& cell)
     return out;
 }
 
+std::vector<float> shiftTableColumnBoundary(const std::vector<float>& widths, int boundary,
+                                            float dx_pt) {
+    const int n = static_cast<int>(widths.size());
+    if (n <= 0 || boundary < 1 || boundary > n) return widths;
+    std::vector<float> next = widths;
+    const size_t last = static_cast<size_t>(n - 1);
+    if (boundary == n) {
+        next[last] = std::max(kMinTableColWidthPt, widths[last] + dx_pt);
+        return next;
+    }
+    const size_t left_col = static_cast<size_t>(boundary - 1);
+    const size_t right_col = static_cast<size_t>(boundary);
+    const float total = widths[left_col] + widths[right_col];
+    const float floor_pt = std::min(kMinTableColWidthPt, total * 0.5f);
+    const float left = std::clamp(widths[left_col] + dx_pt, floor_pt, total - floor_pt);
+    next[left_col] = left;
+    next[right_col] = total - left;
+    return next;
+}
+
+float shiftTableRowHeight(float h0_pt, float dy_pt) {
+    return std::max(kMinTableRowHeightPt, h0_pt + dy_pt);
+}
+
 }  // namespace heditor::doc

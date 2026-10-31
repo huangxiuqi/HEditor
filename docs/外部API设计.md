@@ -293,7 +293,8 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | `describeTable(state)` | 把现状摊成属性面板的字段表（表 / 行 / 格三层在一张里）；纯数据，不读写文档 |
 | `applyTableForm(values)` | 按一份面板值改表格：只提交真的变了的层，一层里改几项也只算一次提交 |
 | `tableGrid(xPt, yPt)` | 点所在的表的栅格：表的身份、横向范围、列边界序列、**这一页**的行片段。拖列宽 / 行高要用它把指针位置换算成"哪一条线、拖到哪儿" |
-| `setTableColWidths(grid, widths)` | 把列宽钉成显式值（每列一个磅值）。列数必须与栅格的列边界数减一相同 —— 少一条在画面上只表现为最后一列被拉满，看不出是宿主算错了 |
+| `setTableColBoundary(grid, boundary, dxPt)` | 拖一条列边界：`boundary` 是第几条（1 起，等于列数表示右边框），`dxPt` 是磅位移。相邻两列总宽不变、最右那条只加宽最后一列、列宽下限都在引擎里判 |
+| `setTableRowBoundary(grid, row, dyPt)` | 拖一条行边界：`row` 是逻辑行号，`dyPt` 是磅位移。行高落成"不小于"，同样有下限 |
 
 三条边界，都不是"暂不支持"而是设计选择：合并要求选中的格子正好铺满一个矩形，且除左上角
 那一格以外都是空的（合并会删掉它们，有内容就是丢数据）；删行遇到行内纵向合并时拒绝（内容会

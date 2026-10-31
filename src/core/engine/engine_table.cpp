@@ -228,25 +228,77 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
     return false;
 }
 
-bool EditorEngine::setTableColWidths(uint64_t handle, const std::vector<float>& widths) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setTableGridCols(handle, widths);
+bool EditorEngine::tableColWidthsOf(uint64_t handle, std::vector<float>* widths) const {
+    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+        if (pt.handle != handle) continue;
+        if (pt.col_x.size() < 2) return false;
+        widths->clear();
+        widths->reserve(pt.col_x.size() - 1);
+        for (size_t i = 0; i + 1 < pt.col_x.size(); ++i) {
+            widths->push_back(pt.col_x[i + 1] - pt.col_x[i]);
+        }
+        return true;
+    }
+    return false;
 }
 
-bool EditorEngine::setTableColWidthsAndRender(uint64_t handle, const std::vector<float>& widths) {
-    if (!setTableColWidths(handle, widths)) return false;
+bool EditorEngine::tableRowHeightOf(uint64_t handle, int row, float* h_pt) const {
+    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+        if (pt.handle != handle) continue;
+        bool found = false;
+        float sum = 0.0f;
+        // 一行被分页切成几段时，几段加起来才是这一行的高度。
+        for (const PlacedRow& r : pt.placed) {
+            if (r.row != row) continue;
+            sum += r.h;
+            found = true;
+        }
+        if (!found) return false;
+        *h_pt = sum;
+        return true;
+    }
+    return false;
+}
+
+float EditorEngine::tableColShift(uint64_t handle, int boundary, float dx_pt) const {
+    std::vector<float> widths;
+    if (!tableColWidthsOf(handle, &widths)) return std::nanf("");
+    if (boundary < 1 || boundary > static_cast<int>(widths.size())) return std::nanf("");
+    const std::vector<float> next = doc::shiftTableColumnBoundary(widths, boundary, dx_pt);
+    return next[static_cast<size_t>(boundary - 1)] - widths[static_cast<size_t>(boundary - 1)];
+}
+
+float EditorEngine::tableRowShift(uint64_t handle, int row, float dy_pt) const {
+    float h0 = 0.0f;
+    if (!tableRowHeightOf(handle, row, &h0)) return std::nanf("");
+    return doc::shiftTableRowHeight(h0, dy_pt) - h0;
+}
+
+bool EditorEngine::setTableColBoundary(uint64_t handle, int boundary, float dx_pt) {
+    if (!loaded_) return false;
+    std::vector<float> widths;
+    if (!tableColWidthsOf(handle, &widths)) return false;
+    if (boundary < 1 || boundary > static_cast<int>(widths.size())) return false;
+    return edit_session_.edit.setTableGridCols(
+        handle, doc::shiftTableColumnBoundary(widths, boundary, dx_pt));
+}
+
+bool EditorEngine::setTableColBoundaryAndRender(uint64_t handle, int boundary, float dx_pt) {
+    if (!setTableColBoundary(handle, boundary, dx_pt)) return false;
     relayout();
     repaintAfterEdit();
     return true;
 }
 
-bool EditorEngine::setTableRowHeight(uint64_t handle, int row, float h_pt) {
+bool EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy_pt) {
     if (!loaded_) return false;
-    return edit_session_.edit.setTableRowHeight(handle, row, h_pt);
+    float h0 = 0.0f;
+    if (!tableRowHeightOf(handle, row, &h0)) return false;
+    return edit_session_.edit.setTableRowHeight(handle, row, doc::shiftTableRowHeight(h0, dy_pt));
 }
 
-bool EditorEngine::setTableRowHeightAndRender(uint64_t handle, int row, float h_pt) {
-    if (!setTableRowHeight(handle, row, h_pt)) return false;
+bool EditorEngine::setTableRowBoundaryAndRender(uint64_t handle, int row, float dy_pt) {
+    if (!setTableRowBoundary(handle, row, dy_pt)) return false;
     relayout();
     repaintAfterEdit();
     return true;

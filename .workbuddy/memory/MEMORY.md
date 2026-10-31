@@ -105,8 +105,11 @@
 - 注释硬线 = `lint_comments.py` 违规 0（R1~R13，`web/app` 也在扫描集）。
 - 浮动图框一律夹进版心（`clampFloatBoxToTextArea`）：排版、`imagePreviewPos`、写偏移三处共用；
   只夹预览会把出界值存进文档，下次拖动先空走。
-- 表格右边框 / 底边框也是格线（`i ∈ [1,n]` / `[0,n-1]`）；`setTableGridCols` 同时钉表宽，
-  表宽上限 = 内容区 + 右边距。宿主拖最右那条只改最后一列（没有下一列可分摊）。
+- 表格右边框 / 底边框也是格线（`i ∈ [1,n]` / `[0,n-1]`）；`setTableGridCols` 同时钉表宽。
+- 拖格线的规则全在模型层（`doc::shiftTableColumnBoundary` / `shiftTableRowHeight`）：相邻两列
+  总宽不变、最右那条只加宽最后一列、列宽 12 磅 / 行高 8 磅下限。命令收"第几条边界 + 位移"
+  （`setTableColBoundary` / `setTableRowBoundary`），宿主只报指针走了多少；指示线的位置问
+  `tableColShift` / `tableRowShift`（同一个函数算出的实际位移，拖到下限时线停住）。
 - 连页的条带边界按设计会切开一行：别想"把行挪到下一条带顶"来消掉 —— 那条规则让排版依赖
   页高，`edit_test` 的「分带与整带逐字节相同」会红，缝上还会行距变窄。脏页指纹要
   `dirty_hi + 1`（接缝那半行画在下一页）。

@@ -1,5 +1,5 @@
 /**
- * 表格的结构操作（修订层）：插删行列、合并、拆分。
+ * 表格的结构操作（修订层）：插删行列、合并、拆分，以及拖拽格线的尺寸规则。
  *
  * 表格行列操作的算法与网格推导共用同一套规则：
  * 这边按不可变修订产出步骤。不能复用同一份实现 —— 修订层没有"就地改名"这回事，改一格
@@ -7,6 +7,9 @@
  *
  * 一条共同的口径：结果永远是一批步骤（一个动作 = 一个事务 = 一步撤销）。跨行合并的格子被
  * 加宽、被吸收的格子被删掉，都是同一批里的几条最小步骤，不是一种新的步骤类型。
+ *
+ * 尺寸规则也在这里：一列能有多窄、拖一条边界之后哪几列变，是文档模型对表格的约束，
+ * 不是指针交互的一部分。宿主只报"拖了第几条边界、走了多少磅"。
  */
 #pragma once
 
@@ -179,5 +182,39 @@ TableSteps mergeCells(const Doc& doc, const FlowIndex& flow, const std::vector<C
  * @return 一批步骤
  */
 TableSteps splitCell(const Doc& doc, const FlowIndex& flow, const CellRef& cell);
+
+/**
+ * 列宽下限（磅）。比它更窄时格里的字会挤成一条竖线。
+ */
+inline constexpr float kMinTableColWidthPt = 12.0f;
+
+/**
+ * 行高下限（磅）。
+ */
+inline constexpr float kMinTableRowHeightPt = 8.0f;
+
+/**
+ * 拖一条列边界之后各列的宽度。
+ *
+ * 相邻两列总宽不变：拖一条边界不该把整张表撑宽或缩窄。最右那条边界只有左边一列可以改 ——
+ * 按两列分摊会把表宽钉在原处，拖起来像拖不动。
+ *
+ * 表本身比两倍下限还窄时，下限按"两列平分"退让，否则右侧会算出负宽度。
+ *
+ * @param widths 拖之前的各列宽度（磅）
+ * @param boundary 边界序号；等于 widths.size() 表示最右边那条
+ * @param dx_pt 位移（磅，向右为正）
+ * @return 新的列宽；boundary 越界时原样返回
+ */
+std::vector<float> shiftTableColumnBoundary(const std::vector<float>& widths, int boundary,
+                                            float dx_pt);
+
+/**
+ * 拖一条行边界之后的高度。
+ * @param h0_pt 拖之前的高度（磅）
+ * @param dy_pt 位移（磅，向下为正）
+ * @return 新高度（不小于 kMinTableRowHeightPt）
+ */
+float shiftTableRowHeight(float h0_pt, float dy_pt);
 
 }  // namespace heditor::doc

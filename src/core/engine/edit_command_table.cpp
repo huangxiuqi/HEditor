@@ -462,11 +462,11 @@ bool EditCommand::setTableSpec(const TablePatch& patch) {
 }
 
 /**
- * 把一张表的全部列宽钉成显式值。宽度 <= 0 的那一列保持 Auto（与拖拽无关的列原样保留）。
+ * 把一张表的全部列宽钉成显式值。宽度 <= 0 的那一列保持 Auto。
  *
- * 收的是算好的宽度：相邻两列总宽不变、最右那条只加宽最后一列、列宽下限这三条都在
- *   宿主的拖拽几何里（web/src/host/table-metrics.ts），这里只把表宽钉成各列之和。
- *   所以传进来的宽度不做下限校验 —— 下限由调用方保证。
+ * 唯一的调用方是拖列边界（EditorEngine::setTableColBoundary），宽度从排版产物里算好
+ *   传进来。下限在这里夹一次：模型里不存比 kMinTableColWidthPt 更窄的列，否则格里的字
+ *   会挤成一条竖线，而且那个值会原样写进文档。
  */
 bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& widths) {
     if (!hasFlow()) return false;
@@ -485,8 +485,13 @@ bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& wi
     next.grid_cols.reserve(widths.size());
     float sum = 0.0f;
     for (const float w : widths) {
-        next.grid_cols.push_back(w > 0.0f ? Length::abs(ptToEmu(w)) : Length{});
-        if (w > 0.0f) sum += w;
+        if (w <= 0.0f) {
+            next.grid_cols.push_back(Length{});
+            continue;
+        }
+        const float clamped = std::max(w, doc::kMinTableColWidthPt);
+        next.grid_cols.push_back(Length::abs(ptToEmu(clamped)));
+        sum += clamped;
     }
     // 表宽一起钉住。不钉的话表还是"撑满版心"：各列之和超过它时整体按比例缩回去，
     //   拖右边框那一下看起来什么都没发生（列宽写入成功、读回的值也对，画面没动）。
@@ -510,6 +515,7 @@ bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& wi
 
 /**
  * 改一行的高度。落成"不小于"：拖高之后内容多了仍能长，这是 Word 的行为。
+ * 下限在这里夹一次，模型里不存比它更矮的行。
  */
 bool EditCommand::setTableRowHeight(uint64_t handle, int row, float h_pt) {
     if (!hasFlow()) return false;
@@ -526,7 +532,7 @@ bool EditCommand::setTableRowHeight(uint64_t handle, int row, float h_pt) {
 
     RowSpec next = *cur;
     if (h_pt > 0.0f) {
-        next.height = Length::abs(ptToEmu(h_pt));
+        next.height = Length::abs(ptToEmu(std::max(h_pt, doc::kMinTableRowHeightPt)));
         next.height_rule = HeightRule::AtLeast;
     } else {
         next.height = Length{};

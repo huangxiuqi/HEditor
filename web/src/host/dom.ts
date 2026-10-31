@@ -20,7 +20,6 @@ import {
 } from './clipboard';
 import type { ContextTarget } from '../types';
 import { type CanvasStore, type ScrollGeometry } from './pages';
-import { columnWidthsAfterDrag, rowHeightAfterDrag } from './table-metrics';
 import {
   imeOf,
   pagesOf,
@@ -1031,14 +1030,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
   }
 
   /**
-   * 表格格线拖拽：压在内部格线上就接管整条手势，返回真表示"这一下不落光标"。
+   * 表格格线拖拽：压在格线上就接管整条手势，返回真表示"这一下不落光标"。
    *
    * 收设备像素（与输入层其他入口同一口径），内部折成磅。哪一条线来自命中（hit 的
-   *   gridTable / gridCol / gridRow），栅格几何则等真的动起来才取：那是一次往返，
+   *   gridTable / gridCol / gridRow），栅格几何等真的动起来才取：那是一次往返，
    *   压在按下这一拍上会把起手推到第一次移动之后（拖选与图片把手都因此断过）。
    *
-   * 格线上点一下不算拖：抬手时一次都没越界，就把这一下还给落点 —— 否则内部格线
-   *   会变成一小片"按下去什么也不发生"的死区。
+   * 这里只报"哪条线、走了多少磅"：哪些列跟着变、最右那条怎么处理、下限是多少，都是
+   *   文档模型对表格的约束，在引擎里判。指示线的高度也要问引擎，否则拖到下限时线还会走。
+   *
+   * 格线上点一下不算拖：抬手时一次都没越界就把这一下还给落点，否则格线会变成死区。
    * @param ptPx 文档坐标（设备像素）
    * @param h 这一下的命中（带格线三格）
    * @returns 接管了没有
@@ -1056,18 +1057,19 @@ export function createDomHost(o: DomHostOptions): DomHost {
     let last = start;
     let armed = false;
     let fetching = false;
-    let outWidths: number[] | null = null;
-    let outHeight = 0;
+    // 手势结束之后，迟到的回包不许再画线：抬手时线已经收起来了。
+    let stopped = false;
+    // 指示线要的是"实际会挪多少" —— 被下限挡住时比指针位移少。每帧至多问一次。
+    let wantShift: number | null = null;
+    let shiftRaf = 0;
     // 栅格几何：首次越界之后才取回来。
     let cols: number[] = [];
-    let widths0: number[] = [];
     let tableLeft = 0;
     let tableRight = 0;
     let pageTopPt = 0;
     let bandTop = 0;
     let bandBottom = 0;
     let rowEdge = 0;
-    let h0 = 0;
 
     /**
      * 画指示线：竖线给页内 x 与文档 y 区间，横线给页内 x 区间与文档 y。
@@ -1095,35 +1097,67 @@ export function createDomHost(o: DomHostOptions): DomHost {
       guide.style.display = 'block';
     };
 
+    /**
+     * 按实际位移画线。拿不到实际位移就按指针位移画 —— 宁可多挪一点，也不要线不动。
+     * @param shift 实际位移（磅）
+     */
+    const drawGuide = (shift: number): void => {
+      if (vertical) showGuide('col', tableLeft + cols[col] + shift, bandTop, bandBottom);
+      else showGuide('row', pageTopPt + rowEdge + shift, tableLeft, tableRight);
+    };
+
     const detach = (): void => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      stopped = true;
+      if (shiftRaf) {
+        cancelAnimationFrame(shiftRaf);
+        shiftRaf = 0;
+      }
+      wantShift = null;
       guide.style.display = 'none';
     };
 
     /**
-     * 按最新的指针位置算新尺寸并画线。
-     * @param q 指针位置（文档磅）
+     * 问一次"这个位移实际会挪多少"。按帧节流并且只留最新的值：指针事件比一帧密，
+     * 逐个问会在引擎前排队，指示线落后指针好几帧。
      */
-    const apply = (q: { x: number; y: number }): void => {
-      if (vertical) {
-        const dx = q.x - start.x;
-        outWidths = columnWidthsAfterDrag(widths0, col, dx);
-        showGuide('col', tableLeft + cols[col] + dx, bandTop, bandBottom);
-      } else {
-        const dy = q.y - start.y;
-        outHeight = rowHeightAfterDrag(h0, dy);
-        showGuide('row', pageTopPt + rowEdge + dy, tableLeft, tableRight);
-      }
+    const askShift = (): void => {
+      if (shiftRaf) return;
+      shiftRaf = requestAnimationFrame(() => {
+        shiftRaf = 0;
+        const want = wantShift;
+        wantShift = null;
+        if (!armed || stopped || want === null) return;
+        const args = vertical
+          ? { handle: table, boundary: col, dx: want }
+          : { handle: table, row, dy: want };
+        void then1(read(vertical ? 'tableColShift' : 'tableRowShift', args), (v: any) => {
+          if (stopped) return;
+          // 读失败（null）按指针位移画：返回 0 会让线卡在边界上一动不动。
+          const shift = v === null || v === undefined ? NaN : Number(v);
+          drawGuide(Number.isFinite(shift) ? shift : want);
+        });
+      });
     };
 
     /**
-     * 取一次栅格几何（列边界、宽度、这一页的行片段与上下范围）。
+     * 记下最新的指针位置，下一帧去问实际位移。
+     * @param q 指针位置（文档磅）
+     */
+    const apply = (q: { x: number; y: number }): void => {
+      wantShift = vertical ? q.x - start.x : q.y - start.y;
+      askShift();
+    };
+
+    /**
+     * 取一次栅格几何（列边界、这一页的行片段与上下范围）。
      */
     const fetchGeom = (): void => {
       fetching = true;
       void then1(read('tableGrid', { x: start.x, y: start.y }), (g: any) => {
         fetching = false;
+        if (stopped) return;
         if (!g || g.ok !== true || !Array.isArray(g.cols) || g.cols.length < 2) {
           detach();
           return;
@@ -1133,8 +1167,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
         const stepPt = pxToPt(gv.ph + gv.gap);
         pageTopPt = (g.page | 0) * stepPt;
         cols = (g.cols as any[]).map((v) => Number(v));
-        widths0 = [];
-        for (let i = 0; i + 1 < cols.length; i++) widths0.push(cols[i + 1] - cols[i]);
         tableLeft = Number(g.x);
         tableRight = tableLeft + Number(g.w);
         const rows: any[] = Array.isArray(g.rows) ? g.rows : [];
@@ -1143,7 +1175,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
         bandBottom = tail ? pageTopPt + Number(tail.y) + Number(tail.h) : bandTop;
         const at = rows.find((r) => Number(r.row) === row);
         rowEdge = at ? Number(at.y) + Number(at.h) : bandBottom - pageTopPt;
-        h0 = at ? Number(at.h) : 0;
         armed = true;
         apply(last);
       });
@@ -1174,14 +1205,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
         void input.placeAt(ptPx);
         return;
       }
-      if (vertical && outWidths) {
-        const w = outWidths;
-        void then1(writeOp('setTableColWidths', { handle: table, widths: w }),
-          () => afterEdit('setTableColWidths', 'user'));
-      } else if (!vertical && outHeight > 0) {
-        const hh = outHeight;
-        void then1(writeOp('setTableRowHeight', { handle: table, row, h: hh }),
-          () => afterEdit('setTableRowHeight', 'user'));
+      // 落地发的是指针位移，不是指示线上那个夹过的值：规则只在引擎里有一份，它按同一份
+      //   宽度算出同样的结果，夹两次也是同一个数。
+      if (vertical) {
+        const dx = last.x - start.x;
+        void then1(writeOp('setTableColBoundary', { handle: table, boundary: col, dx }),
+          () => afterEdit('setTableColBoundary', 'user'));
+      } else {
+        const dy = last.y - start.y;
+        void then1(writeOp('setTableRowBoundary', { handle: table, row, dy }),
+          () => afterEdit('setTableRowBoundary', 'user'));
       }
     };
     window.addEventListener('mousemove', onMove);

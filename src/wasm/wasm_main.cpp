@@ -975,23 +975,31 @@ std::string tableStateJson() { return g_engine.tableStateJson(); }
 std::string tableGrid(float x, float y) { return g_engine.tableGridJson(x, y); }
 
 /**
- * 拖拽结束：整份列宽落地。widths 是磅值数组（按网格列序），<= 0 的那一列保持自动。
+ * 拖拽结束：把一条列边界挪 dx 磅（boundary 从 1 起，等于列数表示右边框）。
  */
-bool setTableColWidths(int handle, val widths) {
-    std::vector<float> ws;
-    if (!widths.isUndefined() && !widths.isNull()) {
-        const int n = widths["length"].as<int>();
-        ws.reserve(static_cast<size_t>(n));
-        for (int i = 0; i < n; ++i) ws.push_back(widths[i].as<float>());
-    }
-    return g_engine.setTableColWidthsAndRender(static_cast<uint64_t>(handle), ws);
+bool setTableColBoundary(int handle, int boundary, float dx_pt) {
+    return g_engine.setTableColBoundaryAndRender(static_cast<uint64_t>(handle), boundary, dx_pt);
 }
 
 /**
- * 拖拽结束：改一行的高度（磅）。<= 0 表示回到按内容。
+ * 拖拽结束：把一行加高 dy 磅。
  */
-bool setTableRowHeight(int handle, int row, float h_pt) {
-    return g_engine.setTableRowHeightAndRender(static_cast<uint64_t>(handle), row, h_pt);
+bool setTableRowBoundary(int handle, int row, float dy_pt) {
+    return g_engine.setTableRowBoundaryAndRender(static_cast<uint64_t>(handle), row, dy_pt);
+}
+
+/**
+ * 拖动中画指示线：同样的位移实际会挪多少（被下限挡住时更少）。
+ */
+float tableColShift(int handle, int boundary, float dx_pt) {
+    return g_engine.tableColShift(static_cast<uint64_t>(handle), boundary, dx_pt);
+}
+
+/**
+ * 同上，行边界版本。
+ */
+float tableRowShift(int handle, int row, float dy_pt) {
+    return g_engine.tableRowShift(static_cast<uint64_t>(handle), row, dy_pt);
 }
 
 /**
@@ -1873,8 +1881,10 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("setTableSpecAt", &setTableSpecAt);
     emscripten::function("tableStateJson", &tableStateJson);
     emscripten::function("tableGrid", &tableGrid);
-    emscripten::function("setTableColWidths", &setTableColWidths);
-    emscripten::function("setTableRowHeight", &setTableRowHeight);
+    emscripten::function("setTableColBoundary", &setTableColBoundary);
+    emscripten::function("setTableRowBoundary", &setTableRowBoundary);
+    emscripten::function("tableColShift", &tableColShift);
+    emscripten::function("tableRowShift", &tableRowShift);
     emscripten::function("contextTargetJson", &contextTargetJson);
     emscripten::function("insertControlAt", &insertControlAt);
     emscripten::function("setControlSpecAt", &setControlSpecAt);

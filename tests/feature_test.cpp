@@ -11,6 +11,7 @@
 
 #include "core/doc/image_spec.h"
 #include "core/doc/section_spec.h"
+#include "core/doc/table_ops.h"
 #include "core/doc/textbuf.h"
 #include "core/engine/engine.h"
 #include "core/engine/page_scene.h"
@@ -239,10 +240,10 @@ int main() {
             }
         }
 
-        // 拖拽语义：相邻两列之和不变（表宽不变）。这里给 1:3 的比例，验它落成 1:3。
+        // 拖拽语义：宿主只报"第几条边界 + 多少磅"，相邻两列之和不变由引擎保证。
         const float table_w = pt0.w;
-        expectTrue(e.setTableColWidthsAndRender(handle, {table_w * 0.25f, table_w * 0.75f}),
-                   "把两列钉成 1:3");
+        expectTrue(e.setTableColBoundaryAndRender(handle, 1, table_w * 0.25f - col_w0),
+                   "把第一条列边界拖到表宽的 1/4 处");
         {
             const PlacedTable& a = e.layout().placed_tables.front();
             const float w0 = a.col_x[1] - a.col_x[0];
@@ -254,7 +255,8 @@ int main() {
                        "两列之和仍等于表宽（实际 " + std::to_string(w0 + w1) + "）");
             expectTrue(std::fabs(a.col_x[2] - table_w) < 0.01f, "最后一条列边界就是表宽");
         }
-        expectTrue(e.setTableRowHeightAndRender(handle, 0, 90.0f), "把第一行高钉成 90 磅");
+        expectTrue(e.setTableRowBoundaryAndRender(handle, 0, 90.0f - row_h0),
+                   "把第一行拖高到 90 磅");
         {
             const PlacedTable& a = e.layout().placed_tables.front();
             expectTrue(!a.placed.empty() && a.placed.front().h >= 89.0f,
@@ -270,9 +272,45 @@ int main() {
             const float h = a.placed.empty() ? 0.0f : a.placed.front().h;
             expectTrue(std::fabs(h - row_h0) < 0.6f, "撤销之后行高回到按内容");
         }
-        // 非文档模式拒绝：页面设置是设计动作。
+        // 下限：拖过头时第一列停在模型下限，右边那列吃掉剩下的宽度，表宽仍然不变。
+        expectTrue(e.setTableColBoundaryAndRender(handle, 1, -table_w), "把第一条列边界向左拖过头");
+        {
+            const PlacedTable& a = e.layout().placed_tables.front();
+            const float w0 = a.col_x[1] - a.col_x[0];
+            expectTrue(std::fabs(w0 - doc::kMinTableColWidthPt) < 0.05f,
+                       "第一列停在下限（实际 " + std::to_string(w0) + "，下限 " +
+                           std::to_string(doc::kMinTableColWidthPt) + "）");
+            expectTrue(std::fabs((a.col_x[2] - a.col_x[0]) - table_w) < 0.5f,
+                       "拖到下限时表宽仍然不变");
+        }
+        expectTrue(e.undoAndRender(), "撤销这一拖");
+
+        // 右边框：只有最后一列变宽，表宽跟着走。
+        expectTrue(e.setTableColBoundaryAndRender(handle, 2, 20.0f), "把右边框向右拖 20 磅");
+        {
+            const PlacedTable& a = e.layout().placed_tables.front();
+            expectTrue(std::fabs((a.col_x[1] - a.col_x[0]) - col_w0) < 0.6f, "第一列没动");
+            expectTrue(std::fabs((a.col_x[2] - a.col_x[0]) - (table_w + 20.0f)) < 0.6f,
+                       "表宽 +20 磅（实际 " + std::to_string(a.col_x[2] - a.col_x[0]) + "）");
+        }
+        expectTrue(e.undoAndRender(), "撤销右边框");
+
+        // 规则本身的边界：序号越界原样返回；表比两倍下限还窄时两列平分退让，
+        //   不能算出负宽度（JSON 导入的文档里可能有这种表）。
+        {
+            const std::vector<float> keep = doc::shiftTableColumnBoundary({40.0f, 40.0f}, 0, 10.0f);
+            expectTrue(keep[0] == 40.0f && keep[1] == 40.0f, "边界序号 0 原样返回");
+            const std::vector<float> narrow =
+                doc::shiftTableColumnBoundary({6.0f, 6.0f}, 1, 100.0f);
+            expectTrue(narrow[0] == 6.0f && narrow[1] == 6.0f,
+                       "比两倍下限窄的表：两列平分，不出现负宽度");
+            expectTrue(doc::shiftTableRowHeight(14.0f, -100.0f) == doc::kMinTableRowHeightPt,
+                       "行高拖过头停在下限");
+        }
+
+        // 非文档模式拒绝：改表结构是设计动作。
         e.setEditMode(EditMode::ReadOnly);
-        expectTrue(!e.setTableColWidths(handle, {120.0f, 120.0f}), "只读模式拒绝改列宽");
+        expectTrue(!e.setTableColBoundary(handle, 1, 5.0f), "只读模式拒绝拖列边界");
         e.setEditMode(EditMode::Document);
     }
 

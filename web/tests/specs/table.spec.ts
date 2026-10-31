@@ -572,7 +572,8 @@ test.describe('表格拖拽', () => {
     const res = await p.read<any>(`
       const g = ${JSON.stringify(pre.grid)};
       const w = g.w;
-      await H.setTableColWidths(g, [w * 0.25, w * 0.75]);
+      const first = g.cols[1] - g.cols[0];
+      await H.setTableColBoundary(g, 1, w * 0.25 - first);
       await H.flush();
       const again = await H.tableGrid(g.cols[0] + g.x + 2, g.rows[0].y + 2);
       const end = await H.tableGrid(g.x + g.w - 2, g.rows[0].y + 2);
@@ -585,22 +586,26 @@ test.describe('表格拖拽', () => {
           Math.abs(c[2] - c[0] - Number(res.w)) < 1.0,
           `表宽 ${res.w} → ${c[2] - c[0]}`);
 
-    // 反向：列数对不上要拒绝（多一条少一条都会把表排歪）。
-    const bad = await p.read<any>(`
+    // 反向：拖过头时第一列停在下限、右边那列吃掉剩下的宽度（不是缩成 0 或负数）。
+    const floor = await p.read<any>(`
       const g = ${JSON.stringify(pre.grid)};
-      let threw = false;
-      try { await H.setTableColWidths(g, [100]); } catch (e) { threw = true; }
-      return threw;`);
-    check('列宽数量与栅格不符时拒绝', bad === true, String(bad));
-
-    // 行高：行记录的 heightPt 落成"不小于"。
-    const row = await p.read<any>(`
-      await H.setTableRow({ heightPt: 60, heightRule: 'atLeast' });
+      await H.setTableColBoundary(g, 1, -g.w);
       await H.flush();
+      const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
+      return { cols: again.cols, w: again.w };`);
+    check('★ 拖过头：第一列停在下限 12 磅',
+          Math.abs(floor.cols[1] - floor.cols[0] - 12) < 0.5, JSON.stringify(floor.cols));
+    check('★ 拖过头：右边那列吃掉剩下的宽度、表宽不变',
+          Math.abs(floor.w - pre.grid.w) < 1.0, `表宽 ${pre.grid.w} → ${floor.w}`);
+
+    // 行高：同一条边界命令，落成"不小于"。
+    const row = await p.read<any>(`
       const g = ${JSON.stringify(pre.grid)};
+      await H.setTableRowBoundary(g, 0, 60);
+      await H.flush();
       const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
       return again.rows[0].h;`);
-    check('★ 行高钉到 60 磅之后，这一页量出来也不小于 60',
+    check('★ 行高拖高 60 磅之后，这一页量出来也不小于 60',
           Number(row) >= 59.0, String(row));
   });
 
@@ -657,6 +662,51 @@ test.describe('表格拖拽', () => {
     check('★ 拖底边框：最后一行变高了',
           tall.rows[tall.rows.length - 1].h >= last.h + dyPt - 2.0,
           `${last.h} → ${tall.rows[tall.rows.length - 1].h}，期望 +${dyPt}`);
+  });
+
+  test('拖过列宽下限：指示线停在边界上，不跟着指针一路往左', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
+    const geo = await p.read<any>(`
+      await H.setText('表前');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      await H.setCaret(7);
+      await H.flush();
+      const q = CARET();
+      const Z = ZOOM();
+      const g = await H.tableGrid(q.x / Z + 4, q.y / Z + 4);
+      const fr = FRAME().getBoundingClientRect();
+      await D.stopBlink();
+      return { g, left: fr.left, top: fr.top, z: Z };`);
+    const g = geo.g;
+    check('前置：两列三条边界', g.cols.length === 3, JSON.stringify(g.cols));
+
+    const lineX = geo.left + (g.x + g.cols[1]) * geo.z;
+    const midY = geo.top + (g.rows[0].y + g.rows[0].h / 2) * geo.z;
+    // 走够 300 磅：第一列在 12 磅处到底，指针还在继续往左。
+    const toX = lineX - 400;
+    await p.page.mouse.move(lineX, midY);
+    await p.page.mouse.down();
+    await p.page.mouse.move(toX, midY, { steps: 8 });
+    await p.page.waitForTimeout(200);
+    const during = await p.read<any>(`
+      const el = [...document.querySelectorAll('[data-role="grid-guide"]')][0];
+      const r = el.getBoundingClientRect();
+      return { left: r.left, shown: el.style.display !== 'none' };`);
+    // 指示线要报"实际会挪多少"：拖到下限之后指针还在走，线必须停在边界上。
+    check('★ 拖动中指示线在，且没有跟着指针走过下限',
+          during.shown === true && during.left - toX > 60,
+          `线 ${Number(during.left).toFixed(1)} vs 指针 ${toX.toFixed(1)}`);
+
+    await p.page.mouse.up();
+    await p.page.waitForTimeout(320);
+    const after = await p.read<any>(`
+      const g = ${JSON.stringify(g)};
+      const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
+      return again.cols;`);
+    check('★ 松手后第一列停在下限 12 磅',
+          Math.abs(after[1] - after[0] - 12) < 0.5, JSON.stringify(after));
   });
 
   test('压在表格内部格线上换光标：列边界 col-resize、行边界 row-resize', async ({ open }) => {
