@@ -520,6 +520,14 @@ else()
     add_executable(heditor_abi_probe tests/probe_engine_size.cpp)
     target_link_libraries(heditor_abi_probe PRIVATE heditor_core)
     heditor_target_flags(heditor_abi_probe)
+
+    # 分层快照探针（**不进 ctest**）：把一份文档 JSON 在修订、投影、排版三层里的实际
+    # 表示导出成 JSON。用途写在 tests/probe_layers.cpp 顶部。
+    add_executable(heditor_layer_probe tests/probe_layers.cpp)
+    target_link_libraries(heditor_layer_probe PRIVATE heditor_core)
+    target_compile_definitions(heditor_layer_probe PRIVATE
+                               HEDITOR_NATIVE_ASSET_DIR="${HEDITOR_ASSET_DIR}")
+    heditor_target_flags(heditor_layer_probe)
   endif()
 
 endif()
