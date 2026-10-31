@@ -76,7 +76,7 @@ std::string EditorEngine::describeControls() const {
     os.setf(std::ios::fixed);
     os.precision(2);
     os << "edit-mode=" << editModeName(mode_) << "  controls=" << controls_.size()
-       << "  blocked-edits=" << blocked_edits_ << "\n";
+       << "  blocked-edits=" << rejections_.count << "\n";
     for (int i = 0; i < controls_.size(); ++i) {
         const Control& c = controls_.at(i);
         os << "  #" << i << " " << controlKindName(c.kind) << " id=" << (c.id.empty() ? "-" : c.id)

@@ -795,4 +795,47 @@ test.describe('编辑面：表单控件', () => {
 
     await finishEdit(probe, consoleErrors, state);
   });
+
+  // 被拒的编辑要说得出原因。
+  //
+  // 只给一个累计计数时，在只读字段上敲字、在表单模式里按退格，界面上"什么都不发生"——
+  //   用户分不清是被拒了还是卡住了。这条钉的是那条通道本身：拒了就发 rejected，
+  //   带上原因类别与"拒在哪个字段"；没被拒就不许发（否则宿主会对着一次正常编辑弹提示）。
+  test('被拒的编辑发 rejected：只读字段带上「锁住」与字段下标', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await LOAD.form(0);
+      await H.configure({ mode: 'form' });
+      // 第一个字段是 patient_name（样例里可填）。先把它设成只读，再把光标放进去。
+      await H.setControlProp(0, 1, true);
+      await H.setCaret(7);
+      await H.flush();
+      const seen = [];
+      const off = H.on('rejected', (e) => seen.push(e));
+      const typed = await H.type('x');
+      await H.flush();
+      const afterReject = seen.slice();
+      // 反向一半：撤掉只读，同样的位置打得进去，而且不该再发。
+      await H.setControlProp(0, 1, false);
+      const seen2 = [];
+      const off2 = H.on('rejected', (e) => seen2.push(e));
+      const typed2 = await H.type('y');
+      await H.flush();
+      off();
+      off2();
+      return { typed, typed2, first: afterReject, second: seen2 };
+    `);
+    check('前提：只读字段里敲字没生效', r.typed === false, String(r.typed));
+    check('★ 被拒时发了 rejected', r.first.length >= 1, '事件 ' + r.first.length);
+    if (r.first.length >= 1) {
+      const e = r.first[0];
+      // 1 = readOnly、2 = formMode、3 = locked（见 codes.gen.ts 的 BLOCK_REASON_CODES）。
+      check('  原因类别是「锁住」', e.reason === 3, String(e.reason));
+      check('  指向那个字段', e.control === 0, String(e.control));
+      check('  带着那句原话', typeof e.detail === 'string' && e.detail.length > 0, e.detail);
+      check('  序号单调（非 0）', e.seq > 0, String(e.seq));
+    }
+    check('前提：撤掉只读之后能打字', r.typed2 === true, String(r.typed2));
+    check('★ 打得进去就不发 rejected', r.second.length === 0, '事件 ' + r.second.length);
+  });
 });

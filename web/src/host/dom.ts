@@ -19,7 +19,7 @@ import {
   writeToDataTransfer,
   writeToSystemClipboard,
 } from './clipboard';
-import type { ContextTarget } from '../types';
+import type { ContextTarget, RejectedEdit } from '../types';
 import { type CanvasStore, type ScrollGeometry } from './pages';
 import {
   imeOf,
@@ -173,6 +173,15 @@ export interface DomHostOptions {
   onEdit?(changed: boolean, source: ChangeSource): void;
 
   /**
+   * 一次编辑被拒（命令没生效、文档没变）。
+   *
+   * 拒的原因只有引擎知道：只读字段、模式不对、跨控件、整格被锁。不报的话，在只读字段上
+   *   打字就是"什么都不发生"—— 用户分不清是被拒了还是卡住了。
+   * @param rejection 拒绝记录（原因类别 + 原话 + 位置 + 序号）
+   */
+  onRejected?(rejection: RejectedEdit): void;
+
+  /**
    * 光标 / 选区变了（每拍收尾时发一次，宿主侧按"值变了才发"去重）。
    */
   onCaret?(): void;
@@ -265,6 +274,14 @@ export interface DomHost {
    * @param source 改动来自哪条路
    */
   afterEdit(opName: string, source: ChangeSource): Maybe<boolean>;
+
+  /**
+   * 命令没生效之后读一次拒绝记录，变了才报给宿主。
+   *
+   * 公开面（editor 的方法）与键盘路径（tryWrite）共用它：两个入口各记一个序号就会
+   *   把同一笔拒绝报两次。
+   */
+  reportRejection(): void;
 
   /**
    * 复制选区到系统剪贴板（选区为空时返回 false，剪贴板内容不变）。
@@ -489,6 +506,11 @@ export function createDomHost(o: DomHostOptions): DomHost {
   let disposed = false;
   let ready = false;
   let busy = false;
+  /**
+   * 上一次报出去的拒绝序号。只增，用来挡"同一笔拒绝被读两次"与"幂等无操作"。
+   */
+  let lastRejectionSeq = 0;
+
   let caretOn = true;
   // 拖动搬运期间把闪的那颗光标收起来：它与落点竖条同时出现时，页面上就是"两个光标"。
   let caretHidden = false;
@@ -778,6 +800,21 @@ export function createDomHost(o: DomHostOptions): DomHost {
     });
   }
 
+  /**
+   * 命令没生效时读一次拒绝记录，比序号：变了才报。
+   *
+   * 序号挡掉两类误报：幂等无操作（已经全粗再设粗）根本不产生拒绝；同一笔拒绝被几条
+   *   命令各自读到一次时只报一次。
+   */
+  function reportRejection(): void {
+    void then1(link.read('rejection'), (raw: unknown) => {
+      const r = (typeof raw === 'string' ? JSON.parse(raw) : raw) as RejectedEdit | null;
+      if (!r || !r.seq || r.seq <= lastRejectionSeq) return;
+      lastRejectionSeq = r.seq;
+      o.onRejected?.(r);
+    });
+  }
+
   // 剪贴板
 
   /**
@@ -796,9 +833,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
     };
     try {
       const r = writeOp(name, args);
-      return r && typeof (r as Promise<boolean>).then === 'function'
-        ? (r as Promise<boolean>).catch(failed)
-        : r;
+      if (r && typeof (r as Promise<boolean>).then === 'function') {
+        return (r as Promise<boolean>)
+          .then((changed) => {
+            if (!changed) reportRejection();
+            return changed;
+          })
+          .catch(failed);
+      }
+      if (!r) reportRejection();
+      return r;
     } catch (e) {
       return failed(e);
     }
@@ -1664,6 +1708,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     repaint,
     finish,
     afterEdit,
+    reportRejection,
     copy: async () => !!(await Promise.resolve(copyToClipboard(null))),
     cut: async () => !!(await Promise.resolve(cutToClipboard(null))),
     /**

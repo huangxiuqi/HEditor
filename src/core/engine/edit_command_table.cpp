@@ -65,13 +65,13 @@ bool EditCommand::caretIntoCell(NodeId table, int row, int col) {
 
 bool EditCommand::commitTableBatch(doc::TableSteps&& batch, int dirty_para) {
     if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         return false;
     }
     pending_before_ = pos().selection();
     pending_after_ = pending_before_;
     if (!commit(std::move(batch.steps), dirty_para)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -81,14 +81,14 @@ bool EditCommand::insertTableRow(bool below) {
     if (!hasFlow()) return false;
     // 改表结构是设计动作：表单模式在填值、只读模式不许改。
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     int row = 0;
     int col = 0;
     if (!currentTableCell(&cell, &row, &col)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     doc::TableSteps batch = doc::insertRow(doc(), flowIndex(), cell, below);
@@ -101,14 +101,14 @@ bool EditCommand::insertTableRow(bool below) {
 bool EditCommand::removeTableRow() {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     int row = 0;
     int col = 0;
     if (!currentTableCell(&cell, &row, &col)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     doc::TableSteps batch = doc::removeRow(doc(), flowIndex(), cell);
@@ -121,14 +121,14 @@ bool EditCommand::removeTableRow() {
 bool EditCommand::insertTableColumn(bool right) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     int row = 0;
     int col = 0;
     if (!currentTableCell(&cell, &row, &col)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     doc::TableSteps batch = doc::insertColumn(doc(), flowIndex(), cell, right);
@@ -141,14 +141,14 @@ bool EditCommand::insertTableColumn(bool right) {
 bool EditCommand::removeTableColumn() {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     int row = 0;
     int col = 0;
     if (!currentTableCell(&cell, &row, &col)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     doc::TableSteps batch = doc::removeColumn(doc(), flowIndex(), cell);
@@ -161,31 +161,31 @@ bool EditCommand::removeTableColumn() {
 bool EditCommand::mergeTableCells() {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const std::vector<CaretResolver::CellBlocks>& blocks_of_cells = pos().cellBlocks();
     if (blocks_of_cells.size() < 2) {
         // 没有整格选区就没有"要合并的那一片"：不替用户猜"和右边那一格并"。
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotApplicable);
         return false;
     }
     std::vector<doc::CellRef> cells;
     for (const CaretResolver::CellBlocks& cb : blocks_of_cells) {
         if (cb.empty() || cb.first < 0) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::NotApplicable);
             return false;
         }
         const CellNode* node =
             (view_.structure == nullptr) ? nullptr : view_.structure->cells_index.nodeAt(cb.first);
         if (node == nullptr) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::NotApplicable);
             return false;
         }
         const CellSlot& slot = node->slot;
         doc::CellRef ref;
         if (!doc::cellRefAt(doc(), slot.table, slot.row, slot.cell, &ref)) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::NotApplicable);
             return false;
         }
         cells.push_back(ref);
@@ -208,7 +208,7 @@ bool EditCommand::mergeTableCells() {
             }
         }
         if (!found) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::NotApplicable);
             return false;
         }
     }
@@ -220,14 +220,14 @@ bool EditCommand::mergeTableCells() {
 bool EditCommand::splitTableCell() {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     int row = 0;
     int col = 0;
     if (!currentTableCell(&cell, &row, &col)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     doc::TableSteps batch = doc::splitCell(doc(), flowIndex(), cell);
@@ -249,18 +249,18 @@ NodeId EditCommand::tableAtPara(int para) const {
 bool EditCommand::removeTableAtCaret() {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const NodeId id = tableAtPara(pos().caretBlock());
     if (id == kInvalidNodeId) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInTable);
         return false;
     }
     FlowPos lo = 0;
     FlowPos hi = 0;
     if (!flowIndex().intervalOf(id, &lo, &hi) || hi <= lo) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotApplicable);
         return false;
     }
     // 表是文档里唯一的内容时拒绝：删完一个块都不剩，光标没有能停的地方。
@@ -273,11 +273,11 @@ bool EditCommand::removeTableAtCaret() {
         last_b = span.last_block;
     }
     if (first_b <= 0 && last_b >= static_cast<int>(blocks().size()) - 1) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::WouldEmptyDocument);
         return false;
     }
-    if (!doc::canEditRange(doc(), mode(), Range{lo, hi}).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{lo, hi}); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     RemoveNode r;
@@ -288,7 +288,7 @@ bool EditCommand::removeTableAtCaret() {
     pending_after_ = Range{lo, lo};
     const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(lo);
@@ -298,12 +298,12 @@ bool EditCommand::removeTableAtCaret() {
 bool EditCommand::setCellSpec(const CellPatch& patch) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     if (!currentTableCell(&cell, nullptr, nullptr)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     const doc::Node* n = doc::findNode(doc(), cell.cell);
@@ -326,7 +326,7 @@ bool EditCommand::setCellSpec(const CellPatch& patch) {
     pending_after_ = pos().selection();
     const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -335,12 +335,12 @@ bool EditCommand::setCellSpec(const CellPatch& patch) {
 bool EditCommand::setRowSpec(const RowPatch& patch) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     if (!currentTableCell(&cell, nullptr, nullptr)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     const doc::Node* n = doc::findNode(doc(), cell.row);
@@ -369,7 +369,7 @@ bool EditCommand::setRowSpec(const RowPatch& patch) {
     pending_after_ = pos().selection();
     const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -378,12 +378,12 @@ bool EditCommand::setRowSpec(const RowPatch& patch) {
 bool EditCommand::setTableSpec(const TablePatch& patch) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef cell;
     if (!currentTableCell(&cell, nullptr, nullptr)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotInCell);
         return false;
     }
     const doc::Node* n = doc::findNode(doc(), cell.table);
@@ -409,7 +409,7 @@ bool EditCommand::setTableSpec(const TablePatch& patch) {
     pending_after_ = pos().selection();
     const int dirty = pos().caretBlock();
     if (!commit(std::move(steps), dirty)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -425,7 +425,7 @@ bool EditCommand::setTableSpec(const TablePatch& patch) {
 bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& widths) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const NodeId id = static_cast<NodeId>(handle);
@@ -461,7 +461,7 @@ bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& wi
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
     if (!commit(std::move(steps), pos().caretBlock())) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -474,7 +474,7 @@ bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& wi
 bool EditCommand::setTableRowHeight(uint64_t handle, int row, float h_pt) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     doc::CellRef ref{};
@@ -503,7 +503,7 @@ bool EditCommand::setTableRowHeight(uint64_t handle, int row, float h_pt) {
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
     if (!commit(std::move(steps), pos().caretBlock())) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -516,7 +516,7 @@ bool EditCommand::moveRange(FlowPos lo, FlowPos hi, FlowPos dest,
                             const std::vector<NodeSpec>& nodes) {
     if (!hasFlow() || nodes.empty()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     if (!(hi > lo)) return false;
@@ -541,7 +541,7 @@ bool EditCommand::moveRange(FlowPos lo, FlowPos hi, FlowPos dest,
     pending_before_ = pos().selection();
     pending_after_ = Range{cur, cur};
     if (!commit(std::move(steps), pos().blockForFlow(at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(cur);
@@ -554,7 +554,7 @@ bool EditCommand::moveRange(FlowPos lo, FlowPos hi, FlowPos dest,
 bool EditCommand::moveImage(NodeId id, const ImageSpec& spec, FlowPos dest) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const doc::Node* parent = doc::parentOf(doc(), id);
@@ -590,7 +590,7 @@ bool EditCommand::moveImage(NodeId id, const ImageSpec& spec, FlowPos dest) {
     pending_before_ = pos().selection();
     pending_after_ = Range{insert_at + 1, insert_at + 1};
     if (!commit(std::move(steps), pos().blockForFlow(insert_at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(insert_at + 1);
@@ -603,7 +603,7 @@ bool EditCommand::moveImage(NodeId id, const ImageSpec& spec, FlowPos dest) {
 bool EditCommand::setImageSpec(NodeId id, const ImageSpec& spec) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const doc::Node* n = doc::findNode(doc(), id);
@@ -621,7 +621,7 @@ bool EditCommand::setImageSpec(NodeId id, const ImageSpec& spec) {
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
     if (!commit(std::move(steps), pos().caretBlock())) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -633,7 +633,7 @@ bool EditCommand::setImageSpec(NodeId id, const ImageSpec& spec) {
 bool EditCommand::setWatermark(const WatermarkSpec& w) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const doc::Doc& d = doc();
@@ -655,7 +655,7 @@ bool EditCommand::setWatermark(const WatermarkSpec& w) {
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
     if (!commit(std::move(steps), 0)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;
@@ -667,7 +667,7 @@ bool EditCommand::setWatermark(const WatermarkSpec& w) {
 bool EditCommand::setSectionPaper(const Paper& paper, const SectionMargins& margins) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const doc::Doc& d = doc();
@@ -690,7 +690,7 @@ bool EditCommand::setSectionPaper(const Paper& paper, const SectionMargins& marg
     pending_before_ = pos().selection();
     pending_after_ = pos().selection();
     if (!commit(std::move(steps), 0)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     return true;

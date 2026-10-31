@@ -1279,6 +1279,21 @@ bool setWatermark(bool enabled, const std::string& text, float size_pt, int r, i
 int blockedEdits() { return static_cast<int>(g_engine.blockedEdits()); }
 
 /**
+ * 最近一次被拒的编辑：{"reason":N,"detail":"...","at":N,"control":N,"seq":N}。
+ *
+ * 命令返回假时宿主读它，才知道该提示什么 —— 只给一个累计次数的版本没法告诉用户
+ *   "这个字段是只读的"。seq 单调：与上一次相同表示没有新的拒绝（幂等无操作不算被拒）。
+ * @return 拒绝记录（JSON）
+ */
+std::string rejectionJson() {
+    const Rejection& r = g_engine.lastRejection();
+    std::ostringstream o;
+    o << "{\"reason\":" << static_cast<int>(r.reason) << ",\"detail\":\"" << jsonEscape(r.detail)
+      << "\",\"at\":" << r.at << ",\"control\":" << r.control << ",\"seq\":" << r.seq << "}";
+    return pk::checked(pk::rejection::kSpec, o.str());
+}
+
+/**
  * 控件列表 + 每个控件在页面坐标下的矩形（跨行会是多个）。
  * 前端拿它画 hover 提示、或者把 DOM 控件贴到正确位置。
  */
@@ -1894,6 +1909,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("linesJson", &linesJson);
     emscripten::function("describeControls", &describeControls);
     emscripten::function("blockedEdits", &blockedEdits);
+    emscripten::function("rejection", &rejectionJson);
     emscripten::function("loadTextDocument", &loadTextDocument);
     // 保存 / 打开：文档进出的唯一一条路（阶段 6 的落点）。序列化不经过宿主拼字符串 ——
     //   格式由 doc::serialize 一份实现说了算，宿主只搬字节。

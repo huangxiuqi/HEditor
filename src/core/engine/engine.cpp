@@ -930,7 +930,7 @@ void EditorEngine::refreshViews() {
     e.control_index = &projection_.structure.controls;
     e.mode = &mode_;
     e.tab_spaces = &cfg_.tab_spaces;
-    e.blocked_edits = &blocked_edits_;
+    e.rejections = &rejections_;
     edit_session_.edit.setView(e);
 }
 

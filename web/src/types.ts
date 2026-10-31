@@ -1491,6 +1491,47 @@ export interface EditorEvents {
    * 失败：fatal = 引擎整条不可用。降级也会发，同时上一条提示条。
    */
   error: { message: string; fatal: boolean };
+
+  /**
+   * 一次编辑被拒（命令没生效，文档没变）。
+   *
+   * reason 是类别（只读 / 模式不对 / 锁住 / 越界 …），detail 是引擎给的原话，control 是
+   *   拒在哪一个字段上（-1 = 不在字段里）。seq 单调递增：同一个 seq 只该发一次，
+   *   宿主拿去与上一次比就知道是不是"又拒了一次"。
+   *
+   * 与「成功但无改动」分开：那条不是失败（例如已经是粗体再设粗体），不发这个事件。
+   */
+  rejected: RejectedEdit;
+}
+
+/**
+ * 一次被拒的编辑。
+ */
+export interface RejectedEdit {
+  /**
+   * 拒绝类别（与引擎的 BlockReason 同序，见 codes.gen.ts 的 BLOCK_REASON_CODES）。
+   */
+  reason: number;
+
+  /**
+   * 引擎给的原因原话（给人看，不要解析）。
+   */
+  detail: string;
+
+  /**
+   * 拒的时候光标在哪（流位置）。
+   */
+  at: number;
+
+  /**
+   * 光标所在控件下标（-1 = 不在控件里）。
+   */
+  control: number;
+
+  /**
+   * 单调序号；0 表示库层自己拒的（只读模式），没有引擎记录。
+   */
+  seq: number;
 }
 
 /**

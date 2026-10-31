@@ -23,8 +23,93 @@
 #include "core/doc/node_id.h"
 #include "core/doc/range.h"
 #include "core/doc/step_types.h"
+#include "core/utils/api_codes.h"
 
 namespace heditor::doc {
+/**
+ * 一次编辑为什么没被允许。
+ *
+ * 宿主按它决定怎么提示（只读要灰按钮、模式不对要提示切换、锁住要说清是哪个字段），
+ *   reason 那句原话只是给人看的补充 —— 判据与界面都不该去解析那句话。
+ */
+enum class BlockReason : uint8_t {
+    /**
+     * 没有被拒（或者这一层不知道原因）。
+     */
+    None = 0,
+
+    /**
+     * 只读模式：整篇都不接受编辑。
+     */
+    ReadOnly,
+
+    /**
+     * 表单模式：只许填值，不许改结构（表、图片版式、页面设置）。
+     */
+    FormMode,
+
+    /**
+     * 目标被锁：只读控件、结构锁、整块被包住的只读控件。
+     */
+    Locked,
+
+    /**
+     * 这里没有可编辑的内容：控件外、光标屏障里、过滤器挡下的输入。
+     */
+    NotEditable,
+
+    /**
+     * 下标或位置越界。
+     */
+    OutOfRange,
+
+    /**
+     * 这里没有那条操作的对象（不在表里、不是控件、没有整格选区）。
+     */
+    NotApplicable,
+
+    /**
+     * 光标不在表格里。
+     */
+    NotInCell,
+
+    /**
+     * 这里没有表格（光标所在处不在一张表上）。
+     */
+    NotInTable,
+
+    /**
+     * 区间跨了控件边界：一次编辑不许跨两个字段。
+     */
+    CrossesControl,
+
+    /**
+     * 模型层拒绝：合并不成立、删到最后一列、值不合法。
+     */
+    ModelRefused,
+
+    /**
+     * 删完文档就空了（表是唯一内容、最后一个段落）。
+     */
+    WouldEmptyDocument,
+
+    /**
+     * 步骤没提交成功（宿主那一侧失败）。
+     */
+    HostRefused,
+
+    /**
+     * 文档是空的。
+     */
+    EmptyDocument,
+};
+
+// 序号就是协议：宿主按整数分支提示，枚举一改就会静默错位。
+static_assert(static_cast<int>(BlockReason::None) == codes::kBlockReasons[0].code &&
+                  static_cast<int>(BlockReason::EmptyDocument) == codes::kBlockReasons[13].code,
+              "BlockReason 的首末项与 codes::kBlockReasons 不一致");
+static_assert(codes::kBlockReasonCount == 14, "codes::kBlockReasons 的项数与 BlockReason 不一致");
+
 /**
  * 一次判定的回执。不允许时给出原因，说明是哪一层挡住的 —— 越界交互要靠它反馈，
  * 静默拒绝会让"点了没反应"变成 bug。
@@ -36,7 +121,12 @@ struct EditCheck {
     bool allowed = false;
 
     /**
-     * 不允许的原因（给界面做禁用态提示）。
+     * 不允许的类别（宿主按它分支）。
+     */
+    BlockReason code = BlockReason::None;
+
+    /**
+     * 不允许的原因原话（给人看，不要解析）。
      */
     std::string reason;
 };

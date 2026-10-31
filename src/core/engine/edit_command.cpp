@@ -43,14 +43,15 @@ int paraOfFlow(const std::vector<FlowPos>& bases, FlowPos f) {
  * 六个编辑入口与四个光标入口都调它，免得十来处各写一遍。
  */
 doc::EditCheck EditCommand::policyAtFlow(FlowPos f) const {
-    if (f < 0) return doc::EditCheck{false, "落点不在文档流里"};
+    if (f < 0) return doc::EditCheck{false, doc::BlockReason::OutOfRange, "落点不在文档流里"};
     return doc::canEditAt(doc(), mode(), f);
 }
 
 doc::EditCheck EditCommand::policyErase(FlowPos from, FlowPos to) const {
     // 端点由 clusterPrevFlow / clusterCeilFlow 给：两端都不含括号，也不会跨块 ——
     //   跨段的删除是"合并"，那是另一条命令，不从这里走。
-    if (from < 0 || to <= from) return doc::EditCheck{false, "删除区间不成立"};
+    if (from < 0 || to <= from)
+        return doc::EditCheck{false, doc::BlockReason::NotApplicable, "删除区间不成立"};
     return doc::canEditRange(doc(), mode(), Range{from, to});
 }
 
@@ -60,7 +61,7 @@ bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>
     //   （按块取与按分隔符切），同一份文档给出不同的段数。吃字符串的公开入口已经在
     //   含换行时折成节点，走到这里的换行只剩非法调用，整批拒绝。
     if (std::any_of(cps.begin(), cps.end(), [](uint32_t cp) { return cp == '\n' || cp == '\r'; })) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotEditable);
         return false;
     }
     // 落点就是光标（打字与缩进都走这里）而选区非空：这一次输入是"替换选中内容"。
@@ -70,15 +71,15 @@ bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>
     // 插入前必须吸附：否则一串 e + U+0301 中间被插进字符，基字与标记就分家了。
     //   判定用的位置与真正落笔的位置必须是同一个，所以吸附先做、判定后做。
     const FlowPos landing = pos().snapFlowToCluster(at);
-    if (!policyAtFlow(landing).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyAtFlow(landing); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     // 落点判定过了，再看这个控件收不收这些字：数值字段把非数字挡在入口，
     //   一个都没留下时按"这一下没成立"返回（不静默地吞掉整次输入）。
     std::vector<uint32_t> typed;
     if (!filterTypedText(landing, cps, &typed)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotEditable);
         return false;
     }
     InsertText s;
@@ -92,7 +93,7 @@ bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>
     pending_after_ = Range{after, after};
     steps.push_back(Step{s});
     if (!commit(std::move(steps), paraOfFlow(blockFlow(), landing))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     // 落点 = 插入区间的终点，事务里已经算好了（tx.selection_after）—— 直接摆过去，
@@ -103,7 +104,7 @@ bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>
 
 bool EditCommand::insertTextAtFlow(FlowPos at, const std::string& utf8) {
     if (!hasFlow() || at < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotApplicable);
         return false;
     }
     if (!hasLineBreak(utf8)) return insertCodepointsAtFlow(at, utf8ToCodepoints(utf8));
@@ -111,8 +112,8 @@ bool EditCommand::insertTextAtFlow(FlowPos at, const std::string& utf8) {
     // 落点正好是光标且有选区：这一次输入是"替换选中内容"，与不含换行时同一条分派。
     //   判等按流位置 —— 同一个 (段, 偏移) 上压着好几个插入点。
     if (at == pos().position().flow && pos().hasSelection()) return pasteNodes(nodes);
-    if (!policyAtFlow(at).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyAtFlow(at); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     return insertNodesAtFlow(at, {}, Range{}, nodes);
@@ -179,14 +180,15 @@ bool EditCommand::eraseAtomBeside(FlowPos cur, bool left) {
     const Pos p = flowIndex().posAt(f);
     const doc::Node* n = doc::findNode(doc(), p.container);
     if (n == nullptr || !isAtom(n->kind) || p.offset != 0) return false;
-    if (!doc::canEditRange(doc(), mode(), Range{f, f + 1}).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{f, f + 1});
+        !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     // 表单模式再加一道：整枚原子也必须落在光标所在的那个控件里（相邻字段的情形同
     //   eraseInsideCaretControl 的理由）。
     if (mode() == EditMode::Form && !eraseInsideCaretControl(f, f + 1)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::CrossesControl);
         return false;
     }
     const NodeBuild nb = removeAtomStep(doc(), flowIndex(), f);
@@ -224,8 +226,9 @@ bool EditCommand::eraseAtom(NodeId id) {
     if (!flowIndex().intervalOf(id, &at, &end) || end <= at) return false;
     const doc::Node* n = doc::findNode(doc(), id);
     if (n == nullptr || !isAtom(n->kind)) return false;
-    if (!doc::canEditRange(doc(), mode(), Range{at, at + 1}).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{at, at + 1});
+        !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     const NodeBuild nb = removeAtomStep(doc(), flowIndex(), at);
@@ -237,7 +240,7 @@ bool EditCommand::eraseAtom(NodeId id) {
     pending_before_ = pos().selection();
     pending_after_ = Range{at, at};
     if (!commit(std::move(steps), pos().blockForFlow(at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(at);
@@ -417,8 +420,8 @@ EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
  */
 bool EditCommand::eraseInControl(bool left) {
     const FlowPos cur = pos().position().flow;
-    if (!doc::canEditAt(doc(), mode(), cur).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditAt(doc(), mode(), cur); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     // 紧邻的是一枚原子就整枚删掉：原子是内容，与一个字符同类。
@@ -434,14 +437,14 @@ bool EditCommand::eraseInControl(bool left) {
     //   右端是光标自己（前删时是这一簇的上界）。括号不在区间里 —— 它不在两端之间。
     const FlowPos from = left ? pos().clusterPrevFlow(cur) : cur;
     const FlowPos to = left ? cur : pos().clusterCeilFlow(cur);
-    if (!policyErase(from, to).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyErase(from, to); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     // 端点可编辑还不够：两个字段紧挨着时，"光标在 c 的内容起点"与"删的是 b 的最后一个字"
     //   落在同一条流上 —— 判据必须落在光标所在的那个控件里，否则退格会从下一个字段里偷字。
     if (!eraseInsideCaretControl(from, to)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::CrossesControl);
         return false;
     }
     return eraseOnTree(from, to, left ? "退格" : "前删", /*caret_at_end=*/left);
@@ -541,8 +544,8 @@ bool EditCommand::backspace() {
     const FlowPos from = pos().clusterPrevFlow(cur);
     // 策略：整个删除区间必须落在同一个可编辑控件内。
     // 这一条同时挡掉两个方向 —— 从控件外往里删、从控件里往外删。
-    if (!policyErase(from, cur).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyErase(from, cur); !chk.allowed) {
+        noteBlocked(chk);
         // 光标已经搬过了（例如刚按括号规则进入控件）：搬了就是变了，别让宿主跳过重绘。
         return caret_before != pos().position().flow;
     }
@@ -585,8 +588,8 @@ bool EditCommand::deleteForward() {
 
     // 一个簇，不是一个码点：e + U+0301 要一起删。
     const FlowPos to = pos().clusterCeilFlow(cur);
-    if (!policyErase(cur, to).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyErase(cur, to); !chk.allowed) {
+        noteBlocked(chk);
         return caret_before != pos().position().flow;
     }
 
@@ -612,19 +615,19 @@ bool EditCommand::splitParagraph() {
     if (consumed && !commitErase(plan, "分段")) return false;
     const FlowPos at_flow = pos().snapFlowToCluster(pos().position().flow);
     if (at_flow < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return consumed;
     }
     const int at_para = paraOfFlow(blockFlow(), at_flow);
     if (at_para < 0 || at_para >= static_cast<int>(blocks().size())) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return consumed;
     }
 
     // 分段 = 在断点处插入一个段落分隔符，所以判据与"在这里插字"完全相同。
     //   判定用的位置与真正插标记的位置必须是同一个，安全阀也只该有一处。
-    if (!policyAtFlow(at_flow).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyAtFlow(at_flow); !chk.allowed) {
+        noteBlocked(chk);
         return consumed;
     }
 
@@ -669,7 +672,7 @@ bool EditCommand::splitParagraph() {
         steps.push_back(Step{clear_pbb});
     }
     if (!commit(std::move(steps), at_para)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return consumed;
     }
     // 新标记之后那一位 = 新段的第一个位置。段数变了，后缀复用随之作废（见 EditHost::commitEdit）。
@@ -685,7 +688,7 @@ bool EditCommand::mergeParagraphInto(int head) {
     if (head < 0 || head + 1 >= static_cast<int>(blocks().size())) return false;
     // 两块不在同一格：中间隔的是单元格边界，不是可删的段落标记（见 sameCellBlocks）。
     if (!sameCellBlocks(head, head + 1)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotApplicable);
         return false;
     }
 
@@ -699,8 +702,9 @@ bool EditCommand::mergeParagraphInto(int head) {
 
     // 权限按"这枚段落标记能不能被删"判：区间 [at_a, at_a + 1) 就是标记自己那一位。
     //   判的是标记那一位可不可编辑，不是光标落在哪 —— 光标在字段外、标记在字段内时能合。
-    if (!doc::canEditRange(doc(), mode(), Range{at_a, at_a + 1}).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{at_a, at_a + 1});
+        !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
 
@@ -746,7 +750,7 @@ bool EditCommand::mergeParagraphInto(int head) {
         steps.push_back(Step{ins});
     }
     if (!commit(std::move(steps), head)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(at_a);  // 被删掉的那枚段落标记的位置 = 合并点

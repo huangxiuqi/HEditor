@@ -270,6 +270,28 @@ inline constexpr int kCellVAlignCount =
 
 // clang-format off
 /**
+ * 编辑被拒的原因（与 doc::BlockReason 枚举同序）。
+ */
+inline constexpr EnumCode kBlockReasons[] = {
+    {"none", 0},
+    {"readOnly", 1},
+    {"formMode", 2},
+    {"locked", 3},
+    {"notEditable", 4},
+    {"outOfRange", 5},
+    {"notApplicable", 6},
+    {"notInCell", 7},
+    {"notInTable", 8},
+    {"crossesControl", 9},
+    {"modelRefused", 10},
+    {"wouldEmptyDocument", 11},
+    {"hostRefused", 12},
+    {"emptyDocument", 13},
+};
+
+inline constexpr int kBlockReasonCount = 14;
+
+/**
  * 行高规则（与 HeightRule 枚举同序）。
  */
 inline constexpr EnumCode kHeightRules[] = {

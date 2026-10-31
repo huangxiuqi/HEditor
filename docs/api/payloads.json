@@ -390,6 +390,32 @@
         }
       ]
     },
+    "rejection": {
+      "cxx": "rejectionJson",
+      "file": "src/wasm/wasm_main.cpp",
+      "keys": [
+        {
+          "name": "reason",
+          "kind": "num"
+        },
+        {
+          "name": "detail",
+          "kind": "str"
+        },
+        {
+          "name": "at",
+          "kind": "num"
+        },
+        {
+          "name": "control",
+          "kind": "num"
+        },
+        {
+          "name": "seq",
+          "kind": "num"
+        }
+      ]
+    },
     "controls": {
       "cxx": "controlsJson",
       "file": "src/wasm/wasm_main.cpp",

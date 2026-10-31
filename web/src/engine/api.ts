@@ -382,6 +382,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['bench',                 'r', ['benchRelayoutPaint'],                                  'none'],
 
   // 查询：自审与诊断。wasm 侧只有一条 auditCall，名字在第一列。
+  ['rejection',             'r', ['rejection'],                                           'none'],
   ['auditFrame',            'r', ['auditCall'],                                           'none'],
   ['auditBase',             'r', ['auditCall'],                                           'none'],
   ['auditPage',             'r', ['auditCall'],                                           'none'],
@@ -1519,6 +1520,8 @@ const READ = collect('r', {
   undoLimit: () => mod.undoLimit(),
   // 诊断面统一走 auditCall：wasm 那边只有这一条导出，名字与 engine.h 那段一一对应。
   //   这里仍按名字分开登记，是因为命令表本身要回答"哪条命令存在、它的载荷是什么形状"。
+  // 最近一次被拒的编辑：命令返回假之后宿主读它，才知道该提示什么。
+  rejection: () => JSON.parse(mod.rejection()),
   auditFrame: () => JSON.parse(mod.auditCall('auditFrame', 0)),
   auditBase: () => JSON.parse(mod.auditCall('auditBase', 0)),
   // 页自审：第 p 页的缓存 vs 从零光栅。帧与底图两条自审读的都是缓存，

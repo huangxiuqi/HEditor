@@ -1273,7 +1273,16 @@ public:
      *
      * @return 累计被策略拒掉的编辑次数
      */
-    long long blockedEdits() const { return blocked_edits_; }
+    long long blockedEdits() const { return rejections_.count; }
+
+    /**
+     * 最近一次被拒的编辑（原因类别 + 原话 + 位置 + 单调序号）。
+     *
+     * 宿主拿到"命令没生效"之后读它，就知道该提示什么；比 seq 与上一次相同则表示没有新的
+     *   拒绝（例如幂等无操作，那不算被拒）。
+     * @return 最近一次拒绝；从未拒过时 reason 为 None、seq 为 0
+     */
+    const Rejection& lastRejection() const { return rejections_.last; }
 
     /**
      * 撤销与重做：历史由会话持有，每格是一份旧修订。
@@ -3778,9 +3787,9 @@ private:
     EditMode mode_ = EditMode::Document;
 
     /**
-     * 累计被策略拒掉的编辑次数。
+     * 被拒记账：累计次数 + 最近一次的原因。
      */
-    long long blocked_edits_ = 0;
+    RejectionSink rejections_;
 
     /**
      * 上一次导出控件时被跳过的跨度数量（见 exportControls）。

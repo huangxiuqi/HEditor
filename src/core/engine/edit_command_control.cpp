@@ -166,8 +166,8 @@ bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_befo
     if (idx < 0) return false;
 
     // 结构操作的门：表单模式默认被 structureLock 锁住，文档模式放行（作者在设计表单）。
-    if (!doc::canDoStructureOp(doc(), mode(), id).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canDoStructureOp(doc(), mode(), id); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
 
@@ -205,7 +205,7 @@ bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_befo
     const int dirty = pos().blockForFlow(ref.run->range.start);
     // 段数可能变（控件里的段落标记没了，或者上提之后换了容器），所以走全量重编译。
     if (!commit(std::move(steps), dirty)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     // 落点 = 控件区间的起点：保留内容时那里正是它的第一枚内容。
@@ -266,7 +266,7 @@ bool EditCommand::posAfterParagraph(int para, Pos* out) const {
 bool EditCommand::commitInsert(FlowPos at, const NodeSpec& spec, FlowPos focus,
                                doc::MergeRun merge) {
     if (at < 0 || at > flowIndex().size()) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
     InsertNode in;
@@ -282,7 +282,7 @@ bool EditCommand::commitInsert(FlowPos at, const NodeSpec& spec, FlowPos focus,
     pending_after_ = Range{focus, focus};
     // 起始脏段按插入点算：表格带来的新段就从那里开始，之后的内容整体后移。
     if (!commit(std::move(steps), pos().blockForFlow(at), merge)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(focus);
@@ -293,23 +293,23 @@ bool EditCommand::insertTable(int rows, int cols, bool header) {
     if (!hasFlow()) return false;
     // 插入结构是设计动作：表单模式在填值、只读模式不许改，两者都不该长出新的表。
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     NodeSpec spec;
     if (!makeEmptyTableSpec(rows, cols, header, &spec)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         return false;
     }
 
     Pos at{};
     if (!posAfterParagraph(pos().caretBlock(), &at)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::NotApplicable);
         return false;
     }
     const FlowPos at_flow = flowIndex().flowAt(at);
     if (at_flow < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
     // 光标落进第一格：接着打字就是填这一格（不是落在表之前或表之后）。
@@ -350,7 +350,7 @@ bool EditCommand::insertTable(int rows, int cols, bool header) {
 bool EditCommand::insertControl(const ControlSpec& spec, const std::string& label) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
 
@@ -385,7 +385,7 @@ bool EditCommand::insertControl(const ControlSpec& spec, const std::string& labe
 
     const FlowPos at = pos().position().flow;
     if (at < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
     // 控件是行内容器，不切断段落：落点始终在光标处。
@@ -491,7 +491,7 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
     if (!hasFlow()) return false;
     // 改定义是设计动作：版式与字段结构归作者，填表的人只碰值。
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const ControlRef ref = controlRef(index);
@@ -501,7 +501,7 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
 
     ControlSpec next = *spec;
     if (!applyControlPatch(&next, patch, nullptr)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         return false;
     }
     // 选项被删掉时，指向它的值跟着清掉 —— 留着就是"值不在选项表里"的脏数据。
@@ -519,7 +519,7 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
     //   其余三类的内容由定义与值共同生成，定义变了就得整段重建。
     if (next.valueShape != ValueShape::Text) {
         if (!buildContentReplace(id, controlDisplayText(next, next.value), &steps)) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::ModelRefused);
             return false;
         }
     }
@@ -541,13 +541,13 @@ bool EditCommand::setControlValue(int index, const ControlValue& value) {
     // 业务只读：填表的人只能看。光标那条路由 insertableAtFlow 挡着，而弹层（下拉、日期）
     //   与脚本走的正是这里 —— 不拦就等于只读只管得住键盘。
     if (spec->readonly) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::Locked);
         return false;
     }
 
     std::string error;
     if (!controlValueValid(*spec, value, &error)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         return false;
     }
 
@@ -556,19 +556,19 @@ bool EditCommand::setControlValue(int index, const ControlValue& value) {
         // 文本类的值就是内容：比较与写入都落在内容上，记录上的 value 不参与。
         if (const TextDetail* td = textOf(*spec)) {
             if (td->filter == ContentFilter::Number && !numberTextValid(value.text)) {
-                noteBlocked();
+                noteBlocked(doc::BlockReason::ModelRefused);
                 return false;
             }
         }
         if (!buildContentReplace(id, value.text, &steps)) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::ModelRefused);
             return false;
         }
     } else {
         if (spec->value == value) return true;
         // 内容先换：它就是值的显示投影，两者在同一次提交里一起变。
         if (!buildContentReplace(id, controlDisplayText(*spec, value), &steps)) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::ModelRefused);
             return false;
         }
         SetControlValue scv;
@@ -596,7 +596,7 @@ bool EditCommand::toggleControl(int index, int option) {
 
     // 与 setControlValue 同一条：业务只读的控件勾不动。
     if (spec->readonly) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::Locked);
         return false;
     }
 
@@ -655,7 +655,7 @@ bool EditCommand::toggleControl(int index, int option) {
         const auto* ts = std::get_if<ControlSpec>(&target->payload);
         if (ts == nullptr) continue;
         if (!buildContentReplace(ch.first, controlDisplayText(*ts, ch.second), &steps)) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::ModelRefused);
             return false;
         }
         SetControlValue s;
@@ -675,7 +675,7 @@ bool EditCommand::toggleControl(int index, int option) {
 bool EditCommand::insertImage(const ImageSpec& spec) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     // 既没有资源、也没有像素尺寸与显示尺寸时拒绝：排版会退回一个 4:3 的默认框，
@@ -684,7 +684,7 @@ bool EditCommand::insertImage(const ImageSpec& spec) {
     const bool authored =
         spec.width.kind != LengthKind::Auto || spec.height.kind != LengthKind::Auto;
     if (spec.resource_id.empty() && !sized && !authored) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         return false;
     }
 
@@ -693,7 +693,7 @@ bool EditCommand::insertImage(const ImageSpec& spec) {
     node.image = spec;
     const FlowPos at = pos().position().flow;
     if (at < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
     // 图片占一个流位置，光标落到它之后 —— 紧接着敲字就是"图后面那段文字"。
@@ -704,7 +704,7 @@ bool EditCommand::resizeImage(NodeId id, float w_pt, float h_pt, bool continue_r
     if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return false;
     // 改图片尺寸是设计动作：表单模式在填值、只读模式不许改，两者都不该动版式。
     if (mode() != EditMode::Document) {
-        noteBlocked();
+        noteModeBlocked();
         return false;
     }
     const doc::Node* n = doc::findNode(doc(), id);

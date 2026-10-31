@@ -330,9 +330,6 @@ void EditorEngine::presentInternal(int first_page, int count) {
     raster_fill_ms_ = 0.0;
     raster_glyph_ms_ = 0.0;
 
-    const int page_px_h = pagePxHeight();
-    const int step = page_px_h + pageGapPx();
-
     const int total_pages = std::max(1, stats_.page_count);
     if (first_page < 0) first_page = 0;
     if (first_page > total_pages - 1) first_page = total_pages - 1;
@@ -647,7 +644,7 @@ void EditorEngine::recordCaretStats() {
     //   focusedControlIndex（面板/探针看到的必须与实际落笔的字段一致）。
     edit_stats_.edit_mode = static_cast<int>(mode_);
     edit_stats_.caret_control = focusedControlIndex();
-    edit_stats_.blocked_edits = blocked_edits_;
+    edit_stats_.blocked_edits = rejections_.count;
     edit_stats_.caret_index = edit_session_.caret.cpAtFlow(caret());
     for (int i = 0; i < edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size());
          ++i) {

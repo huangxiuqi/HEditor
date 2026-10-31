@@ -9496,6 +9496,33 @@ int main() {
         //   却从括号与可编辑判定里消失。这条把"跳过"钉死在 0。
         expectTrue(e69.auditControls() == 0, "★ 插入与重做之后没有控件被跳过（实际 " +
                                                  std::to_string(e69.auditControls()) + "）");
+
+        // 被拒的原因要留得下来：只读字段上敲字，宿主得知道"是被拒了，而且因为这个字段只读"。
+        //   只留一个累计计数的话，界面只能"什么都不发生"。
+        //   要在表单模式下试：文档模式是作者态，只读只是填表的约束，作者照样改得动。
+        {
+            e69.setEditMode(EditMode::Form);
+            expectTrue(e69.setControlProp(0, ControlProp::Readonly, true), "把字段设成只读");
+            const FlowPos in_ctrl69 = e69.controls().at(0).range.start + 1;
+            e69.setCaretAtFlowPlain(in_ctrl69);
+            const std::string before69 = e69.blocks()[0].textUtf8();
+            const long long seq_before = e69.lastRejection().seq;
+            expectTrue(!e69.typeTextUtf8("x"), "只读字段里敲字被拒");
+            const Rejection& rej69 = e69.lastRejection();
+            expectTrue(rej69.reason == doc::BlockReason::Locked,
+                       "★ 拒绝原因是「锁住」（实际序号 " +
+                           std::to_string(static_cast<int>(rej69.reason)) + "）");
+            expectTrue(rej69.seq > seq_before, "拒绝序号前进了");
+            expectTrue(rej69.control == 0,
+                       "拒绝记录指向那个字段（实际 " + std::to_string(rej69.control) + "）");
+            expectTrue(!rej69.detail.empty(), "拒绝带着那句原话");
+            expectTrue(e69.blocks()[0].textUtf8() == before69, "文档没有被改动");
+            // 反向一半：把只读撤掉，同样的位置必须能打进字，而且不再留下新的拒绝。
+            expectTrue(e69.setControlProp(0, ControlProp::Readonly, false), "撤掉只读");
+            const long long seq_ok = e69.lastRejection().seq;
+            expectTrue(e69.typeTextUtf8("x"), "撤掉只读之后能打字");
+            expectTrue(e69.lastRejection().seq == seq_ok, "打得进去就不记拒绝");
+        }
     }
 
     if (runSection(70)) std::printf("\n[70] 表格：格内换行、跨页切片、连页切片与命中\n");

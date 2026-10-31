@@ -56,6 +56,8 @@ TABLES = {
                      'name-code', 'Record<string, number>'),
     'kHeightRules': ('HEIGHT_RULE_CODES', '行高规则（与 HeightRule 枚举同序）。', 'name-code',
                      'Record<string, number>'),
+    'kBlockReasons': ('BLOCK_REASON_CODES', '编辑被拒的原因（与 BlockReason 枚举同序）。',
+                      'name-code', 'Record<string, number>'),
 }
 
 

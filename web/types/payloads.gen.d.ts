@@ -118,6 +118,14 @@ export interface Watermark {
   angle: number;
 }
 
+export interface Rejection {
+  reason: number;
+  detail: string;
+  at: number;
+  control: number;
+  seq: number;
+}
+
 export interface Controls {
   mode: number;
   count: number;
@@ -341,6 +349,7 @@ export interface Payloads {
   imageList: ImageList;
   imageHit: ImageHit;
   watermark: Watermark;
+  rejection: Rejection;
   controls: Controls;
   lines: Lines;
   bracketSlots: BracketSlots;

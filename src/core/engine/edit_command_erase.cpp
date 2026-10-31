@@ -73,8 +73,8 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     }
     // 结构操作的门与删单个控件同一把尺子：表单模式默认锁住，文档模式放行。
     for (const WholeControl& u : units) {
-        if (!doc::canDoStructureOp(doc(), mode(), u.id).allowed) {
-            noteBlocked();
+        if (const doc::EditCheck chk = doc::canDoStructureOp(doc(), mode(), u.id); !chk.allowed) {
+            noteBlocked(chk);
             return {};
         }
     }
@@ -197,15 +197,16 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
     }
     // 判定与实际删除同一把尺子：判的是整个区间能不能编辑，删的是同一个区间。
     //   跨段的区间在这里第一次被放行 —— 档 1 的 policyErase 只管同段。
-    if (!doc::canEditRange(doc(), mode(), Range{from, to}).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{from, to});
+        !chk.allowed) {
+        noteBlocked(chk);
         plan.blocked = true;
         return plan;
     }
     // 表单模式还有一道更严的门：选区删除不许碰到任何一枚控件括号（见 rangeWithinOneControl）。
     //   能力表只管"两端能不能编辑"，管不到"中间包住了谁的边界"。
     if (mode() == EditMode::Form && !rangeWithinOneControl(from, to)) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::CrossesControl);
         plan.blocked = true;
         return plan;
     }
@@ -230,7 +231,7 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
         }
         plan.steps = eraseCellContents(from, to);
         if (plan.steps.empty()) {
-            noteBlocked();
+            noteBlocked(doc::BlockReason::ModelRefused);
             plan.blocked = true;
         }
         return plan;
@@ -244,7 +245,7 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
     if (!plan.steps.empty()) return plan;
     plan.steps = eraseFlowSteps(from, to);
     if (plan.steps.empty()) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::ModelRefused);
         plan.blocked = true;
     }
     return plan;
@@ -607,7 +608,7 @@ bool EditCommand::commitErase(const SelectionErase& plan, const char* label) {
     pending_after_ = Range{plan.at, plan.at};
     steps = plan.steps;
     if (!commit(std::move(steps), pos().blockForFlow(plan.at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(plan.at);
@@ -647,7 +648,7 @@ bool EditCommand::replaceSelectionWithText(const std::vector<uint32_t>& cps) {
     steps.push_back(Step{s});
 
     if (!commit(std::move(steps), pos().blockForFlow(plan.at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     pos().setCaretAtFlow(after);

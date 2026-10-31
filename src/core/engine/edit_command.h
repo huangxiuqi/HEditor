@@ -67,12 +67,65 @@ public:
 };
 
 /**
+ * 一次被拒的编辑。
+ *
+ * reason 是给宿主分支用的类别，detail 是策略层算出来的那句原话（谁拒的、哪个字段）。
+ *   两者都要：界面按 reason 决定怎么提示，detail 让"只读字段上敲字没反应"变成
+ *   "patient_name 是只读字段"。at / control 给的是"拒在哪里"，宿主用它定位到具体字段。
+ */
+struct Rejection {
+    /**
+     * 为什么拒。None 表示还没有拒过。
+     */
+    doc::BlockReason reason = doc::BlockReason::None;
+
+    /**
+     * 策略层给的原话（可能为空）。
+     */
+    std::string detail;
+
+    /**
+     * 拒的时候光标在哪（流位置）。
+     */
+    FlowPos at = 0;
+
+    /**
+     * 光标所在控件下标（-1 = 不在控件里）。
+     */
+    int control = -1;
+
+    /**
+     * 单调序号：宿主比它就知道"这一下又被拒了没有"。
+     */
+    long long seq = 0;
+};
+
+/**
+ * 被拒记账：计数 + 最近一次。
+ *
+ * 计数是诊断量（老接口读它），最近一次是给宿主反馈的。两者一起更新，避免"计数涨了
+ *   但读不到原因"。
+ */
+struct RejectionSink {
+    /**
+     * 累计被拒次数。
+     */
+    long long count = 0;
+
+    /**
+     * 最近一次被拒的细节。
+     */
+    Rejection last;
+};
+
+/**
  * 命令层的输入与写口，全是地址（与 PositionView 同一套办法：摆一次就够，因为容器都是
  * 引擎的成员对象、不换对象）。
  *
  * 与 PositionView 有一处不同：位置解析只读，而命令是"改文档"的那一层，所以树与光标是
  * 可写的。谁把某个容器换成了另一个对象（move 走、重新 new 一个），这里就是唯一的失效点。
  */
+
 struct EditView {
     /**
      * 步骤的出口（引擎）。
@@ -159,9 +212,9 @@ struct EditView {
     const int* tab_spaces = nullptr;
 
     /**
-     * 被拒编辑的计数（诊断量，宿主会读）。
+     * 被拒编辑的记账（计数 + 最近一次的原因）。
      */
-    long long* blocked_edits = nullptr;
+    RejectionSink* rejections = nullptr;
 };
 
 /**
@@ -890,10 +943,36 @@ private:
     const doc::FlowIndex& flowIndex() const { return **view_.flow; }
 
     /**
-     * 记一笔"这一下被策略拒了"。
+     * 记一笔"这一下被策略拒了"，并留下为什么。
+     *
+     * 拒的原因不记的话，宿主只拿到一个累计数 —— 在只读字段上敲字、在表单模式里按退格，
+     *   界面上什么都不会发生，用户无从知道是被拒了还是卡了。
+     * @param reason 拒绝类别
+     * @param detail 策略层给的原话（可空）
      */
-    void noteBlocked() const {
-        if (view_.blocked_edits != nullptr) ++*view_.blocked_edits;
+    void noteBlocked(doc::BlockReason reason, std::string detail = std::string()) const {
+        if (view_.rejections == nullptr) return;
+        Rejection& r = view_.rejections->last;
+        r.reason = reason;
+        r.detail = std::move(detail);
+        const bool flow_ok = hasFlow();
+        r.at = flow_ok ? pos().caret() : 0;
+        r.control = flow_ok ? innermostControl(r.at) : -1;
+        r.seq = ++view_.rejections->count;
+    }
+
+    /**
+     * 记一笔被策略回执拒掉的编辑（原话直接用回执里那句）。
+     * @param check 策略回执（allowed 为假才该调）
+     */
+    void noteBlocked(const doc::EditCheck& check) const { noteBlocked(check.code, check.reason); }
+
+    /**
+     * 记一笔"模式不允许"。只读与表单分成两类：宿主给用户的提示不一样。
+     */
+    void noteModeBlocked() const {
+        noteBlocked(mode() == EditMode::ReadOnly ? doc::BlockReason::ReadOnly
+                                                 : doc::BlockReason::FormMode);
     }
 
     /**

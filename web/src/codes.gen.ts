@@ -107,6 +107,26 @@ export const HEIGHT_RULE_CODES: Record<string, number> = {
 };
 
 /**
+ * 编辑被拒的原因（与 BlockReason 枚举同序）。
+ */
+export const BLOCK_REASON_CODES: Record<string, number> = {
+  'none': 0,
+  'readOnly': 1,
+  'formMode': 2,
+  'locked': 3,
+  'notEditable': 4,
+  'outOfRange': 5,
+  'notApplicable': 6,
+  'notInCell': 7,
+  'notInTable': 8,
+  'crossesControl': 9,
+  'modelRefused': 10,
+  'wouldEmptyDocument': 11,
+  'hostRefused': 12,
+  'emptyDocument': 13,
+};
+
+/**
  * 默认纸张的规格名。空白文档与默认页度量都用它。
  */
 export const DEFAULT_PAPER = 'A4';

@@ -42,6 +42,7 @@ import type {
 } from './types';
 import {
   ALIGN_CODES,
+  BLOCK_REASON_CODES,
   CELL_VALIGN_CODES,
   DATE_UNIT_BITS,
   DEFAULT_MARGIN_PT,
@@ -422,6 +423,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
         if (!disposed) emitter.emit('render', { pages, ms });
       },
       onPageError: (message: string) => reportError(message, false),
+      onRejected: (rejection) => {
+        if (!disposed) emitter.emit('rejected', rejection);
+      },
       // 前置回调：宿主不接就当"一律允许"（切换是常规交互，不该强制每个宿主都写钩子）。
       beforeControlChange: (change) =>
         typeof opts.onBeforeControlChange === 'function'
@@ -651,9 +655,24 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
   const edit = (name: string, args?: Args): Promise<boolean> => {
     alive();
-    if (config.mode === 'readOnly') return Promise.resolve(false);
+    if (config.mode === 'readOnly') {
+      // 这一层拒的，引擎根本没被问到：原因只能是"整篇只读"。seq 记 0 —— 它没有引擎序号，
+      //   宿主按 reason 分支即可（拿 seq 去与上一次比会把每一次都当成新的）。
+      emitter.emit('rejected', {
+        reason: BLOCK_REASON_CODES.readOnly,
+        detail: '只读模式：不接受编辑',
+        at: 0,
+        control: -1,
+        seq: 0,
+      });
+      return Promise.resolve(false);
+    }
     return Promise.resolve(then1(link.write(name, args), (changed) => {
-      if (!changed) return false;
+      // 没生效就读一次拒绝记录：原因在引擎那边，不读的话界面上什么都不发生。
+      if (!changed) {
+        dom.reportRejection();
+        return false;
+      }
       return then1(dom.afterEdit(name, 'api'), () => {
         // 纸张以文档为准：打开、撤销与改纸张之后要把影子跟上，否则面板显示的是上一张纸，
         //   下一次提交按它算宽高，把旧纸写回文档。

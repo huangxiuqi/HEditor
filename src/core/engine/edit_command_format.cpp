@@ -320,8 +320,8 @@ bool EditCommand::outdent() {
     const CaretResolver::BracketCounts bc = pos().bracketCountsAt(block, from_cp);
     const FlowPos from = pos().flowInBlock(block, from_cp, bc.closes + bc.opens);
     // 与 backspace 同一条策略：删掉的区间必须落在同一个可编辑控件内。
-    if (!policyErase(from, cur).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyErase(from, cur); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     // 与退格同一档：光标在右端，撤销要回到被删掉的空格后面。
@@ -374,8 +374,8 @@ bool EditCommand::deleteSelection() {
 bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
     if (nodes.empty() || !hasFlow()) return false;
     // 落点判定与打字同一条：表单模式下控件之外落不进去，被拒时与"按下的那一下没发生"同一口径。
-    if (!policyAtFlow(pos().position().flow).allowed) {
-        noteBlocked();
+    if (const doc::EditCheck chk = policyAtFlow(pos().position().flow); !chk.allowed) {
+        noteBlocked(chk);
         return false;
     }
     const SelectionErase plan = planEraseSelection();
@@ -384,7 +384,7 @@ bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
     // 没有选区时落点就是光标；有选区时 plan.at 已经是区间起点（删除之后光标也落在那里）。
     const FlowPos at = plan.steps.empty() ? pos().position().flow : plan.at;
     if (at < 0) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
     return insertNodesAtFlow(at, plan.steps, plan.before, nodes);
@@ -421,7 +421,7 @@ bool EditCommand::insertNodesAtFlow(FlowPos at, const std::vector<Step>& erase, 
     pending_before_ = erase.empty() ? Range{at, at} : before;
     pending_after_ = Range{cur, cur};
     if (!commit(std::move(steps), pos().blockForFlow(at))) {
-        noteBlocked();
+        noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
     // 落点 = 片段的末尾（与打字把光标摆在插入内容之后同一口径）。

@@ -172,6 +172,17 @@ inline constexpr KeySpec kKeys[] = {
 inline constexpr PayloadSpec kSpec{"watermark", kKeys, static_cast<int>(std::size(kKeys)), false};
 }  // namespace watermark
 
+namespace rejection {
+inline constexpr KeySpec kKeys[] = {
+    {"reason", "num", false},
+    {"detail", "str", false},
+    {"at", "num", false},
+    {"control", "num", false},
+    {"seq", "num", false},
+};
+inline constexpr PayloadSpec kSpec{"rejection", kKeys, static_cast<int>(std::size(kKeys)), false};
+}  // namespace rejection
+
 namespace controls {
 inline constexpr KeySpec kKeys[] = {
     {"mode", "num", false},
