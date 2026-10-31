@@ -253,35 +253,6 @@ export async function writeToSystemClipboard(p: ClipPayload): Promise<boolean> {
 }
 
 /**
- * 文档里没有可复制的选区时，把剪贴板上的旧内容清掉。
- *
- * 不清的后果是"复制一次 A，再选空按 Ctrl+C，粘贴出来的还是 A" —— 用户会认为自己刚复制了
- * 空白，而编辑器在用上一份内容回答他。自定义类型也一起清：留着它更糟。
- *
- * 给了 dt 就在事件里同步清：copy / cut 事件里的 clipboardData 只在处理器执行期间可写，
- *   等一趟异步回来事件已经结束，那次写入不生效。空片段同时会清掉"文本 → 载荷"的记忆表
- *   （见 rememberPayload），否则下一次粘贴会把上一份内容交出去。
- * @param dt copy / cut 事件里的 clipboardData（程序化调用时为 null）
- * @returns 清掉了没有
- */
-export function clearClipboard(dt: DataTransfer | null = null): boolean | Promise<boolean> {
-  if (!dt) return writeToSystemClipboard({ fragment: '', text: '', html: '', origin: '' });
-  rememberPayload({ fragment: '', text: '', html: '', origin: '' });
-  dt.setData('text/plain', '');
-  try {
-    dt.setData('text/html', '');
-  } catch {
-    // 纯文本已经清掉了。
-  }
-  try {
-    dt.setData(FRAGMENT_MIME, '');
-  } catch {
-    // 同上：个别浏览器只允许写标准类型。
-  }
-  return true;
-}
-
-/**
  * 读系统剪贴板：优先自家格式，其次纯文本。
  *
  * 只有程序化粘贴（editor.paste()）走这条：键盘那次粘贴由浏览器的 paste 事件把数据直接

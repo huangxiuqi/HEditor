@@ -10,7 +10,6 @@ import { createDragSelect, type DragSelect } from '../input/drag';
 import { createInput, type InputLayer } from '../input/input';
 import {
   FRAGMENT_MIME,
-  clearClipboard,
   parseClipPayload,
   fragmentInHtml,
   latestPayload,
@@ -280,8 +279,9 @@ export interface DomHost {
    *
    * 公开面（editor 的方法）与键盘路径（tryWrite）共用它：两个入口各记一个序号就会
    *   把同一笔拒绝报两次。
+   * @returns 这一笔新的拒绝；序号没前进（幂等无操作）时为 null
    */
-  reportRejection(): void;
+  reportRejection(): Maybe<RejectedEdit | null>;
 
   /**
    * 复制选区到系统剪贴板（选区为空时返回 false，剪贴板内容不变）。
@@ -806,13 +806,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * 序号挡掉两类误报：幂等无操作（已经全粗再设粗）根本不产生拒绝；同一笔拒绝被几条
    *   命令各自读到一次时只报一次。
    */
-  function reportRejection(): void {
-    void then1(link.read('rejection'), (raw: unknown) => {
+  function reportRejection(): Maybe<RejectedEdit | null> {
+    return then1(link.read('rejection'), (raw: unknown) => {
       const r = (typeof raw === 'string' ? JSON.parse(raw) : raw) as RejectedEdit | null;
-      if (!r || !r.seq || r.seq <= lastRejectionSeq) return;
+      if (!r || !r.seq || r.seq <= lastRejectionSeq) return null;
       lastRejectionSeq = r.seq;
       o.onRejected?.(r);
-    });
+      return r;
+    }) as Maybe<RejectedEdit | null>;
   }
 
   // 剪贴板
@@ -865,9 +866,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
     return then1(raw, (v: string) => {
       const parsed = parseClipPayload(v, instanceId);
       if (!parsed.payload) {
-        // 没选中内容就把剪贴板上的旧内容清掉：不清的话"复制一次 A，再选空按 Ctrl+C，
-        //   粘贴出来的还是 A"，用户会以为自己刚复制了空白。
-        clearClipboard(dt);
+        // 没选中内容就什么都不写：剪贴板保持上一次那份。清空它不是这里该做的事 ——
+        //   用户按 Ctrl+C 时没选中什么，剪贴板里的旧内容不该因为这一次按键被抹掉。
         o.status?.(parsed.error || '没有选中内容', true);
         return false;
       }

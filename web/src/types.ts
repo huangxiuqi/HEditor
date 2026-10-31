@@ -1506,6 +1506,9 @@ export interface EditorEvents {
 
 /**
  * 一次被拒的编辑。
+ *
+ * 公开面被拒时返回 false（不抛），同时发一条 rejected 事件带上这条记录 ——
+ *   false 只说明"没改动"，要知道为什么就得听这个事件或自己读引擎的最近一次拒绝。
  */
 export interface RejectedEdit {
   /**
@@ -2155,7 +2158,9 @@ export interface Editor {
    * 在指定位置插入一段文本（模板填充），进撤销栈。
    * @param flow 插入位置（全局流位置）
    * @param text 要插入的文本
-   * @returns 有没有改动
+   * @returns 有没有改动。false 有两种：命令生效但没有改动（幂等，不是失败），
+   *   以及命令被拒（文档没有变）—— 后者的原因走 rejected 事件，见 EditorEvents.rejected
+   * @throws Error 引擎不可用或这一趟往返失败（系统失败，不是拒绝）
    */
   insertText(flow: number, text: string): Promise<boolean>;
 
@@ -2276,7 +2281,8 @@ export interface Editor {
    *
    * 三层各走各的写入口，但同一层里的多项是一次提交 —— 一次"确定"因此最多三小步。
    * @param values 面板读出来的值
-   * @returns 有没有改动（不在表格里、或面板没改时返回 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（不在表格里、或面板没改时返回 false）
    */
   applyTableForm(values: FormValues): Promise<boolean>;
 
@@ -2307,7 +2313,8 @@ export interface Editor {
    * 只在文档模式可用（改定义是设计动作）。
    * @param index 控件下标（form() 的第几项）
    * @param opts 要改的项
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   updateControl(index: number, opts?: ControlUpdateOptions): Promise<boolean>;
 
@@ -2317,7 +2324,8 @@ export interface Editor {
    * 文本类的值就是内容：给 text 会整段替换；选择类改的是记录上的值。
    * @param index 控件下标（form() 的第几项）
    * @param value 新值（只给要改的那几项）
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   setControlValue(index: number, value?: ControlValueInput): Promise<boolean>;
 
@@ -2325,7 +2333,8 @@ export interface Editor {
    * 切换一个选择类控件的第 option 个选项（单控件传 -1）。互斥与多选规则在引擎里。
    * @param index 控件下标
    * @param option 选项下标；单控件传 -1
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   toggleControl(index: number, option?: number): Promise<boolean>;
 
@@ -2381,7 +2390,8 @@ export interface Editor {
    * @param widthPt 新宽度（磅）
    * @param heightPt 新高度（磅）
    * @param opts merge 为真时与上一帧合成一步撤销（拖拽的后续每一帧都传它）
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   resizeImage(index: number, widthPt: number, heightPt: number, opts?: { merge?: boolean }): Promise<boolean>;
 
@@ -2391,7 +2401,8 @@ export interface Editor {
    * 一次一步撤销；设成与现状相同的档位不产生修订。
    * @param index 图片下标
    * @param layout 版式档位
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   setImageLayout(index: number, layout: ImageLayout): Promise<boolean>;
 
@@ -2400,46 +2411,53 @@ export interface Editor {
   /**
    * 打一段字（走与键盘同一条命令，一次提交）。
    * @param text 要插入的文本
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   type(text: string): Promise<boolean>;
 
   /**
    * 向前删（退格）。
    * @param n 删几次，默认 1
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   deleteBackward(n?: number): Promise<boolean>;
 
   /**
    * 向后删（Delete）。
    * @param n 删几次，默认 1
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   deleteForward(n?: number): Promise<boolean>;
 
   /**
    * 在光标处断段。
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   splitParagraph(): Promise<boolean>;
 
   /**
    * 与相邻段合并。
    * @param dir 与哪一侧合并，默认 prev
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   mergeParagraph(dir?: 'prev' | 'next'): Promise<boolean>;
 
   /**
    * 撤销一步。
-   * @returns 有没有改动（栈空时 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（栈空时 false）
    */
   undo(): Promise<boolean>;
 
   /**
    * 重做一步。
-   * @returns 有没有改动（没有可重做的时 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（没有可重做的时 false）
    */
   redo(): Promise<boolean>;
 
@@ -2470,7 +2488,8 @@ export interface Editor {
    *
    * 有选区时先把光标收到选区左端再插 —— 缩进不该把选中的字换成空格。
    * @param levels 正数加深，负数变浅（绝对值是层级数）
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   setIndent(levels: number): Promise<boolean>;
 
@@ -2575,7 +2594,8 @@ export interface Editor {
    * @param index 控件序号
    * @param prop 属性号（见 ControlProp）
    * @param value 目标值
-   * @returns 有没有改动（被锁住的控件返回 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（被锁住的控件返回 false）
    */
   setControlProp(index: number, prop: number, value: boolean): Promise<boolean>;
 
@@ -2588,7 +2608,8 @@ export interface Editor {
    * 与 format 同一条边界：字符格式只作用在选区上，选区为空（只有光标）时不生效并返回
    *   false —— 引擎没有"打字样式"这一层，光标处改格式不是"改一个空区间"。
    * @param field 哪个开关
-   * @returns 有没有改动（没有选区时为 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（没有选区时为 false）
    */
   toggleFormat(field: 'bold' | 'italic' | 'underline'): Promise<boolean>;
 
@@ -2599,7 +2620,8 @@ export interface Editor {
    *   的最近一档。与 toggleFormat 同一条边界：没有选区时不生效。
    * @param dir 1 = 变大，-1 = 变小
    * @param sizes 字号阶梯（升序降序都行，库自己排）
-   * @returns 有没有改动（没有选区、或已经在最大 / 最小档时返回 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（没有选区、或已经在最大 / 最小档时返回 false）
    */
   stepFontSize(dir: 1 | -1, sizes: number[]): Promise<boolean>;
 
@@ -2636,7 +2658,8 @@ export interface Editor {
    *   一次"确定"因此是最少的提交步数，撤销不用按三次。
    * @param index 控件下标（form() 的第几项）
    * @param values 面板读出来的值
-   * @returns 有没有改动（面板没改就返回 false）
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（面板没改就返回 false）
    */
   applyControlForm(index: number, values: FormValues): Promise<boolean>;
 
@@ -2684,7 +2707,8 @@ export interface Editor {
    *
    * 与现状相同就不调用 configure：整篇重排是这一层最贵的一档，面板没改不该付它。
    * @param values 面板读出来的值
-   * @returns 有没有改动
+   * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
+   * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变
    */
   applyPageSetupForm(values: FormValues): Promise<boolean>;
 

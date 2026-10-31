@@ -37,6 +37,7 @@ import type {
   TableGrid,
   TableRowOptions,
   TableState,
+  RejectedEdit,
   WatermarkOptions,
   WatermarkState,
 } from './types';
@@ -308,8 +309,9 @@ const DEFAULT_CONFIG: EditorConfig = {
  *
  * 两个传输共用这一份实现：差别只有"结果何时到"（同步值 / Promise）与"片元在哪贴"
  *   （这里 / Worker），两者都收在 EngineLink 里。
-   * @param opts 挂载点、传输、素材、初始配置
-   * @returns 已就绪的编辑器实例（排版跑完、首帧画完、输入层已接上）
+ * @param opts 挂载点、传输、素材、初始配置
+ * @returns 已就绪的编辑器实例（排版跑完、首帧画完、输入层已接上）
+ * @throws TypeError 挂载点不是 HTMLElement，或容器里已经有别的内容
  */
 export async function createEditor(opts: EditorOptions): Promise<Editor> {
   if (!opts || !(opts.container instanceof HTMLElement)) {
@@ -668,7 +670,10 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       return Promise.resolve(false);
     }
     return Promise.resolve(then1(link.write(name, args), (changed) => {
-      // 没生效就读一次拒绝记录：原因在引擎那边，不读的话界面上什么都不发生。
+      // 没生效就报一次拒绝（序号没前进表示那是幂等无操作，不是拒绝）。
+      //   这里不抛：拒绝是"换个做法就能成"的常态（只读字段、模式不对），而公开面上
+      //   一次调用失败就抛异常，会让示例与调用方到处写 try/catch 去忽略它 —— 那些
+      //   catch 会把真正的系统失败一起吞掉。原因走 rejected 事件，需要的人去听。
       if (!changed) {
         dom.reportRejection();
         return false;

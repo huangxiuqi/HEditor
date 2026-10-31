@@ -125,6 +125,22 @@ function checkMember(sf, node, label, src, prevEndLine) {
       report('missing-returns', sf.fileName, docLine, label, '缺 @returns');
     }
   }
+
+  // 返回 Promise<boolean> 的方法必须写清失败语义。
+  //   false 到底是"命令生效但没改动"还是"被拒了"，只有它能回答；拒绝走 reject 这一条
+  //   不写下来，调用方就只能既 try/catch 又 if (!ok)，而写漏一种就会把拒绝当成成功。
+  // 只查契约文件：内部的 Promise<boolean>（例如剪贴板写入）没有"被拒"这个概念，
+  //   给它们也要求 @throws 只会喂出一堆套话。
+  if (
+    sf.fileName.endsWith('web/src/types.ts') &&
+    (node.kind === ts.SyntaxKind.MethodDeclaration ||
+      node.kind === ts.SyntaxKind.FunctionDeclaration) &&
+    node.type !== undefined &&
+    /Promise<\s*boolean\s*>/.test(node.type.getText(sf)) &&
+    !/@throws?\b/.test(text)
+  ) {
+    report('missing-throws', sf.fileName, docLine, label, '缺 @throws（Promise<boolean> 要写清拒绝走 reject）');
+  }
 }
 
 function checkFile(file) {
