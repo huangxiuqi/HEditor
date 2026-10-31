@@ -366,7 +366,7 @@ private:
             InlineObject o;
             o.cp = static_cast<uint32_t>(cpCount());
             o.kind = InlineObjectKind::Atom;
-            o.owner = static_cast<int>(n->id);  // 绘制要靠它回节点取"框里写什么"
+            o.owner = n->id;  // 绘制要靠它回节点取"框里写什么"
             o.atom = is_img ? InlineAtom::Image : InlineAtom::Formula;
             o.content_hash = is_img ? atomContentHash(img) : atomContentHash(fml);
             // 浮动图仍然进对象表（流位置要能与树对齐），几何在落段时另记一份 floats。
@@ -406,7 +406,7 @@ private:
         // 后出现（进入得晚），产出端因此不需要排序规则。
         if (n->kind == NodeKind::ContentControl) {
             const ControlSpec& spec = std::get<ControlSpec>(n->payload);
-            const int owner = static_cast<int>(n->id);
+            const NodeId owner = n->id;
             // 进控件时就占一个槽：跨度要等孩子走完才知道末尾，但顺序必须按进入的先后定 ——
             //   离开时才 push 的话，嵌套时内层会排到外层前面，而对外下标是"第几个字段"，
             //   它得是文档顺序（与对象表里 ControlStart 的出现顺序同一套）。槽里存下标而不是

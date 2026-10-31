@@ -160,7 +160,7 @@ struct Slot {
     /**
      * 产生者句柄。
      */
-    int owner = -1;
+    NodeId owner = kInvalidNodeId;
 
     /**
      * 在同一码点偏移上的序号（见 InlineObject::slot）。

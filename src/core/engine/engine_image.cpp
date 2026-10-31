@@ -252,7 +252,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     const std::vector<NodeId>& ids = imageNodeIds();
     if (ids.empty()) return out;
 
-    std::unordered_map<int, std::vector<PageRect>> rects;
+    std::unordered_map<NodeId, std::vector<PageRect>> rects;
     for (const LineBox& lb : layout_service_.layout.lines) {
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
@@ -273,7 +273,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
         float fy = pf.y;
         imagePreviewPos(pf, &fx, &fy);
         pr.r_pt = Rect{fx, fy, pf.w, pf.h};
-        rects[static_cast<int>(pf.handle)].push_back(pr);
+        rects[pf.handle].push_back(pr);
     }
 
     out.reserve(ids.size());
@@ -286,7 +286,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
         box.index = static_cast<int>(i);
         box.id = ids[i];
         box.resource_id = im->resource_id;
-        const auto it = rects.find(static_cast<int>(ids[i]));
+        const auto it = rects.find(ids[i]);
         if (it != rects.end()) {
             box.rects = it->second;
             if (!box.rects.empty()) {
@@ -345,13 +345,13 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
             const float dx = std::fabs(x_pt_doc - centers[h * 2]);
             const float dy = std::fabs(local_y - centers[h * 2 + 1]);
             if (dx <= half && dy <= half) {
-                hit.index = indexOf(static_cast<int>(pf.handle));
+                hit.index = indexOf(pf.handle);
                 hit.handle = h;
                 return hit;
             }
         }
         if (x_pt_doc >= r.x && x_pt_doc <= r.x + r.w && local_y >= r.y && local_y <= r.y + r.h) {
-            if (body_hit < 0) body_hit = indexOf(static_cast<int>(pf.handle));
+            if (body_hit < 0) body_hit = indexOf(pf.handle);
         }
     }
 
@@ -430,7 +430,7 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
         const LineBox& lb = layout_service_.layout.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
-            if (static_cast<NodeId>(c.owner_control) != image_sel_) continue;
+            if (c.owner_control != image_sel_) continue;
             Rect r;
             if (!imageClusterRect(lb, c, ci, &r)) continue;
             // 拖动中：框按"松手会变成多大"画，锚点由把手的方位定 —— 拖左上角时
@@ -682,9 +682,10 @@ int EditorEngine::dragKindAt(FlowPos p, int side, const ImageHit& ih) const {
 bool EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
     if (!session_.has_value()) return false;
     if (!edit_session_.caret.hasSelection()) return false;
-    FlowPos dest = 0;
     // clamp：拖到页外也要能落，否则"拖着往外一推就取消"。
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &dest, nullptr, nullptr, nullptr, true)) return false;
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return false;
+    const FlowPos dest = hit.pos;
     const Range sel = edit_session_.caret.selection();
     const doc::ClipCapture cap =
         doc::captureRange(session_->doc(), flowVisibility(), sel.begin(), sel.end());
@@ -775,9 +776,9 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
         return true;
     }
     // 行内图吃落点：插到文字流的哪里，只能由指针那一点命中出来。
-    FlowPos dest = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &dest, nullptr, nullptr, nullptr, true)) return false;
-    if (!edit_session_.edit.moveImage(id, spec, dest)) return false;
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return false;
+    if (!edit_session_.edit.moveImage(id, spec, hit.pos)) return false;
     // 块内容哈希看不见"图片换了节点号"：删了又插之后文本一模一样，损伤区间算出来是空的，
     //   增量排版于是原地不动，行盒里的图片簇还指着已经被删掉的那个节点 —— 画面上图还在
     //   老位置、选中框却在新位置。搬图是低频动作，整篇重排一次最省心。
@@ -787,13 +788,11 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
 }
 
 std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
-    FlowPos p = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) {
-        return pk::checked(pk::drop_spot::kSpec, "null");
-    }
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return pk::checked(pk::drop_spot::kSpec, "null");
     int page = -1;
     Rect r{};
-    if (!edit_session_.caret.caretRectFor(p, &page, &r))
+    if (!edit_session_.caret.caretRectFor(hit.pos, &page, &r))
         return pk::checked(pk::drop_spot::kSpec, "null");
     std::ostringstream o;
     o.setf(std::ios::fixed);
@@ -802,7 +801,7 @@ std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
     // w 是光标自己的宽度：落点指示要和编辑光标长得一模一样，宽度只能问它要 ——
     //   宿主按自己的缩放乘一遍，两边才会落在同样的设备像素上。
     o << "{\"page\":" << page << ",\"x\":" << (r.x + r.w * 0.5f) << ",\"y\":" << r.y
-      << ",\"h\":" << r.h << ",\"w\":" << r.w << ",\"flow\":" << p << "}";
+      << ",\"h\":" << r.h << ",\"w\":" << r.w << ",\"flow\":" << hit.pos << "}";
     return pk::checked(pk::drop_spot::kSpec, o.str());
 }
 
@@ -885,7 +884,7 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 Rect r;
                 if (!imageClusterRect(lb, lb.clusters[ci], ci, &r)) continue;
-                if (static_cast<uint64_t>(lb.clusters[ci].owner_control) != id) continue;
+                if (lb.clusters[ci].owner_control != id) continue;
                 para = lb.paragraph;
                 break;
             }

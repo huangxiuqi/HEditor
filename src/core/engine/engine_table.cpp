@@ -445,14 +445,15 @@ std::string EditorEngine::tableStateJson() const {
 }
 
 std::string EditorEngine::contextTargetJson(float x_pt_doc, float y_pt_doc) const {
-    FlowPos at = 0;
-    int owner = -1;
-    int cell_para = -1;
-    const bool on_text = hitTestPt(x_pt_doc, y_pt_doc, &at, &owner, &cell_para);
+    // 这里的"是不是落在正文上"与落点归属都要：正文上才谈得上控件与表格，
+    //   归属决定这一下是点进了字段还是点在了正文。
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc);
+    const bool on_text = hit.ok;
+    const int owner = hit.owner;
     const ImageHit image = imageAtPt(x_pt_doc, y_pt_doc);
 
     const LayoutTable* table = nullptr;
-    const int at_block = on_text ? blockForFlow(at) : -1;
+    const int at_block = on_text ? blockForFlow(hit.pos) : -1;
     const LayoutCell* cell = on_text ? layoutCellAt(at_block, &table) : nullptr;
 
     // 优先级 = 最具体的那个：图片画在最上层，先认它；控件是行内容器，其次；表格再次。
@@ -469,7 +470,7 @@ std::string EditorEngine::contextTargetJson(float x_pt_doc, float y_pt_doc) cons
 
     std::ostringstream o;
     o << "{\"kind\":" << kind;
-    o << ",\"flow\":" << (on_text ? at : -1);
+    o << ",\"flow\":" << (on_text ? hit.pos : -1);
     o << ",\"cellBlock\":" << at_block;
     o << ",\"cellTable\":" << (cell != nullptr && table != nullptr ? table->handle : 0);
     o << ",\"cellRow\":" << (cell != nullptr ? cell->row : -1);

@@ -81,7 +81,7 @@ struct BlockShaping {
         /**
          * 这个占位的产生者句柄：持树时是控件（或原子）节点的 id，不是控件集合下标。
          */
-        int owner_control = -1;
+        NodeId owner_control = kInvalidNodeId;
 
         /**
          * 这个簇在同一偏移上的占位序号（见 InlineObject::slot）；提示文字那一枚是 -1。

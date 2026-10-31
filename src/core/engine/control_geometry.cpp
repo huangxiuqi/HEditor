@@ -14,7 +14,7 @@
 namespace heditor {
 
 void ControlGeometry::bind(const ControlSet* controls, const LayoutResult* layout,
-                           const std::unordered_map<int, int>* owner_index,
+                           const std::unordered_map<NodeId, int>* owner_index,
                            const CaretResolver* caret) {
     controls_ = controls;
     layout_ = layout;
@@ -22,7 +22,7 @@ void ControlGeometry::bind(const ControlSet* controls, const LayoutResult* layou
     caret_ = caret;
 }
 
-int ControlGeometry::indexOfOwner(int owner) const {
+int ControlGeometry::indexOfOwner(NodeId owner) const {
     if (owner_index_ == nullptr) return -1;
     const auto it = owner_index_->find(owner);
     return it == owner_index_->end() ? -1 : it->second;

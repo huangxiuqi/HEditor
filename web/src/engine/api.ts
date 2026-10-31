@@ -381,13 +381,13 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['rasterBackend',         'r', ['rasterBackend'],                                       'none'],
   ['bench',                 'r', ['benchRelayoutPaint'],                                  'none'],
 
-  // 查询：自审与诊断
-  ['auditFrame',            'r', ['auditFrame'],                                          'none'],
-  ['auditBase',             'r', ['auditBase'],                                           'none'],
-  ['auditPage',             'r', ['auditPage'],                                           'none'],
-  ['auditLayout',           'r', ['auditLayout'],                                         'none'],
-  ['auditCompile',          'r', ['auditCompile'],                                        'none'],
-  ['auditGlyphPages',       'r', ['auditGlyphPages'],                                     'none'],
+  // 查询：自审与诊断。wasm 侧只有一条 auditCall，名字在第一列。
+  ['auditFrame',            'r', ['auditCall'],                                           'none'],
+  ['auditBase',             'r', ['auditCall'],                                           'none'],
+  ['auditPage',             'r', ['auditCall'],                                           'none'],
+  ['auditLayout',           'r', ['auditCall'],                                           'none'],
+  ['auditCompile',          'r', ['auditCall'],                                           'none'],
+  ['auditGlyphPages',       'r', ['auditCall'],                                           'none'],
   ['selfCheck',             'r', ['documentText', 'editStatsJson', 'pagePxHeight', 'pagePxWidth', 'pageRgba', 'rasterBackend', 'windowFirstPage', 'windowPageCount'], 'none'],
   ['markCheck',             'r', ['controlsJson', 'showBrackets'], 'none'],
 ];
@@ -1517,14 +1517,16 @@ const READ = collect('r', {
   showMarks: () => mod.showMarks(),
   showMarginMarks: () => mod.showMarginMarks(),
   undoLimit: () => mod.undoLimit(),
-  auditFrame: () => JSON.parse(mod.auditFrame()),
-  auditBase: () => JSON.parse(mod.auditBase()),
+  // 诊断面统一走 auditCall：wasm 那边只有这一条导出，名字与 engine.h 那段一一对应。
+  //   这里仍按名字分开登记，是因为命令表本身要回答"哪条命令存在、它的载荷是什么形状"。
+  auditFrame: () => JSON.parse(mod.auditCall('auditFrame', 0)),
+  auditBase: () => JSON.parse(mod.auditCall('auditBase', 0)),
   // 页自审：第 p 页的缓存 vs 从零光栅。帧与底图两条自审读的都是缓存，
   //   缓存本身写错时它们照样全绿 —— 这一条是那一层的唯一参照物。
-  auditPage: (a) => JSON.parse(mod.auditPage(a.page | 0)),
-  auditLayout: () => (mod.auditLayout ? JSON.parse(mod.auditLayout()) : null),
-  auditCompile: () => (mod.auditCompile ? JSON.parse(mod.auditCompile()) : null),
-  auditGlyphPages: () => (mod.auditGlyphPages ? JSON.parse(mod.auditGlyphPages()) : null),
+  auditPage: (a) => JSON.parse(mod.auditCall('auditPage', a.page | 0)),
+  auditLayout: () => JSON.parse(mod.auditCall('auditLayout', 0)),
+  auditCompile: () => JSON.parse(mod.auditCall('auditCompile', 0)),
+  auditGlyphPages: () => JSON.parse(mod.auditCall('auditGlyphPages', 0)),
   bench: (a) => JSON.parse(mod.benchRelayoutPaint(a.runs || 12)),
   heap: () => mod.HEAPU8.length / 1048576,
 

@@ -668,14 +668,11 @@ std::string selectionReport() {
  *   之后仍要能选，单击那一路不夹（点在灰底上本来就不该挪光标）。
  */
 std::string hitTest(float x_pt, float y_pt, int clamp) {
-    FlowPos p = -1;
-    int owner = -1;
-    int line_aff = 0;
-    int cell_para = -1;
     // 图片先算：点在图或把手上时宿主不落光标，而是选中它（把手命中还要起拖）。
-    //   与落点共用同一份坐标，所以不进 hitTestPt 的两个出口，另起两个键带出去。
+    //   与落点共用同一份坐标，所以不进命中结果的那几个出口，另起两个键带出去。
     const EditorEngine::ImageHit img = g_engine.imageAtPt(x_pt, y_pt);
-    if (!g_engine.hitTestPt(x_pt, y_pt, &p, &owner, &line_aff, &cell_para, clamp != 0)) {
+    const EditorEngine::HitResult hit = g_engine.hitTestPt(x_pt, y_pt, clamp != 0);
+    if (!hit.ok) {
         if (img.index < 0) return pk::checked(pk::hit_test::kSpec, "null");
         std::ostringstream bad;
         bad << "{\"position\":{\"flow\":-1,\"affinity\":0},\"field\":-1,\"img\":" << img.index
@@ -691,23 +688,23 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     std::ostringstream o;
     // position 是落点的完整身份，宿主搬运落点时原样带走 —— 不要解了又拼：
     //   中间隔着一次文本投影，段间那些位置（段落标记、格边界）投影不出来。
-    const FlowPos flow = p;
-    o << "{\"position\":{\"flow\":" << flow << ",\"affinity\":" << line_aff
-      << "},\"field\":" << owner;
+    const FlowPos flow = hit.pos;
+    o << "{\"position\":{\"flow\":" << flow << ",\"affinity\":" << hit.line_aff
+      << "},\"field\":" << hit.owner;
     // cellPara：落点在某个格子的边距带上（格边框到文字左沿之间，空格则是整格）时给出
     //   这一格的段号。宿主看到它就调 selectCellAtPara —— 那是"选整格"这条操作线，
     //   与"落光标"不是同一件事。给段号而不是流区间：空格的内容长度为 0，它的流区间
     //   与下一格的第一段是同一个位置，按流区间分不出是哪一格。
     // 组控件：这一点落在第几个选项上。宿主拿它决定切换哪一项（互斥与多选规则在引擎里）。
-    const int option = (owner >= 0) ? g_engine.controlOptionAtPos(p) : -1;
+    const int option = (hit.owner >= 0) ? g_engine.controlOptionAtPos(flow) : -1;
     if (option >= 0) o << ",\"opt\":" << option;
-    if (cell_para >= 0) {
-        o << ",\"cellPara\":" << cell_para;
+    if (hit.cell_para >= 0) {
+        o << ",\"cellPara\":" << hit.cell_para;
         // 顺带给出这一格的内容区间：空格的两端相等（长度 0）。判据拿它区分"有内容"与
         //   "空格"两种整格选区；宿主不用它 —— 选格只需要段号。
         FlowPos lo = -1;
         FlowPos hi = -1;
-        if (g_engine.cellFlowRangeAt(cell_para, &lo, &hi)) {
+        if (g_engine.cellFlowRangeAt(hit.cell_para, &lo, &hi)) {
             o << ",\"cell\":[" << lo << "," << hi << "]";
         } else {
             o << ",\"cell\":[" << 0 << "," << 0 << "]";
@@ -720,7 +717,7 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     //   能不能开始拖拽移动（drag / dragImage），以及是不是压在表格内部的格线上
     //   （gridTable / gridCol / gridRow）。分成三条命令问，宿主就要三次往返才轮得到
     //   落光标 —— 拖选与图片把手都来不及起手（按下到第一次移动只隔几毫秒）。
-    const int drag_kind = g_engine.dragKindAt(p, 0, img);
+    const int drag_kind = g_engine.dragKindAt(flow, 0, img);
     if (drag_kind > 0) {
         o << ",\"drag\":" << drag_kind << ",\"dragImage\":" << img.index;
     }
@@ -1213,41 +1210,25 @@ bool focusControl(bool forward) { return g_engine.focusControlAndRender(forward)
 bool tabCaret(bool backward) { return g_engine.tabCaretAndRender(backward); }
 
 /**
- * 帧自审：这一帧 vs "整帧重画一遍"，逐字节比对（0 = 一致）。
- * 它只能抓上屏与增量擦除的错，抓不到页位图本身写错（见 auditPage）。
+ * 诊断面的唯一入口：按名字取一份自审结果。
+ *
+ * 一条入口而不是每项一条导出：审计函数与宿主命令在导出面上平级时，看代码的人分不出
+ *   哪个能进产品。名字与 engine.h 的"判据与诊断面"那一段一一对应，未登记的返回空串。
+ *
+ * @param name 审计名（auditFrame / auditBase / auditPage / auditLayout / auditGlyphPages /
+ *             auditCompile），分工见 engine.h 里各自的块注释
+ * @param arg auditPage 要的页号，其余忽略
+ * @return JSON 文本；未登记的名字返回空串
  */
-std::string auditFrame() { return g_engine.auditFrameJson(); }
-
-/**
- * 内容自审：页位图按窗口拼起来 vs 从零重画，逐字节比对（0 = 一致）。
- * 与 auditFrame 的分工见 engine.h：那一条比"内容 + 瞬态"，只有内容那一层错时
- *   两条都红；拼装本身错时也只有这一条查得出来。
- */
-std::string auditBase() { return g_engine.auditBaseJson(); }
-
-/**
- * 页自审：缓存里第 p 页 vs 从零光栅同一页，逐字节比对（0 = 一致）。
- * 绕开缓存当参照：帧与底图两条自审读的都是缓存，缓存错了它们照样全绿。
- */
-std::string auditPage(int page) { return g_engine.auditPageJson(page); }
-
-/**
- * 排版自审：增量结果 vs 全量重排，逐字段比对（0 = 一致）。
- */
-std::string auditLayout() { return g_engine.auditLayoutJson(); }
-
-/**
- * 字形页索引自审：二分出来的页区间 vs 全篇扫一遍的归属，逐页比对（0 = 一致）。
- * 绘制侧按页二分之后必须有这一条：auditBase 是"强制全建再比"，而全建走同一条二分，
- *   两边错得一样，逐字节比照样全绿（同一个代码路径当判据必然恒绿）。
- */
-std::string auditGlyphPages() { return g_engine.auditGlyphPagesJson(); }
-
-/**
- * 编译自审：本轮实际编译耗时与一次整树全量编译的耗时同源对照。
- * 判"编译这一层有没有做到增量"只能靠它 —— 没有分母的耗时数说明不了任何事。
- */
-std::string auditCompile() { return g_engine.auditCompileJson(); }
+std::string auditCall(std::string name, int arg) {
+    if (name == "auditFrame") return g_engine.auditFrameJson();
+    if (name == "auditBase") return g_engine.auditBaseJson();
+    if (name == "auditPage") return g_engine.auditPageJson(arg);
+    if (name == "auditLayout") return g_engine.auditLayoutJson();
+    if (name == "auditGlyphPages") return g_engine.auditGlyphPagesJson();
+    if (name == "auditCompile") return g_engine.auditCompileJson();
+    return std::string();
+}
 
 /**
  * Tab / Shift+Tab = 缩进 / 反缩进（不是跳字段）。
@@ -1904,12 +1885,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("clearImagePreview", &clearImagePreview);
     emscripten::function("focusControl", &focusControl);
     emscripten::function("tabCaret", &tabCaret);
-    emscripten::function("auditFrame", &auditFrame);
-    emscripten::function("auditBase", &auditBase);
-    emscripten::function("auditPage", &auditPage);
-    emscripten::function("auditLayout", &auditLayout);
-    emscripten::function("auditGlyphPages", &auditGlyphPages);
-    emscripten::function("auditCompile", &auditCompile);
+    emscripten::function("auditCall", &auditCall);
     emscripten::function("indent", &indentText);
     emscripten::function("outdent", &outdentText);
     emscripten::function("controlAtPoint", &controlAtPoint);

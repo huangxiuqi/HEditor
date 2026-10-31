@@ -110,11 +110,9 @@ bool EditorEngine::toggleControlAndRender(int index, int option) {
 
 int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
     if (!loaded_) return -1;
-    FlowPos p = 0;
-    int owner = -1;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, &owner, nullptr, nullptr, true)) return -1;
-    if (owner < 0) return -1;
-    return controlOptionAtPos(p);
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok || hit.owner < 0) return -1;
+    return controlOptionAtPos(hit.pos);
 }
 
 int EditorEngine::controlOptionAtPos(FlowPos f) const {

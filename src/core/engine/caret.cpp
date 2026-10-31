@@ -39,7 +39,7 @@ void CaretResolver::placeCaret(FlowPos flow, bool extend, int line_aff) {
  * 簇吸附要按新表再来一遍 —— 这就是 EditorEngine::projectCaret 摆两次里的第二次。
  * 收敛：第二次不会再触发重排。
  */
-int CaretResolver::controlIndexOfOwner(int owner) const {
+int CaretResolver::controlIndexOfOwner(NodeId owner) const {
     if (view_.owner_index == nullptr) return -1;
     const auto it = view_.owner_index->find(owner);
     return it == view_.owner_index->end() ? -1 : it->second;

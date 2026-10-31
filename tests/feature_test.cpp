@@ -17,12 +17,14 @@
 #include "core/engine/page_scene.h"
 #include "core/layout/layout.h"
 #include "core/utils/units.h"
+#include "hit_probe.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
 #endif
 
 using namespace heditor;
+using testprobe::hitAt;
 
 namespace {
 
@@ -327,9 +329,9 @@ int main() {
         const FlowPos hi = 6;
         expectTrue(e.setSelection(Range{lo, hi}), "选中 cde");
         const auto kindAt = [&e](float x, float y) -> int {
-            FlowPos p = 0;
-            if (!e.hitTestPt(x, y, &p, nullptr, nullptr, nullptr, true)) return -1;
-            return e.dragKindAt(p, 0, e.imageAtPt(x, y));
+            const EditorEngine::HitResult hit = e.hitTestPt(x, y, true);
+            if (!hit.ok) return -1;
+            return e.dragKindAt(hit.pos, 0, e.imageAtPt(x, y));
         };
         expectTrue(kindAt(dest.x, dest.y) == 0, "点在选区之外：不能拖（不会误把落点当起手）");
         // 点在选区里面 → 1。
@@ -607,16 +609,13 @@ int main() {
         if (e.caretRectPt(&caret_rect)) {
             // 命中的落点身份由三样合成：(段, 偏移, 侧别)。侧别只有命中知道 —— 同一个
             //   偏移上压着几枚括号时，它是"点的到底是哪一个插入点"的答案。
-            FlowPos hit_flow = -1;
-            int hit_line = 0;
-            const bool hit_ok =
-                e.hitTestPt(caret_rect.x + caret_rect.w * 0.5f, caret_rect.y + caret_rect.h * 0.5f,
-                            &hit_flow, nullptr, &hit_line, nullptr, true);
-            expectTrue(hit_ok, "Position：命中测试能返回落点");
-            if (hit_ok) {
-                expectTrue(hit_flow == pos.flow, "Position：光标处命中回到同一个流位置");
-                e.setCaretAtPosition(Position{hit_flow, hit_line});
-                expectTrue(e.caretFlowPos() == hit_flow, "Position：按位置落点摆到命中处");
+            const EditorEngine::HitResult hit = e.hitTestPt(
+                caret_rect.x + caret_rect.w * 0.5f, caret_rect.y + caret_rect.h * 0.5f, true);
+            expectTrue(hit.ok, "Position：命中测试能返回落点");
+            if (hit.ok) {
+                expectTrue(hit.pos == pos.flow, "Position：光标处命中回到同一个流位置");
+                e.setCaretAtPosition(Position{hit.pos, hit.line_aff});
+                expectTrue(e.caretFlowPos() == hit.pos, "Position：按位置落点摆到命中处");
             }
         }
         Position moved = pos;

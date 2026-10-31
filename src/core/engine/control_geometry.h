@@ -42,7 +42,7 @@ public:
      * @param caret 位置解析器：控件区间是流位置，画之前要先折成"哪一块的第几个码点"
      */
     void bind(const ControlSet* controls, const LayoutResult* layout,
-              const std::unordered_map<int, int>* owner_index, const CaretResolver* caret);
+              const std::unordered_map<NodeId, int>* owner_index, const CaretResolver* caret);
 
     /**
      * 占位簇上的 owner 句柄 → 对外控件下标。
@@ -53,7 +53,7 @@ public:
      * @param owner 产生端句柄
      * @return 控件下标；找不到为 -1
      */
-    int indexOfOwner(int owner) const;
+    int indexOfOwner(NodeId owner) const;
 
     /**
      * 一个控件覆盖的页内矩形（每行一段）。
@@ -82,7 +82,7 @@ private:
     /**
      * 节点 id → 对外下标。
      */
-    const std::unordered_map<int, int>* owner_index_ = nullptr;
+    const std::unordered_map<NodeId, int>* owner_index_ = nullptr;
 
     /**
      * 位置解析器：控件区间存的是流位置，画之前要折成"哪一块的第几个码点"。

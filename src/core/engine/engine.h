@@ -1223,7 +1223,7 @@ public:
      * @param owner 产生端句柄（持树时是控件节点号）
      * @return 控件下标；找不到为 -1
      */
-    int controlIndexOfOwner(int owner) const { return control_geometry_.indexOfOwner(owner); }
+    int controlIndexOfOwner(NodeId owner) const { return control_geometry_.indexOfOwner(owner); }
 
     /**
      * 反方向：对外控件下标 → 块流对象表里的 owner 句柄。
@@ -2283,6 +2283,15 @@ public:
      */
     int controlOptionAtPos(FlowPos f) const;
 
+public:
+
+    // 判据与诊断面：自审、探针与诊断面板要的读数。
+    // 这一段不是宿主 API：宿主拿不到稳定承诺，改形状时只同步 web/src/diag.ts 与判据那一侧。
+    //   wasm 侧也只留一条 auditCall（见 wasm_main.cpp），不逐项导出 —— 逐项导出会让审计
+    //   函数与宿主命令在导出面上平级，读代码时分不出哪个能进产品。
+    // 自审的分工在逐条注释里：它们两两之间有"谁能抓到谁的错"的依赖，删掉任意一条都会让
+    //   某一类错误重新变成无人看守。
+
     /**
      * 帧自审：把当前这一帧与"整帧重画一遍"的结果逐字节比，返回
      * {"diff":N,"frameW":..,"frameH":..,"box":[x0,y0,x1,y1]}。
@@ -2414,6 +2423,10 @@ public:
      */
     std::string auditCompileJson();
 
+public:
+
+    // 宿主 API（续）：诊断面之后回到产品命令。
+
     /**
      * Tab 缩进：在光标处插入 tab_spaces 个空格，走与敲字相同的策略与重排路径。
      * Shift+Tab 反缩进：删掉光标前最多 tab_spaces 个连续空格。
@@ -2470,29 +2483,55 @@ public:
     bool caretRectFor(const Position& pos, int* page_out, Rect* out) const;
 
     /**
-     * 反查：文档坐标（磅）→ (段, 偏移) + 侧别 + 行别；点落在页间空隙时返回 false。
+     * 一次命中的结果。
+     *
+     * 四个值本来就可空，但写成出参之后调用处只剩一串 nullptr —— "这一处只要位置"与
+     *   "这一处还要归属"在源码上长得一样，而传错一个位置（把格段号塞进行别那种）编译器
+     *   完全不报。收成返回值之后，要哪几项由读的字段决定。
+     */
+    struct HitResult {
+        /**
+         * 落点（流位置）。
+         */
+        FlowPos pos = 0;
+
+        /**
+         * 落点归属：控件下标；不在控件里时是 LineBox::kInlineOffsetOuter。
+         */
+        int owner = -1;
+
+        /**
+         * 折行处的行别：点下一行行首时大于 0，不带回去会画到上一行行尾。
+         */
+        int line_aff = 0;
+
+        /**
+         * 落在格子的边距带上时这一格的段号，否则 -1。
+         */
+        int cell_para = -1;
+
+        /**
+         * 点落在正文上（页间空隙且不夹时为假）。
+         */
+        bool ok = false;
+    };
+
+    /**
+     * 反查：文档坐标（磅）→ 落点 + 归属 + 行别 + 格段号；点落在页间空隙时 ok 为假。
+     *
      * 文档坐标以第 0 页顶边为原点 —— 与"窗口开在哪一页"无关，也与画布怎么摆无关。
-     * out_side 是落点侧别（同一偏移上可能压着几枚括号），out_owner 是它的投影，只给人看。
-     * out_line_aff 是折行处的行别：点下一行行首时大于 0，不带回去会画到上一行行尾。
-     * out_cell_para：落在格子的边距带上时给出这一格的段号（否则 -1）。
-     *   边距带 = 格边框到文字左沿之间那一条：点这里选整格，点字上是文字光标。
+     *
+     * 边距带 = 格边框到文字左沿之间那一条：点这里选整格，点字上是文字光标。
      *   空格没有文字可挡，整格都是边距带 —— 点空格的任何位置都选中这一格。
      *   给段号而不是流区间：一格的身份是它占的块区间，空格的流区间退化成一个点，
      *   与下一格的第一段共用同一个流位置（见 CaretResolver::CellBlocks）。
      *
      * @param x_pt_doc 文档坐标 x（磅）
      * @param y_pt_doc 文档坐标 y（磅）
-     * @param out 写回值
-     * @param out_owner 写回落点归属（控件下标）
-     * @param out_side 写回落点侧别
-     * @param out_line_aff 写回行别
-     * @param out_cell_para 写回这一格的段号（不在格内为 -1）
      * @param clamp 落在页外或页间空隙时是否夹到最近的页边（拖选那一路要，单击那一路不要）
-     * @return true = 点落在正文上（页间空隙且不夹时为 false）
+     * @return 命中结果；ok 为假时其余字段没有意义
      */
-    bool hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* out_owner = nullptr,
-                   int* out_line_aff = nullptr, int* out_cell_para = nullptr,
-                   bool clamp = false) const;
+    HitResult hitTestPt(float x_pt_doc, float y_pt_doc, bool clamp = false) const;
 
     /**
      * 按点选整格（三击的入口）：点在格里的任何位置都选中这一格。
@@ -3456,7 +3495,7 @@ private:
      * 产物的 owner（节点 id）→ 控件集合下标。导出时一并建好，命中测试与编辑归属
      * 靠它把句柄翻译成本层对外的口径。
      */
-    std::unordered_map<int, int> owner_index_;
+    std::unordered_map<NodeId, int> owner_index_;
 
     /**
      * 控件几何的只读视图（控件集合 + 排版 + owner 索引三者一起看）。

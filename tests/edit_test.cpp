@@ -42,6 +42,7 @@
 #include "core/utils/hash.h"
 #include "core/utils/units.h"
 #include "fixtures/doc_fixtures.h"
+#include "hit_probe.h"
 
 #include "block_compare.h"
 
@@ -54,6 +55,7 @@ using heditor::doc::Doc;
 using heditor::fixtures::DemoFieldSpec;
 using testcmp::blockDiff;
 using testcmp::sameBlock;
+using testprobe::hitAt;
 
 namespace {
 
@@ -806,19 +808,18 @@ int main() {
                 px += 0.1f;  // 横排：光标是竖条，沿 x 探
             }
 
-            FlowPos back = 0;
-            if (e.hitTestPt(px, py, &back) && back == f) ++ok;
+            const EditorEngine::HitResult back = e.hitTestPt(px, py);
+            if (back.ok && back.pos == f) ++ok;
         }
         std::printf("     %d 个插入点，round-trip 成功 %d 个\n", total, ok);
         expectTrue(total >= 3, "至少查到 3 个插入点的几何");
         expectTrue(ok == total, "正查 → 反查全部回到原位置（光标绘制与鼠标点选共用同一份几何）");
 
         // 点在页外必须失败，而不是给一个胡乱的位置
-        FlowPos junk = 0;
-        expectTrue(!e.hitTestPt(-50.0f, 100.0f, &junk), "横向出了页外 → 命中失败（不猜）");
-        expectTrue(!e.hitTestPt(200.0f, cfg.page.height_pt + 7.0f, &junk),
+        expectTrue(!e.hitTestPt(-50.0f, 100.0f).ok, "横向出了页外 → 命中失败（不猜）");
+        expectTrue(!e.hitTestPt(200.0f, cfg.page.height_pt + 7.0f).ok,
                    "纵向落在页间空隙 → 命中失败（不猜）");
-        expectTrue(!e.hitTestPt(200.0f, 5000.0f, &junk),
+        expectTrue(!e.hitTestPt(200.0f, 5000.0f).ok,
                    "纵向落到没有内容的远处页面 → 命中失败（不猜）");
     }
 
@@ -924,9 +925,8 @@ int main() {
         e3.setCaretAtFlowPlain(1);
         Rect r{};
         e3.caretRectPt(&r);
-        FlowPos back = 0;
-        const bool hit = e3.hitTestPt(r.x + r.w * 0.5f, r.y + r.h * 0.5f + 0.1f, &back);
-        expectTrue(hit && back == 1, "竖排的命中反查同样回到原位置");
+        const EditorEngine::HitResult hit = e3.hitTestPt(r.x + r.w * 0.5f, r.y + r.h * 0.5f + 0.1f);
+        expectTrue(hit.ok && hit.pos == 1, "竖排的命中反查同样回到原位置");
     }
 
     if (runSection(8)) std::printf("\n[8] 连字「ff」不得合并：一个字母就是一格\n");
@@ -1878,9 +1878,8 @@ int main() {
             Rect r16{};
             ex.setCaretAtFlowPlain(20);
             ex.caretRectPt(&r16);
-            FlowPos back = 0;
-            const bool ok = ex.hitTestPt(r16.x + 0.2f, r16.y + r16.h * 0.5f, &back);
-            expectTrue(ok && back == 20,
+            const EditorEngine::HitResult back = ex.hitTestPt(r16.x + 0.2f, r16.y + r16.h * 0.5f);
+            expectTrue(back.ok && back.pos == 20,
                        "正反查自洽：把字段末尾的光标位置喂回命中测试，仍解析为同一个位置");
         }
     }
@@ -3209,9 +3208,10 @@ int main() {
                 for (const EditorEngine::ControlRect& r : eng.controlRects(ci)) {
                     for (float x = r.r_pt.x + 0.5f; x <= r.r_pt.x + r.r_pt.w - 0.5f; x += 0.5f) {
                         const float y = r.r_pt.y + r.r_pt.h * 0.5f;
-                        FlowPos hp = 0;
-                        int own = -1;
-                        if (!eng.hitTestPt(x, y, &hp, &own)) continue;
+                        const EditorEngine::HitResult hh = eng.hitTestPt(x, y);
+                        if (!hh.ok) continue;
+                        const int own = hh.owner;
+                        const float hp = static_cast<float>(hh.pos);
                         const int want = expectedOwnerAt(eng, x, y);
                         ++total;
                         if (own != want) {
@@ -3382,12 +3382,7 @@ int main() {
             // 嵌套的框是互相套着的 —— 判据不能是"我点的是哪个框"，而要按最内层：
             //   子字段的括号画在父字段的内容框里面（[外[中[内 心心]悸]三]），
             //   点在子字段的括号上当然归子字段，哪怕那个 x 还在父字段的框内。
-            auto ownerAt = [&](float x, float y) {
-                FlowPos hp = 0;
-                int own = -1;
-                e3.hitTestPt(x, y, &hp, &own);
-                return own;
-            };
+            auto ownerAt = [&](float x, float y) { return e3.hitTestPt(x, y).owner; };
             // 内侧那一格：最内层内容框的中部 → 最内层（三层的框在这一格重叠，必须内层优先）
             {
                 const std::vector<EditorEngine::ControlRect> br = e3.controlRects(2);
@@ -3985,7 +3980,7 @@ int main() {
             for (float x = lo - 4.0f; x <= hi + 4.0f; x += 0.5f) {
                 FlowPos hp = 0;
                 int owner = -1;
-                if (!e.hitTestPt(x, sy, &hp, &owner)) continue;
+                if (!hitAt(e, x, sy, &hp, &owner)) continue;
                 if (e.blockForFlow(hp) != 0) continue;
                 ++probed;
                 if (!first && hp < prev) ++nonmono;
@@ -4027,7 +4022,7 @@ int main() {
                     if (!e.caretRectPt(&rb)) continue;
                     FlowPos hp = 0;
                     int owner = -1;
-                    if (!e.hitTestPt((ra.x + rb.x) * 0.5f, sy, &hp, &owner)) continue;
+                    if (!hitAt(e, (ra.x + rb.x) * 0.5f, sy, &hp, &owner)) continue;
                     ++mid_probed;
                     if (owner != ci) ++mid_bad;
                 }
@@ -6257,8 +6252,8 @@ int main() {
         FlowPos pB = 0;
         int affA = -1;
         int affB = -1;
-        const bool okA = e41.hitTestPt(xA, yA_doc, &pA, nullptr, &affA);
-        const bool okB = e41.hitTestPt(xB, yB_doc, &pB, nullptr, &affB);
+        const bool okA = hitAt(e41, xA, yA_doc, &pA, nullptr, &affA);
+        const bool okB = hitAt(e41, xB, yB_doc, &pB, nullptr, &affB);
         expectTrue(okA && okB, "两次点击都命中");
         expectTrue(pA == pB, "★ 行尾与下一行行首命中同一个位置（位置确实相同，行别不是多余的）");
         expectTrue(affA == 0 && affB > 0, "★ 点上一行行尾报贴上一行，点下一行行首报贴下一行");
@@ -6652,21 +6647,20 @@ int main() {
         {
             const LineBox& lb2 = lay.lines[1];
             FlowPos got = 0;
-            const bool hit =
-                e45.hitTestPt(lb2.inline_origin_pt + 1.0f, lb2.block_lo_pt + 2.0f, &got);
+            const bool hit = hitAt(e45, lb2.inline_origin_pt + 1.0f, lb2.block_lo_pt + 2.0f, &got);
             expectTrue(hit && e45.blockForFlow(got) == 1,
                        "点第二格的字命中第 1 段（实际段 " +
                            std::to_string(hit ? e45.blockForFlow(got) : -1) + "）");
             FlowPos between = 0;
             const float gap_y = (lay.lines[1].block_hi_pt + lay.lines[2].block_lo_pt) * 0.5f;
-            const bool hit2 = e45.hitTestPt(lay.lines[1].inline_origin_pt + 1.0f, gap_y, &between);
+            const bool hit2 = hitAt(e45, lay.lines[1].inline_origin_pt + 1.0f, gap_y, &between);
             expectTrue(hit2 && (e45.blockForFlow(between) == 1 || e45.blockForFlow(between) == 2),
                        "点两行之间的空隙落在相邻两行之一（实际段 " +
                            std::to_string(hit2 ? e45.blockForFlow(between) : -1) + "）");
             // 点第一格的后半（文字早已结束）：势力范围是格宽而不是文字宽，仍该命中第 1 段。
             FlowPos tail = 0;
             const float tail_x = lay.lines[1].cell_hi_pt - 4.0f;
-            const bool hit3 = e45.hitTestPt(tail_x, lay.lines[1].block_lo_pt + 2.0f, &tail);
+            const bool hit3 = hitAt(e45, tail_x, lay.lines[1].block_lo_pt + 2.0f, &tail);
             expectTrue(hit3 && e45.blockForFlow(tail) == 1,
                        "点第一格的后半（x=" + std::to_string(static_cast<int>(tail_x)) +
                            "）仍命中第 1 段（实际段 " +
@@ -6825,8 +6819,8 @@ int main() {
         if (lay.lines.size() == 2) {
             const LineBox& empty = lay.lines[1];
             FlowPos got = 0;
-            const bool hit = e47.hitTestPt(empty.inline_origin_pt + 2.0f,
-                                           (empty.block_lo_pt + empty.block_hi_pt) * 0.5f, &got);
+            const bool hit = hitAt(e47, empty.inline_origin_pt + 2.0f,
+                                   (empty.block_lo_pt + empty.block_hi_pt) * 0.5f, &got);
             expectTrue(hit && e47.blockForFlow(got) == 1,
                        "点表格后的空段落命中那一段（实际段 " +
                            std::to_string(hit ? e47.blockForFlow(got) : -1) + "）");
@@ -6959,14 +6953,13 @@ int main() {
             int band_para = -1;
             // 边距带：格的外框到文字左沿之间那一条。给的是段号 —— 一格的身份是它占的
             //   块区间，不是它的流区间（空格的内容长度是 0，流区间分不出是哪一格）。
-            const bool hit_band = e47.hitTestPt(l0.cell_lo_pt - 1.0f, ymid, &got, nullptr, nullptr,
-                                                &band_para, false);
+            const bool hit_band =
+                hitAt(e47, l0.cell_lo_pt - 1.0f, ymid, &got, nullptr, nullptr, &band_para, false);
             expectTrue(hit_band && band_para == l0.paragraph,
                        "点在格左内边距上：命中给出这一格的段号");
             // 反向一半：点在同一行的字上不给整格 —— 那是文字光标，不是选格。
             int word_para = -1;
-            e47.hitTestPt(l0.inline_origin_pt + 2.0f, ymid, &got, nullptr, nullptr, &word_para,
-                          false);
+            hitAt(e47, l0.inline_origin_pt + 2.0f, ymid, &got, nullptr, nullptr, &word_para, false);
             expectTrue(word_para < 0, "点在同一行的字上：不触发整格");
 
             // 三击那条路：点在哪格里都算。
@@ -7076,12 +7069,12 @@ int main() {
                 const float ymid = (lb.block_lo_pt + lb.block_hi_pt) * 0.5f;
                 FlowPos p = 0;
                 int aff = 0;
-                probed = probed && e48.hitTestPt(lb.inline_origin_pt + 2.0f, ymid, &p, nullptr,
-                                                 &aff, nullptr, false);
+                probed = probed && hitAt(e48, lb.inline_origin_pt + 2.0f, ymid, &p, nullptr, &aff,
+                                         nullptr, false);
                 cp[k].pos = p;
                 int band = -1;
-                probed = probed && e48.hitTestPt(lb.cell_lo_pt - 1.0f, ymid, &p, nullptr, nullptr,
-                                                 &band, false);
+                probed = probed &&
+                         hitAt(e48, lb.cell_lo_pt - 1.0f, ymid, &p, nullptr, nullptr, &band, false);
                 cp[k].para = band;
                 // 每格两个字、一个块：区间就是这一段的段首到段末。
                 if (band >= 0) {
@@ -7268,12 +7261,12 @@ int main() {
             const LineBox& lb = lay49.lines[static_cast<size_t>(k)];
             const float ymid = (lb.block_lo_pt + lb.block_hi_pt) * 0.5f;
             FlowPos p = 0;
-            probe_ok = e49.hitTestPt(lb.inline_origin_pt + 1.0f, ymid, &p, nullptr, nullptr,
-                                     nullptr, false);
+            probe_ok =
+                hitAt(e49, lb.inline_origin_pt + 1.0f, ymid, &p, nullptr, nullptr, nullptr, false);
             cc[k].pos = p;
             int band = -1;
-            probe_ok = probe_ok && e49.hitTestPt(lb.cell_lo_pt - 1.0f, ymid, &p, nullptr, nullptr,
-                                                 &band, false);
+            probe_ok = probe_ok &&
+                       hitAt(e49, lb.cell_lo_pt - 1.0f, ymid, &p, nullptr, nullptr, &band, false);
             if (probe_ok && band >= 0) {
                 cc[k].lo = e49.blockFlowStart(band);
                 cc[k].hi = e49.blockFlowStart(band) + 2;
@@ -7426,8 +7419,8 @@ int main() {
         const LineBox& lb1 = lay50.lines[2];
         FlowPos p = 0;
         int side = 0;
-        expectTrue(e50.hitTestPt(lb1.inline_origin_pt + 0.5f,
-                                 (lb1.block_lo_pt + lb1.block_hi_pt) * 0.5f, &p, nullptr, nullptr),
+        expectTrue(hitAt(e50, lb1.inline_origin_pt + 0.5f,
+                         (lb1.block_lo_pt + lb1.block_hi_pt) * 0.5f, &p, nullptr, nullptr),
                    "第二格的行盒取得出来");
         e50.setCaretAtPosition(Position{p, 0});
         const FlowPos before = e50.caret();
@@ -7441,10 +7434,9 @@ int main() {
         const LineBox& lb0b = e50.layout().lines[1];  // 第一格两行里的第二行
         FlowPos q = 0;
         int qside = 0;
-        expectTrue(
-            e50.hitTestPt(lb0b.inline_origin_pt + 0.5f,
-                          (lb0b.block_lo_pt + lb0b.block_hi_pt) * 0.5f, &q, nullptr, nullptr),
-            "第一格第二行取得出来");
+        expectTrue(hitAt(e50, lb0b.inline_origin_pt + 0.5f,
+                         (lb0b.block_lo_pt + lb0b.block_hi_pt) * 0.5f, &q, nullptr, nullptr),
+                   "第一格第二行取得出来");
         e50.setCaretAtPosition(Position{q, 0});
         expectTrue(e50.backspace(), "第一格内段首退格：合并成功");
         e50.relayout();
@@ -7459,8 +7451,8 @@ int main() {
         const LineBox& lb2 = e50.layout().lines[2];
         FlowPos r = 0;
         int rside = 0;
-        expectTrue(e50.hitTestPt(lb2.inline_origin_pt + 0.5f,
-                                 (lb2.block_lo_pt + lb2.block_hi_pt) * 0.5f, &r, nullptr, nullptr),
+        expectTrue(hitAt(e50, lb2.inline_origin_pt + 0.5f,
+                         (lb2.block_lo_pt + lb2.block_hi_pt) * 0.5f, &r, nullptr, nullptr),
                    "第三格的行盒取得出来");
         e50.setCaretAtPosition(Position{r, 0});
         expectTrue(!e50.backspace(), "第三格段首退格：拒绝");
@@ -7634,13 +7626,13 @@ int main() {
             // 单击边距带：空格没有文字挡着，整格都是边距带 —— 命中给出这一格的段号。
             FlowPos hit = 0;
             int band = -1;
-            const bool band_ok = e52.hitTestPt(le->cell_box_lo_pt + 0.5f, ymid, &hit, nullptr,
-                                               nullptr, &band, false);
+            const bool band_ok =
+                hitAt(e52, le->cell_box_lo_pt + 0.5f, ymid, &hit, nullptr, nullptr, &band, false);
             expectTrue(band_ok && band == 1, "点在空格的左边距上：命中给出这一格的段号");
             // 反向一半：点空格的中间不是"选整格"，仍是落光标 —— 否则光标在空格里放不进去。
             int mid_para = -1;
-            e52.hitTestPt((le->cell_box_lo_pt + le->cell_box_hi_pt) * 0.5f, ymid, &hit, nullptr,
-                          nullptr, &mid_para, false);
+            hitAt(e52, (le->cell_box_lo_pt + le->cell_box_hi_pt) * 0.5f, ymid, &hit, nullptr,
+                  nullptr, &mid_para, false);
             expectTrue(mid_para < 0, "点空格的中间：不触发整格（落光标）");
 
             // 选整格：空格在流里的长度是 0，但"选中了这一格"照样成立，反白照样铺满。
@@ -7668,8 +7660,8 @@ int main() {
 
             // 反向一半：点有字格的字上不是"选整格"，仍是文字光标。
             int word_para = -1;
-            e52.hitTestPt(lf->inline_origin_pt + 1.0f, (lf->block_lo_pt + lf->block_hi_pt) * 0.5f,
-                          &hit, nullptr, nullptr, nullptr, &word_para);
+            hitAt(e52, lf->inline_origin_pt + 1.0f, (lf->block_lo_pt + lf->block_hi_pt) * 0.5f,
+                  &hit, nullptr, nullptr, nullptr, &word_para);
             expectTrue(word_para < 0, "点有字格的字上：不触发整格");
 
             // 拖选：空格与有字的格一起选上 —— 两格都反白。
@@ -7742,7 +7734,9 @@ int main() {
                         ea.layout().glyphs.size(), ea.layout().stats.page_count);
             // 摘要在"行距多出的空白上下对半分"之后重取：字形整体下移半个行距，坐标变了，
             //   行数、字形数、页数都没变（1.7 倍那一段仍是 180 行 / 24 页）。
-            expectTrue(da.hash == 0x65cf7bda39ea3a62ull, "横排多页正文的摘要未变");
+            // 摘要跟着"簇的归属句柄从 -1 改成 kInvalidNodeId（0）"重取了一次：行数、
+            //   字形数、页数三项一个没变，变的是每一枚非占位簇在这个字段上的取值。
+            expectTrue(da.hash == 0xbd72e82f5c2d424aull, "横排多页正文的摘要未变");
             expectTrue(ea.layout().stats.page_count >= 3, "用例 A 确实跨了多页");
         }
 
@@ -7820,7 +7814,7 @@ int main() {
             //   不再被后缀搬走，于是这张"一行高过整页"的表从 15 页变成 13 页。
             // 再取一次：0x9e22a25843f23449 —— 表格底边之后让出 kTableGapAfterPt，
             //   表后那段整体下移 6 磅；行数、字形数与页数都没变。
-            expectTrue(db.hash == 0x088f6c06542fa222ull, "表格跨页的摘要未变");
+            expectTrue(db.hash == 0xc55131dd54e7f9daull, "表格跨页的摘要未变");
             expectTrue(eb.layout().stats.page_count >= 3 && !eb.layout().placed_tables.empty() &&
                            eb.layout().placed_tables[0].placed.size() >= 2,
                        "用例 B 确实把一行切到了两页上");
@@ -7874,7 +7868,7 @@ int main() {
             std::printf("     摘要 C = 0x%016llx（%zu 行 / %zu 字形 / %d 页 / 侧倒 %d 列）\n",
                         static_cast<unsigned long long>(dc.hash), ec.layout().lines.size(),
                         ec.layout().glyphs.size(), ec.layout().stats.page_count, sideways_cols);
-            expectTrue(dc.hash == 0xc3eab2f0dd425de4ull, "竖排的摘要未变");
+            expectTrue(dc.hash == 0xcea0b241fbbb91c4ull, "竖排的摘要未变");
             expectTrue(ec.layout().stats.page_count >= 2 && sideways_cols > 0,
                        "用例 C 确实跨了多页，且侧倒那一支走到了");
         }
@@ -9442,6 +9436,24 @@ int main() {
         expectTrue(e69.controls().size() == 1 && e69.controls().at(0).id == "patient_name",
                    "控件带着业务编码");
 
+        // 归属句柄是节点号本身（64 位）：拿排版里真实的那一枚占位簇去查，再加 2^32 应当
+        //   查不到。按 int 存的话它会被截断回同一个值，于是两枚括号共用一个下标 ——
+        //   界面上只表现为"某个字段的括号变成了别人的"。
+        NodeId owner69 = kInvalidNodeId;
+        for (const LineBox& lb : e69.layout().lines) {
+            for (const LineCluster& cl : lb.clusters) {
+                if (cl.placeholder && cl.owner_control != kInvalidNodeId) {
+                    owner69 = cl.owner_control;
+                    break;
+                }
+            }
+            if (owner69 != kInvalidNodeId) break;
+        }
+        expectTrue(owner69 != kInvalidNodeId, "排版里有带归属的占位簇");
+        expectTrue(e69.controlIndexOfOwner(owner69) >= 0, "归属句柄查得到控件下标");
+        expectTrue(e69.controlIndexOfOwner(owner69 + (1ull << 32)) < 0,
+                   "★ 归属句柄按 64 位比：高位不同的节点号不会被截断成同一个控件");
+
         // 光标在控件内容末尾：接着打字就是填这个字段。
         const FlowPos caret69 = e69.caret();
         expectTrue(caret69 == e69.controls().at(0).range.end,
@@ -9544,17 +9556,17 @@ int main() {
             const float row_bot =
                 lay.placed_tables[0].placed[0].y + lay.placed_tables[0].placed[0].h;
             FlowPos mid = 0;
-            const bool ok_mid = e.hitTestPt(mid_x, el.block_lo_pt + 20.0f, &mid);
+            const bool ok_mid = hitAt(e, mid_x, el.block_lo_pt + 20.0f, &mid);
             expectTrue(ok_mid && e.blockForFlow(mid) == 1,
                        "点空单元格中段落在这一格（实际段 " +
                            std::to_string(ok_mid ? e.blockForFlow(mid) : -1) + "）");
             FlowPos bot = 0;
-            const bool ok_bot = e.hitTestPt(mid_x, row_bot - 3.0f, &bot);
+            const bool ok_bot = hitAt(e, mid_x, row_bot - 3.0f, &bot);
             expectTrue(ok_bot && e.blockForFlow(bot) == 1,
                        "点空单元格底部仍落在这一格（实际段 " +
                            std::to_string(ok_bot ? e.blockForFlow(bot) : -1) + "）");
             FlowPos in_text = 0;
-            const bool ok_text = e.hitTestPt(20.0f, row_bot - 3.0f, &in_text);
+            const bool ok_text = hitAt(e, 20.0f, row_bot - 3.0f, &in_text);
             expectTrue(ok_text && e.blockForFlow(in_text) == 0,
                        "点多行格底部落在多行格（实际段 " +
                            std::to_string(ok_text ? e.blockForFlow(in_text) : -1) + "）");
@@ -9984,12 +9996,12 @@ int main() {
                                                pt.col_x[static_cast<size_t>(col) + 1]);
                 FlowPos hit = 0;
                 const int want = (col == 1) ? empty_col1 : empty_col2;
-                if (e.hitTestPt(x, y_doc, &hit) && e.blockForFlow(hit) == want) ++hits_ok;
+                if (hitAt(e, x, y_doc, &hit) && e.blockForFlow(hit) == want) ++hits_ok;
             }
             // 反向：同一行里那一格有内容，点在它上面仍落在它自己（不能因为"格框优先"
             //   把整行都判给第一列）。
             FlowPos own = 0;
-            if (e.hitTestPt(pt.x + 0.5f * pt.col_x[1], y_doc, &own) && e.blockForFlow(own) >= 9 &&
+            if (hitAt(e, pt.x + 0.5f * pt.col_x[1], y_doc, &own) && e.blockForFlow(own) >= 9 &&
                 e.blockForFlow(own) < empty_col1) {
                 ++own_ok;
             }
@@ -10174,12 +10186,12 @@ int main() {
             if (right_cell != nullptr) {
                 const float y = row_top + 3.0f;
                 FlowPos hit = 0;
-                const bool ok = e3.hitTestPt(right_cell->cell_box_lo_pt + 20.0f, y, &hit);
+                const bool ok = hitAt(e3, right_cell->cell_box_lo_pt + 20.0f, y, &hit);
                 expectTrue(ok && e3.blockForFlow(hit) == 2,
                            "点第一行第二格落在它的段（实际 " +
                                std::to_string(ok ? e3.blockForFlow(hit) : -1) + "）");
                 FlowPos own = 0;
-                const bool ok_own = e3.hitTestPt(30.0f, y, &own);
+                const bool ok_own = hitAt(e3, 30.0f, y, &own);
                 expectTrue(ok_own && e3.blockForFlow(own) == 1,
                            "点第一行第一格仍落在它自己那一格（实际 " +
                                std::to_string(ok_own ? e3.blockForFlow(own) : -1) + "）");
@@ -10364,7 +10376,7 @@ int main() {
             e.setCaretAtFlowPlain(275);
             FlowPos hit = 0;
             int line_aff = 0;
-            if (!e.hitTestPt(x, y, &hit, nullptr, &line_aff, nullptr, true)) return false;
+            if (!hitAt(e, x, y, &hit, nullptr, &line_aff, nullptr, true)) return false;
             e.setCaretAtPosition(Position{hit, line_aff}, true);
             return true;
         };
@@ -11455,7 +11467,7 @@ int main() {
             int owner = -1;
             int line_aff = 0;
             int cell_para = -1;
-            if (!e84.hitTestPt(x, y, &p, &owner, &line_aff, &cell_para, false)) return false;
+            if (!hitAt(e84, x, y, &p, &owner, &line_aff, &cell_para, false)) return false;
             e84.setCaretAtPosition(Position{p, line_aff});
             e84.repaint();
             return true;
@@ -11502,8 +11514,7 @@ int main() {
             int lf = 0;
             int cf = -1;
             const float x_after = rects84[0].r_pt.x + rects84[0].r_pt.w + 20.0f;
-            expectTrue(e84.hitTestPt(x_after, y84, &pf, &of, &lf, &cf, false),
-                       "控件右侧有一个可落点");
+            expectTrue(hitAt(e84, x_after, y84, &pf, &of, &lf, &cf, false), "控件右侧有一个可落点");
             expectTrue(clickAt(x_left, y84), "按下在控件内部");
             e84.setCaretAtPosition(Position{pf, lf}, true);
             e84.repaint();

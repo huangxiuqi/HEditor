@@ -132,7 +132,7 @@ struct PositionView {
     /**
      * 节点号到控件下标的反查表。
      */
-    const std::unordered_map<int, int>* owner_index = nullptr;
+    const std::unordered_map<NodeId, int>* owner_index = nullptr;
 
     /**
      * 行盒与字形的排版产物。
@@ -234,7 +234,7 @@ public:
      * @param owner 产生端句柄（持树时是控件节点号）
      * @return 控件下标；找不到为 -1
      */
-    int controlIndexOfOwner(int owner) const;
+    int controlIndexOfOwner(NodeId owner) const;
 
     /**
      * 控件下标转产生端句柄。

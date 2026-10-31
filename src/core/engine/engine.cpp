@@ -881,7 +881,7 @@ int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
             c.read_only = spec->readonly;
         }
         const int index = controls_.add(c);
-        owner_index_[static_cast<int>(s.node->id)] = index;
+        owner_index_[s.node->id] = index;
         control_node_ids_.push_back(s.node->id);
     }
     controls_.normalize();
@@ -1676,12 +1676,12 @@ void EditorEngine::setEditMode(EditMode m) {
 }
 
 int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
-    FlowPos p = 0;
     // 不夹：点在页间空隙里就是没点中任何东西（夹回来会"隔着页缝命中"）。
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p)) return -1;
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc);
+    if (!hit.ok) return -1;
     // 只看内容区间：点要落在内容上才算"点进了这个控件"。点在字段末尾之后一位、
     // 视觉上已经在框外，就不该算。
-    return controls_.innermostContentAt(p);
+    return controls_.innermostContentAt(hit.pos);
 }
 
 bool EditorEngine::removeControl(int index, bool keep_content, FlowPos caret_before) {
@@ -2038,9 +2038,9 @@ bool EditorEngine::cellFlowRangeOf(const LayoutCell& c, FlowPos* lo, FlowPos* hi
  * 变成整格），三击则明确是"我要这一格"，点在哪都成立。
  */
 bool EditorEngine::selectCellAtPt(float x_pt_doc, float y_pt_doc) {
-    FlowPos p = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
-    return selectCellAtFlow(p);
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return false;
+    return selectCellAtFlow(hit.pos);
 }
 
 namespace {
@@ -2072,15 +2072,15 @@ int wordClassOf(uint32_t cp) {
  */
 bool EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
     if (!loaded_ || layout_service_.layout.lines.empty()) return false;
-    FlowPos p = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
-    const int block = edit_session_.caret.blockForFlow(p);
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return false;
+    const int block = edit_session_.caret.blockForFlow(hit.pos);
     const std::vector<BlockSpec>& bs = blocks();
     if (block < 0 || block >= static_cast<int>(bs.size())) return false;
     const doc::Text& cps = bs[static_cast<size_t>(block)].cp_text;
     const size_t n = cps.size();
     if (n == 0) return false;
-    const int at_cp = edit_session_.caret.cpAtFlow(p);
+    const int at_cp = edit_session_.caret.cpAtFlow(hit.pos);
     const size_t i = (at_cp < static_cast<int>(n)) ? static_cast<size_t>(at_cp) : n - 1;
     const int cls = wordClassOf(cps[i]);
     size_t a = i;
@@ -2104,10 +2104,10 @@ bool EditorEngine::selectWordAtPtAndRender(float x_pt_doc, float y_pt_doc) {
  */
 bool EditorEngine::selectParaAtPt(float x_pt_doc, float y_pt_doc) {
     if (!loaded_ || layout_service_.layout.lines.empty()) return false;
-    FlowPos p = 0;
-    if (!hitTestPt(x_pt_doc, y_pt_doc, &p, nullptr, nullptr, nullptr, true)) return false;
-    if (selectCellAtFlow(p)) return true;
-    const int block = edit_session_.caret.blockForFlow(p);
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
+    if (!hit.ok) return false;
+    if (selectCellAtFlow(hit.pos)) return true;
+    const int block = edit_session_.caret.blockForFlow(hit.pos);
     const std::vector<BlockSpec>& bs = blocks();
     if (block < 0 || block >= static_cast<int>(bs.size())) return false;
     const size_t n = bs[static_cast<size_t>(block)].cp_text.size();
@@ -2130,12 +2130,9 @@ bool EditorEngine::selectParaAtPtAndRender(float x_pt_doc, float y_pt_doc) {
  *   拿窗口内坐标去反查会让页归属整体错位（页在文档里的位置 = 页号 x 步距）。
  */
 
-bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* out_owner,
-                             int* out_line_aff, int* out_cell_para, bool clamp) const {
-    if (out_owner) *out_owner = -1;
-    if (out_line_aff) *out_line_aff = 0;
-    if (out_cell_para) *out_cell_para = -1;
-    if (!out || layout_service_.layout.lines.empty()) return false;
+EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, bool clamp) const {
+    HitResult r;
+    if (layout_service_.layout.lines.empty()) return r;
 
     const float page_w = cfg_.page.width_pt;
     const float density = cfg_.density;
@@ -2166,8 +2163,8 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
             if (x_pt_doc < 0.0f) x_pt_doc = 0.0f;
             if (x_pt_doc > page_w) x_pt_doc = page_w;
         } else {
-            if (!ref.in_page) return false;
-            if (x_pt_doc < 0.0f || x_pt_doc > page_w) return false;
+            if (!ref.in_page) return r;
+            if (x_pt_doc < 0.0f || x_pt_doc > page_w) return r;
         }
         local_y = local_px / density;
     }
@@ -2289,7 +2286,7 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
             }
         }
     }
-    if (!best) return false;
+    if (!best) return r;
 
     // 行内轴：找最近的插入点。势力范围与簇边界的口径在 hitTestInLine 里（上下键也走它）。
     //   竖排的行内轴是 y，页内位置要按"选中那一行自己的页号"折 —— 跨条带时它与
@@ -2312,7 +2309,7 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
     //   （折行处一行有两个候选），落点必须贴着这一行 —— 否则点行首会画到上一行行尾。
     //   块首那一行不算：它前面没有上一行，贴哪儿都一样。
     const int line_aff = (cp == best->first_cp && best->first_cp != 0) ? 1 : 0;
-    if (out_line_aff) *out_line_aff = line_aff;
+    r.line_aff = line_aff;
     int owner = -1;
     if (!control_node_ids_.empty() && flow_.has_value()) {
         {
@@ -2335,8 +2332,8 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
     // 命中即落点：光标位置不受控件约束，所以这里不再做"就近吸附到最近字段"。
     //   吸附会把"点字段外正文"改写成"停在字段端点"，于是画出来的光标不在点的地方，
     //   表象就是"点了没反应"。归属照实返回，编辑侧自己会按策略拒绝。
-    if (out_owner) *out_owner = owner;
-    *out = hit_flow;
+    r.owner = owner;
+    r.pos = hit_flow;
 
     // 格子的边距带：落在格内、且在文字左沿之前的那一条。点在这里是"选整格"，
     //   点在同一行的字上仍是文字光标 —— 两套操作靠这一条几何分开，而不是靠"选了多少"。
@@ -2344,8 +2341,7 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
     //   贴着格线的那一窄条点不出整格。
     //   空格也只给左边这一窄条：整格都算边距带的话，点空格就成了"选整格"，
     //   连光标都放不进去（用户要的是"点一下落光标，拖或三击才选格"）。
-    if (out_cell_para != nullptr && best->cell_box_hi_pt > best->cell_box_lo_pt &&
-        best->cell_bottom_pt > best->cell_top_pt) {
+    if (best->cell_box_hi_pt > best->cell_box_lo_pt && best->cell_bottom_pt > best->cell_top_pt) {
         float text_start = best->inline_origin_pt;
         for (const LineCluster& lc : best->clusters) {
             // 提示文字算"有字"：它替内容占位，点在它上面要落光标，不是选整格。
@@ -2354,9 +2350,10 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
                 break;
             }
         }
-        if (ip >= best->cell_box_lo_pt && ip < text_start) *out_cell_para = best->paragraph;
+        if (ip >= best->cell_box_lo_pt && ip < text_start) r.cell_para = best->paragraph;
     }
-    return true;
+    r.ok = true;
+    return r;
 }
 
 bool EditorEngine::insertTable(int rows, int cols, bool header) {

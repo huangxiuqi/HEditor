@@ -321,9 +321,11 @@ struct InlineObject {
     InlineObjectKind kind = InlineObjectKind::ControlStart;
 
     /**
-     * 不透明句柄（编译层给节点 id）；>-1 的才画括号。
+     * 不透明句柄（编译层给的节点 id）；kInvalidNodeId 表示没有产生者。
+     *
+     * 宽度与节点号一致：它是节点号本身，不是下标。
      */
-    int owner = -1;
+    NodeId owner = kInvalidNodeId;
 
     /**
      * 只读控件的括号画灰色。
@@ -1390,8 +1392,11 @@ struct LineCluster {
      * "用户点的这个括号是谁的" —— 共享边界上两个字段的括号挨在一起（][），
      * 光凭 (cp, 朝向) 反查，空字段与相邻字段会给出同一个答案。绘制要靠它回树里取
      * "框里写什么"。见 InlineObject::owner。
+     *
+     * 宽度跟节点号一致（64 位）：它是节点号本身，不是下标 —— 存成 int 会在水位过 2^31
+     *   之后把两枚括号指向同一个控件，而那要跑到很大的文档才会显形。
      */
-    int owner_control = -1;
+    NodeId owner_control = kInvalidNodeId;
 
     /**
      * 这个簇在同一偏移上的占位序号（见 InlineObject::slot）；提示文字那一枚是 -1。
