@@ -381,6 +381,21 @@ private:
     void circleImpl(float cx, float cy, float radius, float thickness, Color c);
 
     /**
+     * 把矩形夹到位图边界里，并把本次写入的像素数记进 painted_px_。
+     *
+     * 夹取与记账必须同进同出：painted_px_ 是引擎那两条恒等式的分母（光标移动 = 3 倍
+     *   光标矩形、整帧重画 = 整帧 + 2 倍光标矩形），"夹完丢掉的那部分算不算"一旦两处
+     *   写法不同，恒等式就会在某些尺寸下差几个像素。
+     * @param r 要写的矩形（设备像素，浮点）
+     * @param x0 写回左边界（含）
+     * @param y0 写回上边界（含）
+     * @param x1 写回右边界（不含）
+     * @param y1 写回下边界（不含）
+     * @return true = 与位图有交集，可以写；false = 整个落在外面
+     */
+    bool clipAndCount(const Rect& r, int* x0, int* y0, int* x1, int* y1);
+
+    /**
      * 宽（设备像素）。
      */
     int w_ = 0;

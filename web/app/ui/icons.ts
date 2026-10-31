@@ -26,11 +26,3 @@ for (const [path, text] of Object.entries(FILES)) {
 export function iconHtml(name: string): string {
   return BY_NAME.get(name) ?? '';
 }
-
-/**
- * 有哪些图标（诊断与排错用：名字写错时能立刻看出有没有这个文件）。
- * @returns 图标名，按字母序
- */
-export function iconNames(): string[] {
-  return [...BY_NAME.keys()].sort();
-}

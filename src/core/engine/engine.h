@@ -45,6 +45,7 @@
 #include "core/render/bitmap.h"
 #include "core/text/font.h"
 #include "core/utils/api_codes.h"
+#include "core/utils/time.h"
 #include "core/utils/writing_mode.h"
 
 namespace heditor {
@@ -2961,6 +2962,117 @@ private:
      * @param r 页内像素矩形
      */
     void notePageDirty(int page, const Rect& r);
+
+    /**
+     * 一帧的脏区账：面积之和 + 窗口坐标下的并集盒。
+     *
+     * 口径是"要重传多少像素"，与宿主真正要贴的东西一致。并集盒用布尔而不是
+     *   负宽度哨兵：空集的 x1 是 -1，直接 min/max 会把它算进去。
+     */
+    struct FrameDirty {
+        /**
+         * 脏矩形面积之和（像素）。
+         */
+        long long px = 0;
+
+        /**
+         * 并集盒左边界（窗口坐标，像素）。
+         */
+        float ux0 = 0.0f;
+
+        /**
+         * 并集盒上边界。
+         */
+        float uy0 = 0.0f;
+
+        /**
+         * 并集盒右边界。
+         */
+        float ux1 = -1.0f;
+
+        /**
+         * 并集盒下边界。
+         */
+        float uy1 = -1.0f;
+
+        /**
+         * 这一拍有没有记过任何一块（空集的并集盒没有意义，靠它区分）。
+         */
+        bool any = false;
+    };
+
+    /**
+     * 一帧的六个计时点。
+     *
+     * 命名按"这一段做完了什么"而不是 t1/t2：上报的字段是 paint_pre / paint_swap /
+     *   paint_transient / paint_overlay / paint_ledger / paint_report，两边的名字要对得上，
+     *   否则改一处字段就会把耗时算到别的段里，而面板上只是数字挪了个位置。
+     */
+    struct FrameTiming {
+        /**
+         * 进函数那一刻。
+         */
+        Clock::time_point t0 = Clock::now();
+
+        /**
+         * 窗口夹取与光栅签名算完。
+         */
+        Clock::time_point setup_end;
+
+        /**
+         * 逐页场景 + 光栅 + 淘汰做完。
+         */
+        Clock::time_point raster_end;
+
+        /**
+         * 覆盖层差集做完。
+         */
+        Clock::time_point overlay_end;
+
+        /**
+         * 脏区账记完。
+         */
+        Clock::time_point ledger_end;
+
+        /**
+         * 光标与表单读数取完。
+         */
+        Clock::time_point caret_end;
+    };
+
+    /**
+     * 记一笔脏矩形：面积、窗口坐标下的并集盒、这一拍写过哪几页。
+     *
+     * @param led 这一帧的账
+     * @param page 页号
+     * @param r 页内脏矩形（设备像素）
+     * @param first_page 窗口的第一页
+     * @param step 一页跨的像素（页高 + 页间隙）
+     */
+    void noteFrameDirty(FrameDirty* led, int page, const Rect& r, int first_page, int step);
+
+    /**
+     * 这一拍场景是否可复用的输入键（缩放 / 模式 / 控件只读态 / 浮动图预览）。
+     *
+     * 光标闪烁只改覆盖层，不该重新哈希整页的字形 —— 它走的是不进这个键的那条路。
+     */
+    uint64_t sceneInputKey(const RenderInput& in) const;
+
+    /**
+     * 逐页把窗口内的内容画新：场景可复用就复用，否则重光栅那一条带。
+     */
+    void rasterWindowPages(int first_page, int count, uint64_t scene_key, const RenderInput& in,
+                           FrameDirty* led);
+
+    /**
+     * 覆盖层差集：这一页该叠的矩形与上一拍记下的那份一比，变了的记脏。
+     */
+    void syncOverlayLayers(int first_page, int count, FrameDirty* led);
+
+    /**
+     * 光标与表单那一组读数（一次算完，避免同一帧里的数来自两个状态）。
+     */
+    void recordCaretStats();
 
     /**
      * 缓存里这一页的像素可读吗：有条目、签名与尺寸对得上。

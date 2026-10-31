@@ -448,13 +448,22 @@ void Bitmap::clear(Color c) {
     sk_->canvas->clear(toSk(c));
 }
 
+bool Bitmap::clipAndCount(const Rect& r, int* x0, int* y0, int* x1, int* y1) {
+    *x0 = std::max(0, static_cast<int>(std::floor(r.x)));
+    *y0 = std::max(0, static_cast<int>(std::floor(r.y)));
+    *x1 = std::min(w_, static_cast<int>(std::ceil(r.x + r.w)));
+    *y1 = std::min(h_, static_cast<int>(std::ceil(r.y + r.h)));
+    if (*x1 <= *x0 || *y1 <= *y0) return false;
+    painted_px_ += static_cast<size_t>(*x1 - *x0) * static_cast<size_t>(*y1 - *y0);
+    return true;
+}
+
 void Bitmap::fillRect(const Rect& r, Color c) {
-    const int x0 = std::max(0, static_cast<int>(std::floor(r.x)));
-    const int y0 = std::max(0, static_cast<int>(std::floor(r.y)));
-    const int x1 = std::min(w_, static_cast<int>(std::ceil(r.x + r.w)));
-    const int y1 = std::min(h_, static_cast<int>(std::ceil(r.y + r.h)));
-    if (x1 <= x0 || y1 <= y0) return;
-    painted_px_ += static_cast<size_t>(x1 - x0) * static_cast<size_t>(y1 - y0);
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+    if (!clipAndCount(r, &x0, &y0, &x1, &y1)) return;
     if (!sk_ || !sk_->canvas) return;
 
     SkPaint p;
@@ -720,12 +729,11 @@ void Bitmap::forgetImage(uint64_t key) { decodedImages().erase(key); }
  * 直接写 px_ 是安全的：sk_->bm 就是 installPixels 装订到这块内存上的。
  */
 void Bitmap::blendRect(const Rect& r, Color c) {
-    const int x0 = std::max(0, static_cast<int>(std::floor(r.x)));
-    const int y0 = std::max(0, static_cast<int>(std::floor(r.y)));
-    const int x1 = std::min(w_, static_cast<int>(std::ceil(r.x + r.w)));
-    const int y1 = std::min(h_, static_cast<int>(std::ceil(r.y + r.h)));
-    if (x1 <= x0 || y1 <= y0) return;
-    painted_px_ += static_cast<size_t>(x1 - x0) * static_cast<size_t>(y1 - y0);
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+    if (!clipAndCount(r, &x0, &y0, &x1, &y1)) return;
 
     const int a = c.a;
     const int ia = 255 - a;

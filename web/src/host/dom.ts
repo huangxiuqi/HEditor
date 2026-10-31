@@ -10,6 +10,7 @@ import { createDragSelect, type DragSelect } from '../input/drag';
 import { createInput, type InputLayer } from '../input/input';
 import {
   FRAGMENT_MIME,
+  clearClipboard,
   parseClipPayload,
   fragmentInHtml,
   latestPayload,
@@ -820,6 +821,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
     return then1(raw, (v: string) => {
       const parsed = parseClipPayload(v, instanceId);
       if (!parsed.payload) {
+        // 没选中内容就把剪贴板上的旧内容清掉：不清的话"复制一次 A，再选空按 Ctrl+C，
+        //   粘贴出来的还是 A"，用户会以为自己刚复制了空白。
+        clearClipboard(dt);
         o.status?.(parsed.error || '没有选中内容', true);
         return false;
       }

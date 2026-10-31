@@ -79,20 +79,23 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
         float line_top = anchor ? cursor_y : (top + prev_line_h);
         float line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, line_top);
         float line_h = 0.0f;
+        // 本页放不下就翻页。预判用段行高估计：旧循环在有浮动图时就是这么算的，
+        //   换成真实行高会少翻一页。格内不翻页（no_page_break），页底判据整体关闭。
+        // 两处调用：进这一行之前先按估计断一次；上下型图把行顶推下来之后可能又越了页底。
+        const auto breakLineToNextPage = [&]() {
+            if (in.continuous || in.no_page_break) return;
+            const int pg = floatFlowPage(in.page_stride_pt, line_flow, page_index);
+            const float local = floatFlowLocal(in.page_stride_pt, pg, line_flow);
+            if (pg > page_index || local + in.base_line_h_pt > in.content_bottom_pt) {
+                page_index = std::max(page_index + 1, pg);
+                cursor_y = in.content_top_pt;
+                line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, cursor_y);
+                anchor = true;
+            }
+        };
         // 最多两趟：第一趟按段行高估计定位，断完发现本行放不下就翻页再来。
         for (int attempt = 0; attempt < 2; ++attempt) {
-            // 本页放不下就翻页。预判用段行高估计：旧循环在有浮动图时就是这么算的，
-            //   换成真实行高会少翻一页。格内不翻页（no_page_break），页底判据整体关闭。
-            if (!in.continuous && !in.no_page_break) {
-                const int pg = floatFlowPage(in.page_stride_pt, line_flow, page_index);
-                const float local = floatFlowLocal(in.page_stride_pt, pg, line_flow);
-                if (pg > page_index || local + in.base_line_h_pt > in.content_bottom_pt) {
-                    page_index = std::max(page_index + 1, pg);
-                    cursor_y = in.content_top_pt;
-                    line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, cursor_y);
-                    anchor = true;
-                }
-            }
+            breakLineToNextPage();
             // 段首行被翻页推走：本段落下的图跟着平移一次，更早段落的图留在原页。
             if (first_line && !floats_shifted) {
                 const float shift = line_flow - anchor_flow;
@@ -105,16 +108,7 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
             }
             // 上下型：行顶落在框的纵向区间里就整行下推。
             if (flow != nullptr) pushLineBelowFloats(*flow, in.base_line_h_pt, &line_flow);
-            if (!in.continuous && !in.no_page_break) {
-                const int pg = floatFlowPage(in.page_stride_pt, line_flow, page_index);
-                const float local = floatFlowLocal(in.page_stride_pt, pg, line_flow);
-                if (pg > page_index || local + in.base_line_h_pt > in.content_bottom_pt) {
-                    page_index = std::max(page_index + 1, pg);
-                    cursor_y = in.content_top_pt;
-                    line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, cursor_y);
-                    anchor = true;
-                }
-            }
+            breakLineToNextPage();
             // 四周型：把相交的带从本行可用区间里减掉。
             spans.assign(1, LineSpan{in.content_x_pt, in.content_width_pt});
             if (flow != nullptr) {

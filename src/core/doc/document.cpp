@@ -536,6 +536,36 @@ Ref runNode(NodeId id, Text text, const CharFormat& marks, const std::string& st
 }
 
 /**
+ * 把一个 run 在 off 处切开，把 mid 插在两半之间。
+ *
+ * 空的那一半不建节点（切在段首时前半段是空的，切在段末时后半段是空的）。前半段沿用原节点号：
+ *   它在树里的位置没变，只是短了 —— 换一个新号会让所有指向它的引用失效。
+ * @param kids 这一层孩子表（就地改）
+ * @param at 被切开的那个 run 在 kids 里的下标
+ * @param off 切在第几个码点之前
+ * @param mid 插在两半之间的那个节点
+ * @param next 下一个可用节点号（后半段要一个新的，前向推进）
+ */
+void insertInsideRun(std::vector<Ref>& kids, size_t at, size_t off, Ref mid, NodeId* next) {
+    const RunPayload& run = std::get<RunPayload>(kids[at]->payload);
+    std::vector<uint32_t> head(run.text.begin(), run.text.begin() + off);
+    std::vector<uint32_t> tail(run.text.begin() + off, run.text.end());
+    std::vector<Ref> repl;
+    if (!head.empty()) {
+        repl.push_back(runNode(kids[at]->id, std::move(head), run.marks, run.style));
+    }
+    repl.push_back(std::move(mid));
+    // 尾巴先判空再挪：std::vector 挪走之后是"有效但未指定"，再读 empty() 拿到的不作数，
+    //   而那一位正是"要不要多分配一个节点号"的依据（多分配会让水位高出最大号，写不出去）。
+    if (!tail.empty()) {
+        repl.push_back(runNode(*next, std::move(tail), run.marks, run.style));
+        ++(*next);
+    }
+    kids.erase(kids.begin() + static_cast<std::ptrdiff_t>(at));
+    kids.insert(kids.begin() + static_cast<std::ptrdiff_t>(at), repl.begin(), repl.end());
+}
+
+/**
  * 一段文本追加到 cur；遇到段落标记收一段。
  */
 void collectParas(const Ref& n, std::u32string* cur, std::vector<std::u32string>* out) {
@@ -867,17 +897,9 @@ EditResult splitPara(const Doc& doc, int para, int cp) {
         kids.insert(kids.begin() + site.child,
                     makeNode(next++, NodeKind::ParagraphMark, MarkPayload{}, {}));
     } else {
-        RunPayload run = std::get<RunPayload>(kids[site.child]->payload);
-        std::vector<uint32_t> head(run.text.begin(), run.text.begin() + site.off);
-        std::vector<uint32_t> tail(run.text.begin() + site.off, run.text.end());
-        std::vector<Ref> repl;
-        if (!head.empty()) {
-            repl.push_back(runNode(kids[site.child]->id, std::move(head), run.marks, run.style));
-        }
-        repl.push_back(makeNode(next++, NodeKind::ParagraphMark, MarkPayload{}, {}));
-        if (!tail.empty()) repl.push_back(runNode(next++, std::move(tail), run.marks, run.style));
-        kids.erase(kids.begin() + site.child);
-        kids.insert(kids.begin() + site.child, repl.begin(), repl.end());
+        const NodeId mark_id = next++;
+        insertInsideRun(kids, static_cast<size_t>(site.child), static_cast<size_t>(site.off),
+                        makeNode(mark_id, NodeKind::ParagraphMark, MarkPayload{}, {}), &next);
     }
 
     Ref root = withLeafChildren(doc, path, std::move(kids));
@@ -931,17 +953,8 @@ EditResult insertControl(const Doc& doc, int para, int cp, const ControlSpec& sp
     if (site.kind == SiteKind::BeforeChild) {
         kids.insert(kids.begin() + site.child, control);
     } else {
-        RunPayload run = std::get<RunPayload>(kids[site.child]->payload);
-        std::vector<uint32_t> head(run.text.begin(), run.text.begin() + site.off);
-        std::vector<uint32_t> tail(run.text.begin() + site.off, run.text.end());
-        std::vector<Ref> repl;
-        if (!head.empty()) {
-            repl.push_back(runNode(kids[site.child]->id, std::move(head), run.marks, run.style));
-        }
-        repl.push_back(control);
-        if (!tail.empty()) repl.push_back(runNode(next++, std::move(tail), run.marks, run.style));
-        kids.erase(kids.begin() + site.child);
-        kids.insert(kids.begin() + site.child, repl.begin(), repl.end());
+        insertInsideRun(kids, static_cast<size_t>(site.child), static_cast<size_t>(site.off),
+                        std::move(control), &next);
     }
 
     Ref root = withLeafChildren(doc, path, std::move(kids));

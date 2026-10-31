@@ -63,6 +63,20 @@ bool EditCommand::caretIntoCell(NodeId table, int row, int col) {
     return false;
 }
 
+bool EditCommand::commitTableBatch(doc::TableSteps&& batch, int dirty_para) {
+    if (!batch.ok || batch.steps.empty()) {
+        noteBlocked();
+        return false;
+    }
+    pending_before_ = pos().selection();
+    pending_after_ = pending_before_;
+    if (!commit(std::move(batch.steps), dirty_para)) {
+        noteBlocked();
+        return false;
+    }
+    return true;
+}
+
 bool EditCommand::insertTableRow(bool below) {
     if (!hasFlow()) return false;
     // 改表结构是设计动作：表单模式在填值、只读模式不许改。
@@ -78,17 +92,7 @@ bool EditCommand::insertTableRow(bool below) {
         return false;
     }
     doc::TableSteps batch = doc::insertRow(doc(), flowIndex(), cell, below);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     // 光标进新行的那一列：插完就接着填，是"插入行"最常见的下一步。
     caretIntoCell(cell.table, below ? row + 1 : row, col);
     return true;
@@ -108,17 +112,7 @@ bool EditCommand::removeTableRow() {
         return false;
     }
     doc::TableSteps batch = doc::removeRow(doc(), flowIndex(), cell);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     // 目标行号夹在删完之后的范围里：删的是最后一行时落到新的最后一行。
     caretIntoCell(cell.table, row, col);
     return true;
@@ -138,17 +132,7 @@ bool EditCommand::insertTableColumn(bool right) {
         return false;
     }
     doc::TableSteps batch = doc::insertColumn(doc(), flowIndex(), cell, right);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     // 插在左边时这一格整体右移一列，光标跟着它走（落在原内容上，不落到新插的空列里）。
     caretIntoCell(cell.table, row, right ? col : col + 1);
     return true;
@@ -168,17 +152,7 @@ bool EditCommand::removeTableColumn() {
         return false;
     }
     doc::TableSteps batch = doc::removeColumn(doc(), flowIndex(), cell);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     // 这一列没了：光标落到顶替它的那一格（同列号，夹到新的列数里）。
     caretIntoCell(cell.table, row, col);
     return true;
@@ -218,10 +192,6 @@ bool EditCommand::mergeTableCells() {
     }
     const NodeId table = cells.front().table;
     doc::TableSteps batch = doc::mergeCells(doc(), flowIndex(), cells);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
     // 合并之后的落点是左上角那一格：整格选区随之收成"光标在合并后的那一格里"。
     int lo_row = 0;
     int lo_col = 0;
@@ -242,13 +212,7 @@ bool EditCommand::mergeTableCells() {
             return false;
         }
     }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     caretIntoCell(table, lo_row, lo_col);
     return true;
 }
@@ -267,17 +231,7 @@ bool EditCommand::splitTableCell() {
         return false;
     }
     doc::TableSteps batch = doc::splitCell(doc(), flowIndex(), cell);
-    if (!batch.ok || batch.steps.empty()) {
-        noteBlocked();
-        return false;
-    }
-    pending_before_ = pos().selection();
-    pending_after_ = pending_before_;
-    const int dirty = pos().caretBlock();
-    if (!commit(std::move(batch.steps), dirty)) {
-        noteBlocked();
-        return false;
-    }
+    if (!commitTableBatch(std::move(batch), pos().caretBlock())) return false;
     // 拆完留在左上角那一格：内容在它身上，用户的注意力也在它身上。
     caretIntoCell(cell.table, row, col);
     return true;

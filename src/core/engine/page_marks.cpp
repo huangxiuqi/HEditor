@@ -160,6 +160,45 @@ void drawBreakMark(PageSink& target, float along, float cross, float size_pt, fl
     }
 }
 
+/**
+ * 这一段纵向区间在不在这一带里（带是按块轴给的，两端各留 1 磅余量）。
+ *
+ * 余量不能省：行的块轴范围与带的边界是两套取整得来的，恰好压线的那一行会因为浮点差
+ * 被两边同时判出去，于是带缝上少画一条。
+ * @param lo_pt 这一段的下界（磅，块轴）
+ * @param hi_pt 这一段的上界
+ * @param band_lo_pt 带的下界（空 = 不过滤带外）
+ * @param band_hi_pt 带的上界
+ * @return true = 落在这条带里
+ */
+bool inMarkBand(float lo_pt, float hi_pt, const float* band_lo_pt, const float* band_hi_pt) {
+    if (band_lo_pt == nullptr || band_hi_pt == nullptr) return true;
+    return !(hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f);
+}
+
+/**
+ * 这一行要不要在这一页（这一带）上画标记。
+ *
+ * 三条判据：这一行排出了标记字体（没有就什么都画不了）、接缝那一趟只画越过带底的、
+ * 带外的行不画。三处循环（编辑标记、括号、提示文字）共用同一套 —— 分散写的话，某一处
+ * 漏掉"接缝那半截"的条件就会在带缝上重复画一次，而症状只在连页下出现。
+ * @param lb 这一行
+ * @param dy_px 整笔的纵向平移（连页接缝那一趟是负的带高）
+ * @param density 设备像素 / 磅
+ * @param slab_pt 一条带的高度（磅）
+ * @param spill_only 这一趟只画越过带底的那一截
+ * @param band_lo_pt 带的下界（空 = 不过滤带外）
+ * @param band_hi_pt 带的上界
+ * @return true = 这一行要画
+ */
+bool keepMarkLine(const LineBox& lb, float dy_px, float density, float slab_pt, bool spill_only,
+                  const float* band_lo_pt, const float* band_hi_pt) {
+    if (!lb.bracket_font) return false;
+    if (spill_only && !(lb.block_hi_pt > slab_pt)) return false;
+    return inMarkBand(lb.block_lo_pt + dy_px / density, lb.block_hi_pt + dy_px / density,
+                      band_lo_pt, band_hi_pt);
+}
+
 }  // namespace
 
 bool choiceMarkerOf(const RenderInput& in, const PlacedGlyph& pg, bool* checked, bool* square,
@@ -333,18 +372,15 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
     const float density = in.cfg->density;
     const float units_to_px = density / kFontScalePerPt;
     const float slab_pt = in.cfg->page.slabHeightPt();
-    const bool band = band_lo_pt && band_hi_pt;
     const std::vector<BlockSpec>& bs = (*in.blocks);
     const bool dot_mode = (mode == MarksMode::All);
 
     const std::vector<LineBox>& lines = in.layout->lines;
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!lb.bracket_font) continue;
-        if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
-        const float lo_pt = lb.block_lo_pt + dy_px / density;
-        const float hi_pt = lb.block_hi_pt + dy_px / density;
-        if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+            continue;
+        }
 
         hb_font_t* hbf = lb.bracket_font->hb();
         const float x0 = lb.inline_origin_pt;
@@ -442,7 +478,6 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     const float density = in.cfg->density;
     const float units_to_px = density / kFontScalePerPt;
     const float dot = std::max(1.0f, in.cfg->control_dot_pt * density);
-    const bool band = band_lo_pt && band_hi_pt;
     // 接缝那一趟：只画越过带底的那一截（见 drawPage），坐标整体上移一个带高。
     const float slab_pt = in.cfg->page.slabHeightPt();
 
@@ -451,11 +486,9 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     const std::vector<LineBox>& lines = in.layout->lines;
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!lb.bracket_font) continue;
-        if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
-        const float lo_pt = lb.block_lo_pt + dy_px / density;
-        const float hi_pt = lb.block_hi_pt + dy_px / density;
-        if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+            continue;
+        }
 
         for (const LineCluster& c : lb.clusters) {
             if (!c.placeholder) continue;
@@ -506,11 +539,9 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     //   只读态上面已经返回了：提示是编辑期的辅助，印在纸上就是凭空多出一句话。
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!lb.bracket_font) continue;
-        if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
-        const float lo_pt = lb.block_lo_pt + dy_px / density;
-        const float hi_pt = lb.block_hi_pt + dy_px / density;
-        if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+            continue;
+        }
 
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
@@ -569,9 +600,10 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
         for (const PageRect& cr : in.control_geometry->rects(ci)) {
             if (cr.page != page_index) continue;
             if (spill_only && !(cr.r_pt.y + cr.r_pt.h > slab_pt)) continue;
-            const float lo_pt = cr.r_pt.y + dy_px / density;
-            const float hi_pt = cr.r_pt.y + cr.r_pt.h + dy_px / density;
-            if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+            if (!inMarkBand(cr.r_pt.y + dy_px / density, cr.r_pt.y + cr.r_pt.h + dy_px / density,
+                            band_lo_pt, band_hi_pt)) {
+                continue;
+            }
             // 小点：右下角、内缩一点
             const float x1 = (cr.r_pt.x + cr.r_pt.w) * density;
             const float y1 = (cr.r_pt.y + cr.r_pt.h) * density + dy_px;

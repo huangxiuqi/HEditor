@@ -21,4 +21,14 @@ inline double msSince(Clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 }
 
+/**
+ * 两个计时点之间的毫秒数。
+ *
+ * 与 msSince 并存而不是让它一个函数兼两职：分段耗时统一写成 spanMs(上一段结束, 这一段结束)，
+ *   读的时候不用回头确认"这个 t0 是哪一刻"。
+ */
+inline double spanMs(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+}
+
 }  // namespace heditor
