@@ -67,7 +67,7 @@ std::string selectedText(const EditorEngine& e) {
     if (a_block != b_block) return std::string();
     const std::vector<BlockSpec>& bs = e.blocks();
     if (a_block < 0 || a_block >= static_cast<int>(bs.size())) return std::string();
-    const std::vector<uint32_t>& text = bs[static_cast<size_t>(a_block)].cp_text;
+    const doc::Text& text = bs[static_cast<size_t>(a_block)].cp_text;
     const size_t lo = static_cast<size_t>(e.cpAtFlow(sel.begin()));
     const size_t hi = static_cast<size_t>(e.cpAtFlow(sel.end()));
     if (hi > text.size() || lo > hi) return std::string();
@@ -84,7 +84,7 @@ std::string selectedText(const EditorEngine& e) {
 std::string paraText(const EditorEngine& e, int para) {
     const std::vector<BlockSpec>& bs = e.blocks();
     if (para < 0 || para >= static_cast<int>(bs.size())) return std::string();
-    return codepointsToUtf8(bs[static_cast<size_t>(para)].cp_text);
+    return bs[static_cast<size_t>(para)].cp_text.utf8();
 }
 
 /**
@@ -484,7 +484,7 @@ int main() {
             // 选区按段切：一条横跨图的矩形会把图也涂上。
             e.selectAll();
             bool overlap = false;
-            for (const EditorEngine::PageRect& pr : e.selectionRects()) {
+            for (const PageRect& pr : e.selectionRects()) {
                 if (pr.page != pf.page) continue;
                 // 只看与图同一条纵向带上的矩形：图上方与下方的行本来是整宽的，
                 //   它们横跨图所在的那几列也不算"盖住图"。

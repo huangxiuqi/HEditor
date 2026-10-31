@@ -211,13 +211,18 @@ public:
     std::vector<int> pagesWrittenThisFrame() const;
 
     /**
-     * 全部页格，供呈现时遍历（窗口外的页要清瞬态账）。
-     * @returns 页号到页格的表
+     * 丢掉窗口外那些页的覆盖层账。
+     *
+     * 它记的是"上一拍这一页叠了什么"，窗口外那一页已经不在画布上，留着会让下一次
+     * 读它的像素时得到一枚过期光标。由缓存自己清理，调用方不必拿到整张页格表。
+     *
+     * @param first_page 窗口首页
+     * @param count 窗口页数
      */
-    std::unordered_map<int, PageSlot>& slots() { return slots_; }
+    void clearOverlaysOutside(int first_page, int count);
 
     /**
-     * 同上，只读。
+     * 全部页格（只读）。
      * @returns 页号到页格的表
      */
     const std::unordered_map<int, PageSlot>& slots() const { return slots_; }

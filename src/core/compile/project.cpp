@@ -143,8 +143,8 @@ private:
         obj_hash_.u8(static_cast<uint8_t>(o.kind));
         obj_hash_.i64(o.owner);
         obj_hash_.u8(o.read_only ? 1 : 0);
-        obj_hash_.u64(node != nullptr ? node->hash_lo : 0);
-        obj_hash_.u64(node != nullptr ? node->hash_hi : 0);
+        obj_hash_.u64(node != nullptr ? node->hashLo() : 0);
+        obj_hash_.u64(node != nullptr ? node->hashHi() : 0);
         // 序号在这里分配一次：同一偏移上按对象表顺序递增（闭括号先、开括号后），换偏移
         //   从零重数。排版与编辑两侧都读它，不再各自数格子。
         InlineObject item = o;
@@ -522,13 +522,13 @@ private:
         Hasher h;
         h.u64(runs_.size());
         for (const Ref& r : runs_) {
-            h.u64(r->hash_lo);
-            h.u64(r->hash_hi);
+            h.u64(r->hashLo());
+            h.u64(r->hashHi());
         }
         h.u64(mark ? 1 : 0);
         if (mark) {
-            h.u64(mark->hash_lo);
-            h.u64(mark->hash_hi);
+            h.u64(mark->hashLo());
+            h.u64(mark->hashHi());
         }
         // 行内对象在产出时就喂进了 obj_hash_（连同产生它的节点哈希），这里把它并进来。
         h.u64(obj_hash_.lo());
@@ -625,6 +625,15 @@ private:
                 out_.floats.push_back(lf);
             }
             pb.spec.objects = std::move(objects_);
+            // 正文一次拼好：逐 run insert 每次都整段复制，段内 run 一多就是平方。
+            {
+                std::vector<const doc::Text*> run_texts;
+                run_texts.reserve(runs_.size());
+                for (const Ref& r : runs_) {
+                    run_texts.push_back(&std::get<RunPayload>(r->payload).text);
+                }
+                pb.spec.cp_text = doc::Text::concat(run_texts);
+            }
             if (mark != nullptr) {
                 const MarkPayload& mp = std::get<MarkPayload>(mark->payload);
                 // 空段落的字符格式只挂在段落标记上（理由见 compile.cpp 同一处）。
@@ -648,16 +657,13 @@ private:
                 (mark != nullptr) ? std::get<MarkPayload>(mark->payload).style : std::string();
             const CharFormat base = paragraphRunBase(*sheet_, para_style, nullptr);
 
+            uint32_t cp_at = 0;
             for (const Ref& r : runs_) {
                 const RunPayload& rp = std::get<RunPayload>(r->payload);
                 FormatRun fr = para_default;
-                fr.cp_begin = static_cast<uint32_t>(pb.spec.cp_text.size());
-                if (pb.spec.cp_text.empty()) {
-                    pb.spec.cp_text = doc::Text::slice(rp.text, 0, rp.text.size());
-                } else {
-                    pb.spec.cp_text.insert(pb.spec.cp_text.end(), rp.text.begin(), rp.text.end());
-                }
-                fr.cp_end = static_cast<uint32_t>(pb.spec.cp_text.size());
+                fr.cp_begin = cp_at;
+                cp_at += static_cast<uint32_t>(rp.text.size());
+                fr.cp_end = cp_at;
 
                 std::vector<std::string> why;
                 const CharFormat cf = resolveRunFormatFrom(*sheet_, base, rp.style, rp.marks, &why);
@@ -831,7 +837,7 @@ public:
      * 这棵子树在给定可见性下产生几块。paras 与 paras_display 是两个数，按 vis 取。
      */
     int vp(const Ref& n) const {
-        return (vis_ == FlowVisibility::Display) ? n->paras_display : n->paras;
+        return (vis_ == FlowVisibility::Display) ? n->parasDisplay() : n->paras();
     }
 
     void walk(const Ref& a, const Ref& b, int& off) {
@@ -839,7 +845,7 @@ public:
         // 两边都不可见：里面的内容怎么变都不产生块。少了这一条，哈希下降会走进隐藏子树，
         //   把它内部的变化记成"某一块的损伤" —— 而那一块在呈现态根本不存在。
         if (vis_ == FlowVisibility::Display && a->hidden && b->hidden) return;
-        if (a == b || (a->hash_lo == b->hash_lo && a->hash_hi == b->hash_hi)) {
+        if (a == b || (a->hashLo() == b->hashLo() && a->hashHi() == b->hashHi())) {
             off += vp(b);
             return;
         }
@@ -1003,9 +1009,9 @@ Damage damage(const Doc& before, const Doc& after, FlowVisibility vis) {
     const bool open = endsOpen(after.root, vis);
     if (open) ++out.range.after_blocks;
     const int before_blocks =
-        (vis == FlowVisibility::Display) ? before.root->paras_display : before.root->paras;
+        (vis == FlowVisibility::Display) ? before.root->parasDisplay() : before.root->paras();
     const int after_blocks =
-        (vis == FlowVisibility::Display) ? after.root->paras_display : after.root->paras;
+        (vis == FlowVisibility::Display) ? after.root->parasDisplay() : after.root->paras();
     out.range.changed =
         w.any || (before_blocks != after_blocks) || (endsOpen(before.root, vis) != open);
     // 区间夹到 after 的块数：尾部删段时"落点"会落在末尾之外，而调用方要重排的块不存在。

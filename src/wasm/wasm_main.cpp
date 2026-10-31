@@ -628,7 +628,7 @@ bool caretBlockReversedNow() { return g_engine.caretBlockReversed(); }
  */
 std::string selectionReport() {
     const Range r = g_engine.selection();
-    const std::vector<EditorEngine::PageRect> rects = g_engine.selectionRectsVisible();
+    const std::vector<PageRect> rects = g_engine.selectionRectsVisible();
     std::ostringstream o;
     o.setf(std::ios::fixed);
     o.precision(2);
@@ -1752,34 +1752,22 @@ std::string editStatsJson() {
 std::string caretReport() { return g_engine.describeCaret(); }
 
 /**
- * 当前文档全文（UTF-8），供宿主显示/调试。注意：宿主拿到它只用于显示，
- * 绝不能用它自己的字符串索引去算位置 —— 偏移的单位在引擎里是码点，
- * 而 JS 字符串是 UTF-16 码元，两者在中文/上标/emoji 上必然错位。
+ * 当前文档第 para 段的正文（UTF-8），供宿主显示/调试。
+ *
+ * 宿主拿到它只用于显示，绝不能用它自己的字符串索引去算位置 —— 偏移的单位在引擎里
+ * 是码点，而 JS 字符串是 UTF-16 码元，两者在中文/上标/emoji 上必然错位。
  */
-std::string documentText(int para) {
-    const auto& blocks = g_engine.blocks();
-    if (para < 0 || para >= static_cast<int>(blocks.size())) return std::string();
-    return blocks[static_cast<size_t>(para)].textUtf8();
-}
+std::string documentText(int para) { return g_engine.paragraphText(para); }
 
 /**
  * 整篇文本（段间 \n）。
  *
  * 与 documentText 分开，不是图省事：宿主每敲一个字都要一份全文（change 事件要带它），
  *   而"逐段取再拼"要 N 次跨界调用 —— 2000 段时那一圈是毫秒级的，还是每拍。
- *   这一条在引擎里拼完只回一个字符串。
- * 按 \n 切就等于段边界，前提是段文本不含换行 —— 这条由 EditCommand 的码点入口
- *   拒绝 U+000A / U+000D 保证，含换行的输入在上一层的文本入口就折成了段落标记。
+ * 拼接规则在引擎里（见 textAll）：按 \n 切就等于段边界，前提是段文本不含换行，
+ *   而这条由编辑入口拒绝 U+000A / U+000D 保证。
  */
-std::string documentTextAll() {
-    const auto& blocks = g_engine.blocks();
-    std::string out;
-    for (size_t i = 0; i < blocks.size(); ++i) {
-        if (i) out.push_back('\n');
-        out += blocks[i].textUtf8();
-    }
-    return out;
-}
+std::string documentTextAll() { return g_engine.textAll(); }
 
 /**
  * 当前帧到底是哪一套光栅器画出来的。

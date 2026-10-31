@@ -136,4 +136,16 @@ Ref withLeafChildren(const Doc& doc, const std::vector<int>& path, std::vector<R
 Ref runNode(NodeId id, std::vector<uint32_t> text, const CharFormat& marks,
             const std::string& style);
 
+/**
+ * 同上，但正文已经是 Text：共享它的缓冲区，不再按 vector 复制一遍。
+ *
+ * 分片一个 run 时，左右两片来自同一段原文；按 vector 传会把整段复制两次。
+ * @param id 节点号
+ * @param text 正文（值传递，共享缓冲区）
+ * @param marks 字符格式
+ * @param style 字符样式引用
+ * @return 新节点
+ */
+Ref runNode(NodeId id, Text text, const CharFormat& marks, const std::string& style);
+
 }  // namespace heditor::doc::detail

@@ -411,7 +411,7 @@ bool locate(const Children& kids, int para, int cp, std::vector<int>* path, Site
         // 进入它"这种落点 —— 只有"这一段在它里面"，此时段号减掉容器的起点，码点本来就是段内
         // 坐标。少了这一支，格里的段落会按"上一格累积了多少码点"去算偏移，永远错位。
         if (isBlockContainer(n->kind)) {
-            const int marks = n->paras;
+            const int marks = n->paras();
             if (p <= para && para < p + marks) {
                 path->push_back(i);
                 const bool found = locate(n->children, para - p, cp, path, out);
@@ -423,7 +423,7 @@ bool locate(const Children& kids, int para, int cp, std::vector<int>* path, Site
             continue;
         }
         const int len = flowLen(n);
-        const int marks = n->paras;
+        const int marks = n->paras();
         if (p == para && cp == off) {
             // 容器之前：cp 正好在这一项之前。这一段里已经有内容时它仍然是合法的落点。
             out->kind = SiteKind::BeforeChild;
@@ -466,7 +466,7 @@ bool markOf(const Children& kids, int para, std::vector<int>* path, int* at) {
             ++p;
             continue;
         }
-        const int marks = n->paras;
+        const int marks = n->paras();
         if (p <= para && para < p + marks) {
             path->push_back(i);
             const bool found = markOf(n->children, para - p, path, at);
@@ -524,6 +524,10 @@ Ref withLeafChildren(const Doc& doc, const std::vector<int>& path, std::vector<R
 
 Ref runNode(NodeId id, std::vector<uint32_t> text, const CharFormat& marks,
             const std::string& style) {
+    return runNode(id, Text(std::move(text)), marks, style);
+}
+
+Ref runNode(NodeId id, Text text, const CharFormat& marks, const std::string& style) {
     RunPayload p;
     p.text = std::move(text);
     p.marks = marks;
@@ -633,18 +637,18 @@ Ref makeNodeFromChildren(NodeId id, NodeKind kind, Payload payload, Children chi
     node->children = std::move(children);
     // 段落数与哈希同一趟算出来：两者都只依赖孩子，分两趟走没有意义。它不进哈希 ——
     //   由内容唯一确定的量再哈希一遍，只会让"改一个看不见的字段"看起来像改了内容。
-    node->paras = ((node->kind == NodeKind::ParagraphMark) ? 1 : 0) + node->children.paras();
+    node->paras_ = ((node->kind == NodeKind::ParagraphMark) ? 1 : 0) + node->children.paras();
     // 呈现态的那一份：隐藏子树整棵不产生块，所以它自己记 0，孩子也不必再数。
     int paras_display = 0;
     if (!node->hidden) {
         paras_display =
             ((node->kind == NodeKind::ParagraphMark) ? 1 : 0) + node->children.parasDisplay();
     }
-    node->paras_display = paras_display;
+    node->paras_display_ = paras_display;
     Hasher h;
     hashNode(h, *node);
-    node->hash_lo = h.lo();
-    node->hash_hi = h.hi();
+    node->hash_lo_ = h.lo();
+    node->hash_hi_ = h.hi();
     return node;
 }
 
@@ -653,8 +657,8 @@ Doc adopt(Ref root, NodeId next_id) {
     if (!root) return d;
     d.root = std::move(root);
     d.next_id = next_id;
-    d.lo = d.root->hash_lo;
-    d.hi = d.root->hash_hi;
+    d.lo = d.root->hashLo();
+    d.hi = d.root->hashHi();
     return d;
 }
 
@@ -702,7 +706,7 @@ NodeSpec toSpec(const Node& node) {
     s.kind = node.kind;
     s.hidden = node.hidden;
     if (const auto* run = std::get_if<RunPayload>(&node.payload)) {
-        s.text = run->text;
+        s.text = run->text.toVector();
         s.marks = run->marks;
         s.styleRef = run->style;
     } else if (const auto* mark = std::get_if<MarkPayload>(&node.payload)) {
@@ -750,7 +754,7 @@ Doc makeTextDoc(const std::vector<std::u32string>& paragraphs, const ParaFormatP
     return adopt(std::move(root), next);
 }
 
-int paraCount(const Doc& doc) { return doc.root ? doc.root->paras : 0; }
+int paraCount(const Doc& doc) { return doc.root ? doc.root->paras() : 0; }
 
 std::vector<std::u32string> paraTexts(const Doc& doc) {
     std::vector<std::u32string> out;

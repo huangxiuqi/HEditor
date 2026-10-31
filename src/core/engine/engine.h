@@ -148,18 +148,11 @@ public:
     int prewarmPageGlyphs(int page);
 
     /**
-     * 页度量：断行依赖内容宽度，所以改它必须整篇重排（影响面不可定位）。
-     *
-     * @param page 页度量（页宽、页高、页边距）
-     */
-    void setPage(const PageMetrics& page) {
-        if (page != cfg_.page) markAllLayoutDirty();
-        cfg_.page = page;
-    }
-
-    /**
      * 排版输入。名单覆盖全部控件时它就是 projection_.blocks_full（同一份，不拷贝）；
      * 只有真的筛掉了某些括号时才有另一份。
+     *
+     * 这是判据与审计面，不是宿主 API：块流是编译层的中间产物，字段随排版需要变。
+     *   宿主读正文走 paragraphText / textAll，读表格走 tableSpecs。
      *
      * @return 块流（名单覆盖全部控件时就是唯一那一份，不拷贝）
      */
@@ -217,6 +210,28 @@ public:
      * @return 持有中的修订（未装载时是一份空修订）
      */
     const doc::Doc& document() const;
+
+    /**
+     * 第 para 段的正文（UTF-8），只拼 run 的码点。
+     *
+     * 宿主每敲一个字都要一份正文，而正文的拼接规则属于模型层：段内不含换行（编辑入口
+     *   拒绝 U+000A / U+000D，含换行的输入在那里就折成了段落标记），所以"段"就是
+     *   一个不含换行的字符串。这条契约若由宿主按块流自己拼，就成了第二份口径。
+     *
+     * @param para 段号（块下标）；越界时返回空串
+     * @return 这一段的正文（UTF-8）
+     */
+    std::string paragraphText(int para) const;
+
+    /**
+     * 整篇正文（UTF-8），段间用一个换行分隔。
+     *
+     * 逐段取再拼是 N 次跨界调用，2000 段时那一圈是毫秒级且每拍都付；这里一次拼完。
+     * 末尾不加换行：最后一段就是最后一段，与 paragraphText 拼起来的结果一致。
+     *
+     * @return 整篇正文（段间 \n）
+     */
+    std::string textAll() const;
 
     /**
      * 保存：把当前修订写成 JSON 文本（格式见 doc::serialize）。
@@ -842,64 +857,6 @@ public:
     bool controlContentEditable(int index) const;
 
     /**
-     * 这个流位置是不是落在"光标屏障"控件的内容里（四种选择控件）。
-     *
-     * 与 capability 里的同名判断分工不同：那边收一份调用方的流索引（给命令层用），
-     * 这里用引擎自己的那一份（给光标收约束用），两者口径必须一致。
-     * @param f 流位置
-     * @return true = 落在屏障内容里
-     */
-    bool barrierAtFlow(FlowPos f) const;
-
-    /**
-     * 包住 f 的那个屏障控件的整块区间（含两枚括号）。
-     *
-     * 光标被屏障挡住时要贴到块的外面，而"外面"只能由整块区间的两端给出：
-     * 内容区间的两端仍在块里。
-     * @param f 流位置
-     * @param first 写回开括号那一格
-     * @param end 写回闭括号之后那一格
-     * @return true = f 落在某个屏障的内容里
-     */
-    bool barrierSpanAt(FlowPos f, FlowPos* first, FlowPos* end) const;
-
-    /**
-     * 光标被挡住时怎么选落点，取决于是哪一种动作把它带到那里的。
-     */
-    enum class CaretConfine {
-        /**
-         * 一次落点（点画布）：夹到离点击处最近的那一侧。同一个位置点两次结果必须一样 ——
-         * 按"来的那一侧"取对面的话，点同一处会在控件左右来回跳。
-         */
-        Place,
-        /**
-         * 一次移动（方向键、Home/End、Tab）：夹到"来的那一侧"的对面 —— 贴回原侧的话
-         * 方向键在控件边上原地不动，永远过不去。
-         */
-        Step,
-    };
-
-    /**
-     * 把光标收进可插入位置（表单模式的落点规则）。
-     *
-     * 目标落在控件之外时夹回"移动之前所在控件"的内容区间，视觉上就是停在字段边界上；
-     * 夹不进去（移位之前就不在任何字段里）就整下不动。程序化定位不经过这里。
-     *
-     * @param before 这一步移动之前的流位置
-     * @param why 这一步是落点还是移动（只影响被屏障挡住时贴哪一侧）
-     * @return true = 光标位置真的变了
-     */
-    bool confineCaret(FlowPos before, CaretConfine why = CaretConfine::Step);
-
-    /**
-     * 拖选第一次搬焦点端时，把锚端放回按下那一刻的位置。
-     *
-     * 锚端可以停在控件里（焦点端不行）：从选择类的标签上按下往右拖，选区就该从那个字
-     * 开始。待定值只用一次，被改短之后已不在屏障里的就丢掉。
-     */
-    void applyDragAnchor();
-
-    /**
      * 光标的侧别（派生）：在它那个码点偏移上跨过了几枚边界括号（0 = 在所有括号之前）。
      * 与 caret() 合起来才是光标的完整位置 —— 同一个偏移上可能有好几个插入点
      * （控件之前 / 进入控件 / 内容末尾 / 控件之后），光有偏移表达不了。
@@ -1211,7 +1168,7 @@ public:
     bool selectCellAtFlowAndRender(FlowPos flow);
 
     /**
-     * 控件集合。表单控件是文档流里的区间标注，不是矩形（模型见 core/doc/control.h）。
+     * 控件集合（只读）。表单控件是文档流里的区间标注，不是矩形（模型见 core/doc/control.h）。
      *
      * 控件本身不参与断行/分页，参与排版的是它的括号：要显示括号的字段会在自己的边界
      *   落成一项行内对象（见 BlockSpec::objects），排版据此插入占位簇。于是挂控件、改
@@ -1219,12 +1176,8 @@ public:
      * 结构与绘制共用同一份落点：括号画在哪由占位簇的几何给出（owner_control 指回控件），
      *   不再两边各记一套。
      *
-     * @return 控件集合（可写入口；其余地方走 setControlProp）
-     */
-    ControlSet& controls() { return controls_; }
-
-    /**
-     * 控件集合（只读）。
+     * 集合的写入口只有 insertControl / removeControl / setControlProp：区间树与
+     *   depth / parent 由 normalize 算出来，交出一个可写的集合就等于让它们失配。
      *
      * @return 控件集合（只读）
      */
@@ -1311,15 +1264,6 @@ public:
     int bracketPlanId() const { return bracketsOn() ? 0 : -1; }
 
     /**
-     * 把控件边界写进块流的行内对象表 —— 元素流在引擎侧的落点，也是排版层唯一的
-     * 括号来源（layoutDocument 不再收控件集合）。幂等，每次 relayout 之前调用。
-     *
-     * 产出端暂时还是引擎：只有它知道编辑模式与显示开关，也就知道哪些字段要
-     * 显示括号。等编译层能把内容控件直接编成行内对象，这里就退化成一次过滤。
-     */
-    void syncInlineObjects();
-
-    /**
      * 累计被编辑策略拒掉的次数。
      *
      * 用 getter 直读成员，不走 EditStats：被拒时不触发 repaint，而 EditStats 要等下一次
@@ -1394,16 +1338,9 @@ public:
     int controlAtPt(float x_pt_doc, float y_pt_doc) const;
 
     /**
-     * 页面坐标下的一个矩形（页号 + 页面坐标磅矩形）。
-     *
-     * 定义已提到 utils/types.h：光标与选区那一层（CaretResolver）也要用它，
-     * 而那一层不该反过来依赖引擎头。这里留一个同名别名，既有调用点不必动。
+     * 控件矩形：页号 + 页面坐标下的磅矩形，跨页时拆成多条。
      */
-    using PageRect = heditor::PageRect;
-    /**
-     * 控件矩形的原名。改名只是把"页号 + 页面矩形"从控件里提出来，调用点不必动。
-     */
-    using ControlRect = PageRect;
+    using ControlRect = heditor::PageRect;
 
     /**
      * 一个控件覆盖的页面矩形（可能跨页拆分）。
@@ -2437,14 +2374,6 @@ public:
     std::string auditCompileJson();
 
     /**
-     * 编辑类入口的统一收尾：先让光标回到可见相位，再重绘。
-     *
-     * 闪烁可能正停在隐藏半拍，此时 editStats.caretVisible 为 false，宿主会走补救路径
-     * 再 present 一次。把"编辑后光标可见"这条不变量落在引擎里，该路径就不会被触发。
-     */
-    void repaintAfterEdit();
-
-    /**
      * Tab 缩进：在光标处插入 tab_spaces 个空格，走与敲字相同的策略与重排路径。
      * Shift+Tab 反缩进：删掉光标前最多 tab_spaces 个连续空格。
      * 不做"跳到下一个字段"：Tab 在正文编辑器里表示缩进，换字段用鼠标点。
@@ -2736,6 +2665,75 @@ public:
     doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
 
 private:
+
+    /**
+     * 这个流位置是不是落在"光标屏障"控件的内容里（四种选择控件）。
+     *
+     * 与 capability 里的同名判断分工不同：那边收一份调用方的流索引（给命令层用），
+     * 这里用引擎自己的那一份（给光标收约束用），两者口径必须一致。
+     */
+    bool barrierAtFlow(FlowPos f) const;
+
+    /**
+     * 包住 f 的那个屏障控件的整块区间（含两枚括号）。
+     *
+     * 光标被屏障挡住时要贴到块的外面，而"外面"只能由整块区间的两端给出：
+     * 内容区间的两端仍在块里。
+     */
+    bool barrierSpanAt(FlowPos f, FlowPos* first, FlowPos* end) const;
+
+    /**
+     * 光标被挡住时怎么选落点，取决于是哪一种动作把它带到那里的。
+     */
+    enum class CaretConfine {
+        /**
+         * 一次落点（点画布）：夹到离点击处最近的那一侧。同一个位置点两次结果必须一样 ——
+         * 按"来的那一侧"取对面的话，点同一处会在控件左右来回跳。
+         */
+        Place,
+        /**
+         * 一次移动（方向键、Home/End、Tab）：夹到"来的那一侧"的对面 —— 贴回原侧的话
+         * 方向键在控件边上原地不动，永远过不去。
+         */
+        Step,
+    };
+
+    /**
+     * 把光标收进可插入位置（表单模式的落点规则）。
+     *
+     * 目标落在控件之外时夹回"移动之前所在控件"的内容区间，视觉上就是停在字段边界上；
+     * 夹不进去（移位之前就不在任何字段里）就整下不动。程序化定位不经过这里。
+     *
+     * @param before 这一步移动之前的流位置
+     * @param why 这一步是落点还是移动（只影响被屏障挡住时贴哪一侧）
+     * @return true = 光标位置真的变了
+     */
+    bool confineCaret(FlowPos before, CaretConfine why = CaretConfine::Step);
+
+    /**
+     * 拖选第一次搬焦点端时，把锚端放回按下那一刻的位置。
+     *
+     * 锚端可以停在控件里（焦点端不行）：从选择类的标签上按下往右拖，选区就该从那个字
+     * 开始。待定值只用一次，被改短之后已不在屏障里的就丢掉。
+     */
+    void applyDragAnchor();
+
+    /**
+     * 把控件边界写进块流的行内对象表 —— 元素流在引擎侧的落点，也是排版层唯一的
+     * 括号来源（layoutDocument 不再收控件集合）。幂等，每次 relayout 之前调用。
+     *
+     * 产出端暂时还是引擎：只有它知道编辑模式与显示开关，也就知道哪些字段要
+     * 显示括号。等编译层能把内容控件直接编成行内对象，这里就退化成一次过滤。
+     */
+    void syncInlineObjects();
+
+    /**
+     * 编辑类入口的统一收尾：先让光标回到可见相位，再重绘。
+     *
+     * 闪烁可能正停在隐藏半拍，此时 editStats.caretVisible 为 false，宿主会走补救路径
+     * 再 present 一次。把"编辑后光标可见"这条不变量落在引擎里，该路径就不会被触发。
+     */
+    void repaintAfterEdit();
 
     /**
      * 一份修订装上之后的公共收尾：换会话、复位光标、清页缓存、投影、整篇标脏。

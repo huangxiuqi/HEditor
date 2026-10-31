@@ -198,13 +198,6 @@ public:
     const Control& at(int i) const { return items_[static_cast<size_t>(i)]; }
 
     /**
-     * 按下标取控件（可写）。
-     * @param i 下标
-     * @return 控件
-     */
-    Control& at(int i) { return items_[static_cast<size_t>(i)]; }
-
-    /**
      * 全部控件（按 add 的顺序，不是区间顺序）。
      * @return 控件数组
      */

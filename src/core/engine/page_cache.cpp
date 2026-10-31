@@ -163,4 +163,12 @@ std::vector<int> PageCache::pagesWrittenThisFrame() const {
     return pages;
 }
 
+void PageCache::clearOverlaysOutside(int first_page, int count) {
+    for (auto& kv : slots_) {
+        if (kv.first >= first_page && kv.first < first_page + count) continue;
+        kv.second.overlay.items.clear();
+        kv.second.overlay.root = 0;
+    }
+}
+
 }  // namespace heditor

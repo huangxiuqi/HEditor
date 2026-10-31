@@ -116,3 +116,16 @@
 - 开发期没有热更（`server.hmr:false`），改完手动刷新。判据侧 `reuseExistingServer:true`：
   5173/8781 上残留的旧 dev server 会一直发旧转译（症状是"改了宿主的字段映射却不生效"），
   跑之前先确认端口干净。
+
+## 公开面与类型约定（2026-10-31）
+
+- `engine.h` 公开段 = 宿主面；判据/审计面（`blocks` / `layout` / `tableSpecs` / `cellIndex` /
+  `audit*`）在同一段里，注释写明它不是宿主 API。改页度量只走 `setConfig`（`setPage` 已删）。
+- 内部入口留在私有段：`barrierAtFlow` / `barrierSpanAt` / `confineCaret` / `applyDragAnchor` /
+  `syncInlineObjects` / `repaintAfterEdit`。新加"只给自己另一个 .cpp 用"的函数也放私有段。
+- `Text` 不隐式转 vector：读 UTF-8 用 `utf8()`，要可写副本用 `toVector()`，拼接用
+  `Text::concat`（单段共享缓冲区）。`Node` 的哈希与段数是私有派生量，读
+  `hashLo()` / `hashHi()` / `paras()` / `parasDisplay()`。
+- 正文读口在引擎（`paragraphText` / `textAll`），宿主不得按块流自己拼 —— 段间 \n 与
+  "段内不含换行"是一条契约。
+

@@ -57,8 +57,12 @@ inline uint64_t fnvMixBytes(uint64_t h, const void* p, size_t n) {
 
 /**
  * 混入 uint32 序列（长度一并混入，避免前缀相同长度不同的两个序列同值）。
+ *
+ * 收的是范围而不是 vector：码点容器有两种（vector 与 doc::Text 的只读窗口），
+ * 为了混一遍哈希把它展开成 vector 就是一次整段复制。
  */
-inline uint64_t fnvMixU32s(uint64_t h, const std::vector<uint32_t>& v) {
+template <typename Range>
+inline uint64_t fnvMixU32s(uint64_t h, const Range& v) {
     h = fnvMix(h, v.size());
     for (uint32_t x : v) h = fnvMix(h, x);
     return h;

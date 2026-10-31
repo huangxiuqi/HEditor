@@ -48,7 +48,7 @@ std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
         v.value = spec->value;
         for (const doc::Ref& child : n->children) {
             if (child->kind != NodeKind::TextRun) continue;
-            v.content = codepointsToUtf8(std::get<doc::RunPayload>(child->payload).text);
+            v.content = std::get<doc::RunPayload>(child->payload).text.utf8();
             break;
         }
         v.readonly = spec->readonly;

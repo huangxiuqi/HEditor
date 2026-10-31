@@ -338,7 +338,7 @@ bool writeNode(const Ref& n, recjson::StringPool* strings, NodeId* max_id,
         const RunPayload& p = std::get<RunPayload>(n->payload);
         if (!p.text.empty()) {
             std::string utf8;
-            if (!textToUtf8(p.text, &utf8, error)) {
+            if (!textToUtf8(p.text.toVector(), &utf8, error)) {
                 *error = "节点 " + std::to_string(n->id) + "：" + *error;
                 return false;
             }

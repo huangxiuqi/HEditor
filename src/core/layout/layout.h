@@ -675,7 +675,7 @@ struct BlockSpec {
      * 段落文本的 UTF-8 表示（拷出一份）。
      * @return UTF-8 文本
      */
-    std::string textUtf8() const { return codepointsToUtf8(cp_text); }
+    std::string textUtf8() const { return codepointsToUtf8(cp_text.data(), cp_text.size()); }
 
     /**
      * 这段有几个码点。

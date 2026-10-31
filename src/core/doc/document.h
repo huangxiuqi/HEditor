@@ -36,6 +36,7 @@
 #include "core/doc/para_format.h"
 #include "core/doc/section_spec.h"
 #include "core/doc/subtree.h"
+#include "core/utils/utf8.h"
 
 namespace heditor::doc {
 /**
@@ -265,6 +266,44 @@ public:
         out.size_ = size;
         return out;
     } /**
+     * 把若干段文本按顺序拼成一段，只分配一次。
+     *
+     * 逐段 insert 每次都整段复制，段数一多就是平方；拼接是编译期的常见动作
+     * （一段的所有 run 合成正文），所以给它一条线性路径。
+     *
+     * @param parts 要拼的段落（按顺序；空指针按空文本算）
+     * @returns 拼好的一段
+     */
+    static Text concat(const std::vector<const Text*>& parts) {
+        size_t total = 0;
+        const Text* only = nullptr;
+        bool unique = true;
+        for (const Text* p : parts) {
+            if (p == nullptr || p->size_ == 0) continue;
+            total += p->size_;
+            if (only == nullptr) {
+                only = p;
+            } else if (only != p) {
+                unique = false;
+            }
+        }
+        if (total == 0) return Text();
+        // 只有一段时共享它的缓冲区：一段一个 run 是常态，这条路径不该为拼接付一次复制。
+        // 同一段出现两次时 unique 仍为真而 total 是两倍，所以尺寸也要对得上才能走这条。
+        if (unique && only->size_ == total) return slice(*only, 0, total);
+        std::vector<uint32_t> buf;
+        buf.reserve(total);
+        for (const Text* p : parts) {
+            if (p == nullptr || p->size_ == 0) continue;
+            const uint32_t* d = p->data();
+            buf.insert(buf.end(), d, d + p->size_);
+        }
+        Text out;
+        out.assignCopy(std::move(buf));
+        return out;
+    }
+
+    /**
      * 复制成连续数组。
      * @returns 码点副本
      */
@@ -274,6 +313,12 @@ public:
             buffer_->begin() + static_cast<std::ptrdiff_t>(offset_),
             buffer_->begin() + static_cast<std::ptrdiff_t>(offset_ + size_));
     }
+
+    /**
+     * 转成 UTF-8。
+     * @returns UTF-8 文本
+     */
+    std::string utf8() const { return codepointsToUtf8(data(), size()); }
 
     /**
      * 插入一段码点。
@@ -344,12 +389,6 @@ public:
     }
 
     /**
-     * 预留容量；切片实现下不预留。
-     * @param n 码点数
-     */
-    void reserve(size_t n) { (void)n; }
-
-    /**
      * 从连续数组赋值。
      * @param text 码点
      * @returns 自身
@@ -368,12 +407,6 @@ public:
         assignCopy(std::vector<uint32_t>(text));
         return *this;
     }
-
-    /**
-     * 隐式转成连续数组；给仍按 vector 接收的旧接口用。
-     * @returns 码点副本
-     */
-    operator std::vector<uint32_t>() const { return toVector(); }
 
     /**
      * 与另一段文本比较。
@@ -914,21 +947,6 @@ struct Node {
     bool hidden = false;
 
     /**
-     * 这棵子树里的段落标记数（编辑态）。派生量，不进哈希。
-     */
-    int paras = 0;
-
-    /**
-     * 呈现态（Display）下这棵子树里有几个段落标记 —— 与 paras 是两个数，不是一个。
-     *
-     * 隐藏的子树整棵不在呈现态的流里，它里面的段落标记也就不产生块。损伤判定按"哪种可见性"
-     * 数块，必须读对应的那一个：两者混用会让 after_blocks 与投影的块数不等，按区间搬块时
-     * shift 算错，表现是段落重复（见 TRAPS 124）。它同样不进哈希 —— 由 hidden 与内容唯一
-     * 确定，不是新的作者意图。
-     */
-    int paras_display = 0;
-
-    /**
      * 这一支种类自己的记录。
      */
     Payload payload;
@@ -939,14 +957,62 @@ struct Node {
     Children children;
 
     /**
-     * 自身哈希的低 64 位 —— 种类、隐藏、载荷。
+     * 这棵子树里的段落标记数（编辑态）。派生量，不进哈希。
+     *
+     * @returns 段落标记数
      */
-    uint64_t hash_lo = 0;
+    int paras() const { return paras_; }
+
+    /**
+     * 呈现态（Display）下这棵子树里有几个段落标记 —— 与 paras 是两个数，不是一个。
+     *
+     * 隐藏的子树整棵不在呈现态的流里，它里面的段落标记也就不产生块。损伤判定按"哪种可见性"
+     * 数块，必须读对应的那一个：两者混用会让 after_blocks 与投影的块数不等，按区间搬块时
+     * shift 算错，表现是段落重复（见 TRAPS 124）。它同样不进哈希 —— 由 hidden 与内容唯一
+     * 确定，不是新的作者意图。
+     *
+     * @returns 呈现态下的段落标记数
+     */
+    int parasDisplay() const { return paras_display_; }
+
+    /**
+     * 自身哈希的低 64 位 —— 种类、隐藏、载荷。
+     *
+     * @returns 低 64 位
+     */
+    uint64_t hashLo() const { return hash_lo_; }
 
     /**
      * 自身哈希的高 64 位。
+     *
+     * @returns 高 64 位
      */
-    uint64_t hash_hi = 0;
+    uint64_t hashHi() const { return hash_hi_; }
+
+private:
+
+    friend Ref makeNodeFromChildren(NodeId id, NodeKind kind, Payload payload, Children children,
+                                    bool hidden);
+
+    /**
+     * 这棵子树里的段落标记数（编辑态）。只有 makeNode 写它。
+     */
+    int paras_ = 0;
+
+    /**
+     * 呈现态下的段落标记数。只有 makeNode 写它。
+     */
+    int paras_display_ = 0;
+
+    /**
+     * 自身哈希的低 64 位。只有 makeNode 写它。
+     */
+    uint64_t hash_lo_ = 0;
+
+    /**
+     * 自身哈希的高 64 位。只有 makeNode 写它。
+     */
+    uint64_t hash_hi_ = 0;
 };
 
 /**
@@ -956,8 +1022,8 @@ struct Node {
  * 控件交替排列的流 —— 与模型层的节点树同一个形状，将来换到真正的树上时不用再翻译一次。
  */
 inline void Children::mixChild(uint64_t& lo, uint64_t& hi, const Ref& child) {
-    lo = (lo ^ child->hash_lo) * 1099511628211ull;
-    hi = (hi ^ (child->hash_hi + 0x9E3779B97F4A7C15ull)) * 14029467366897019727ull;
+    lo = (lo ^ child->hashLo()) * 1099511628211ull;
+    hi = (hi ^ (child->hashHi() + 0x9E3779B97F4A7C15ull)) * 14029467366897019727ull;
     hi ^= hi >> 31;
 }
 
@@ -969,8 +1035,8 @@ inline void Children::writeChunkSummary(Children& out, size_t index,
     int paras_display = 0;
     for (const Ref& child : *chunk) {
         mixChild(lo, hi, child);
-        paras += child->paras;
-        paras_display += child->paras_display;
+        paras += child->paras();
+        paras_display += child->parasDisplay();
     }
     if (out.chunk_agg_lo_.size() <= index) {
         out.chunk_agg_lo_.resize(index + 1);
@@ -995,7 +1061,7 @@ struct Doc {
     Ref root;
 
     /**
-     * 全文内容哈希的低 64 位。
+     * 全文内容哈希的低 64 位。它是根节点哈希的一份拷贝，只由 adopt 从根复制。
      */
     uint64_t lo = 0;
 

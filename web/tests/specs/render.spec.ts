@@ -155,11 +155,15 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
 
     // 连页没有页，四角没有意义：开与关必须给出同一张帧（差分判，绝对值分不清
     //   "标记没画"与"语料本来有墨"）。
+    // 光标要排除：它按闪烁相位画或不画，是 1 像素宽的一条竖线（实测 72 字节、
+    //   包围盒 1 x 24），与裁剪标记无关。不排它这条判据会随负载变红 —— 单跑时
+    //   两次相位恰好一致，并行跑就未必。
     const cont = await p.read(`
       await H.configure({ pageMode: 'continuous', marginMarks: true });
       await H.flush();
       const grabCv = async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const caret = await H.caret();
         const el = [...EL('.heditor-pages').querySelectorAll('canvas')]
           .filter((c) => c.dataset.page === '0')[0];
         const t = document.createElement('canvas');
@@ -167,19 +171,47 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
         t.height = el.height;
         const g2 = t.getContext('2d');
         g2.drawImage(el, 0, 0);
-        return Array.from(g2.getImageData(0, 0, el.width, el.height).data);
+        return { d: Array.from(g2.getImageData(0, 0, el.width, el.height).data), w: el.width,
+                 caret };
       };
       const onF = await grabCv();
       await H.configure({ marginMarks: false });
       await H.flush();
       const offF = await grabCv();
+      // 差异的包围盒一起带出来：只报字节数时分不清"标记没擦掉"与"光标闪烁相位不同"，
+      //   后者只有一两列像素、落在正文里，前者是四条边上的短线。
+      const rects = [onF.caret, offF.caret]
+        .filter((c) => c && c.page === 0)
+        .map((c) => c.rect);
+      const inCaret = (x, y) =>
+        rects.some((r) => x >= Math.floor(r.x) - 1 && x <= Math.ceil(r.x + r.w) + 1 &&
+                            y >= Math.floor(r.y) - 1 && y <= Math.ceil(r.y + r.h) + 1);
       let diff = 0;
-      const n = Math.min(onF.length, offF.length);
-      for (let i = 0; i < n; i++) if (onF[i] !== offF[i]) { diff++; }
-      return { diff, sameSize: onF.length === offF.length };
+      let x0 = 1e9;
+      let y0 = 1e9;
+      let x1 = -1;
+      let y1 = -1;
+      const n = Math.min(onF.d.length, offF.d.length);
+      for (let i = 0; i < n; i++) {
+        if (onF.d[i] === offF.d[i]) continue;
+        const px = Math.floor(i / 4) % onF.w;
+        const py = Math.floor(Math.floor(i / 4) / onF.w);
+        if (inCaret(px, py)) continue;
+        diff++;
+        if (px < x0) x0 = px;
+        if (px > x1) x1 = px;
+        if (py < y0) y0 = py;
+        if (py > y1) y1 = py;
+      }
+      return {
+        diff,
+        sameSize: onF.d.length === offF.d.length,
+        box: diff > 0 ? [x0, y0, x1, y1] : [],
+      };
     `);
     check('★ 连页模式下不画裁剪标记（开与关同一张画布）',
-      cont.sameSize && cont.diff === 0, `差 ${cont.diff} 字节 / 同尺寸=${cont.sameSize}`);
+      cont.sameSize && cont.diff === 0,
+      `diff=${cont.diff} sameSize=${cont.sameSize} box=${JSON.stringify(cont.box)}`);
   });
 
   test('★ 同一份文档两次冷启动，光栅逐字节相同', async ({ open }) => {

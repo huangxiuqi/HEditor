@@ -512,11 +512,7 @@ void EditorEngine::presentInternal(int first_page, int count) {
     }
     // 窗口外的页不留覆盖账：它记的是"上一拍这一页叠了什么"，而那一页已经不在画布上。
     //   留着的话，读 pageRgba(窗口外的页) 会得到一个过期光标 —— 探针正是那么读的。
-    for (auto& kv : render_.pages.slots()) {
-        if (kv.first >= first_page && kv.first < first_page + count) continue;
-        kv.second.overlay.items.clear();
-        kv.second.overlay.root = 0;
-    }
+    render_.pages.clearOverlaysOutside(first_page, count);
 
     const auto t_blit = Clock::now();
 

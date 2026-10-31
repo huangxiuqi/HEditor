@@ -57,29 +57,22 @@ struct StructureIndex {
     std::vector<std::vector<doc::Slot>> slots;
 
     /**
-     * 重建控件区间。
-     * @param flow 流索引
-     * @param ids 控件节点表
-     */
-    void buildControls(const doc::FlowIndex& flow, const std::vector<NodeId>& ids) {
-        controls.build(flow, ids);
-    }
-
-    /**
-     * 重建段到格。
+     * 一次重建全部派生表。
+     *
+     * 三张表必须同源于一次投影：分开重建时会出现"控件索引已换、格索引还指旧表"的错配，
+     * 而那种错配在画面上表现为某个位置找不到归属，不是一张明显的坏表。
+     *
+     * @param flow 流索引；nullptr 表示还没建流（那时控件索引保持原样）
+     * @param ids 控件节点表（文档顺序）
      * @param tables 表格结构
-     * @param block_count 段总数
+     * @param block_count 块总数
+     * @param source 投影产出的行内槽（平铺，按块号落位）
      */
-    void buildCells(const std::vector<LayoutTable>& tables, size_t block_count) {
+    void rebuild(const doc::FlowIndex* flow, const std::vector<NodeId>& ids,
+                 const std::vector<LayoutTable>& tables, size_t block_count,
+                 const std::vector<doc::Slot>& source) {
+        if (flow != nullptr) controls.build(*flow, ids);
         cells_index.build(tables, block_count);
-    }
-
-    /**
-     * 重建每段的行内槽。
-     * @param source 投影产出的槽
-     * @param block_count 段总数
-     */
-    void buildSlots(const std::vector<doc::Slot>& source, size_t block_count) {
         slots.assign(block_count, {});
         for (const doc::Slot& o : source) {
             if (o.block < 0 || o.block >= static_cast<int>(slots.size())) continue;

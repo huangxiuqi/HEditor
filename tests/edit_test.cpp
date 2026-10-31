@@ -1448,7 +1448,7 @@ int main() {
             // Tab 缩进：在光标处插 4 个空格，光标停在其后
             ef.setCaretAtFlowPlain(3);
             expectTrue(ef.indentAndRender(), "Tab 缩进返回 true");
-            const std::vector<uint32_t> text_tab = ef.blocks()[0].cp_text;
+            const std::vector<uint32_t> text_tab = ef.blocks()[0].cp_text.toVector();
             const LayoutDigest d_tab = digestOf(ef.layout());
             const size_t len_tab = ef.blocks()[0].cp_text.size();
             std::printf("     [诊断] 缩进后 长度 %zu→%zu，光标 %zu\n", N0, len_tab, 7);
@@ -2269,10 +2269,9 @@ int main() {
         expectTrue(e.auditLayout() == 0, "第 0 段的快路同样与对照一致");
 
         // 页度量：整篇标脏 → 全量，而且结果仍与对照一致。
-        PageMetrics p2 = e.config().page;
-        p2.width_pt -= 20.0f;
-        e.setPage(p2);
-        e.relayout();
+        EngineConfig pcfg = e.config();
+        pcfg.page.width_pt -= 20.0f;
+        e.setConfig(pcfg);
         e.repaint();
         expectTrue(e.editStats().layout_was_full, "改页度量 → 整篇标脏 → 全量重排");
         expectTrue(e.auditLayout() == 0, "改页度量后依然与对照一致");
@@ -5680,7 +5679,7 @@ int main() {
 
         // (h) 一行内两字：一个矩形，宽 = 两簇推进之和
         expectTrue(e37.moveCaretBy(2, true), "Shift+右 两格 = 选中两个字");
-        const std::vector<EditorEngine::PageRect> rects37 = e37.selectionRects();
+        const std::vector<PageRect> rects37 = e37.selectionRects();
         expectTrue(rects37.size() == 1,
                    "同一行内两字 → 一个矩形（实际 " + std::to_string(rects37.size()) + "）");
         const LineBox* lb37 = nullptr;
@@ -5701,13 +5700,13 @@ int main() {
 
         // (i) 跨行：矩形按行拆开，块轴范围各不同
         expectTrue(e37.selectAll(), "再全选");
-        const std::vector<EditorEngine::PageRect> many37 = e37.selectionRects();
+        const std::vector<PageRect> many37 = e37.selectionRects();
         expectTrue(many37.size() >= 4,
                    "★ 全选的矩形按行拆（实际 " + std::to_string(many37.size()) + " 个）");
         if (many37.size() >= 2) {
             float lo_y = 1e9f;
             float hi_y = -1e9f;
-            for (const EditorEngine::PageRect& pr : many37) {
+            for (const PageRect& pr : many37) {
                 lo_y = std::min(lo_y, pr.r_pt.y);
                 hi_y = std::max(hi_y, pr.r_pt.y);
             }
@@ -7372,8 +7371,7 @@ int main() {
         const char* want_after[9] = {"a1", "", "", "b1", "", "", "c1", "c2", "c3"};
         std::string bad;
         for (int k = 0; k < 9; ++k) {
-            const std::string got_text =
-                codepointsToUtf8(e49.blocks()[static_cast<size_t>(k)].cp_text);
+            const std::string got_text = e49.blocks()[static_cast<size_t>(k)].cp_text.utf8();
             if (got_text != want_after[k]) {
                 bad += " 第" + std::to_string(k) + "格是'" + got_text + "'";
             }
@@ -7451,7 +7449,7 @@ int main() {
         e50.relayout();
         expectTrue(e50.blocks().size() == 4,
                    "格内合并后块数少一块（实际 " + std::to_string(e50.blocks().size()) + " 块）");
-        const std::string merged = codepointsToUtf8(e50.blocks()[0].cp_text);
+        const std::string merged = e50.blocks()[0].cp_text.utf8();
         expectTrue(merged == "甲乙", "合并后第一格是甲乙（实际 '" + merged + "'）");
         expectTrue(e50.auditTables() == 0, "格内合并后表格结构自审一致");
 
@@ -7524,8 +7522,8 @@ int main() {
         e51.relayout();
         expectTrue(e51.blocks().size() == 4,
                    "撤销之后四块都回来（实际 " + std::to_string(e51.blocks().size()) + " 块）");
-        const std::string back0 = codepointsToUtf8(e51.blocks()[0].cp_text);
-        const std::string back1 = codepointsToUtf8(e51.blocks()[1].cp_text);
+        const std::string back0 = e51.blocks()[0].cp_text.utf8();
+        const std::string back1 = e51.blocks()[1].cp_text.utf8();
         expectTrue(back0 == "头" && back1 == "甲",
                    "撤销之后正文与第一格内容都在（实际 '" + back0 + "' / '" + back1 + "'）");
         expectTrue(e51.auditTables() == 0, "撤销之后表格结构自审一致");
@@ -7572,9 +7570,8 @@ int main() {
         expectTrue(e51.typeTextUtf8("X"), "全选之后打字");
         e51.relayout();
         expectTrue(e51.blocks().size() == 1, "打字之后只剩一块");
-        const std::string typed = e51.blocks()[0].cp_text.empty()
-                                      ? std::string()
-                                      : codepointsToUtf8(e51.blocks()[0].cp_text);
+        const std::string typed =
+            e51.blocks()[0].cp_text.empty() ? std::string() : e51.blocks()[0].cp_text.utf8();
         expectTrue(typed == "X", "剩下的是刚打的字（实际 '" + typed + "'）");
         expectTrue(e51.auditTables() == 0, "全选打字之后表格结构自审一致");
     }
@@ -9119,7 +9116,7 @@ int main() {
 
         // 跨选过空段：三行都要有矩形，中间那一条是高 17 磅、宽约 0.35 em 的窄条。
         e66.setSelection(Range{e66.blockFlowStart(0) + 1, e66.blockFlowStart(2) + 1});
-        const std::vector<EditorEngine::PageRect> rr = e66.selectionRects();
+        const std::vector<PageRect> rr = e66.selectionRects();
         expectTrue(rr.size() == 3,
                    "★ 跨选过空段：三条矩形都在（实际 " + std::to_string(rr.size()) + " 条）");
         bool has_narrow = false;
@@ -9205,7 +9202,7 @@ int main() {
         //   末段那枚标记在流里占一位却不属于任何一块的内容，要按"正向选到末位"补上。
         const int last67 = static_cast<int>(e67.blocks().size()) - 1;
         e67.selectAll();
-        const std::vector<EditorEngine::PageRect> fwd67 = e67.selectionRects();
+        const std::vector<PageRect> fwd67 = e67.selectionRects();
         expectTrue(fwd67.size() == 5, "★ 正向选到文档末：五段各一条矩形（含末段，实际 " +
                                           std::to_string(fwd67.size()) + " 条）");
         if (fwd67.size() == 5) {
@@ -9219,7 +9216,7 @@ int main() {
         //   反过来选也高亮末段，就成了"方向不影响选中范围"的另一套语义。
         const FlowPos end67 = 9;
         e67.setSelection(Range{end67, 0});
-        const std::vector<EditorEngine::PageRect> back67 = e67.selectionRects();
+        const std::vector<PageRect> back67 = e67.selectionRects();
         expectTrue(back67.size() == 4, "★ 反向选到文档末：末段没有那一条（实际 " +
                                            std::to_string(back67.size()) + " 条）");
 
@@ -9236,7 +9233,7 @@ int main() {
         e68.relayout();
         e68.repaint();
         e68.selectAll();
-        const std::vector<EditorEngine::PageRect> one68 = e68.selectionRects();
+        const std::vector<PageRect> one68 = e68.selectionRects();
         const float tail_w68 =
             e68.layout().lines.back().inline_end_pt + e68.layout().lines.back().size_pt * 0.35f;
         expectTrue(
@@ -9277,11 +9274,11 @@ int main() {
                                                           std::to_string(ev.layout().lines.size()) +
                                                           "）");
             ev.selectAll();
-            const std::vector<EditorEngine::PageRect> fwdv = ev.selectionRects();
+            const std::vector<PageRect> fwdv = ev.selectionRects();
             expectTrue(fwdv.size() == 4, "★ 竖排：正向选到文档末，末列也有矩形（实际 " +
                                              std::to_string(fwdv.size()) + " 条）");
             if (!fwdv.empty()) {
-                const EditorEngine::PageRect& tailv = fwdv.back();
+                const PageRect& tailv = fwdv.back();
                 expectTrue(tailv.r_pt.h > 0.0f && tailv.r_pt.w > 0.0f,
                            "★ 竖排末列那一条是竖直的窄条（" + std::to_string(tailv.r_pt.w) + " × " +
                                std::to_string(tailv.r_pt.h) + "）");
@@ -10256,8 +10253,7 @@ int main() {
             for (const LineBox& lb : lay.lines) {
                 if (lb.paragraph < 0 || lb.paragraph >= static_cast<int>(e.blocks().size()))
                     continue;
-                const std::vector<uint32_t>& tx =
-                    e.blocks()[static_cast<size_t>(lb.paragraph)].cp_text;
+                const doc::Text& tx = e.blocks()[static_cast<size_t>(lb.paragraph)].cp_text;
                 if (!tx.empty() || lb.last_cp != 0) continue;
                 ++empty_lines;
             }
@@ -11930,7 +11926,7 @@ int main() {
             const FlowPos a87 = e87.blockFlowStart(0);
             e87.setSelection(Range{a87, a87 + e87.blockFlowSpan(0)});
             e87.repaint();
-            const std::vector<EditorEngine::PageRect> rr87 = e87.selectionRects();
+            const std::vector<PageRect> rr87 = e87.selectionRects();
             expectTrue(rr87.size() == 1,
                        "整图选区一条矩形（实际 " + std::to_string(rr87.size()) + " 条）");
             if (rr87.size() == 1) {
@@ -12021,7 +12017,7 @@ int main() {
             expectTrue(!b89.empty() && !b89[0].rects.empty(), "图仍在某一页上");
             if (!b89.empty() && !b89[0].rects.empty()) {
                 e89.repaint();
-                const EditorEngine::PageRect pr89 = b89[0].rects[0];
+                const PageRect pr89 = b89[0].rects[0];
                 // 页缓存必须是本版排版光栅出来的那份像素。
                 expectTrue(e89.auditPageJson(pr89.page).find("\"diff\":0") != std::string::npos,
                            "★ 撤销之后页位图 == 从零重光栅");
@@ -13103,7 +13099,7 @@ int main() {
 
         // 反白同理：一行一条矩形，纵向取行槽，于是相邻两行首尾相接、中间不留缝。
         e.selectAll();
-        const std::vector<EditorEngine::PageRect> rects = e.selectionRects();
+        const std::vector<PageRect> rects = e.selectionRects();
         expectTrue(rects.size() >= 3,
                    "全选之后至少三条反白（实际 " + std::to_string(rects.size()) + " 条）");
         if (rects.size() >= 3) {
@@ -13263,7 +13259,7 @@ int main() {
                 const FlowPos at_wrap = e7.blockFlowStart(0) + static_cast<int>(wrap);
                 const FlowPos two_later = at_wrap + 2;
                 e7.setSelection(Range{at_wrap, two_later});
-                const std::vector<EditorEngine::PageRect> r7 = e7.selectionRects();
+                const std::vector<PageRect> r7 = e7.selectionRects();
                 expectTrue(r7.size() == 1,
                            "★ 从软换行处起选：上一行末尾不多出一个小方块（反白条数 " +
                                std::to_string(r7.size()) + "）");

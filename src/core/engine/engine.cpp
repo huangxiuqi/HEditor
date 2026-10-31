@@ -700,6 +700,22 @@ const doc::Doc& EditorEngine::document() const {
     return session_ ? session_->doc() : kEmpty;
 }
 
+std::string EditorEngine::paragraphText(int para) const {
+    const std::vector<BlockSpec>& bs = blocks();
+    if (para < 0 || para >= static_cast<int>(bs.size())) return std::string();
+    return bs[static_cast<size_t>(para)].textUtf8();
+}
+
+std::string EditorEngine::textAll() const {
+    const std::vector<BlockSpec>& bs = blocks();
+    std::string out;
+    for (size_t i = 0; i < bs.size(); ++i) {
+        if (i != 0) out.push_back('\n');
+        out += bs[i].textUtf8();
+    }
+    return out;
+}
+
 FlowVisibility EditorEngine::flowVisibility() const {
     // 隐藏控件的可见性口径与投影同一处取值：文档模式是设计态（隐藏的照常参与流，
     //   否则作者没法把它选中改回来），表单与只读是呈现态（整棵摘除、不占流位置）。
@@ -1075,20 +1091,19 @@ bool EditorEngine::caretVertical() const { return edit_session_.caret.caretVerti
 
 bool EditorEngine::caretBlockReversed() const { return edit_session_.caret.caretBlockReversed(); }
 
-std::vector<EditorEngine::PageRect> EditorEngine::selectionRects() const {
+std::vector<PageRect> EditorEngine::selectionRects() const {
     return edit_session_.caret.selectionRects();
 }
 
 /**
  * 当前视口窗口内的选区矩形（视口没钉过时退化成整篇）。
  */
-std::vector<EditorEngine::PageRect> EditorEngine::selectionRectsVisible() const {
+std::vector<PageRect> EditorEngine::selectionRectsVisible() const {
     if (vp_count_ <= 0) return selectionRects();
     return selectionRectsIn(vp_first_page_, vp_count_);
 }
 
-std::vector<EditorEngine::PageRect> EditorEngine::selectionRectsIn(int first_page,
-                                                                   int count) const {
+std::vector<PageRect> EditorEngine::selectionRectsIn(int first_page, int count) const {
     return edit_session_.caret.selectionRectsIn(first_page, count);
 }
 
@@ -1899,9 +1914,8 @@ bool EditorEngine::cellFlowRangeAt(int para, FlowPos* lo, FlowPos* hi) const {
 }
 
 void EditorEngine::rebuildStructureIndex() {
-    if (flow_.has_value()) projection_.structure.buildControls(*flow_, control_node_ids_);
-    projection_.structure.buildCells(projection_.tables, projection_.blocks_full.size());
-    projection_.structure.buildSlots(projection_.slots, projection_.blocks_full.size());
+    projection_.structure.rebuild(flow_ ? &*flow_ : nullptr, control_node_ids_, projection_.tables,
+                                  projection_.blocks_full.size(), projection_.slots);
 }
 
 bool EditorEngine::structureIndexValid() const {
@@ -2066,7 +2080,7 @@ bool EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
     const int block = edit_session_.caret.blockForFlow(p);
     const std::vector<BlockSpec>& bs = blocks();
     if (block < 0 || block >= static_cast<int>(bs.size())) return false;
-    const std::vector<uint32_t>& cps = bs[static_cast<size_t>(block)].cp_text;
+    const doc::Text& cps = bs[static_cast<size_t>(block)].cp_text;
     const size_t n = cps.size();
     if (n == 0) return false;
     const int at_cp = edit_session_.caret.cpAtFlow(p);

@@ -165,7 +165,7 @@ bool EditCommand::applyCharFormat(const CharFormat& patch) {
                     const int lo = std::min(std::max(0, static_cast<int>(from) - f), len);
                     const int hi = std::min(std::max(0, static_cast<int>(to) - f), len);
                     if (hi > lo) {
-                        const std::vector<uint32_t>& t = rp.text;
+                        const doc::Text& t = rp.text;
                         // 原节点只留下"选区之后"的那一段；选区盖到底（hi == len）时它
                         //   直接持改好的那一段，省掉一次插入。
                         const int keep = (hi < len) ? hi : lo;
@@ -174,7 +174,7 @@ bool EditCommand::applyCharFormat(const CharFormat& patch) {
                         s.text.assign(t.begin() + keep, t.end());
                         s.marks = (hi < len) ? rp.marks : next;
                         s.styleRef = rp.style;
-                        s.beforeText = rp.text;
+                        s.beforeText = rp.text.toVector();
                         s.before = rp.marks;
                         s.beforeStyleRef = rp.style;
                         steps.push_back(Step{s});
@@ -305,7 +305,7 @@ bool EditCommand::outdent() {
     const FlowPos cur = pos().caret();
     const size_t cp = static_cast<size_t>(pos().cpAtFlow(cur));
 
-    const std::vector<uint32_t>& cps = blocks()[static_cast<size_t>(block)].cp_text;
+    const doc::Text& cps = blocks()[static_cast<size_t>(block)].cp_text;
     // 光标前连续空格的起点（最多 tab_spaces 个；只在本段内找，
     // 不跨段回退 —— 跨段删空格会把上一段的段尾吃掉，那是不对的）。
     size_t from_cp = cp;

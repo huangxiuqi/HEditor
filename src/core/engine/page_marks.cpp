@@ -168,7 +168,7 @@ bool choiceMarkerOf(const RenderInput& in, const PlacedGlyph& pg, bool* checked,
     if (square != nullptr) *square = false;
     if (color != nullptr) *color = Color{};
     if (pg.paragraph < 0 || pg.paragraph >= static_cast<int>((*in.blocks).size())) return false;
-    const std::vector<uint32_t>& text = (*in.blocks)[static_cast<size_t>(pg.paragraph)].cp_text;
+    const doc::Text& text = (*in.blocks)[static_cast<size_t>(pg.paragraph)].cp_text;
     if (pg.cluster < 0 || static_cast<size_t>(pg.cluster) >= text.size()) return false;
     const uint32_t cp = text[static_cast<size_t>(pg.cluster)];
     const bool box = (cp == kCheckboxMarkOff || cp == kCheckboxMarkOn);
@@ -351,7 +351,7 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
         const float x1 = lb.inline_origin_pt + lb.inline_end_pt;
         const float axis = lb.bracket_axis_pt;
         if (lb.paragraph < 0 || lb.paragraph >= static_cast<int>(bs.size())) continue;
-        const std::vector<uint32_t>& text = bs[static_cast<size_t>(lb.paragraph)].cp_text;
+        const doc::Text& text = bs[static_cast<size_t>(lb.paragraph)].cp_text;
 
         // 空格与制表符：每个簇各画一枚，位置取簇的起点、宽度取到下一簇的起点。
         //   簇的 cp 是段内码点下标（不是码点本身），要拿它回块流里查那一个字。

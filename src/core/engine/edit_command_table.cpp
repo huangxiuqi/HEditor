@@ -463,6 +463,10 @@ bool EditCommand::setTableSpec(const TablePatch& patch) {
 
 /**
  * 把一张表的全部列宽钉成显式值。宽度 <= 0 的那一列保持 Auto（与拖拽无关的列原样保留）。
+ *
+ * 收的是算好的宽度：相邻两列总宽不变、最右那条只加宽最后一列、列宽下限这三条都在
+ *   宿主的拖拽几何里（web/src/host/table-metrics.ts），这里只把表宽钉成各列之和。
+ *   所以传进来的宽度不做下限校验 —— 下限由调用方保证。
  */
 bool EditCommand::setTableGridCols(uint64_t handle, const std::vector<float>& widths) {
     if (!hasFlow()) return false;

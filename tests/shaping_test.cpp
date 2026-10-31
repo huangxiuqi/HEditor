@@ -532,7 +532,7 @@ int main() {
         //   hb_buffer_add_utf32），所以要在码点数组里定位，不能再拿字节位置去比。
         //   这正是"文档偏移 == 整形 cluster == 切段单位"三把尺子合一带来的直接好处：
         //   这里找到的下标，就是 layout 内部用的下标，中间不需要任何换算。
-        const std::vector<uint32_t>& cps = eOn.blocks().front().cp_text;
+        const doc::Text& cps = eOn.blocks().front().cp_text;
         size_t supPos = cps.size();
         for (size_t i = 0; i < cps.size(); ++i) {
             if (cps[i] == kSup9Cp) {

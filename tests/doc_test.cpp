@@ -429,8 +429,8 @@ std::vector<std::pair<const char*, ControlSpec>> controlVariants() {
 bool sameTree(const doc::Ref& a, const doc::Ref& b) {
     if (!a || !b) return a == b;
     if (a->id != b->id || a->kind != b->kind || a->hidden != b->hidden) return false;
-    if (a->paras != b->paras) return false;
-    if (a->hash_lo != b->hash_lo || a->hash_hi != b->hash_hi) return false;
+    if (a->paras() != b->paras()) return false;
+    if (a->hashLo() != b->hashLo() || a->hashHi() != b->hashHi()) return false;
     if (a->children.size() != b->children.size()) return false;
     for (size_t i = 0; i < a->children.size(); ++i) {
         if (!sameTree(a->children[i], b->children[i])) return false;

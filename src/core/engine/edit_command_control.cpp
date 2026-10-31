@@ -400,7 +400,8 @@ bool EditCommand::filterTypedText(FlowPos at_flow, const std::vector<uint32_t>& 
             if (spec != nullptr) filter = textOf(*spec);
             for (const doc::Ref& c : n->children) {
                 if (c->kind != NodeKind::TextRun) continue;
-                current = codepointsToUtf8(std::get<doc::RunPayload>(c->payload).text);
+                const doc::Text& t = std::get<doc::RunPayload>(c->payload).text;
+                current = codepointsToUtf8(t.data(), t.size());
                 break;
             }
         }
@@ -450,7 +451,7 @@ bool EditCommand::buildContentReplace(NodeId id, const std::string& text,
         sr.text = want;
         sr.marks = payload.marks;
         sr.styleRef = payload.style;
-        sr.beforeText = payload.text;
+        sr.beforeText = payload.text.toVector();
         sr.before = payload.marks;
         sr.beforeStyleRef = payload.style;
         steps->push_back(Step{sr});
@@ -464,7 +465,7 @@ bool EditCommand::buildContentReplace(NodeId id, const std::string& text,
     if (at < 0) return false;
     rn.at_flow = at;
     rn.removed.kind = NodeKind::TextRun;
-    rn.removed.text = payload.text;
+    rn.removed.text = payload.text.toVector();
     rn.removed.marks = payload.marks;
     rn.removed.styleRef = payload.style;
     rn.detached = run->id;

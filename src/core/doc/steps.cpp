@@ -208,7 +208,7 @@ bool insertRunAt(Ctx* c, FlowPos at, const std::vector<uint32_t>& cps, const Cha
     if (isText(n->kind)) {
         const RunPayload& run = std::get<RunPayload>(n->payload);
         if (run.marks == marks && run.style == style) {
-            std::vector<uint32_t> grown = run.text;
+            std::vector<uint32_t> grown = run.text.toVector();
             grown.insert(grown.begin() + p.offset, cps.begin(), cps.end());
             return replaceOne(c, n->id, RunPayload{std::move(grown), run.marks, run.style},
                               n->hidden);
@@ -710,7 +710,7 @@ Ref normalizeNode(const Ref& node) {
             const RunPayload& a = std::get<RunPayload>(merged.back()->payload);
             const RunPayload& b = std::get<RunPayload>(kid->payload);
             if (a.marks == b.marks) {
-                std::vector<uint32_t> text = a.text;
+                std::vector<uint32_t> text = a.text.toVector();
                 text.insert(text.end(), b.text.begin(), b.text.end());
                 merged.back() =
                     detail::runNode(merged.back()->id, std::move(text), a.marks, a.style);

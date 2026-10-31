@@ -219,7 +219,7 @@ struct DemoDocBuilder {
      * @returns 节点序列
      */
     std::vector<doc::Ref> textRuns(const BlockSpec& b, int from, int to) {
-        const std::vector<uint32_t>& cps = b.cp_text;
+        const doc::Text& cps = b.cp_text;
         const int len = static_cast<int>(cps.size());
         std::vector<const InlineObject*> atoms;
         for (const InlineObject& o : b.objects) {
