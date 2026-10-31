@@ -540,6 +540,16 @@ export function createContextMenu(onClose?: () => void): ContextMenu {
         ev.preventDefault();
         runActive();
         break;
+      case 'Escape':
+        // Esc 关菜单：与浮层（layer.ts）同一套。缺这一条时菜单只能靠"点别处"关掉，
+        //   而菜单是模态的一小块 —— 键盘用户在它上面没有退出键。
+        ev.preventDefault();
+        if (openStack.length > 0) {
+          closeSubmenus(openStack.length - 1);
+        } else {
+          close();
+        }
+        break;
       case 'Tab':
         // 菜单是模态的一小块：Tab 不该把焦点带到页面别处。
         ev.preventDefault();

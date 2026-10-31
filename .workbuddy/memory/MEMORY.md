@@ -133,3 +133,17 @@
 - 正文读口在引擎（`paragraphText` / `textAll`），宿主不得按块流自己拼 —— 段间 \n 与
   "段内不含换行"是一条契约。
 
+## 2026-11-01 审查收尾后的新约定
+
+- 坐标折算只有 `pageRefAt`（`page_geometry.h`）：命中、图片落点、表格定位全走它。
+- 命中不再是七个出参：`HitResult hitTestPt(x, y, clamp)`，`ok/pos/owner/line_aff/cell_para`。
+  判据侧要出参形态用 `tests/hit_probe.h` 的 `hitAt()`。
+- 归属句柄一律 `NodeId`（`InlineObject::owner`、`LineCluster::owner_control`、
+  `owner_index_` 的键）：编译层原来 `static_cast<int>` 截断，水位过 2^31 会串字段。
+- 拒绝编辑：`EditCheck{allowed, code, reason}`，`code` 是 `doc::BlockReason`（与
+  `codes::kBlockReasons` 由 static_assert 钉住）。命令层 104 个拒绝点**必须**带原因，
+  `noteBlocked()` 不接受无参调用；引擎留 `lastRejection()`（类型+原话+位置+控件+序号）。
+- 被拒**不抛异常**：公开面返回 false + 发 `rejected` 事件（`EditRejected` 类是试过又撤掉的
+  —— `insert.spec` 的「不抛错」与 `props.spec` 的「只读返回 false」是写在判据里的契约）。
+  `@throws` 只写系统失败；`check_docs.mjs` 对 `web/src/types.ts` 的 `Promise<boolean>` 强制它。
+- wasm 审计面只有一条 `auditCall(name, arg)`；`engine.h` 里它自成一个 public 段。
