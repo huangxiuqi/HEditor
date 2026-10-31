@@ -46,6 +46,16 @@ TABLES = {
                    'Record<string, number>'),
     'kMarksModes': ('MARKS_MODE_CODES', '不可见字符标记（与 MarksMode 枚举同序）。', 'name-code',
                     'Record<string, number>'),
+    'kTableOps': ('TABLE_OP_CODES', '表格结构命令（与 TableOp 枚举同序）。', 'name-code',
+                  'Record<string, number>'),
+    'kControlProps': ('CONTROL_PROP_CODES', '控件运行时属性（与 ControlProp 枚举同序）。',
+                      'name-code', 'Record<string, number>'),
+    'kAligns': ('ALIGN_CODES', '水平对齐（与 Align 枚举同序）。', 'name-code',
+                'Record<string, number>'),
+    'kCellVAligns': ('CELL_VALIGN_CODES', '单元格垂直对齐（与 CellVAlign 枚举同序）。',
+                     'name-code', 'Record<string, number>'),
+    'kHeightRules': ('HEIGHT_RULE_CODES', '行高规则（与 HeightRule 枚举同序）。', 'name-code',
+                     'Record<string, number>'),
 }
 
 
@@ -96,7 +106,8 @@ def render(tables, scalars):
     out.append('// 改常量请改那个头文件，再跑 python scripts/gen_codes.py。')
     out.append('')
 
-    order = ['kPaperSizes', 'kDateUnitBits', 'kImageLayouts', 'kEditModes', 'kMarksModes']
+    # 输出顺序就是 TABLES 的登记顺序：只在这里维护一份名单，避免加表时漏改第二处。
+    order = list(TABLES.keys())
     for name in order:
         if name not in tables:
             raise SystemExit('头文件里找不到表 ' + name)

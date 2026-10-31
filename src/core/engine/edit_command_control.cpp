@@ -20,6 +20,20 @@ namespace heditor {
 
 using namespace detail;
 
+EditCommand::ControlRef EditCommand::controlRef(int index) const {
+    ControlRef ref;
+    if (index < 0 || index >= controls().size()) return ref;
+    ref.run = &controls().at(static_cast<size_t>(index));
+    // 两套容器各自判：记录以控件表为准，节点号表可能更短（导出时区间算不出的项被跳过）。
+    if (index >= static_cast<int>(controlNodeIds().size())) return ref;
+    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
+    const doc::Node* n = doc::findNode(doc(), id);
+    if (n == nullptr || n->kind != NodeKind::ContentControl) return ref;
+    ref.node = n;
+    ref.spec = std::get_if<ControlSpec>(&n->payload);
+    return ref;
+}
+
 CharFormat EditCommand::marksAtFlow(FlowPos at, std::string* style_ref) const {
     if (style_ref != nullptr) style_ref->clear();
     if (!hasFlow()) return CharFormat{};
@@ -136,10 +150,9 @@ CharFormat EditCommand::marksAtSelectionStart(FlowPos lo, FlowPos hi,
  */
 bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_before) {
     if (!hasFlow()) return false;
-    if (index < 0 || index >= controls().size()) return false;
-    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
-    const doc::Node* c = doc::findNode(doc(), id);
-    if (c == nullptr || c->kind != NodeKind::ContentControl) return false;
+    const ControlRef ref = controlRef(index);
+    if (ref.node == nullptr) return false;
+    const NodeId id = ref.node->id;
     const doc::Node* parent = doc::parentOf(doc(), id);
     if (parent == nullptr) return false;
     const NodeId parent_id = parent->id;
@@ -189,7 +202,7 @@ bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_befo
         steps.push_back(Step{r});
     }
 
-    const int dirty = pos().blockForFlow(controls().at(index).range.start);
+    const int dirty = pos().blockForFlow(ref.run->range.start);
     // 段数可能变（控件里的段落标记没了，或者上提之后换了容器），所以走全量重编译。
     if (!commit(std::move(steps), dirty)) {
         noteBlocked();
@@ -201,10 +214,11 @@ bool EditCommand::removeControl(int index, bool keep_content, FlowPos caret_befo
 }
 
 EditCommand::PropResult EditCommand::setControlProp(int index, ControlProp prop, bool value) {
-    if (index < 0 || index >= controls().size()) return PropResult::Failed;
-    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
+    const ControlRef ref = controlRef(index);
+    if (ref.node == nullptr) return PropResult::Failed;
+    const NodeId id = ref.node->id;
     bool before = false;
-    if (!readPropValue(doc::findNode(doc(), id), prop, &before)) return PropResult::Failed;
+    if (!readPropValue(ref.node, prop, &before)) return PropResult::Failed;
     // 幂等：没变就不提交 —— 撤销栈里多一条什么都没做的记录只会让人困惑。
     if (before == value) return PropResult::Unchanged;
 
@@ -220,7 +234,7 @@ EditCommand::PropResult EditCommand::setControlProp(int index, ControlProp prop,
     steps.push_back(Step{s});
     // hidden 改呈现态的流结构（整棵摘除），其余三项不改结构。
     const bool structural = (prop == ControlProp::Hidden);
-    const int dirty = pos().blockForFlow(controls().at(index).range.start);
+    const int dirty = pos().blockForFlow(ref.run->range.start);
     if (!commit(std::move(steps), dirty)) return PropResult::Failed;
     return structural ? PropResult::Structural : PropResult::Changed;
 }
@@ -480,12 +494,10 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
         noteBlocked();
         return false;
     }
-    if (index < 0 || index >= static_cast<int>(controlNodeIds().size())) return false;
-    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
-    const doc::Node* n = doc::findNode(doc(), id);
-    if (n == nullptr || n->kind != NodeKind::ContentControl) return false;
-    const auto* spec = std::get_if<ControlSpec>(&n->payload);
-    if (spec == nullptr) return false;
+    const ControlRef ref = controlRef(index);
+    if (ref.spec == nullptr) return false;
+    const NodeId id = ref.node->id;
+    const ControlSpec* spec = ref.spec;
 
     ControlSpec next = *spec;
     if (!applyControlPatch(&next, patch, nullptr)) {
@@ -515,18 +527,16 @@ bool EditCommand::setControlSpec(int index, const ControlPatch& patch) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = pos().blockForFlow(controls().at(index).range.start);
+    const int dirty = pos().blockForFlow(ref.run->range.start);
     return commit(std::move(steps), dirty);
 }
 
 bool EditCommand::setControlValue(int index, const ControlValue& value) {
     if (!hasFlow()) return false;
-    if (index < 0 || index >= static_cast<int>(controlNodeIds().size())) return false;
-    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
-    const doc::Node* n = doc::findNode(doc(), id);
-    if (n == nullptr || n->kind != NodeKind::ContentControl) return false;
-    const auto* spec = std::get_if<ControlSpec>(&n->payload);
-    if (spec == nullptr) return false;
+    const ControlRef ref = controlRef(index);
+    if (ref.spec == nullptr) return false;
+    const NodeId id = ref.node->id;
+    const ControlSpec* spec = ref.spec;
 
     // 业务只读：填表的人只能看。光标那条路由 insertableAtFlow 挡着，而弹层（下拉、日期）
     //   与脚本走的正是这里 —— 不拦就等于只读只管得住键盘。
@@ -571,18 +581,16 @@ bool EditCommand::setControlValue(int index, const ControlValue& value) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = pos().blockForFlow(controls().at(index).range.start);
+    const int dirty = pos().blockForFlow(ref.run->range.start);
     return commit(std::move(steps), dirty);
 }
 
 bool EditCommand::toggleControl(int index, int option) {
     if (!hasFlow()) return false;
-    if (index < 0 || index >= static_cast<int>(controlNodeIds().size())) return false;
-    const NodeId id = controlNodeIds()[static_cast<size_t>(index)];
-    const doc::Node* n = doc::findNode(doc(), id);
-    if (n == nullptr || n->kind != NodeKind::ContentControl) return false;
-    const auto* spec = std::get_if<ControlSpec>(&n->payload);
-    if (spec == nullptr) return false;
+    const ControlRef ref = controlRef(index);
+    if (ref.spec == nullptr) return false;
+    const NodeId id = ref.node->id;
+    const ControlSpec* spec = ref.spec;
     const auto* choice = choiceOf(*spec);
     if (choice == nullptr) return false;
 
@@ -660,7 +668,7 @@ bool EditCommand::toggleControl(int index, int option) {
 
     pending_before_ = Range{};
     pending_after_ = Range{};
-    const int dirty = pos().blockForFlow(controls().at(index).range.start);
+    const int dirty = pos().blockForFlow(ref.run->range.start);
     return commit(std::move(steps), dirty);
 }
 

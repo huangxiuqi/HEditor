@@ -33,7 +33,6 @@ import type {
   SetCaretOptions,
   TableCellOptions,
   TableForm,
-  TableOp,
   TableOptions,
   TableGrid,
   TableRowOptions,
@@ -42,12 +41,16 @@ import type {
   WatermarkState,
 } from './types';
 import {
+  ALIGN_CODES,
+  CELL_VALIGN_CODES,
   DATE_UNIT_BITS,
   DEFAULT_MARGIN_PT,
   DEFAULT_PAPER,
   EDIT_MODE_CODES,
+  HEIGHT_RULE_CODES,
   IMAGE_LAYOUT_CODES,
   MARKS_MODE_CODES,
+  TABLE_OP_CODES,
 } from './codes.gen';
 import { PAPER_PT, pageSetupOfMetrics, paperSizePt } from './types';
 import {
@@ -862,19 +865,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async tableOp(op) {
       alive();
-      // 动词表在这里折成整数：编号是引擎那侧的枚举顺序，宿主只认名字。
-      const codes: Record<TableOp, number> = {
-        insertRowAbove: 0,
-        insertRowBelow: 1,
-        removeRow: 2,
-        insertColumnLeft: 3,
-        insertColumnRight: 4,
-        removeColumn: 5,
-        mergeCells: 6,
-        splitCell: 7,
-        removeTable: 8,
-      };
-      const code = codes[op];
+      // 动词表由 C++ 的 codes::kTableOps 生成，顺序由那边的 static_assert 钉住。
+      const code = TABLE_OP_CODES[op] as number | undefined;
       if (code === undefined) throw new Error('不认识的表格命令：' + String(op));
       return edit('tableOp', { op: code });
     },
@@ -884,8 +876,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       const o: TableCellOptions = opts ?? {};
       const patch: Args = {};
       if (o.vAlign !== undefined) {
-        const codes: Record<string, number> = { top: 0, middle: 1, bottom: 2 };
-        const code = codes[o.vAlign];
+        const code = CELL_VALIGN_CODES[o.vAlign] as number | undefined;
         if (code === undefined) throw new Error('不认识的垂直对齐：' + String(o.vAlign));
         patch.vAlign = code;
       }
@@ -901,8 +892,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       if (o.breakBefore !== undefined) patch.breakBefore = !!o.breakBefore;
       if (o.heightPt !== undefined) patch.heightPt = Number(o.heightPt);
       if (o.heightRule !== undefined) {
-        const codes: Record<string, number> = { auto: 0, atLeast: 1, exact: 2 };
-        const code = codes[o.heightRule];
+        const code = HEIGHT_RULE_CODES[o.heightRule] as number | undefined;
         if (code === undefined) throw new Error('不认识的行高规则：' + String(o.heightRule));
         patch.heightRule = code;
       }
@@ -915,8 +905,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       const patch: Args = {};
       if (o.widthPt !== undefined) patch.widthPt = Number(o.widthPt);
       if (o.align !== undefined) {
-        const codes: Record<string, number> = { start: 0, center: 1, end: 2 };
-        const code = codes[o.align];
+        const code = ALIGN_CODES[o.align] as number | undefined;
         if (code === undefined) throw new Error('不认识的水平位置：' + String(o.align));
         patch.align = code;
       }

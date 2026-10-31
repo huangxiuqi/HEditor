@@ -21,6 +21,7 @@
 
 #include "core/doc/control_spec.h"
 #include "core/doc/length.h"
+#include "core/utils/api_codes.h"
 
 namespace heditor {
 /**
@@ -44,6 +45,16 @@ enum class HeightRule : uint8_t {
     AtLeast,  // 不小于：内容多了会长高
     Exact,    // 固定：超出裁切
 };
+
+// 序号就是协议：宿主按整数发命令，枚举一改就会静默错位。
+static_assert(static_cast<int>(CellVAlign::Top) == codes::kCellVAligns[0].code &&
+                  static_cast<int>(CellVAlign::Bottom) == codes::kCellVAligns[2].code,
+              "CellVAlign 的首末项与 codes::kCellVAligns 不一致");
+static_assert(codes::kCellVAlignCount == 3, "codes::kCellVAligns 的项数与 CellVAlign 不一致");
+static_assert(static_cast<int>(HeightRule::Auto) == codes::kHeightRules[0].code &&
+                  static_cast<int>(HeightRule::Exact) == codes::kHeightRules[2].code,
+              "HeightRule 的首末项与 codes::kHeightRules 不一致");
+static_assert(codes::kHeightRuleCount == 3, "codes::kHeightRules 的项数与 HeightRule 不一致");
 
 /**
  * 单元格的记录。跨度是"这一格覆盖多少格位"的全部信息 —— 被合并掉的格位在模型里不存在。

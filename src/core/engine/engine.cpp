@@ -15,6 +15,7 @@
 
 #include "core/doc/record_json.h"
 #include "core/engine/control_spans.h"
+#include "core/engine/page_geometry.h"
 
 #include "core/compile/project.h"
 #include "core/doc/clip_fragment.h"
@@ -796,7 +797,7 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis) {
     const auto t_copy0 = Clock::now();
     edit_stats_.rebuild_copy_ms = msSince(t_copy0);
     const auto t_ctl0 = Clock::now();
-    exportControls(projection_.structure.control_spans);
+    controls_dropped_ = exportControls(projection_.structure.control_spans);
     rebuildStructureIndex();
     edit_stats_.rebuild_controls_ms = msSince(t_ctl0);
 
@@ -848,21 +849,28 @@ int EditorEngine::blockFlowSpan(int para) const {
  * 过去区间算两次（产物一次、这里一次），两份一旦分叉，界面上只表现为"某个字段锁不住"或
  * "括号画在别处"，而两份产物各自看都"对"。
  */
-void EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
+int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
     controls_.clear();
     owner_index_.clear();
     control_node_ids_.clear();
 
+    int dropped = 0;
     // 插入顺序就是对外下标顺序（controls()[i]、setControlProp(i, ...)）。跨度按文档顺序给
     //   （见 doc::ControlSpan 的说明），所以这里照原序建，不重排 —— 换一种排法就等于把
     //   "第几个字段"换成"按区间排第几个"，而两者在嵌套与零宽字段上不是同一个答案。
     for (const doc::ControlSpan& s : spans) {
-        if (s.node == nullptr) continue;
+        if (s.node == nullptr) {
+            ++dropped;
+            continue;
+        }
         // 区间直接从流索引取：两枚括号各占一格，退掉两头就是内容。不再由 (块, 码点) 现算 ——
         //   那种算法要在这一层重新数一遍括号，数法一分叉就是"括号画在别处"而两边各自看都对。
         FlowPos lo = 0;
         FlowPos hi = 0;
-        if (!controlContentSpanOf(*flow_, s.node->id, &lo, &hi)) continue;
+        if (!controlContentSpanOf(*flow_, s.node->id, &lo, &hi)) {
+            ++dropped;
+            continue;
+        }
         Control c;
         c.range.start = lo;
         c.range.end = hi;
@@ -877,6 +885,7 @@ void EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
         control_node_ids_.push_back(s.node->id);
     }
     controls_.normalize();
+    return dropped;
 }
 
 /**
@@ -956,7 +965,7 @@ bool EditorEngine::commitSteps(std::vector<Step> steps, int dirty_para, Range se
     return true;
 }
 
-bool EditorEngine::undo() {
+bool EditorEngine::restoreFromSession(bool redo) {
     if (!loaded_ || !session_) return false;
     const int plan_before = bracketPlanId();
     // 撤销/重做不改"选中的是哪张图"：改尺寸那一步撤销回去，图仍该是选中的。恢复选区
@@ -965,38 +974,26 @@ bool EditorEngine::undo() {
     clearImageResizePreview();
     doc::SelectionSnapshot restored_selection;
     doc::Damage dmg;
-    if (!session_.undo(&restored_selection, &dmg, flowVisibility())) return false;
+    const bool swapped = redo ? session_.redo(&restored_selection, &dmg, flowVisibility())
+                              : session_.undo(&restored_selection, &dmg, flowVisibility());
+    if (!swapped) return false;
     rebuildProjection(&dmg.range);
-    // 撤销改到哪一段由损伤区间回答：两份修订一减就是它，不必整篇重排。
+    // 换到哪一段由损伤区间回答：两份修订一减就是它，不必整篇重排。
     markLayoutDirtyForDamage(dmg.range);
-    // 恢复的是整个区间，不是只看焦点端：撤销前那一对快照本来就是 Range。
+    // 恢复的是整个区间，不是只看焦点端：换修订前那一对快照本来就是 Range。
     setSelection(Range{restored_selection.anchor, restored_selection.focus});
     restoreImageSelection(image_before);
-    // 撤销可能把"有没有控件"整体改掉（撤销删掉最后一个控件、或把只读控件撤回来），
-    //   那样占位集合整个翻转，而损伤区间只报块内容 —— 计划变了就整体重排。
+    // 换修订可能把"有没有控件"整体改掉（换回上一个控件被删/被加的版本），那样占位
+    //   集合整个翻转，而损伤区间只报块内容 —— 计划变了就整体重排。
     if (bracketPlanId() != plan_before) markLayoutDirtyForBrackets();
-    // 撤销可能把纸张改回旧的那张：页度量是文档的派生值，跟着回退。
+    // 纸张是文档的派生值，跟着修订一起回退。
     if (adoptPageFromDocument()) markAllLayoutDirty();
     return true;
 }
 
-bool EditorEngine::redo() {
-    if (!loaded_ || !session_) return false;
-    const int plan_before = bracketPlanId();
-    const NodeId image_before = image_sel_;
-    clearImageResizePreview();
-    doc::SelectionSnapshot restored_selection;
-    doc::Damage dmg;
-    if (!session_.redo(&restored_selection, &dmg, flowVisibility())) return false;
-    rebuildProjection(&dmg.range);
-    markLayoutDirtyForDamage(dmg.range);
-    setSelection(Range{restored_selection.anchor, restored_selection.focus});
-    restoreImageSelection(image_before);
-    if (bracketPlanId() != plan_before) markLayoutDirtyForBrackets();
-    // 重做同撤销：纸张是文档的一部分，页度量跟着它走。
-    if (adoptPageFromDocument()) markAllLayoutDirty();
-    return true;
-}
+bool EditorEngine::undo() { return restoreFromSession(false); }
+
+bool EditorEngine::redo() { return restoreFromSession(true); }
 
 bool EditorEngine::undoAndRender() {
     if (!undo()) return false;
@@ -2143,19 +2140,14 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
     const float page_w = cfg_.page.width_pt;
     const float density = cfg_.density;
     const int page_px_h = pagePxHeight();
+    // 行盒的渲染位置也要用它：页号 x 步距 + 页内磅，与折页用同一套映射。
     const int step_px = page_px_h + pageGapPx();
+    const PageRef ref = pageRefAt(y_pt_doc, PageGeometry{density, page_px_h, pageGapPx()});
 
-    int page = 0;
-    float local_y = y_pt_doc;
-    if (step_px > 0 && density > 0.0f) {
-        // 页号按宿主摆页用的那个像素步距折，不按磅步距：宿主把页摆在
-        //   pagePxHeight + pageGapPx 这些整数像素上，而磅步距是未取整的页高 + 页间隙
-        //   （本机 855.89 磅对 1142 px / density = 856.5 磅）。用磅步距折，误差随页号累积
-        //   —— 2000 段文档第 160 页上实测偏下约 130 px（0.6 磅/页 x 160 页），
-        //   表象就是"最后几页点哪都偏下"。乘 density 折成设备像素再取页号，两边就一致。
-        const float y_px = y_pt_doc * density;
-        page = std::max(0, static_cast<int>(std::floor(y_px / static_cast<float>(step_px))));
-        float local_px = y_px - static_cast<float>(page) * static_cast<float>(step_px);
+    int page = ref.page;
+    float local_y = ref.local_pt;
+    if (ref.scaled) {
+        float local_px = ref.local_px;
         // 落在页间空隙里，或者横向出了页外 —— 没有"这一页的哪一行"可言。
         //   拖选那一路允许夹取：指针拖出画布之后仍要能选，落在缝里就按最近的那条边算，
         //   否则"拖到页外选区就不动了"。单击那一路不夹：点在灰底上本来就不该挪光标。
@@ -2174,7 +2166,7 @@ bool EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, FlowPos* out, int* 
             if (x_pt_doc < 0.0f) x_pt_doc = 0.0f;
             if (x_pt_doc > page_w) x_pt_doc = page_w;
         } else {
-            if (local_px < 0.0f || local_px > static_cast<float>(page_px_h)) return false;
+            if (!ref.in_page) return false;
             if (x_pt_doc < 0.0f || x_pt_doc > page_w) return false;
         }
         local_y = local_px / density;

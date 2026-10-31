@@ -806,6 +806,46 @@ private:
     const std::vector<NodeId>& controlNodeIds() const { return *view_.control_node_ids; }
 
     /**
+     * 一个控件的三份视图：运行时记录、节点、定义。
+     *
+     * 三者可能不同步：记录来自上一次导出，节点与定义读的是当前修订。run 非空只表示控件表
+     * 里有这一项。
+     */
+    struct ControlRef {
+        /**
+         * 控件表里的记录（流区间与只读态）。
+         */
+        const Control* run = nullptr;
+
+        /**
+         * 文档里的控件节点。
+         */
+        const doc::Node* node = nullptr;
+
+        /**
+         * 节点上的定义。
+         */
+        const ControlSpec* spec = nullptr;
+
+        /**
+         * 控件表里有这一项。
+         * @returns true = run 非空
+         */
+        explicit operator bool() const { return run != nullptr; }
+    };
+
+    /**
+     * 取第 index 个控件的三份视图。
+     *
+     * 下标按控件表自身的长度判，不按节点号表的长度判 —— 两个容器不保证同长，用错一个就是
+     * 越界取记录，而 vector::at 在 -fno-exceptions 下直接终止进程。
+     *
+     * @param index 控件下标（与 controls() 的下标一致）
+     * @return 三份视图；下标越界时全部为空
+     */
+    ControlRef controlRef(int index) const;
+
+    /**
      * 控件区间索引；可能为空。
      * @returns 索引指针，可为 nullptr
      */

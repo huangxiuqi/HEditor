@@ -211,6 +211,7 @@ add_library(heditor_core STATIC
   src/core/engine/engine_layout.cpp
   src/core/engine/engine_paint.cpp
   src/core/engine/control_geometry.cpp
+  src/core/engine/page_geometry.cpp
   src/core/engine/page_cache.cpp
   src/core/engine/page_scene.cpp
   src/core/engine/page_recorder.cpp

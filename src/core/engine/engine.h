@@ -44,6 +44,7 @@
 #include "core/layout/layout.h"
 #include "core/render/bitmap.h"
 #include "core/text/font.h"
+#include "core/utils/api_codes.h"
 #include "core/utils/writing_mode.h"
 
 namespace heditor {
@@ -2353,6 +2354,17 @@ public:
     int auditTables() const;
 
     /**
+     * 上一次导出控件时被跳过的跨度数量。
+     *
+     * 恒为 0 才说明"文档里的控件"与"控件表里的控件"一一对应；非 0 意味着某个控件静默
+     *   消失了 —— 它还在文档里，但括号、可编辑判定与宿主看到的清单里都没有它，而这条
+     *   路径不报错。撤销、改定义、重建投影之后都值得看一次。
+     *
+     * @return 被跳过的跨度数（0 = 全部导出）
+     */
+    int auditControls() const { return controls_dropped_; }
+
+    /**
      * 同上的 JSON 版，供宿主与探针取证（含各类不符的计数与首个位置）。
      *
      * @return 各项计数与首个出问题的格
@@ -2695,6 +2707,18 @@ public:
 private:
 
     /**
+     * 撤销与重做共用的状态恢复序列。
+     *
+     * 取修订、重建投影、标脏排版、恢复选区与图片选中、重算括号计划、跟着文档换页度量。
+     * 这七步对两个方向完全一致，只有取哪一份修订不同 —— 分成两份实现时，任何一步只改
+     * 一侧都会让"撤销对、重做错"，而这类不对称只在来回操作时才显形。
+     *
+     * @param redo true = 重做，false = 撤销
+     * @return true = 真的换了一份修订
+     */
+    bool restoreFromSession(bool redo);
+
+    /**
      * 这个流位置是不是落在"光标屏障"控件的内容里（四种选择控件）。
      *
      * 与 capability 里的同名判断分工不同：那边收一份调用方的流索引（给命令层用），
@@ -2850,8 +2874,11 @@ private:
      * 就在节点载荷里 —— 所以这一层不再扫块流的对象表，也不再对每个控件 findNode 一次。
      * 两边各算一遍的代价不只是慢：区间一旦分叉，界面上只表现为"某个字段锁不住"或"括号画在
      * 别处"，而两份产物各自看都"对"。
+     *
+     * @param spans 投影给出的控件跨度（文档顺序）
+     * @return 被跳过的跨度数；非 0 表示有控件没能进表（见 auditControls）
      */
-    void exportControls(const std::vector<doc::ControlSpan>& spans);
+    int exportControls(const std::vector<doc::ControlSpan>& spans);
 
     /**
      * 选区矩形（页内像素坐标，与 caretRectPxOf 同口径）。只取落在页范围
@@ -3603,6 +3630,18 @@ private:
      * 累计被策略拒掉的编辑次数。
      */
     long long blocked_edits_ = 0;
+
+    /**
+     * 上一次导出控件时被跳过的跨度数量（见 exportControls）。
+     */
+    int controls_dropped_ = 0;
 };
+
+// 序号就是协议：宿主按整数发命令，枚举一改就会静默错位。这三条把它变成编译错误。
+static_assert(static_cast<int>(EditorEngine::TableOp::InsertRowAbove) == codes::kTableOps[0].code,
+              "TableOp 的首项与 codes::kTableOps 不一致");
+static_assert(static_cast<int>(EditorEngine::TableOp::RemoveTable) == codes::kTableOps[8].code,
+              "TableOp 的末项与 codes::kTableOps 不一致");
+static_assert(codes::kTableOpCount == 9, "codes::kTableOps 的项数与 TableOp 不一致");
 
 }  // namespace heditor

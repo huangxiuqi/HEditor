@@ -22,6 +22,7 @@
 #include "core/doc/record_json.h"
 #include "core/engine/engine.h"
 #include "core/engine/payload_schema.h"
+#include "core/utils/api_codes.h"
 #include "core/utils/utf8.h"
 
 #ifndef HEDITOR_BUILD_STAMP
@@ -822,7 +823,7 @@ bool removeControlAt(int index, bool keep_content) {
  * （与 ControlProp 同序）。hidden 改的是呈现态的流结构，重排不能省。
  */
 bool setControlPropAt(int index, int prop, bool value) {
-    if (prop < 0 || prop > 3) return false;
+    if (prop < 0 || prop >= codes::kControlPropCount) return false;
     return g_engine.setControlPropAndRender(index, static_cast<ControlProp>(prop), value);
 }
 
@@ -889,7 +890,7 @@ ControlPatch controlPatchFrom(val o) {
  * 时整条命令被拒并返回 false —— 文档一个字节都不动。
  */
 bool tableOpAt(int op) {
-    if (op < 0 || op > 8) return false;
+    if (op < 0 || op >= codes::kTableOpCount) return false;
     return g_engine.tableOpAndRender(static_cast<EditorEngine::TableOp>(op));
 }
 

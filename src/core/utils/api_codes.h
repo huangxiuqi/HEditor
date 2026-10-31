@@ -1,9 +1,10 @@
 /**
  * 跨语言常量的唯一来源。
  *
- * 只放"两边真的会传的值"：纸张规格、日期单位位、图片版式码、编辑模式与标记档。
+ * 只放"两边真的会传的值"：纸张规格、日期单位位、图片版式码、编辑模式与标记档，以及
+ * 按整数编号传过边界的枚举（表格命令、控件属性、对齐、行高规则）。
  * scripts/gen_codes.py 按每行一条记录的格式解析本文件，生成 web/src/codes.gen.ts；
- * 字段顺序不能动，加一档就加一行。
+ * 字段顺序不能动，加一档就加一行。枚举与表是否同序由各自的头文件用 static_assert 钉住。
  */
 #pragma once
 
@@ -193,5 +194,95 @@ inline constexpr EnumCode kMarksModes[] = {
     {"all", 2},
 };
 // clang-format on
+
+// clang-format off
+/**
+ * 表格结构命令（与 EditorEngine::TableOp 枚举同序）。
+ */
+inline constexpr EnumCode kTableOps[] = {
+    {"insertRowAbove", 0},
+    {"insertRowBelow", 1},
+    {"removeRow", 2},
+    {"insertColumnLeft", 3},
+    {"insertColumnRight", 4},
+    {"removeColumn", 5},
+    {"mergeCells", 6},
+    {"splitCell", 7},
+    {"removeTable", 8},
+};
+// clang-format on
+
+/**
+ * kTableOps 的项数。
+ */
+inline constexpr int kTableOpCount = static_cast<int>(sizeof(kTableOps) / sizeof(kTableOps[0]));
+
+// clang-format off
+/**
+ * 控件的运行时属性（与 ControlProp 枚举同序）。
+ */
+inline constexpr EnumCode kControlProps[] = {
+    {"hidden", 0},
+    {"readonly", 1},
+    {"required", 2},
+    {"structureLock", 3},
+};
+// clang-format on
+
+/**
+ * kControlProps 的项数。
+ */
+inline constexpr int kControlPropCount =
+    static_cast<int>(sizeof(kControlProps) / sizeof(kControlProps[0]));
+
+// clang-format off
+/**
+ * 水平对齐（与 Align 枚举同序）。
+ */
+inline constexpr EnumCode kAligns[] = {
+    {"start", 0},
+    {"center", 1},
+    {"end", 2},
+};
+// clang-format on
+
+/**
+ * kAligns 的项数。
+ */
+inline constexpr int kAlignCount = static_cast<int>(sizeof(kAligns) / sizeof(kAligns[0]));
+
+// clang-format off
+/**
+ * 单元格的垂直对齐（与 CellVAlign 枚举同序）。
+ */
+inline constexpr EnumCode kCellVAligns[] = {
+    {"top", 0},
+    {"middle", 1},
+    {"bottom", 2},
+};
+// clang-format on
+
+/**
+ * kCellVAligns 的项数。
+ */
+inline constexpr int kCellVAlignCount =
+    static_cast<int>(sizeof(kCellVAligns) / sizeof(kCellVAligns[0]));
+
+// clang-format off
+/**
+ * 行高规则（与 HeightRule 枚举同序）。
+ */
+inline constexpr EnumCode kHeightRules[] = {
+    {"auto", 0},
+    {"atLeast", 1},
+    {"exact", 2},
+};
+// clang-format on
+
+/**
+ * kHeightRules 的项数。
+ */
+inline constexpr int kHeightRuleCount =
+    static_cast<int>(sizeof(kHeightRules) / sizeof(kHeightRules[0]));
 
 }  // namespace heditor::codes

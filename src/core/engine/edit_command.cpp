@@ -128,19 +128,17 @@ bool EditCommand::typeTextUtf8(const std::string& utf8) {
 
 bool EditCommand::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
     if (!hasFlow()) return false;
-    if (const ControlIndex* idx = controlIndex(); idx != nullptr && !idx->empty()) {
-        return idx->bracketSpan(index, lo, hi);
-    }
-    if (index < 0 || index >= static_cast<int>(controlNodeIds().size())) return false;
-    return controlSpanOf(flowIndex(), controlNodeIds()[static_cast<size_t>(index)], lo, hi);
+    // 只有索引一条路：索引在构建时就跳过了查不到区间的控件，所以"索引里没有"与
+    //   "线性扫也找不到"是同一件事。两套实现并存时，任何一次口径调整都要改两处，
+    //   而两条路给出的答案不会互相报警。
+    const ControlIndex* idx = controlIndex();
+    return idx != nullptr && idx->bracketSpan(index, lo, hi);
 }
 
 int EditCommand::innermostControl(FlowPos f, FlowPos* lo, FlowPos* hi) const {
     if (!hasFlow()) return -1;
-    if (const ControlIndex* idx = controlIndex(); idx != nullptr && !idx->empty()) {
-        return idx->innermost(f, lo, hi);
-    }
-    return innermostControlAtFlow(flowIndex(), controlNodeIds(), f, lo, hi);
+    const ControlIndex* idx = controlIndex();
+    return idx != nullptr ? idx->innermost(f, lo, hi) : -1;
 }
 
 bool EditCommand::controlIsEmpty(int index) const {
@@ -152,29 +150,13 @@ bool EditCommand::controlIsEmpty(int index) const {
 }
 
 int EditCommand::controlEndingAt(FlowPos p) const {
-    if (const ControlIndex* idx = controlIndex(); idx != nullptr && !idx->empty()) {
-        return idx->endingAt(p);
-    }
-    for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(i, &lo, &hi)) continue;
-        if (hi == p) return i;
-    }
-    return -1;
+    const ControlIndex* idx = controlIndex();
+    return idx != nullptr ? idx->endingAt(p) : -1;
 }
 
 int EditCommand::controlStartingAt(FlowPos p) const {
-    if (const ControlIndex* idx = controlIndex(); idx != nullptr && !idx->empty()) {
-        return idx->startingAt(p);
-    }
-    for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(i, &lo, &hi)) continue;
-        if (lo == p) return i;
-    }
-    return -1;
+    const ControlIndex* idx = controlIndex();
+    return idx != nullptr ? idx->startingAt(p) : -1;
 }
 
 /**

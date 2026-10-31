@@ -35,6 +35,7 @@
 #include "core/doc/textbuf.h"
 #include "core/engine/control_spans.h"
 #include "core/engine/engine.h"
+#include "core/engine/page_geometry.h"
 #include "core/layout/layout.h"
 #include "core/text/font.h"
 #include "core/text/shaper.h"
@@ -410,24 +411,24 @@ struct SectionInfo {
 };
 
 const SectionInfo kSections[] = {
-    {1, false, 1},   {2, false, 1},  {3, false, 6},  {4, false, 3},   {5, false, 1},
-    {6, false, 1},   {7, false, 3},  {8, false, 3},  {9, false, 3},   {11, false, 11},
-    {12, false, 3},  {13, false, 3}, {14, false, 3}, {15, false, 27}, {17, false, 43},
-    {18, false, 24}, {19, false, 6}, {21, false, 4}, {22, false, 3},  {23, false, 53},
-    {24, false, 5},  {31, false, 3}, {32, false, 3}, {33, false, 4},  {34, false, 9},
-    {35, false, 8},  {36, false, 3}, {37, false, 3}, {38, false, 8},  {39, false, 2},
-    {40, false, 3},  {41, false, 3}, {42, false, 3}, {43, false, 3},  {44, false, 9},
-    {45, false, 6},  {46, false, 3}, {47, false, 4}, {48, false, 4},  {49, false, 3},
-    {50, false, 3},  {51, false, 4}, {52, false, 4}, {53, false, 9},  {55, false, 3},
-    {56, false, 7},  {57, false, 4}, {58, false, 3}, {60, false, 6},  {61, false, 9},
-    {62, false, 9},  {63, false, 3}, {64, false, 3}, {65, false, 3},  {66, false, 3},
-    {67, false, 10}, {68, false, 4}, {69, false, 3}, {70, false, 10}, {71, false, 6},
-    {72, false, 10}, {73, false, 9}, {74, false, 3}, {76, false, 3},  {77, false, 3},
-    {78, true, 1},   {79, false, 2}, {80, false, 3}, {81, false, 2},  {82, false, 1},
-    {83, false, 2},  {84, false, 2}, {85, false, 3}, {86, false, 4},  {87, false, 3},
-    {88, false, 3},  {89, false, 3}, {90, false, 2}, {91, false, 3},  {92, false, 6},
-    {93, false, 5},  {94, false, 2}, {95, false, 2}, {96, false, 1},  {97, false, 1},
-    {98, false, 3},  {99, false, 2},
+    {1, false, 1},   {2, false, 1},  {3, false, 6},    {4, false, 3},   {5, false, 1},
+    {6, false, 1},   {7, false, 3},  {8, false, 3},    {9, false, 3},   {11, false, 11},
+    {12, false, 3},  {13, false, 3}, {14, false, 3},   {15, false, 27}, {17, false, 43},
+    {18, false, 24}, {19, false, 6}, {21, false, 4},   {22, false, 3},  {23, false, 53},
+    {24, false, 5},  {31, false, 3}, {32, false, 3},   {33, false, 4},  {34, false, 9},
+    {35, false, 8},  {36, false, 3}, {37, false, 3},   {38, false, 8},  {39, false, 2},
+    {40, false, 3},  {41, false, 3}, {42, false, 3},   {43, false, 3},  {44, false, 9},
+    {45, false, 6},  {46, false, 3}, {47, false, 4},   {48, false, 4},  {49, false, 3},
+    {50, false, 3},  {51, false, 4}, {52, false, 4},   {53, false, 9},  {55, false, 3},
+    {56, false, 7},  {57, false, 4}, {58, false, 3},   {60, false, 6},  {61, false, 9},
+    {62, false, 9},  {63, false, 3}, {64, false, 3},   {65, false, 3},  {66, false, 3},
+    {67, false, 10}, {68, false, 4}, {69, false, 3},   {70, false, 10}, {71, false, 6},
+    {72, false, 10}, {73, false, 9}, {74, false, 3},   {76, false, 3},  {77, false, 3},
+    {78, true, 1},   {79, false, 2}, {80, false, 3},   {81, false, 2},  {82, false, 1},
+    {83, false, 2},  {84, false, 2}, {85, false, 3},   {86, false, 4},  {87, false, 3},
+    {88, false, 3},  {89, false, 3}, {90, false, 2},   {91, false, 3},  {92, false, 6},
+    {93, false, 5},  {94, false, 2}, {95, false, 2},   {96, false, 1},  {97, false, 1},
+    {98, false, 3},  {99, false, 2}, {100, false, 11},
 };
 
 /**
@@ -9407,6 +9408,8 @@ int main() {
         e69.relayout();
         e69.repaint();
         expectTrue(e69.controls().size() == 0, "装载之后没有控件");
+        expectTrue(e69.auditControls() == 0,
+                   "装载之后没有跨度被跳过（实际 " + std::to_string(e69.auditControls()) + "）");
 
         ControlSpec spec69;
         spec69.key = "patient_name";
@@ -9477,6 +9480,10 @@ int main() {
         e69.repaint();
         expectTrue(e69.auditCompile() == 0, "插入控件之后编译自审为 0");
         expectTrue(e69.auditLayout() == 0, "插入控件之后排版自审为 0");
+        // 控件表是投影跨度的投影：跨度为空的项会被跳过且不报错，那样控件还在文档里、
+        //   却从括号与可编辑判定里消失。这条把"跳过"钉死在 0。
+        expectTrue(e69.auditControls() == 0, "★ 插入与重做之后没有控件被跳过（实际 " +
+                                                 std::to_string(e69.auditControls()) + "）");
     }
 
     if (runSection(70)) std::printf("\n[70] 表格：格内换行、跨页切片、连页切片与命中\n");
@@ -13702,6 +13709,32 @@ int main() {
         }
         expectTrue(inside99 > 0, "至少一个流位置落在控件里 —— " + std::to_string(inside99) + " 个");
         expectTrue(diff99 == 0, "三路逐位置一致 —— 不一致 " + std::to_string(diff99) + " 处");
+    }
+
+    if (runSection(100)) {
+        std::printf("\n[100] 折页换算：页内、页首、页缝、负坐标与退化几何\n");
+        // 页高与间隙取整数像素（与宿主摆页一致），密度取三档：native 判据的 1.5、
+        //   常见 DPR 的 2、缩放 200% 下的 2.667。
+        const int ph100 = 1123;
+        const int gap100 = 14;
+        for (const float density : {1.5f, 2.0f, 2.6667f}) {
+            const PageGeometry g100{density, ph100, gap100};
+            const PageRef centre = pageRefAt((ph100 * 0.5f) / density, g100);
+            expectTrue(centre.scaled && centre.page == 0 && centre.in_page,
+                       "第 0 页中部落在页内（密度 " + std::to_string(density) + "）");
+            const PageRef head = pageRefAt((3.0f * (ph100 + gap100) + 1.0f) / density, g100);
+            expectTrue(head.page == 3 && head.in_page && head.local_pt * density < 2.0f,
+                       "第 3 页首下一像素落在第 3 页（密度 " + std::to_string(density) + "）");
+            const PageRef seam = pageRefAt((ph100 + gap100 * 0.5f) / density, g100);
+            expectTrue(seam.page == 0 && !seam.in_page,
+                       "页缝不算落在页内（密度 " + std::to_string(density) + "）");
+        }
+        const PageRef above = pageRefAt(-10.0f, PageGeometry{2.0f, ph100, gap100});
+        expectTrue(above.page == 0 && !above.in_page && above.local_pt < 0.0f,
+                   "负坐标夹到第 0 页、且不算落在页内");
+        const PageRef flat = pageRefAt(42.0f, PageGeometry{0.0f, ph100, gap100});
+        expectTrue(!flat.scaled && flat.page == 0 && flat.local_pt == 42.0f,
+                   "密度为 0 时原样返回、不折算");
     }
     checkSectionTable();
     printSectionTimes();

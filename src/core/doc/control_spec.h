@@ -137,6 +137,16 @@ bool underlineFromName(const std::string& name, Underline* out);
  */
 enum class Align : uint8_t { Start = 0, Center = 1, End = 2 };
 
+// 序号就是协议：宿主按整数发命令，枚举一改就会静默错位。
+static_assert(static_cast<int>(ControlProp::Hidden) == codes::kControlProps[0].code &&
+                  static_cast<int>(ControlProp::StructureLock) == codes::kControlProps[3].code,
+              "ControlProp 的首末项与 codes::kControlProps 不一致");
+static_assert(codes::kControlPropCount == 4, "codes::kControlProps 的项数与 ControlProp 不一致");
+static_assert(static_cast<int>(Align::Start) == codes::kAligns[0].code &&
+                  static_cast<int>(Align::End) == codes::kAligns[2].code,
+              "Align 的首末项与 codes::kAligns 不一致");
+static_assert(codes::kAlignCount == 3, "codes::kAligns 的项数与 Align 不一致");
+
 /**
  * 对齐方式的名字。
  * @param a 对齐

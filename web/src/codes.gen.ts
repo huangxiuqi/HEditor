@@ -55,6 +55,58 @@ export const MARKS_MODE_CODES: Record<string, number> = {
 };
 
 /**
+ * 表格结构命令（与 TableOp 枚举同序）。
+ */
+export const TABLE_OP_CODES: Record<string, number> = {
+  'insertRowAbove': 0,
+  'insertRowBelow': 1,
+  'removeRow': 2,
+  'insertColumnLeft': 3,
+  'insertColumnRight': 4,
+  'removeColumn': 5,
+  'mergeCells': 6,
+  'splitCell': 7,
+  'removeTable': 8,
+};
+
+/**
+ * 控件运行时属性（与 ControlProp 枚举同序）。
+ */
+export const CONTROL_PROP_CODES: Record<string, number> = {
+  'hidden': 0,
+  'readonly': 1,
+  'required': 2,
+  'structureLock': 3,
+};
+
+/**
+ * 水平对齐（与 Align 枚举同序）。
+ */
+export const ALIGN_CODES: Record<string, number> = {
+  'start': 0,
+  'center': 1,
+  'end': 2,
+};
+
+/**
+ * 单元格垂直对齐（与 CellVAlign 枚举同序）。
+ */
+export const CELL_VALIGN_CODES: Record<string, number> = {
+  'top': 0,
+  'middle': 1,
+  'bottom': 2,
+};
+
+/**
+ * 行高规则（与 HeightRule 枚举同序）。
+ */
+export const HEIGHT_RULE_CODES: Record<string, number> = {
+  'auto': 0,
+  'atLeast': 1,
+  'exact': 2,
+};
+
+/**
  * 默认纸张的规格名。空白文档与默认页度量都用它。
  */
 export const DEFAULT_PAPER = 'A4';

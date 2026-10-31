@@ -90,7 +90,7 @@ export interface EngineHostHooks {
 
 export interface EngineApiConfig {
   /**
-   * 上行发送。worker 侧是 postMessage，主线程侧是直接丢弃（in-thread 自己取返回值）。
+   * 上行发送：worker 壳把消息 postMessage 给主线程。
    * @param msg 要发的消息
    * @param transfer 要转移所有权的对象
    */
@@ -101,9 +101,8 @@ export interface EngineApiConfig {
 /**
  * 命令表实例。
  *
- * 两套入口用途不同、不能混：read / write 给 in-thread 宿主，只跑引擎那一步，收尾
- *   （present / 重贴 / 回推）留在宿主侧，因为同步宿主靠"调用即生效"当对照物；
- *   do / ask / view / pageCanvas / viewMode 给 worker 壳，跑完自己收尾并回推。
+ * 入口分两类：do / ask / view / pageCanvas / viewMode 是主线程发来的消息，每条自己
+ *   跑完收尾（present / 贴页 / 回推 state）；boot 只在装载时用一次。
  * engine() 只给装载与取像素视图，不要拿它绕过命令表。
  */
 export interface EngineApi {
@@ -169,38 +168,6 @@ export interface EngineApi {
    * @param st 这一拍的账，可空
    */
   geom(st?: any): Args;
-
-  /**
-   * 把已装好的引擎实例交给命令表。
-   * @param engine wasm 模块实例
-   */
-  attach(engine: Mod): void;
-
-  /**
-   * in-thread 的收尾（滚动 → 窗口 → present → 贴页）。
-   * @param opName 刚跑完的命令名
-   * @param m 滚动位置与视口尺寸
-   */
-  settle(opName: string, m: Args): { moved: boolean; scrolled: boolean; stats: any };
-
-  /**
-   * 装载类命令把滚动位置归零了：读一次就清。
-   */
-  takeScrollReset(): boolean;
-
-  /**
-   * 直接执行一条读命令，返回原值。
-   * @param name 查询名
-   * @param args 参数
-   */
-  read(name: string, args?: Args): any;
-
-  /**
-   * 直接执行一条写命令，返回引擎那一步的结果。
-   * @param name 命令名
-   * @param args 参数
-   */
-  write(name: string, args?: Args): any;
 
   /**
    * 引擎句柄（装载与取帧视图用，不要拿它绕过命令表）。
@@ -502,9 +469,6 @@ let continuousMode = false;
 let scrollLead = 0;
 let lastAnchor = '';
 let scrollReset = false;   // 引擎自己归零过滚动位置，要通知宿主追平（随 state 送出去）
-// in-thread 宿主没有 state 通道：它直接调 takeScrollReset()。两个标记分开，
-//   因为 sendState 打包时会把上面那个清掉 —— 合成一个的话，宿主永远读到 false。
-let scrollResetHost = false;
 let bootMs = 0;
 let fontMs = 0;
 let fontBytes = 0;
@@ -523,10 +487,10 @@ const faceLabel = new Map<number, string>();
 const roleFace: Record<string, number> = {};
 // 引擎报回来的清单（已带角色），随状态推给主线程。
 let fontInfo: any[] = [];
-// 与单线程宿主同一口径：缩放 1 倍 = 96 dpi = 4 / 3。
+// 缩放 1 倍 = 96 dpi = 4 / 3。
 const kZoomBase = 4 / 3;
 let densityLevel = kZoomBase;   // markCheck 要用：括号左缘的像素位置随缩放走
-// 页度量由宿主传，与单线程宿主同一组值。这一份是唯一没走生成物的常量：本文件零 import
+// 页度量由宿主传。这一份是唯一没走生成物的常量：本文件零 import
 //   （scripts/idl_check.mjs 直接把它转译执行），引不进 codes.gen.ts。gen_codes.py --check
 //   会拿这三个数与 C++ 的 codes::kPaperSizes 对账，抄错就红。
 const kPageWidthPt = 595.276;
@@ -670,7 +634,7 @@ function geom(st: any) {
     // 这一侧实际在用的槽数，供诊断读。它必须等于宿主报回来的那个值。
     slots: host.slotCount(),
     pagesReady: host.pagesMissing() === 0,
-    // 与单线程宿主的 viewport 同形的两格：锚点原文与"该装哪几页"。
+    // 与 view 消息同形的两格：锚点原文与"该装哪几页"。
     //   探针靠它们判"窗口跟着可见页走"，缺了就是一条 .first 的 TypeError。
     anchor: lastAnchor,
     desired: st ? desiredWindow(st) : null,
@@ -681,7 +645,7 @@ function geom(st: any) {
 /**
  * 按当前滚动位置决定窗口。返回 true 表示窗口变了（调用方要重排重画）。
  *
- * 滞回（与单线程宿主的 applyWindow 同一口径）：现有窗口只要还盖得住"看得见的那几页"，
+ * 滞回：现有窗口只要还盖得住"看得见的那几页"，
  *   就一个字都不动。没有这一层的话，滚动每跨一条页边界就整窗重光栅（一页约 13 ms）；
  *   有了它，同一页内的滚动连一次重贴都不需要 —— 浏览器把画布搬走就行。
  */
@@ -700,10 +664,10 @@ function visibleRange(st: any) {
 }
 
 /**
- * 窗口最多装几页：视口装得下的页数，再加 4 页余量。与单线程宿主的 maxWindowPages
- *   同一口径（那条注释给了实测数字：换窗成本正比于窗口长度而非位移，余量 8 时一跳要
- *   94~286 ms，余量 4 时 45 ms 上下；余量大了反而把落后从 3 页推到 8~28 页）。
- *   两道封顶同理：页数 8、帧像素 24 Mpx。
+ * 窗口最多装几页：视口装得下的页数，再加 4 页余量。
+ *
+ * 换窗成本正比于窗口长度而非位移：余量 8 时一跳 94~286 ms，余量 4 时 45 ms 上下，
+ *   余量大了反而把落后从 3 页推到 8~28 页。两道封顶同理：页数 8、帧像素 24 Mpx。
  */
 const kWindowMarginPages = 4;
 const kWindowMaxPages = 8;
@@ -718,8 +682,9 @@ function maxWindowPages() {
 }
 
 /**
- * 该装哪几页（这是要求，不是"要设成的窗口"）。与单线程宿主的 desiredWindow 同一口径
- *   （那边注释解释了为什么光标页只在"不挤掉可见页"时才并进来）。
+ * 该装哪几页（这是要求，不是"要设成的窗口"）。
+ *
+ * 光标页只在"不挤掉可见页"时才并进来。
  */
 function desiredWindow(st: any) {
   const total = Math.max(1, Number(st.totalPages) || 1);
@@ -739,17 +704,19 @@ function desiredWindow(st: any) {
 }
 
 /**
- * 换窗的提前量（页）与滚动方向。与单线程宿主的同名常量同一口径 ——
- *   那边解释了为什么余量要偏向滚动方向、以及"贴到窗口边缘才换窗"为什么会闪白
- *   （换窗那一拍 20~45 ms，合成器在这期间继续往前滚，每秒 80 页就是 4~5 页）。
+ * 换窗的提前量（页）与滚动方向。
+ *
+ * 余量要偏向滚动方向；"贴到窗口边缘才换窗"会闪白（换窗那一拍 20~45 ms，合成器在这
+ *   期间继续往前滚，每秒 80 页就是 4~5 页）。
  */
 const kWindowLookaheadPages = 2;
 let scrollDir = 1;
 
 /**
- * 要挪窗口时挪到哪：把多出来的页放在滚动方向上。与单线程宿主的 targetWindow 同一口径
- *   —— 只开"必须的那几页"会让每滚一页都整窗重光栅（那边注释里有实测数字：留余量之后
- *   一页滚动只要 1 ms，不留则一页 10~30 ms）。
+ * 要挪窗口时挪到哪：把多出来的页放在滚动方向上。
+ *
+ * 只开"必须的那几页"会让每滚一页都整窗重光栅：留余量之后一页滚动只要 1 ms，不留则
+ *   一页 10~30 ms。
  */
 function targetWindow(req: any, total: any, cap: any) {
   const count = Math.max(req.count, Math.min(cap || 3, total));
@@ -799,9 +766,9 @@ function retarget(st: any) {
 /**
  * 收尾：必要时呈现一次，然后把脏页重贴上去，返回这一拍的账。
  *
- * 呈现的条件是"引擎没画（见 PRESENT_ALWAYS）或窗口换了" —— 与 app.js 的 settle 同一
- *   口径（窗口没变就不 present）。setFontCacheConfig / setUndoLimit 这类根本不碰帧的
- *   运算，两次条件都不成立，于是连 present 都不做。
+ * 呈现的条件是"引擎没画（见 PRESENT_ALWAYS）或窗口换了"；窗口没变就不 present。
+ *   setFontCacheConfig / setUndoLimit 这类根本不碰帧的运算，两次条件都不成立，于是
+ *   连 present 都不做。
  */
 // 自己钉锚点的运算：不要再让 retarget 按可见范围改回来（见 WRITE.viewport 的说明）。
 const KEEP_ANCHOR = new Set(['viewport']);
@@ -859,8 +826,7 @@ function sendState(ts: number, label: string, stats: any, changed?: boolean, wor
     //   px 是"实际 putImageData 的面积"：按脏矩形贴之后它应该比 pages × 页面积小两三个
     //   数量级（光标移动一次几十像素），这是"上屏没有整页搬"的唯一直接证据。
     blitMs: blit.ms, blitPages: blit.pages, blitPx: blit.px,
-    // 这一下到底有没有真的改动。宿主门面的契约是"没改 => 返回 null"（对照单线程宿主
-    //   app.js 里 if (!mod.X()) return null; return this.present();），
+    // 这一下到底有没有真的改动。宿主门面的契约是"没改 => 返回 null"，
     //   引擎那一步的返回值就是它，必须一路带到主线程。
     changed: !!changed,
     heapMB: mod.HEAPU8.length / 1048576,
@@ -883,7 +849,7 @@ function sendState(ts: number, label: string, stats: any, changed?: boolean, wor
     // 键位映射要同步读这两个：Worker 少一次往返，方向键就不会按错分支。
     caretVertical: !!mod.caretVerticalNow(),
     caretBlockReversed: !!mod.caretBlockReversedNow(),
-    // 排版那本账（statsJson）与编辑那本账（editStatsJson）在单线程宿主上是两个入口，
+    // 排版那本账（statsJson）与编辑那本账（editStatsJson）是两个入口，
     //   上面那个 stats 走的是编辑那本（宿主的内部逻辑要它：光标矩形、脏页、重画像素）。
     //   这里必须把排版那本也推过去 —— 否则主线程的 stats 会与 editStats 指向同一个对象，
     //   页数 / 字形 run 数 / 分阶段形状耗时这些字段读出来全是 undefined。
@@ -914,7 +880,7 @@ function push(ts: any, opName: any, changed: any) { sendState(ts, opName, render
  * present 只画不排 —— 装载之后排版一次都没跑过时，present 出来是一片空白（首帧 ink 为 0、
  * totalPages 恒为 1；编辑走 *AndRender 版本会自己收尾，所以只有首帧露）。
  *
- * 锚点必须先钉住、再排 —— 与单线程宿主的 presetWindowForLoad 同一口径。锚点也不能事后留空：
+ * 锚点必须先钉住、再排，也不能事后留空：
  * 留空会让随后的 retarget 把"窗口从无到有"判成换窗，于是在全量之外再 present 一次 ——
  * 后一次只重画一个光标，首次全量那笔账（探针的分母）就被冲掉了。
  *
@@ -939,7 +905,6 @@ function paintFull(keepScroll = 1) {
     //   事件、再发一条视口消息回来 —— 与正在滚动的用户（或外部脚本）来回打架，
     //   窗口跟着反复变、画布反复建与丢。实测症状：跨页滚动后某一页始终没有画布。
     scrollReset = true;
-    scrollResetHost = true;
   } else {
     // 缩放：滚动位置按密度折算成"同一处内容"，并且不通知宿主归零 ——
     //   宿主那边也按同样的倍率折算 scrollTop，两边落在同一个文档位置。
@@ -956,7 +921,7 @@ function paintFull(keepScroll = 1) {
 /**
  * 换块流之后的统一收尾（与 loadScenario 同理，只是入口在别处）。
  *
- * 锚点必须先钉住、再排 —— 与单线程宿主的 presetWindowForLoad 同一口径。
+ * 锚点必须先钉住、再排。
  *   这里若图省事写 lastAnchor = ''，retarget 会把"窗口从无到有"判成换窗，
  *   于是在 relayoutAndPaint 的全量之外再 present 一次 —— 而那次只重画一个光标，
  *   首次全量那笔账（探针的分母）就被冲掉了。
@@ -971,7 +936,7 @@ function loadBlocks(fn: any) {
 }
 
 /**
- * 胶水与 wasm 这两个资源的传输字节数（口径与单线程宿主的 wasmBytes() 逐条相同）。
+ * 胶水与 wasm 这两个资源的传输字节数。
  *
  * 必须在 Worker 这一侧量：胶水（importScripts）与 wasm（胶水自己去取）都是这一侧发出的，
  *   主线程的 performance 资源表里没有它们 —— 在那边量恒为 0，而 0 会安安静静地进报告，
@@ -1212,7 +1177,7 @@ const WRITE = collect('w', {
       Number(a.left) || 0,
     ),
   /**
-   * 光标与选区的样式。缺的字段按现状补 —— 与单线程宿主门面同一套补全规则，
+   * 光标与选区的样式。缺的字段按现状补 —— 与门面同一套补全规则，
    *   两处不能各写一套（面板只改颜色时，宽度必须原样保留）。
    */
   caretStyle: (a) => {
@@ -1327,7 +1292,7 @@ const WRITE = collect('w', {
   setFontCacheConfig: (a) => mod.setFontCacheConfig(a.blockSize | 0, a.blocks | 0),
 
   /**
-   * 视口锚点：与单线程宿主的门面 setViewportAnchor 逐字对齐 —— 直接钉锚点（不碰滚动
+   * 视口锚点：直接钉锚点（不碰滚动
    *   位置），并且必须呈现。
    * 也不能让它走 retarget：retarget 会按"滚动位置算出来的可见页"把锚点又挪回可见范围。
    *   探针靠这个入口把窗口挪到前/中/后去量按需读的覆盖面 —— 被挪回去就会量到别的页，
@@ -1342,13 +1307,10 @@ const WRITE = collect('w', {
 /**
  * 只改引擎状态、不做收尾的运算（不回推 state、不重画）。
  *
- * 为什么需要这一档：单线程宿主的 stopBlink() 与门面 showCaret() 都只调 mod.showCaret，
- *   不 present —— 那边注释写得很清楚："present 会把 edit_stats_ 覆盖成'只重画了个
- *   光标'，而探针紧接着要读的往往是'上一次全量呈现'的数字（分母）。停表就只停表。"
- *   搬进 Worker 之后若把这两个入口也走统一收尾，基线就被无声地换掉了：一堆增量断言会以
- *   错误的分母照绿（这是最难发现的一类失真）。
- * ⇒ 门面 showCaret / stopBlink / 闪烁那一拍都走它：宿主写完相位自己再 repaint 一次，
- *   呈现由调用方补，命令本身不收尾 —— 收尾会把探针的分母换掉。
+ * present 会把 edit_stats_ 覆盖成"只重画了个光标"，而探针紧接着要读的往往是"上一次
+ *   全量呈现"的数字（分母）。所以 stopBlink / 门面 showCaret / 闪烁那一拍都走这一档：
+ *   宿主写完相位自己再 repaint 一次，呈现由调用方补，命令本身不收尾。若走统一收尾，
+ *   基线会被无声换掉，一堆增量断言以错误的分母照绿。
  */
 const SILENT = collect('s', {
   phase: (a) => mod.showCaret(!!a.on),
@@ -1569,7 +1531,7 @@ const READ = collect('r', {
   /**
    * 自检：把每页画布上真正的像素与这一页的导出像素逐点比。
    *
-   * 返回形状必须与单线程宿主的 selfCheck 一致 —— 它是给用户的取证入口
+   * 返回形状必须与 selfCheck 一致 —— 它是给用户的取证入口
    *   （F12 里 __heditor.selfCheck() 把对象发出来），也是探针的主判据：
    *   screenVsEngineDiffPx > 0 说明"上屏"贴错了，恒为 0 说明问题在引擎的排版与光栅化。
    *   形状不一致的代价不是"少几个字段"：探针读 sc.framePx[0] 会直接抛，
@@ -1730,7 +1692,7 @@ function pumpPrewarm() {
 // 消息入口
 
 async function doOp(m: any) {
-  // 静默档先查：它只改引擎状态，什么都不回推（对照单线程宿主的 stopBlink/showCaret）。
+  // 静默档先查：它只改引擎状态，什么都不回推。
   const silent = SILENT[m.name];
   if (silent) {
     await silent(m.args || {});
@@ -1822,82 +1784,9 @@ function relayout() {
   host.blitPages();
 }
 
-/**
- * in-thread 的一次收尾：滚动位置落地 → 决定窗口 → 必要时 present → 贴脏页。
- *
- * 与 worker 侧 view + push 同一口径，区别只有两点：同步，且把"先滚再对窗口"
- *   这条顺序做进一次调用里（顺序反了窗口就按旧的滚动位置算 —— 光标在第 0 页而屏幕
- *   停在第 15 页时，窗口会被拉成整篇）。
- *
- * @param opName 刚跑完的那条命令名（决定要不要补一次 present，见 PRESENT_ALWAYS）
- * @param m { scrollY: 设备像素 }
- */
-function settle(opName: string, m: Args): { moved: boolean; scrolled: boolean; stats: any } {
-  const prev = scrollY;
-  scrollY = Math.max(0, Number(m.scrollY) || 0);
-  if (scrollY !== prev) scrollDir = scrollY > prev ? 1 : -1;
-  let st = JSON.parse(mod.editStatsJson());
-  const moved = retarget(st);
-  if (moved || PRESENT_ALWAYS.has(opName)) {
-    mod.present();
-    st = JSON.parse(mod.editStatsJson());
-  }
-  host.blitPages();
-  return { moved, scrolled: scrollY !== prev, stats: st };
-}
-
-/**
- * 直接执行一条读命令，返回原值。给 in-thread 宿主用：它自己管呈现与窗口，
- *   不需要这边的收尾（present + blit + 回推 state），只要引擎那一步的结果。
- *
- * @param {string} name 读命令名
- * @param {object} args 参数
- * @returns {*} 命令结果；未知命令抛错
- */
-function read(name: any, args: any) {
-  const fn = READ[name];
-  if (!fn) throw new Error('未知读取 ' + name);
-  return fn(args || {});
-}
-
-/**
- * 直接执行一条写命令，返回引擎那一步的结果（通常是"有没有改动"）。
- *   in-thread 宿主拿到它之后自己做 settle（present + 重贴），收尾策略留在宿主侧。
- *
- * @param {string} name 写命令名
- * @param {object} args 参数
- * @returns {*} 引擎返回值；未知命令抛错
- */
-function write(name: any, args: any) {
-  const fn = WRITE[name] || SILENT[name];
-  if (!fn) throw new Error('未知命令 ' + name);
-  return fn(args || {});
-}
-
-/**
- * 把已经装好的引擎交给 API。
- *
- * in-thread 宿主的装载路径与 Worker 不同（它要读 HEAD、比构建戳、量字体字节），
- *   所以由它自己装载，再把实例交进来；Worker 侧仍走 boot。
- *
- * @param {object} engine wasm 模块实例
- */
-function attach(engine: any) {
-  mod = engine;
-}
-
 return {
   boot, do: doOp, ask: askOp, view, pageCanvas, viewMode, setViewMode, relayout, sendState,
-  geom, settle,
-  attach, read, write,
-  /**
-   * 装载类命令把滚动位置归零了：读一次就清（宿主按它追平 scrollTop）。
-   */
-  takeScrollReset: () => {
-    const v = scrollResetHost;
-    scrollResetHost = false;
-    return v;
-  },
+  geom,
   // 引擎句柄：只给宿主取帧视图与装载用，不要拿它绕过命令表。
   engine: () => mod,
   // 当前滚动位置（设备像素）：贴连页时算目标 y 要用。

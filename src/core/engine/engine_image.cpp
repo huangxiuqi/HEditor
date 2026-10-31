@@ -20,6 +20,7 @@
 
 #include "core/doc/clip_fragment.h"
 #include "core/doc/document.h"
+#include "core/engine/page_geometry.h"
 #include "core/engine/payload_schema.h"
 #include "core/layout/layout.h"
 #include "core/utils/hash.h"
@@ -117,8 +118,6 @@ void appendFrameBars(const Rect& r, float t, std::vector<Rect>* out) {
 /**
  * 文档纵坐标 -> 块轴纵坐标（磅）。
  *
- * 页号按宿主摆页用的像素步距折，与 hitTestPt 同一口径：磅步距是未取整的页高，
- *   用它会随页号累积误差（2000 段文档第 160 页上偏下几十像素）。
  * @param cfg 引擎配置（取缩放与页度量）
  * @param page_px_h 页位图高度（设备像素）
  * @param gap_px 页间隙（设备像素）
@@ -126,15 +125,10 @@ void appendFrameBars(const Rect& r, float t, std::vector<Rect>* out) {
  * @returns 块轴纵坐标（分页下 = 页号 x 页高 + 页内；连页下是那个绝对 y）
  */
 float docToFlowY(const EngineConfig& cfg, int page_px_h, int gap_px, float y_doc) {
-    const float density = cfg.density;
-    const int step_px = page_px_h + gap_px;
-    if (!(density > 0.0f) || step_px <= 0) return y_doc;
-    const float y_px = y_doc * density;
-    const int page = std::max(0, static_cast<int>(std::floor(y_px / static_cast<float>(step_px))));
-    const float local = (y_px - static_cast<float>(page) * static_cast<float>(step_px)) / density;
+    const PageRef ref = pageRefAt(y_doc, PageGeometry{cfg.density, page_px_h, gap_px});
     // 连页下的"页"是渲染条带（页高 + 页间隙），分页下就是页高 —— 排版层用的是同一套。
     const float stride = cfg.page.continuous ? cfg.page.slabHeightPt() : cfg.page.height_pt;
-    return static_cast<float>(page) * stride + local;
+    return static_cast<float>(ref.page) * stride + ref.local_pt;
 }
 
 }  // namespace
@@ -318,20 +312,12 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     ImageHit hit;
     if (!loaded_ || layout_service_.layout.lines.empty()) return hit;
 
-    // 文档坐标 → 页号 + 页内磅。折法与 hitTestPt 逐字相同（按宿主摆页的像素步距），
-    //   两处各写一套的话，页号一多就会各自累出不同的偏差。
-    const float density = cfg_.density;
-    const int page_px_h = pagePxHeight();
-    const int step_px = page_px_h + pageGapPx();
-    int page = 0;
-    float local_y = y_pt_doc;
-    if (step_px > 0 && density > 0.0f) {
-        const float y_px = y_pt_doc * density;
-        page = std::max(0, static_cast<int>(std::floor(y_px / static_cast<float>(step_px))));
-        const float local_px = y_px - static_cast<float>(page) * static_cast<float>(step_px);
-        if (local_px < 0.0f || local_px > static_cast<float>(page_px_h)) return hit;
-        local_y = local_px / density;
-    }
+    // 文档坐标 → 页号 + 页内磅。
+    const PageRef ref =
+        pageRefAt(y_pt_doc, PageGeometry{cfg_.density, pagePxHeight(), pageGapPx()});
+    if (!ref.in_page) return hit;
+    const int page = ref.page;
+    const float local_y = ref.local_pt;
 
     // 节点 id → 文档顺序下标。命中只要这个映射，不必把每张图的页面矩形都算出来。
     const std::vector<NodeId>& ids = imageNodeIds();
