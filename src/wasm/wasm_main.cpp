@@ -1364,7 +1364,7 @@ std::string controlsJson() {
         {
             FlowPos lo = 0;
             FlowPos hi = 0;
-            if (g_engine.controlFlowSpan(i, &lo, &hi)) {
+            if (g_engine.controlContentSpan(i, &lo, &hi)) {
                 o << lo << ",\"e\":" << hi;
             } else {
                 o << -1 << ",\"e\":" << -1;

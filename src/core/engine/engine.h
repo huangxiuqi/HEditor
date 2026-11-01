@@ -154,23 +154,14 @@ public:
      * 只有真的筛掉了某些括号时才有另一份。
      *
      * 这是判据与审计面，不是宿主 API：块流是编译层的中间产物，字段随排版需要变。
-     *   宿主读正文走 paragraphText / textAll，读表格走 tableSpecs。
+     *   宿主读正文走 paragraphText / textAll；要问表格结构，native 判据直接读文档模型
+     *   （doc::findNode 加 TableSpec / RowSpec / CellSpec），宿主读 tableStateJson。
      *
      * @return 块流（名单覆盖全部控件时就是唯一那一份，不拷贝）
      */
     const std::vector<BlockSpec>& blocks() const {
         return filter_active_ ? projection_.blocks : projection_.blocks_full;
     }
-
-    /**
-     * 与块流同一层的产物：表格结构（宽度、列宽、行规则、每格的跨度与块区间）。
-     *
-     * 单列一个读口是因为它与 blocks() 是两种形状：块流描述"排什么"，这里描述"框在哪"。
-     * 只比块流看不出列宽与跨度的错，正如只比表格看不出文字。
-     *
-     * @return 表格结构（宽度、列宽、行规则、每格的跨度与块区间）
-     */
-    const std::vector<LayoutTable>& tableSpecs() const { return projection_.tables; }
 
     /**
      * 块↔格索引：每块的格归属与嵌套深度、每张表覆盖的块区间。
@@ -972,16 +963,6 @@ public:
      * @return true = 插进去了
      */
     bool insertTextAtFlow(FlowPos flow, const std::string& utf8);
-
-    /**
-     * 插入并收尾（重排 + 重绘），与 typeTextAndRender 同一条路 —— 外部 API 的
-     * insertText(flow, text) 用它：模板填充要"一次调用、一个撤销步、画面立刻更新"。
-     *
-     * @param at 落点（全局流位置）
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool insertTextAndRender(FlowPos at, const std::string& utf8);
 
     /**
      * 在光标处插字 / 删字（删除按簇，不是按码点）
@@ -2179,18 +2160,6 @@ public:
      * @return 每个控件一条描述
      */
     std::vector<ControlView> controlViews() const;
-
-    /**
-     * 第 index 个控件的内容区间（两端都含，全局流位置）。
-     *
-     * 区间从流索引取：两枚括号各占一格，退掉两头就是内容。不由文字坐标现算 ——
-     *   那要在调用处重新数一遍括号，"括号画在别处"就是这么来的。
-     * @param index 控件下标（文档顺序）
-     * @param lo 写回内容起点
-     * @param hi 写回内容末尾
-     * @return true = 这个控件在流里
-     */
-    bool controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const;
 
     /**
      * 改一个控件的定义（选项表、标签、互斥组、自由输入、日期格式与单位、业务编码）。

@@ -1320,10 +1320,10 @@ Position EditorEngine::caretPosition() const { return edit_session_.caret.positi
 
 bool EditorEngine::controlContentSpan(int index, FlowPos* lo, FlowPos* hi) const {
     if (!flow_.has_value()) return false;
-    if (!projection_.structure.controls.empty())
-        return projection_.structure.controls.contentSpan(index, lo, hi);
-    if (index < 0 || index >= static_cast<int>(control_node_ids_.size())) return false;
-    return controlContentSpanOf(*flow_, control_node_ids_[static_cast<size_t>(index)], lo, hi);
+    // 不退回逐节点线性扫描：结构索引与 flow_ 是同一拍建的（见 finishRebuildProjection 里
+    //   flow_.emplace 之后紧跟 rebuildStructureIndex），flow_ 有值而索引为空只可能是
+    //   rebuild 漏调 —— 那一刻格与槽同样是旧的。退回线性扫描只会把"漏调"藏成一条慢路径。
+    return projection_.structure.controls.contentSpan(index, lo, hi);
 }
 
 int EditorEngine::innermostControlAt(FlowPos f) const {
@@ -1540,19 +1540,8 @@ bool EditorEngine::moveCaretVertical(int dir, bool extend) {
 
 void EditorEngine::showCaret(bool on) { edit_session_.caret_visible = on; }
 
-bool EditorEngine::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
-    return projection_.structure.controls.contentSpan(index, lo, hi);
-}
-
 bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
     if (!edit_session_.edit.insertTextAtFlow(flow, utf8)) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::insertTextAndRender(FlowPos at, const std::string& utf8) {
-    if (!insertTextAtFlow(at, utf8)) return false;
     relayout();
     repaintAfterEdit();
     return true;
