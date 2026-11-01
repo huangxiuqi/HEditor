@@ -12,7 +12,7 @@
 #include <cstddef>
 #include <cstdio>
 
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
 
 int main() {
     // 重定向到文件时防丢缓冲（同 shaping_test.cpp 的理由）

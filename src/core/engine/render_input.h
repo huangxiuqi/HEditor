@@ -21,7 +21,7 @@
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/section_spec.h"
 #include "core/engine/control_geometry.h"
-#include "core/engine/engine_config.h"
+#include "core/engine/api/engine_config.h"
 #include "core/engine/image_store.h"
 #include "core/layout/api/layout.h"
 #include "core/text/api/font.h"

@@ -8,10 +8,11 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
 #include "core/layout/api/fragment.h"
 #include "core/layout/api/layout.h"
 #include "core/layout/block_layout.h"
@@ -47,6 +48,21 @@ std::string joinPath(const std::string& dir, const std::string& name) {
     const char last = dir.back();
     if (last == '/' || last == '\\') return dir + name;
     return dir + "/" + name;
+}
+
+/**
+ * 装字体：走宿主那条路。
+ *
+ * 产品里字体是一张一张装进来的（界面选文件 → loadFontFromFile → fonts().addFaceLazy），
+ * 没有"一次性给一串路径"的入口。判据要和产品同一条路，所以这里也只调字体库。
+ *
+ * @param e 引擎
+ * @param paths 字体文件路径（顺序即字体索引）
+ */
+void loadFonts(EditorEngine& e, std::initializer_list<std::string> paths) {
+    bool ok = true;
+    for (const std::string& p : paths) ok = (e.fonts().addFaceLazy(p) >= 0) && ok;
+    expectTrue(ok, "装字体（宿主路径：fonts().addFaceLazy）");
 }
 
 /**
@@ -388,7 +404,7 @@ int main() {
     std::printf("\n[4] layoutDocument：三种书写模式混合分页\n");
     {
         EditorEngine engine;
-        expectTrue(engine.init({cjkPath, mnPath, latinPath}), "引擎初始化（加载三个字体）");
+        loadFonts(engine, {cjkPath, mnPath, latinPath});
         openDoc(engine, docFromBlocks(fixtures::sampleDocument(0, 1, 2)));
         engine.relayout();
         const LayoutResult& r = engine.layout();
@@ -488,8 +504,8 @@ int main() {
 
         // (e) 端到端：关闭回退 vs 开启回退
         EditorEngine eOff, eOn;
-        expectTrue(eOff.init({cjkPath, mnPath, latinPath}), "引擎初始化（三个字体）");
-        expectTrue(eOn.init({cjkPath, mnPath, latinPath}), "引擎初始化（三个字体）");
+        loadFonts(eOff, {cjkPath, mnPath, latinPath});
+        loadFonts(eOn, {cjkPath, mnPath, latinPath});
 
         openDoc(eOff, docFromBlocks({fixtures::mixedParagraphBlock(cjk)}));        // 不回退
         openDoc(eOn, docFromBlocks({fixtures::mixedParagraphBlock(cjk, latin)}));  // 回退到拉丁
@@ -560,7 +576,7 @@ int main() {
     std::printf("\n[6] 侧倒端到端：蒙文竖排的旋转与阅读顺序\n");
     {
         EditorEngine e;
-        expectTrue(e.init({cjkPath, mnPath, latinPath}), "引擎初始化（三个字体）");
+        loadFonts(e, {cjkPath, mnPath, latinPath});
 
         BlockSpec b;
         b.font_index = mn;

@@ -201,6 +201,7 @@ add_library(heditor_core STATIC
   src/core/layout/block_pagination.cpp
   src/core/layout/float_flow.cpp
   src/core/engine/engine.cpp
+  src/core/engine/engine_impl.cpp
   src/core/engine/document_session.cpp
   src/core/engine/caret.cpp
   src/core/engine/edit_command.cpp
@@ -457,6 +458,13 @@ else()
 
   if(HEDITOR_BUILD_TESTS)
     enable_testing()
+
+    # native 只剩两份单元判据：模型层与排版层。
+    #
+    #   引擎级集成测试（原 tests/edit_test.cpp / feature_test.cpp）已删。它验的是
+    #   "引擎自己算得对不对"，但用户走的是 wasm → Worker → canvas 那条路：clientX 到磅、
+    #   DPR 换算、贴图合成、键盘与输入法都不在 native 里。那条路上的判据只能写在
+    #   web/tests/specs/，native 绿不能替它作证。
     add_executable(heditor_tests tests/shaping_test.cpp)
     target_link_libraries(heditor_tests PRIVATE heditor_core)
     target_include_directories(heditor_tests PRIVATE ${HEDITOR_ROOT}/tests)
@@ -465,41 +473,6 @@ else()
     add_test(NAME shaping_and_layout COMMAND heditor_tests)
     set_tests_properties(shaping_and_layout PROPERTIES LABELS functional)
 
-    # 档 1：编辑 / 光标几何 / 命中测试 / 增量呈现。
-    #
-    # 一份二进制，两种跑法：功能判据按权重切四片并行（HEDITOR_TEST_SHARD），性能判据
-    # 单独一条用例独占跑（HEDITOR_TEST_PERF，RUN_SERIAL）。分节表与权重在
-    # tests/edit_test.cpp 顶部，分片由二进制自己算 —— 这里只认片数，不抄节号，
-    # 新加一节不用改这份文件。
-    #
-    # 为什么能分片：每节自建引擎、自己造文档，节与节之间没有隐含依赖。四片实测
-    # 156 s → 56 s（这台机器四个物理核）。
-    add_executable(heditor_edit_tests tests/edit_test.cpp)
-    target_link_libraries(heditor_edit_tests PRIVATE heditor_core)
-    target_include_directories(heditor_edit_tests PRIVATE ${HEDITOR_ROOT}/tests)
-    target_compile_definitions(heditor_edit_tests PRIVATE HEDITOR_NATIVE_ASSET_DIR="${HEDITOR_ASSET_DIR}")
-    heditor_target_flags(heditor_edit_tests)
-    # 主函数有上万行，各节的局部变量共用同一批栈槽；Skia 的 FreeType 光栅在深处还要
-    #   几层递归，1 MB 的默认栈会在"某个节之后的第一次绘制"上溢出。给足 8 MB。
-    if (MSVC)
-      target_link_options(heditor_edit_tests PRIVATE "/STACK:8388608")
-    endif()
-    foreach(shard RANGE 0 3)
-      add_test(NAME edit_and_caret_${shard} COMMAND heditor_edit_tests)
-      set_tests_properties(edit_and_caret_${shard} PROPERTIES
-        ENVIRONMENT "HEDITOR_TEST_SHARD=${shard}/4"
-        LABELS functional)
-    endforeach()
-
-    # 耗时比值判据：会被同机上的其它负载顶翻，所以不进默认那轮（ctest --preset native
-    # 只筛 functional），改完排版或光栅再单独跑 ctest --preset native-perf。
-    # RUN_SERIAL 是第二道保险：万一有人把它和别的用例放进同一次 ctest，它也不会并发。
-    add_test(NAME edit_perf COMMAND heditor_edit_tests)
-    set_tests_properties(edit_perf PROPERTIES
-      ENVIRONMENT "HEDITOR_TEST_PERF=1"
-      RUN_SERIAL TRUE
-      LABELS perf)
-
     # 不可变文档层：路径复制、结构共享、内容哈希（重构方案 D1 的第一层）。
     add_executable(heditor_doc_tests tests/doc_test.cpp)
     target_link_libraries(heditor_doc_tests PRIVATE heditor_core)
@@ -507,28 +480,11 @@ else()
     add_test(NAME doc_layer COMMAND heditor_doc_tests)
     set_tests_properties(doc_layer PROPERTIES LABELS functional)
 
-    # 本轮新增功能的判据：双击 / 三击选区、水印、表格列宽与行高、拖拽移动、图片环绕。
-    add_executable(heditor_feature_tests tests/feature_test.cpp)
-    target_link_libraries(heditor_feature_tests PRIVATE heditor_core)
-    target_compile_definitions(heditor_feature_tests PRIVATE
-                               HEDITOR_NATIVE_ASSET_DIR="${HEDITOR_ASSET_DIR}")
-    heditor_target_flags(heditor_feature_tests)
-    add_test(NAME features COMMAND heditor_feature_tests)
-    set_tests_properties(features PROPERTIES LABELS functional)
-
     # 诊断探针（**不进 ctest**）：打印 EditStats / EditorEngine 的尺寸与字段偏移。
     # 用途与"为什么没法自动判定"写在 tests/probe_engine_size.cpp 顶部。
     add_executable(heditor_abi_probe tests/probe_engine_size.cpp)
     target_link_libraries(heditor_abi_probe PRIVATE heditor_core)
     heditor_target_flags(heditor_abi_probe)
-
-    # 分层快照探针（**不进 ctest**）：把一份文档 JSON 在修订、投影、排版三层里的实际
-    # 表示导出成 JSON。用途写在 tests/probe_layers.cpp 顶部。
-    add_executable(heditor_layer_probe tests/probe_layers.cpp)
-    target_link_libraries(heditor_layer_probe PRIVATE heditor_core)
-    target_compile_definitions(heditor_layer_probe PRIVATE
-                               HEDITOR_NATIVE_ASSET_DIR="${HEDITOR_ASSET_DIR}")
-    heditor_target_flags(heditor_layer_probe)
   endif()
 
 endif()

@@ -35,7 +35,7 @@ FILES = [
     'src/core/engine/engine_image.cpp',
 ]
 SCHEMA = 'docs/api/payloads.json'
-HEADER = 'src/core/engine/payload_schema.gen.h'
+HEADER = 'src/core/engine/api/payload_schema.gen.h'
 TSD = 'web/types/payloads.gen.d.ts'
 
 FUNC_RE = re.compile(r'\n(std::string (?:EditorEngine::)?([A-Za-z_][A-Za-z0-9_]*)\([^)]*\)[^{;]*\{)')
@@ -307,7 +307,7 @@ def header_text(payloads):
         '// 由 scripts/gen_payloads.py 生成，勿手改。',
         '//',
         '// 来源：docs/api/payloads.json（C++ 写出代码的投影）。',
-        '// 用途：pk::checked 拿它比对运行时写出的顶层键 —— 见 src/core/engine/payload_schema.h。',
+        '// 用途：pk::checked 拿它比对运行时写出的顶层键 —— 见 src/core/engine/api/payload_schema.h。',
         '#pragma once',
         '',
         '#include <iterator>',

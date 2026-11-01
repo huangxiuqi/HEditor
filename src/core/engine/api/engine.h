@@ -26,21 +26,12 @@
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/serialize.h"
 #include "core/doc/api/session.h"
-#include "core/engine/caret.h"
-#include "core/engine/control_geometry.h"
-#include "core/engine/control_spans.h"
-#include "core/engine/document_session.h"
-#include "core/engine/edit_command.h"
-#include "core/engine/edit_session.h"
-#include "core/engine/engine_config.h"
-#include "core/engine/engine_stats.h"
-#include "core/engine/image_store.h"
-#include "core/engine/layout_service.h"
-#include "core/engine/page_cache.h"
-#include "core/engine/projection_service.h"
-#include "core/engine/render_input.h"
-#include "core/engine/render_service.h"
-#include "core/engine/structure_index.h"
+#include "core/doc/api/range.h"
+#include "core/engine/api/caret.h"
+#include "core/engine/api/rejection.h"
+#include "core/engine/api/engine_config.h"
+#include "core/engine/api/engine_stats.h"
+#include "core/layout/api/cell_index.h"
 #include "core/layout/api/layout.h"
 #include "core/render/api/bitmap.h"
 #include "core/text/api/font.h"
@@ -49,6 +40,11 @@
 #include "core/utils/api/writing_mode.h"
 
 namespace heditor {
+
+struct RenderInput;
+struct OverlayScene;
+struct FloatPreview;
+struct PageScene;
 
 /**
  * 一次复制的结果：片段文本、它的纯文本投影、实际取用的流区间。
@@ -105,16 +101,25 @@ struct ClipCopy {
  */
 std::string clipboardPayload(const ClipCopy& c);
 
-class EditorEngine : private EditHost {
+class EditorEngine {
 public:
 
     /**
-     * 装载字体并建库。路径顺序决定字体索引 —— 字体链与文档里的字号都按它说话。
-     *
-     * @param fontPaths 字体文件路径（顺序即字体索引）
-     * @return true = 全部装上了
+     * 建一个空引擎：不含文档、不含字体。装载与装字体都走宿主入口。
      */
-    bool init(const std::vector<std::string>& fontPaths);
+    EditorEngine();
+
+    /**
+     * 释放实现面。必须定义在 .cpp：析构要看见 Impl 的完整定义。
+     */
+    ~EditorEngine();
+
+    /**
+     * 不可复制：实现面只有一份，复制会得到两个指向同一份状态的句柄。
+     */
+    EditorEngine(const EditorEngine&) = delete;
+
+    EditorEngine& operator=(const EditorEngine&) = delete;
 
     /**
      * 整份换配置。与逐项设的区别是它一次算清"哪些派生量要跟着变"：
@@ -129,7 +134,7 @@ public:
      *
      * @return 生效中的配置
      */
-    const EngineConfig& config() const { return cfg_; }
+    const EngineConfig& config() const;
 
     /**
      * 只改光标与选区的样式（颜色、光标宽度）。
@@ -171,9 +176,7 @@ public:
      *
      * @return 块流（名单覆盖全部控件时就是唯一那一份，不拷贝）
      */
-    const std::vector<BlockSpec>& blocks() const {
-        return filter_active_ ? projection_.blocks : projection_.blocks_full;
-    }
+    const std::vector<BlockSpec>& blocks() const;
 
     /**
      * 块↔格索引：每块的格归属与嵌套深度、每张表覆盖的块区间。
@@ -182,7 +185,7 @@ public:
      *
      * @return 块↔格索引
      */
-    const CellIndex& cellIndex() const { return projection_.structure.cells_index; }
+    const CellIndex& cellIndex() const;
 
     /**
      * 换一份文档，可选把光标搬回原位。
@@ -197,13 +200,6 @@ public:
      * @returns 是否搬回了光标
      */
     bool replaceDocument(doc::Doc doc, const StyleSheet& sheet, bool keep_caret);
-
-    /**
-     * 持有中的文档。引擎只认这一条装载入口，所以它一直有效（未装载时是一份空修订）。
-     *
-     * @return 持有中的修订（未装载时是一份空修订）
-     */
-    const doc::Doc& document() const;
 
     /**
      * 第 para 段的正文（UTF-8），只拼 run 的码点。
@@ -290,12 +286,6 @@ public:
     std::string pastePlainText(const std::string& utf8);
 
     /**
-     * 删掉当前选区（剪切的后一半，也是"选中之后按 Del"的那一条）。
-     * @return true = 删掉了
-     */
-    bool deleteSelection();
-
-    /**
      * 粘贴片段并收尾（重排 + 呈现）。与别的编辑入口同一口径：宿主一次调用就完事。
      * @param text 片段 JSON 文本
      * @return 空串 = 成功；否则是给人看的原因
@@ -341,45 +331,10 @@ public:
     std::string charFormatAtJson(bool effective = false) const;
 
     /**
-     * 落点处实际生效的字符格式（字形真正用的那一份），JSON 文本。
-     *
-     * 值来自排版产物里覆盖落点的那个 run，所以它与画面上看见的逐字一致（不是再算一遍）。
-     * @return 标记的 JSON；落点不在任何段里时为空对象
-     */
-    std::string effectiveFormatAtJson() const;
-
-    /**
      * 光标所在段落的格式覆盖（工具栏回显），JSON 文本。
      * @return 段落补丁的 JSON（可能为空对象）
      */
     std::string paraFormatAtJson() const;
-
-    /**
-     * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
-     * 两份独立的口径 —— 判据拿两者对拍（见 edit_test 的"位置划分"那一节）。
-     *
-     * @return 流的总长度（最后一个合法位置 + 1）
-     */
-    FlowPos flowSize() const;
-
-    /**
-     * 第 para 块内容起点的流位置 / 它占的位数。越界时给 0。
-     *
-     * 对外只给这两个读数，不给数组：调用方拿数组就会有人按下标扫一遍，那是 O(n) 的隐藏
-     * 代价；而"块的位置"本来就该由这一对读数表达。
-     *
-     * @param para 段号（块下标）
-     * @return 块内容起点的流位置；越界时为 0
-     */
-    FlowPos blockFlowStart(int para) const;
-
-    /**
-     * 第 para 块在流里占几个位置（= 文本码点数 + 控件边界数）。
-     *
-     * @param para 段号（块下标）
-     * @return 位数；越界时为 0
-     */
-    int blockFlowSpan(int para) const;
 
     /**
      * 重排版：从 layout_dirty_from_ 起的段重排，之前的段原样复用（续排契约见
@@ -413,7 +368,7 @@ public:
      *
      * @return 本拍写过脏矩形的页号（升序去重）
      */
-    const std::vector<int>& pagesWrittenThisFrame() const { return last_dirty_pages_; }
+    const std::vector<int>& pagesWrittenThisFrame() const;
 
     /**
      * 本次呈现覆盖的首页（= 宿主算页偏移与命中换算的基准）。
@@ -424,14 +379,14 @@ public:
      *
      * @return 窗口首页（宿主算页偏移与命中换算的基准）
      */
-    int windowFirstPage() const { return win_first_page_; }
+    int windowFirstPage() const;
 
     /**
      * 本次呈现覆盖的页数。
      *
      * @return 窗口页数
      */
-    int windowPageCount() const { return win_page_count_; }
+    int windowPageCount() const;
 
     /**
      * 页在设备像素下的几何。宿主用它给页画布定位、把页内坐标换成文档坐标。
@@ -456,35 +411,6 @@ public:
     int pageGapPx() const;
 
     /**
-     * 程序化定位：把光标摆到这个流位置（不夹屏障）。
-     *
-     * 与 setCaretAtPosition 的差别只有一处：这里不夹"用户点不到的地方"。宿主恢复光标、
-     *   判据摆位走这条路 —— 属性面板也要能把光标停进只读字段。
-     *
-     * @param flow 全局流位置
-     * @param line_aff 行别（-1 = 按位置推）
-     */
-    void setCaretAtFlowPlain(FlowPos flow, int line_aff = -1);
-
-    /**
-     * 摆一次落点并按新的括号计划收口（扩展时再重算整格粒度）。
-     *
-     * @param flow 目标流位置
-     * @param extend true = 只搬焦点端（拖选 / Shift）
-     * @param line_aff 行别（-1 = 按位置推）
-     */
-    void placeCaretAtFlow(FlowPos flow, bool extend = false, int line_aff = -1);
-
-    /**
-     * 把光标摆到一个流位置上（绝对）。编辑路径全用它：删除后的落点是删除区间的起点、
-     * 插入后是插入区间的终点、Tab 的目标、撤销恢复的位置，它们都已经是流位置。
-     *
-     * @param flow 全局流位置
-     * @return true = 摆好了
-     */
-    bool setCaretAtFlow(FlowPos flow);
-
-    /**
      * 按 Position 落点：与点击同一套夹取，侧别由流位置派生。
      *
      * @param p 位置
@@ -502,19 +428,6 @@ public:
     bool setCaretAtPositionPlain(const Position& p);
 
     /**
-     * 选区两端的位置。
-     * @returns 选区
-     */
-    TextSelection selectionPositions() const;
-
-    /**
-     * 按一对 Position 摆选区。
-     * @param s 选区
-     * @returns true = 摆位成功
-     */
-    bool setSelectionPositions(const TextSelection& s);
-
-    /**
      * 选区：一对流位置，带方向（anchor 是不动的那一端）。
      *
      * 引擎从第一天起就只存这一个值（见 selection_ 的注释），此前对外只露它的 focus；
@@ -524,26 +437,14 @@ public:
      *
      * @return 选区（整格时是吸附到格边界的那一对）
      */
-    Range selection() const { return edit_session_.caret.selection(); }
+    Range selection() const;
 
     /**
      * 选区非空：两端不重合。它判的是"有没有选中东西"，不是"光标在不在"。
      *
      * @return true = 两端不重合（有文字被选中）
      */
-    bool hasSelection() const { return edit_session_.caret.hasSelection(); }
-
-    /**
-     * 程序化设选区（宿主恢复、探针摆位）。两端各自夹到文档流的合法范围内。
-     * 传空区间就等于定位。
-     *
-     * 这里不做端点规范化（外扩到控件边界）：那是"要取出片段"时才需要的性质
-     * （见 range.h 的 normalizeRange），而拖选出来的端点本来就该停在用户指的地方。
-     *
-     * @param r 选区（一对流位置）
-     * @return true = 摆好了
-     */
-    bool setSelection(Range r);
+    bool hasSelection() const;
 
     /**
      * 取消选区：anchor 收到 focus，焦点端不动 —— 光标留在原地。
@@ -574,18 +475,6 @@ public:
     bool selectCellAtFlow(FlowPos flow);
 
     /**
-     * 双击选词：按落点所在字符的类别向两侧扩边（空白、字母数字、汉字、标点各成一类）。
-     *
-     * 没有分词器，连续汉字整串选中 —— 这是对"词"最接近的近似，也符合病历里
-     * "双击挑一个术语"的实际用法；英文按字母数字串，标点按连续同类。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 选中了一个非空区间
-     */
-    bool selectWordAtPt(float x_pt_doc, float y_pt_doc);
-
-    /**
      * 双击选词并重画。
      *
      * @param x_pt_doc 文档横坐标（磅）
@@ -595,15 +484,6 @@ public:
     bool selectWordAtPtAndRender(float x_pt_doc, float y_pt_doc);
 
     /**
-     * 三击选段：表格外选整段内容，表格内退化成选整格（与 Word 的三击一致）。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 选中了；空段落返回假（没有可选内容，宿主按落光标处理）
-     */
-    bool selectParaAtPt(float x_pt_doc, float y_pt_doc);
-
-    /**
      * 三击选段并重画。
      *
      * @param x_pt_doc 文档横坐标（磅）
@@ -611,17 +491,6 @@ public:
      * @return true = 选中了
      */
     bool selectParaAtPtAndRender(float x_pt_doc, float y_pt_doc);
-
-    /**
-     * 把当前文字选区搬到这个点上（一次事务：删除 + 插入，撤销只一步）。
-     *
-     * 目标落在选区内部、或选区含块级元素（表格）时拒绝 —— 整表插进段落中间没有语义。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 搬了
-     */
-    bool moveSelectionToPt(float x_pt_doc, float y_pt_doc);
 
     /**
      * 搬选区 + 重排 + 呈现。
@@ -675,18 +544,6 @@ public:
     bool setImageLayout(int index, int layout);
 
     /**
-     * 反算一张图相对锚段第一行行顶与内容区左边的偏移（行内 -> 浮动时用）。
-     *
-     * 反算的目标是"位置不动"：改环绕方式只该改文字的流法，不该让图跳到段首。
-     * @param id 图片节点
-     * @param rects 它当前的几何（页内磅，images() 里那一条）
-     * @param dx 写回横向偏移（磅）
-     * @param dy 写回纵向偏移（磅）
-     * @return 反算成功
-     */
-    bool floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects, float* dx, float* dy) const;
-
-    /**
      * 改版式 + 重排 + 呈现。浮动与否会改断行，所以必须重排。
      * @param index 图片下标
      * @param layout 版式档位
@@ -700,14 +557,14 @@ public:
      *
      * @return true = 选的是整格
      */
-    bool selectionIsCell() const { return edit_session_.caret.selectionIsCell(); }
+    bool selectionIsCell() const;
 
     /**
      * 选区是否吸附到了格边界上（跨格拖选、单击边距带、三击）。全选为假：它按整篇删。
      *
      * @return true = 端点已经吸附到格边界
      */
-    bool hasCellRange() const { return edit_session_.caret.hasCellRange(); }
+    bool hasCellRange() const;
 
     /**
      * 整格选区的意图（表、行列矩形、焦点格）；没有整格选区时是空矩形。
@@ -715,7 +572,7 @@ public:
      * 这是选区的唯一原值，其余状态都由它派生（见 CaretResolver::setCellRange）。
      * @return 当前的整格矩形
      */
-    const CellRange& cellRange() const { return edit_session_.caret.cellRange(); }
+    const CellRange& cellRange() const;
 
     /**
      * 这一段内容所在那一格的内容区间（全局流位置，左闭右开）。不在表格里返回假。
@@ -732,74 +589,10 @@ public:
     bool cellFlowRangeAt(int para, FlowPos* lo, FlowPos* hi) const;
 
     /**
-     * 光标位置（派生）= 光标的流位置。整格选区时它是焦点那一格的末尾
-     * （插入点不跟着鼠标在格内跑）。
-     *
-     * @return 全局流位置
-     */
-    FlowPos caret() const;
-
-    /**
-     * 光标当前的归属（-1 = 不在任何控件里；LineBox::kInlineOffsetOuter = 在所有控件之外）。
-     * 由 focus 投影出来的段内流位置直接查，不是独立状态。
-     *
-     * @return 控件下标；-1 = 不在任何控件里
-     */
-    int caretFieldHint() const;
-
-    /**
-     * 光标此刻的流位置（派生）。整格选区时它是钉住的那一格末尾，与 caret() 同源。
-     *
-     * @return 光标的全局流位置
-     */
-    FlowPos caretFlowPos() const;
-
-    /**
-     * 光标落在哪一块（派生，块号是数组下标，不是位置）。
-     * @return 块号
-     */
-    int caretBlock() const;
-
-    /**
-     * 某个流位置落在哪一块（派生）。
-     * @param flow 全局流位置
-     * @return 块号
-     */
-    int blockForFlow(FlowPos flow) const;
-
-    /**
-     * 某个流位置在本块内的码点序号（派生，块内下标不是位置）。
-     * @param flow 全局流位置
-     * @return 块内码点序号
-     */
-    int cpAtFlow(FlowPos flow) const;
-
-    /**
      * 光标位置（流位置 + 行别）。
      * @returns 光标位置
      */
     Position caretPosition() const;
-
-    /**
-     * 光标此刻是不是一个可插入位置 —— 它决定画不画那根竖线。
-     *
-     * 选区与光标是两件事：选区可以盖住只读区（核对上文、复制），光标不能停在打不进字的
-     * 地方。表单模式只认可编辑集合内的位置（含"只读控件里嵌可编辑控件"那一档交集），
-     * 只读模式一个都不认。它只回答"画不画"，位置本身由 confineCaret 收束。
-     *
-     * @return true = 光标该画出来
-     */
-    bool caretInsertable() const;
-
-    /**
-     * 这一拍到底画不画光标（相位、可插入位置、图片选区三件事的交集）。
-     *
-     * 单独成一处是因为它有两个读者：呈现时的瞬态层与编辑账（探针读 caretVisible）。两处
-     * 各写一份的话，"账上说画了、画面上没有"迟早分叉。
-     *
-     * @return true = 这一拍该画
-     */
-    bool caretShown() const;
 
     /**
      * 一个控件的内容流区间（闭区间）。不在流里（隐藏、摘除）返回假。
@@ -810,49 +603,6 @@ public:
      * @return true = 这个控件在流里
      */
     bool controlContentSpan(int index, FlowPos* lo, FlowPos* hi) const;
-
-    /**
-     * 某个流位置落在哪个控件的内容区间里。嵌套时取最内层 —— 起点最大者，同起点取跨度短者。
-     *
-     * @param f 流位置
-     * @return 控件下标；-1 = 不在任何控件的内容里
-     */
-    int innermostControlAt(FlowPos f) const;
-
-    /**
-     * 某个流位置能不能放插入点（与光标此刻在哪儿无关）。
-     *
-     * 表单模式要求它落在某个控件的内容区间里，而且那一层的祖先链上既没有业务只读的、
-     *   也没有"内容只是投影"的（值不在内容里，正文位置没有意义）；
-     * 文档模式没有限制，只读模式一个位置都不认。
-     *
-     * @param f 流位置
-     * @return true = 可以放插入点
-     */
-    bool insertableAtFlow(FlowPos f) const;
-
-    /**
-     * 这个控件的内容是不是作者打的字（值在内容里）。
-     *
-     * 值在记录上的控件（选择类、下拉、日期）内容只是投影：删除要整块、光标不停、
-     *   Tab 也不跳过。这三件事按值形态判，不占用 read_only —— 那个位留给业务只读，
-     *   两者混用会让"设了只读"与"内容只是投影"分不开。
-     * @param index 控件下标
-     * @return true = 内容可编辑（值不在内容里时为 false）
-     */
-    bool controlContentEditable(int index) const;
-
-    /**
-     * 光标的侧别（派生）：在它那个码点偏移上跨过了几枚边界括号（0 = 在所有括号之前）。
-     * 与 caret() 合起来才是光标的完整位置 —— 同一个偏移上可能有好几个插入点
-     * （控件之前 / 进入控件 / 内容末尾 / 控件之后），光有偏移表达不了。
-     * 它是段内流位置与码点偏移的差，而两者都由 focus 投影 —— 这一路没有中间状态，
-     * 所以不可能与光标位置不同步。这就是它取代 caret_side_ 与 caret_side_at_ 那两个
-     * 字段的理由（那两个字面量天然可能失配，才需要失效标记兜）。
-     *
-     * @return 光标侧别（这一处跨过了几枚括号）
-     */
-    int caretSide() const;
 
     /**
      * 光标当前的行别：折行处贴上一行行尾（0）还是贴下一行行首（1）。
@@ -867,7 +617,7 @@ public:
      *
      * @return 行别（0 = 贴上一行，大于 0 = 贴下一行）
      */
-    int caretLineAffinity() const { return edit_session_.caret.lineAffinity(); }
+    int caretLineAffinity() const;
 
     /**
      * 光标是否落在竖排的段里（宿主据此把方向键按物理方向映射，见 keyToOp）。
@@ -885,54 +635,6 @@ public:
      * @return true = 列序反向（第一列在最右）
      */
     bool caretBlockReversed() const;
-
-    /**
-     * 按"用户感知字符"（簇）移动。dcp > 0 向后、< 0 向前。
-     * 返回 true 表示光标真的动了（没动就别重绘）。
-     *
-     * extend 为真时锚点不动：Shift+方向 是从锚点那一端继续扩展，而不是每次重新起头。
-     * 锚点不需要"进入扩展态"这样一个额外状态 —— 第一次按 Shift 时它自然就是那时的
-     * 光标位置（此前所有非扩展移动都把两端收到一起）。
-     *
-     * @param dcp 走几个字（负 = 向前）
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretBy(int dcp, bool extend = false);
-
-    /**
-     * 到行首/行尾，不是段首/段尾 —— 这才是 Home/End 该有的语义。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToLineStart(bool extend = false);
-
-    /**
-     * 到所在行的行尾（End 的语义，不是段尾）。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToLineEnd(bool extend = false);
-
-    /**
-     * 到文档首 / 文档末（Ctrl+Home / Ctrl+End）。
-     *
-     * 与行首行尾分开：段与行是两个概念，而"整篇的开头"还要再退过节点边界。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToDocStart(bool extend = false);
-
-    /**
-     * 到文档末（Ctrl+End）。落点用流位置给，段末那个位置不会翻到下一段去。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToDocEnd(bool extend = false);
 
     /**
      * 上下键：沿块轴走到相邻行，列位沿行内轴保持。
@@ -964,28 +666,6 @@ public:
      * @return true = 插进去了
      */
     bool insertTextAtFlow(FlowPos flow, const std::string& utf8);
-
-    /**
-     * 在光标处插字 / 删字（删除按簇，不是按码点）
-     *
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool typeTextUtf8(const std::string& utf8);
-
-    /**
-     * 退格：删光标左边一个字簇。段首时并进前一段。
-     *
-     * @return true = 删了
-     */
-    bool backspace();
-
-    /**
-     * 前删：删光标右边一个字簇。段末时并进下一段。
-     *
-     * @return true = 删了
-     */
-    bool deleteForward();
 
     /**
      * 跨段编辑。
@@ -1157,7 +837,7 @@ public:
      *
      * @return 控件集合（只读）
      */
-    const ControlSet& controls() const { return controls_; }
+    const ControlSet& controls() const;
 
     /**
      * 换编辑模式。模式决定光标能落在哪、哪些命令可用，以及隐藏控件在流里可不可见，
@@ -1172,7 +852,7 @@ public:
      *
      * @return 当前编辑模式
      */
-    EditMode editMode() const { return mode_; }
+    EditMode editMode() const;
 
     /**
      * 当前光标所在的最内层控件下标（-1 = 不在任何控件内）。
@@ -1182,10 +862,7 @@ public:
      *
      * @return 控件下标；-1 = 不在任何控件里
      */
-    int focusedControlIndex() const {
-        const int hint = caretFieldHint();
-        return hint >= 0 ? hint : -1;
-    }
+    int focusedControlIndex() const;
 
     /**
      * 占位簇上的 owner 句柄 → 对外控件下标。
@@ -1197,7 +874,7 @@ public:
      * @param owner 产生端句柄（持树时是控件节点号）
      * @return 控件下标；找不到为 -1
      */
-    int controlIndexOfOwner(NodeId owner) const { return control_geometry_.indexOfOwner(owner); }
+    int controlIndexOfOwner(NodeId owner) const;
 
     /**
      * 反方向：对外控件下标 → 块流对象表里的 owner 句柄。
@@ -1209,11 +886,7 @@ public:
      * @param control_index 控件下标
      * @return owner 句柄（节点号）；越界为 -1
      */
-    int slotOwnerOf(int control_index) const {
-        if (control_index < 0) return control_index;
-        if (control_index >= static_cast<int>(control_node_ids_.size())) return -1;
-        return static_cast<int>(control_node_ids_[static_cast<size_t>(control_index)]);
-    }
+    int slotOwnerOf(int control_index) const;
 
     /**
      * 要不要在排版里给控件边界留占位（= 显示括号）。
@@ -1223,9 +896,7 @@ public:
      *
      * @return true = 排版里要给控件边界留占位
      */
-    bool bracketsOn() const {
-        return mode_ != EditMode::ReadOnly && cfg_.show_brackets && !controls_.empty();
-    }
+    bool bracketsOn() const;
 
     /**
      * 「括号占位计划」的指纹：变了就必须重排（占位进文档流，集合一变排版就变）。
@@ -1237,7 +908,7 @@ public:
      *
      * @return 占位计划的指纹（-1 = 没有占位，0 = 全部控件都占位）
      */
-    int bracketPlanId() const { return bracketsOn() ? 0 : -1; }
+    int bracketPlanId() const;
 
     /**
      * 累计被编辑策略拒掉的次数。
@@ -1247,7 +918,7 @@ public:
      *
      * @return 累计被策略拒掉的编辑次数
      */
-    long long blockedEdits() const { return rejections_.count; }
+    long long blockedEdits() const;
 
     /**
      * 最近一次被拒的编辑（原因类别 + 原话 + 位置 + 单调序号）。
@@ -1256,7 +927,7 @@ public:
      *   拒绝（例如幂等无操作，那不算被拒）。
      * @return 最近一次拒绝；从未拒过时 reason 为 None、seq 为 0
      */
-    const Rejection& lastRejection() const { return rejections_.last; }
+    const Rejection& lastRejection() const;
 
     /**
      * 撤销与重做：历史由会话持有，每格是一份旧修订。
@@ -1268,28 +939,14 @@ public:
      *
      * @return true = 能撤销
      */
-    bool canUndo() const { return session_ && session_->canUndo(); }
+    bool canUndo() const;
 
     /**
      * 有没有可重做的一步。
      *
      * @return true = 能重做
      */
-    bool canRedo() const { return session_ && session_->canRedo(); }
-
-    /**
-     * 撤销一步：把上一份修订拿回来（不是反向应用逆操作）。
-     *
-     * @return true = 撤了一步
-     */
-    bool undo();
-
-    /**
-     * 重做一步：把被撤销的那份修订拿回来。
-     *
-     * @return true = 重做了一步
-     */
-    bool redo();
+    bool canRedo() const;
 
     /**
      * 撤销 + 重排 + 呈现。
@@ -1304,12 +961,6 @@ public:
      * @return true = 重做了一步
      */
     bool redoAndRender();
-
-    /**
-     * 撤销栈里还有几步。宿主用它做禁用态，判据用它验"一次拖拽只留一步"。
-     * @return 步数
-     */
-    int undoDepth() const;
 
     /**
      * 文档坐标（磅）落在哪个控件上（取最内层）。-1 = 没有。
@@ -1336,65 +987,12 @@ public:
     std::vector<ControlRect> controlRects(int index) const;
 
     /**
-     * 选区 → 页面坐标矩形（跨行拆、跨页分段）。空选区是空的 —— 没有选区就没有要画的。
-     *
-     * 只返回落在页范围 [first_page, first_page + count) 里的那部分；count <= 0 表示不限页。
-     *
-     * 为什么要能限页：整篇选中的矩形条数是"文档行数"这个量级（2000 段 ≈ 4000 条），
-     *   而呈现与状态推送每拍都要过一遍。不限页时，全选之后每一拍都要造 4000 条矩形、
-     *   把它们全刻进擦除清单、再逐条混合一遍 —— 其中九成以上落在当前窗口之外，
-     *   画不到也擦不着（量到的是单线程宿主 present 从 3.6 ms 涨到 9.8 ms，
-     *   Worker 宿主每拍状态消息里那一份 197 KB）。
-     *   限页之后这两笔都只随"看得见的行数"走，与选区多大无关。
-     *
-     * @param first_page 窗口首页
-     * @param count 这一批要保证新鲜的页数
-     * @return 落在窗口内的选区矩形
-     */
-    std::vector<PageRect> selectionRectsIn(int first_page, int count) const;
-
-    /**
-     * 整篇的选区矩形。判据与审计用它（要看"选区到底盖了多少行"），
-     * 呈现与状态推送不要用它 —— 用 selectionRectsIn。
-     *
-     * @return 整篇的选区矩形（判据与审计用）
-     */
-    std::vector<PageRect> selectionRects() const;
-
-    /**
      * 当前视口窗口内的选区矩形。宿主取证入口用它，口径与"这一帧画了什么"一致。
      * 视口没钉过（vp_count_ <= 0）时限页失效，退化成整篇。
      *
      * @return 当前视口窗口内的选区矩形
      */
     std::vector<PageRect> selectionRectsVisible() const;
-
-    /**
-     * 删除一个控件。keep_content 为真时拆壳留内容（那段字符变成普通正文），假时连内容一起删。
-     *
-     * 策略走 canDoStructureOp（structureLock 默认锁住）：表单模式默认拒绝、文档模式放行 ——
-     * 增删字段是设计期的事。删完段数可能变，所以走全量重编译，不进增量那条路。
-     *
-     * @param index        控件下标（对外一律用下标，节点 id 不外露）
-     * @param keep_content 真 = 保留内容，假 = 连内容一起删
-     * @param caret_before 删除之前光标在哪（流位置），撤销恢复的就是它。键盘那一路必须传；不传
-     *                     （-1）时按"选中整个控件"记，撤销会把控件重新选中、光标落到闭括号之后。
-     * @return 是否真的改了文档
-     */
-    bool removeControl(int index, bool keep_content, FlowPos caret_before = -1);
-
-    /**
-     * 在当前段之后插一张空表格，光标落进第一格。
-     *
-     * 走 InsertNode 那条结构步骤，所以撤销、位置映射与增量排版全部复用现成机制。
-     * 只在文档模式放行：插入表格是设计动作。
-     *
-     * @param rows 行数
-     * @param cols 每行的格数
-     * @param header true = 首行是标题行
-     * @return true = 插进去了
-     */
-    bool insertTable(int rows, int cols, bool header);
 
     /**
      * 插入表格 + 重排 + 呈现（理由同上面那组 AndRender）。
@@ -1426,36 +1024,11 @@ public:
     };
 
     /**
-     * 跑一条表格结构命令。光标必须落在表格里，否则拒绝（"删一行"的主语是光标所在的那一行）。
-     *
-     * @param op 动词
-     * @return true = 改成了
-     */
-    bool tableOp(TableOp op);
-
-    /**
-     * 这条表格结构命令现在做不做得成。
-     *
-     * 与 tableOp 同一条判定：模式、光标在不在表里、结构上的前置条件都算。宿主据此置灰，
-     *   不必自己重算"只剩一行不能删"那几条 —— 重算出来的那一份迟早与引擎分叉。
-     * @param op 动词
-     * @return true = 现在执行会成功
-     */
-    bool canTableOp(TableOp op) const;
-
-    /**
      * 表格结构命令 + 重排 + 呈现。
      * @param op 动词
      * @return true = 改成了
      */
     bool tableOpAndRender(TableOp op);
-
-    /**
-     * 改光标所在格的记录（垂直对齐）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setCellSpec(const CellPatch& patch);
 
     /**
      * 改光标所在格的记录 + 重排 + 呈现。
@@ -1465,25 +1038,11 @@ public:
     bool setCellSpecAndRender(const CellPatch& patch);
 
     /**
-     * 改光标所在行的记录（标题行、跨页断行、行前分页、行高）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setRowSpec(const RowPatch& patch);
-
-    /**
      * 改光标所在行的记录 + 重排 + 呈现。
      * @param patch 要改的项
      * @return true = 改成了
      */
     bool setRowSpecAndRender(const RowPatch& patch);
-
-    /**
-     * 改光标所在表格的记录（宽度、水平位置）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setTableSpec(const TablePatch& patch);
 
     /**
      * 改光标所在表格的记录 + 重排 + 呈现。
@@ -1658,15 +1217,6 @@ public:
     std::string contextTargetJson(float x_pt_doc, float y_pt_doc) const;
 
     /**
-     * 在光标处插一个内容控件（表单字段），光标落进它的内容末尾。
-     *
-     * @param spec 控件记录
-     * @param label 控件内容
-     * @return true = 插进去了
-     */
-    bool insertControl(const ControlSpec& spec, const std::string& label);
-
-    /**
      * 插入控件 + 重排 + 呈现。
      *
      * @param spec 控件记录
@@ -1685,17 +1235,6 @@ public:
      * @return true = 删掉了
      */
     bool removeControlAndRender(int index, bool keep_content);
-
-    /**
-     * 改控件的一个运行时属性（hidden / readonly / required / structureLock）。
-     * 与 removeControl 同一套策略门；设计期属性（类型、格式、选项）不走这里。
-     *
-     * @param index 控件下标
-     * @param prop 要改的运行时属性
-     * @param value 新值
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setControlProp(int index, ControlProp prop, bool value);
 
     /**
      * 改控件属性 + 重排 + 呈现的组合入口。hidden 会改呈现态的流结构（整棵摘除），
@@ -1859,35 +1398,13 @@ public:
      * 资源表里的张数与字节数（诊断与容量核算用）。
      * @return 张数
      */
-    int imageCount() const { return images_.count(); }
+    int imageCount() const;
 
     /**
      * 资源表占的像素字节数。
      * @return 字节数
      */
-    size_t imageBytes() const { return images_.bytes(); }
-
-    /**
-     * 在光标处插一张图片（行内原子）。光标摆到图片之后。
-     *
-     * 只在文档模式放行：插图是设计动作。插进去的图片落在当前段里，与文字同流，
-     * 所以断行、跨页、撤销与增量排版全部走现成那条路。
-     *
-     * @param spec 图片记录（资源 id、原始像素尺寸与显示尺寸）
-     * @return true = 插进去了
-     */
-    bool insertImage(const ImageSpec& spec);
-
-    /**
-     * 把显示尺寸按落点所在的单元格限宽。
-     *
-     * 落在格里的图按版心宽度排会横穿整张表（宿主只知道版心，格宽是排版算出来的）。
-     *   超出时按比例缩到格宽，保持高宽比；高度是自动的时候不必改它，由排版按比例推。
-     *
-     * @param spec 调用方给的图片记录
-     * @return 可能被收窄的记录（不在格里、或本来就不超宽时原样返回）
-     */
-    ImageSpec clampImageToContainer(const ImageSpec& spec) const;
+    size_t imageBytes() const;
 
     /**
      * 插图片 + 重排 + 呈现。
@@ -1947,35 +1464,10 @@ public:
     bool selectImageAndRender(int index);
 
     /**
-     * 取消图片选中。
-     */
-    void clearImageSelection();
-
-    /**
      * 取消图片选中 + 呈现。
      * @return true = 之前选中着一张
      */
     bool clearImageSelectionAndRender();
-
-    /**
-     * 当前选中的图片下标；没有选中时 -1。
-     * @return 图片下标
-     */
-    int selectedImage() const;
-
-    /**
-     * 改一张图片的显示尺寸（磅）。幂等：尺寸没变时返回 true 但不产生步骤。
-     *
-     * 尺寸落成绝对长度（作者意图），按像素与 DPI 折算的 Auto 就此被钉住 ——
-     * 拖过把手之后那张图的显示尺寸不再随 DPI 变动，这是"我把它拖成这么大"的字面意思。
-     *
-     * @param index 图片下标
-     * @param w_pt 新宽度（磅，必须为正）
-     * @param h_pt 新高度（磅，必须为正）
-     * @param continue_run 拖拽的后续每一帧传 true（并进上一步撤销）；第一帧传 false
-     * @return true = 改成了（或者本来就是这个尺寸）
-     */
-    bool resizeImage(int index, float w_pt, float h_pt, bool continue_run = false);
 
     /**
      * 改尺寸 + 重排 + 呈现。图片尺寸改的是行盒几何，整段与后续内容都要跟着动。
@@ -1986,27 +1478,6 @@ public:
      * @return true = 改成了
      */
     bool resizeImageAndRender(int index, float w_pt, float h_pt, bool continue_run = false);
-
-    /**
-     * 拖拽改尺寸时的预览：只记"松手会变成多大"，不动文档、不重排。
-     *
-     * 拖动过程中每一帧都真改尺寸的话，每帧都要重排 + 重光栅该页 —— 放大一张图时
-     * 肉眼可见地卡，而且拖到一半看到的已经是最终画面，反而看不出框在跟手。
-     * 这里只更新瞬态层上的那个框（与选中框同一层），松手时宿主再发一次 resizeImage。
-     *
-     * @param index 图片下标
-     * @param w_pt 预览宽度（磅，必须为正）
-     * @param h_pt 预览高度（磅，必须为正）
-     * @param handle 正在拖的把手（0 左上顺时针）：决定框往哪个方向长
-     * @return true = 预览变了（需要重贴一格）
-     */
-    bool previewImageResize(int index, float w_pt, float h_pt, int handle);
-
-    /**
-     * 收起尺寸预览（松手、换选区、文档提交时都要收）。
-     * @return true = 收掉了一份确实存在的预览
-     */
-    bool clearImageResizePreview();
 
     /**
      * 预览 + 呈现（只重贴瞬态层，页位图仍按缓存）。
@@ -2040,23 +1511,6 @@ public:
      * @return true = 预览变了（需要重画那一页）
      */
     bool previewImageMove(int index, float dx_pt, float dy_pt);
-
-    /**
-     * 拖动预览期间这一张图的有效位置：叠加瞬态位移。
-     *
-     * 绘制、命中、选中框与自审都从这一处取位置 —— 各写一份的话，拖动中框会与图错开。
-     * @param pf 已放置的浮动图
-     * @param x 出参：有效左沿（页内磅），可为空
-     * @param y 出参：有效上沿（页内磅），可为空
-     */
-    void imagePreviewPos(const PlacedFloat& pf, float* x, float* y) const;
-
-    /**
-     * 拖动预览的瞬态位移（绘制输入与命中测试共用同一份，见 floatPreviewPos）。
-     *
-     * @return 预览位移
-     */
-    FloatPreview floatPreview() const;
 
     /**
      * 一个控件的对外描述：类型、值、选项与策略。
@@ -2163,18 +1617,6 @@ public:
     std::vector<ControlView> controlViews() const;
 
     /**
-     * 改一个控件的定义（选项表、标签、互斥组、自由输入、日期格式与单位、业务编码）。
-     *
-     * 只改 patch 里给出的项；改完按新定义重建内容，并把指向已删选项的值一起清掉。
-     * 只在文档模式放行 —— 改定义是设计动作。
-     *
-     * @param index 控件下标
-     * @param patch 要改的项
-     * @return true = 改了（幂等时也成立）
-     */
-    bool setControlSpec(int index, const ControlPatch& patch);
-
-    /**
      * 改定义 + 重排 + 呈现。选项表变短会让内容变短，整段与后续内容都要跟着动。
      * @param index 控件下标
      * @param patch 要改的项
@@ -2183,29 +1625,12 @@ public:
     bool setControlSpecAndRender(int index, const ControlPatch& patch);
 
     /**
-     * 改一个控件的值，并重建它的显示内容。
-     *
-     * @param index 控件下标
-     * @param value 新值
-     * @return true = 改了（幂等时也成立）
-     */
-    bool setControlValue(int index, const ControlValue& value);
-
-    /**
      * 改值 + 重排 + 呈现。
      * @param index 控件下标
      * @param value 新值
      * @return true = 改了
      */
     bool setControlValueAndRender(int index, const ControlValue& value);
-
-    /**
-     * 切换一个控件的第 option 个选项（单控件传 -1）。互斥与多选规则在命令层落地。
-     * @param index 控件下标
-     * @param option 选项下标；单控件传 -1
-     * @return true = 改了
-     */
-    bool toggleControl(int index, int option);
 
     /**
      * 切换 + 重排 + 呈现。
@@ -2282,39 +1707,6 @@ public:
     std::string auditPageJson(int page);
 
     /**
-     * 结构索引自检：表/格/槽/控件跨度的下标都在范围内。
-     * @returns true = 索引自洽
-     */
-    bool structureIndexValid() const;
-
-    /**
-     * 排版自审：用"不用缓存的全量重排"做一份对照，与当前排版结果逐字段比对，
-     * 返回不符项数（0 = 一致）。
-     * 理由与 auditFrameJson 相同：增量的正确性由"与全量一致"定义，
-     * 而不是由"看起来对"定义。逐字段而不是只比行数：增量最典型的错法是
-     * "少排了一段"或"前缀多留了一段"，两者都只差几行。
-     *
-     * @return 不符项数（0 = 一致）
-     */
-    int auditLayout();
-
-    /**
-     * 表格结构自审：格声明的块区间是否自洽，返回不符项数（0 = 一致）。
-     *
-     * 为什么不并进 auditLayout：那一条比的是"增量排版与全量排版"，两边吃的是同一份
-     *   projection_.blocks 与 projection_.tables，结构本身坏了它照样全绿 —— 一格连一个块都不剩时，两边都排不出
-     *   那一格的行盒，逐字段比对完全一致。而"格没有块""块没有结束标记"这类损坏恰恰是表格
-     *   编辑最典型的失败方式：后果是那一格连行盒都没有，光标点不进去，画面上只是少了几行字。
-     *
-     * 查五条：格至少一个块；格的块区间在表内；同表的格互不重叠、跨表只能严格包含；
-     *   格里的块都有结束标记；格行列跨度不越界。块的归属由这份区间反推，不存在第二份
-     *   记录可对照 —— "块说在格里而格没认领"在结构上不成立。
-     *
-     * @return 不符项数（0 = 一致）
-     */
-    int auditTables() const;
-
-    /**
      * 上一次导出控件时被跳过的跨度数量。
      *
      * 恒为 0 才说明"文档里的控件"与"控件表里的控件"一一对应；非 0 意味着某个控件静默
@@ -2323,14 +1715,7 @@ public:
      *
      * @return 被跳过的跨度数（0 = 全部导出）
      */
-    int auditControls() const { return controls_dropped_; }
-
-    /**
-     * 同上的 JSON 版，供宿主与探针取证（含各类不符的计数与首个位置）。
-     *
-     * @return 各项计数与首个出问题的格
-     */
-    std::string auditTablesJson() const;
+    int auditControls() const;
 
     /**
      * 同上的 JSON 版，供宿主取证（含两侧规模、首个不符位置与两个耗时）。
@@ -2353,18 +1738,6 @@ public:
      * @return 逐页的比对结果（diff 与 checked）
      */
     std::string auditGlyphPagesJson() const;
-
-    /**
-     * 投影自审：拿一次全量投影做对照，与当前增量产物逐字段比对，返回不符项数。
-     *
-     * 名称保留 auditCompile 是为了宿主诊断接口稳定；这一层已没有编译。
-     * 与 auditLayout 同一个理由：投影这一层的增量正确性由"与全量一致"定义。
-     * 只比段数看不出来 —— 增量最典型的错法是"某一段的产物还是旧的"，
-     * 而段数、行数全都对得上。没装载过文档时返回 0：那时没有可比的东西。
-     *
-     * @return 不符项数（0 = 一致；没装载过时为 0）
-     */
-    int auditCompile() const;
 
     /**
      * 同上的 JSON 版：给出本轮实际投影耗时与一次全量投影耗时，两者同源。
@@ -2395,43 +1768,11 @@ public:
     bool outdentAndRender();
 
     /**
-     * 在光标处插入 tab_spaces 个空格（缩进）。
-     *
-     * @return true = 插了
-     */
-    bool indent();
-
-    /**
-     * 删掉光标前最多 tab_spaces 个连续空格（反缩进）。
-     *
-     * @return true = 删了
-     */
-    bool outdent();
-
-    /**
      * 诊断：把模式、控件树、每个控件的区间与矩形块数摊平。
      *
      * @return 可读文本
      */
     std::string describeControls() const;
-
-    /**
-     * 几何：同一份行盒几何的正反查
-     * 正查：(段, 偏移) → 页面坐标下的光标矩形（磅）
-     *
-     * @param out 写回值
-     * @return true = 找到了行盒
-     */
-    bool caretRectPt(Rect* out) const;
-
-    /**
-     * 任意 Position 的页面矩形（磅）。
-     * @param pos 位置
-     * @param page_out 写回页号
-     * @param out 写回矩形
-     * @returns true = 找到了行盒
-     */
-    bool caretRectFor(const Position& pos, int* page_out, Rect* out) const;
 
     /**
      * 一次命中的结果。
@@ -2501,14 +1842,7 @@ public:
      *
      * @return 窗口的横向像素（与页同宽）
      */
-    int frameWidth() const { return pagePxWidth(); }
-
-    /**
-     * 窗口的纵向像素：窗口页数 x 步距。
-     *
-     * @return 窗口的纵向像素（窗口页数 x 步距）
-     */
-    int frameHeight() const;
+    int frameWidth() const;
 
     /**
      * 窗口像素的大小（字节）。
@@ -2519,14 +1853,6 @@ public:
      * @return 窗口像素的大小（字节）
      */
     size_t frameBytes() const;
-
-    /**
-     * 把窗口内各页拼进 @p out。@p with_transient 为假时只拼内容（审计用）。
-     *
-     * @param with_transient true = 连光标与选区一起拼
-     * @param out 拼到这里
-     */
-    void assembleWindow(bool with_transient, Bitmap* out) const;
 
     /**
      * 第 page 页"画到画布上应该是什么"的像素（页内坐标，RGBA），零拷贝视图。
@@ -2549,18 +1875,6 @@ public:
      * @return RGBA 像素；拿不出来时为 nullptr
      */
     const uint8_t* pagePixels(int page) const;
-
-    /**
-     * 自上次取走以来写过这一页的矩形（页内像素坐标）。读后清零。
-     *
-     * 口径是"这一页上画出来的东西真的变了的地方"：内容重光栅（整页或行带）+ 瞬态
-     *   （光标 / 选区）的新旧矩形。窗口平移不算 —— 页像素一个字节都没动，只是落点变了，
-     *   把它算进来会让"换窗"退化成整窗重传。
-     *
-     * @param page 页号
-     * @return 自上次取走以来写过这一页的矩形（读后清零）
-     */
-    std::vector<Rect> takePendingRects(int page);
 
     /**
      * takePendingRects 的 JSON 版（宿主与探针取证用）。
@@ -2599,28 +1913,28 @@ public:
      *
      * @return 排版与呈现的账
      */
-    const EngineStats& stats() const { return stats_; }
+    const EngineStats& stats() const;
 
     /**
      * 编辑那一侧的账（文档规模、重排段数、上屏面积、光标读数）。
      *
      * @return 编辑那一侧的账
      */
-    const EditStats& editStats() const { return edit_stats_; }
+    const EditStats& editStats() const;
 
     /**
      * 排版产物（行盒、字形、每段切片）。审计与判据读它。
      *
      * @return 排版产物
      */
-    const LayoutResult& layout() const { return layout_service_.layout; }
+    const LayoutResult& layout() const;
 
     /**
      * 字体库（可写）：装载字体走这一条。
      *
      * @return 字体库（可写）
      */
-    FontLibrary& fonts() { return fonts_; }
+    FontLibrary& fonts();
 
     /**
      * 只读视图。保存要用它：saveDocument() const 里得把字体下标翻成文件名，而那份查询
@@ -2628,7 +1942,7 @@ public:
      *
      * @return 字体库（只读）
      */
-    const FontLibrary& fonts() const { return fonts_; }
+    const FontLibrary& fonts() const;
 
     /**
      * 已注册的字体清单，宿主按它填字体下拉框、按名字选字体。
@@ -2646,6 +1960,694 @@ public:
      * @return 可读文本
      */
     std::string describeCaret() const;
+
+private:
+
+    // 内部面：宿主调不到的命令与读口。
+    //
+    // 公开段只剩宿主门面：wasm 导出包装真正调到的那些。这里的方法由 *AndRender 包装、
+    // 其他成员或 EditHost 回调调用 —— 放进公开段时，判据可以绕过"重排 + 呈现"只测半截
+    // 命令，于是"编辑之后页面没更新"这类问题没有任何判据照得住。现在它们编译期就不可达。
+
+    /**
+     * 持有中的文档。引擎只认这一条装载入口，所以它一直有效（未装载时是一份空修订）。
+     *
+     * @return 持有中的修订（未装载时是一份空修订）
+     */
+    const doc::Doc& document() const;
+
+    /**
+     * 删掉当前选区（剪切的后一半，也是"选中之后按 Del"的那一条）。
+     * @return true = 删掉了
+     */
+    bool deleteSelection();
+
+    /**
+     * 落点处实际生效的字符格式（字形真正用的那一份），JSON 文本。
+     *
+     * 值来自排版产物里覆盖落点的那个 run，所以它与画面上看见的逐字一致（不是再算一遍）。
+     * @return 标记的 JSON；落点不在任何段里时为空对象
+     */
+    std::string effectiveFormatAtJson() const;
+
+    /**
+     * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
+     * 两份独立的口径 —— 两者对不上就说明有一侧算错了。
+     *
+     * @return 流的总长度（最后一个合法位置 + 1）
+     */
+    FlowPos flowSize() const;
+
+    /**
+     * 第 para 块内容起点的流位置 / 它占的位数。越界时给 0。
+     *
+     * 对外只给这两个读数，不给数组：调用方拿数组就会有人按下标扫一遍，那是 O(n) 的隐藏
+     * 代价；而"块的位置"本来就该由这一对读数表达。
+     *
+     * @param para 段号（块下标）
+     * @return 块内容起点的流位置；越界时为 0
+     */
+    FlowPos blockFlowStart(int para) const;
+
+    /**
+     * 第 para 块在流里占几个位置（= 文本码点数 + 控件边界数）。
+     *
+     * @param para 段号（块下标）
+     * @return 位数；越界时为 0
+     */
+    int blockFlowSpan(int para) const;
+
+    /**
+     * 程序化定位：把光标摆到这个流位置（不夹屏障）。
+     *
+     * 与 setCaretAtPosition 的差别只有一处：这里不夹"用户点不到的地方"。宿主恢复光标、
+     *   判据摆位走这条路 —— 属性面板也要能把光标停进只读字段。
+     *
+     * @param flow 全局流位置
+     * @param line_aff 行别（-1 = 按位置推）
+     */
+    void setCaretAtFlowPlain(FlowPos flow, int line_aff = -1);
+
+    /**
+     * 摆一次落点并按新的括号计划收口（扩展时再重算整格粒度）。
+     *
+     * @param flow 目标流位置
+     * @param extend true = 只搬焦点端（拖选 / Shift）
+     * @param line_aff 行别（-1 = 按位置推）
+     */
+    void placeCaretAtFlow(FlowPos flow, bool extend = false, int line_aff = -1);
+
+    /**
+     * 把光标摆到一个流位置上（绝对）。编辑路径全用它：删除后的落点是删除区间的起点、
+     * 插入后是插入区间的终点、Tab 的目标、撤销恢复的位置，它们都已经是流位置。
+     *
+     * @param flow 全局流位置
+     * @return true = 摆好了
+     */
+    bool setCaretAtFlow(FlowPos flow);
+
+    /**
+     * 选区两端的位置。
+     * @returns 选区
+     */
+    TextSelection selectionPositions() const;
+
+    /**
+     * 按一对 Position 摆选区。
+     * @param s 选区
+     * @returns true = 摆位成功
+     */
+    bool setSelectionPositions(const TextSelection& s);
+
+    /**
+     * 程序化设选区（宿主恢复、探针摆位）。两端各自夹到文档流的合法范围内。
+     * 传空区间就等于定位。
+     *
+     * 这里不做端点规范化（外扩到控件边界）：那是"要取出片段"时才需要的性质
+     * （见 range.h 的 normalizeRange），而拖选出来的端点本来就该停在用户指的地方。
+     *
+     * @param r 选区（一对流位置）
+     * @return true = 摆好了
+     */
+    bool setSelection(Range r);
+
+    /**
+     * 双击选词：按落点所在字符的类别向两侧扩边（空白、字母数字、汉字、标点各成一类）。
+     *
+     * 没有分词器，连续汉字整串选中 —— 这是对"词"最接近的近似，也符合病历里
+     * "双击挑一个术语"的实际用法；英文按字母数字串，标点按连续同类。
+     *
+     * @param x_pt_doc 文档横坐标（磅）
+     * @param y_pt_doc 文档纵坐标（磅）
+     * @return true = 选中了一个非空区间
+     */
+    bool selectWordAtPt(float x_pt_doc, float y_pt_doc);
+
+    /**
+     * 三击选段：表格外选整段内容，表格内退化成选整格（与 Word 的三击一致）。
+     *
+     * @param x_pt_doc 文档横坐标（磅）
+     * @param y_pt_doc 文档纵坐标（磅）
+     * @return true = 选中了；空段落返回假（没有可选内容，宿主按落光标处理）
+     */
+    bool selectParaAtPt(float x_pt_doc, float y_pt_doc);
+
+    /**
+     * 把当前文字选区搬到这个点上（一次事务：删除 + 插入，撤销只一步）。
+     *
+     * 目标落在选区内部、或选区含块级元素（表格）时拒绝 —— 整表插进段落中间没有语义。
+     *
+     * @param x_pt_doc 文档横坐标（磅）
+     * @param y_pt_doc 文档纵坐标（磅）
+     * @return true = 搬了
+     */
+    bool moveSelectionToPt(float x_pt_doc, float y_pt_doc);
+
+    /**
+     * 反算一张图相对锚段第一行行顶与内容区左边的偏移（行内 -> 浮动时用）。
+     *
+     * 反算的目标是"位置不动"：改环绕方式只该改文字的流法，不该让图跳到段首。
+     * @param id 图片节点
+     * @param rects 它当前的几何（页内磅，images() 里那一条）
+     * @param dx 写回横向偏移（磅）
+     * @param dy 写回纵向偏移（磅）
+     * @return 反算成功
+     */
+    bool floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects, float* dx, float* dy) const;
+
+    /**
+     * 光标位置（派生）= 光标的流位置。整格选区时它是焦点那一格的末尾
+     * （插入点不跟着鼠标在格内跑）。
+     *
+     * @return 全局流位置
+     */
+    FlowPos caret() const;
+
+    /**
+     * 光标当前的归属（-1 = 不在任何控件里；LineBox::kInlineOffsetOuter = 在所有控件之外）。
+     * 由 focus 投影出来的段内流位置直接查，不是独立状态。
+     *
+     * @return 控件下标；-1 = 不在任何控件里
+     */
+    int caretFieldHint() const;
+
+    /**
+     * 光标此刻的流位置（派生）。整格选区时它是钉住的那一格末尾，与 caret() 同源。
+     *
+     * @return 光标的全局流位置
+     */
+    FlowPos caretFlowPos() const;
+
+    /**
+     * 光标落在哪一块（派生，块号是数组下标，不是位置）。
+     * @return 块号
+     */
+    int caretBlock() const;
+
+    /**
+     * 某个流位置落在哪一块（派生）。
+     * @param flow 全局流位置
+     * @return 块号
+     */
+    int blockForFlow(FlowPos flow) const;
+
+    /**
+     * 某个流位置在本块内的码点序号（派生，块内下标不是位置）。
+     * @param flow 全局流位置
+     * @return 块内码点序号
+     */
+    int cpAtFlow(FlowPos flow) const;
+
+    /**
+     * 光标此刻是不是一个可插入位置 —— 它决定画不画那根竖线。
+     *
+     * 选区与光标是两件事：选区可以盖住只读区（核对上文、复制），光标不能停在打不进字的
+     * 地方。表单模式只认可编辑集合内的位置（含"只读控件里嵌可编辑控件"那一档交集），
+     * 只读模式一个都不认。它只回答"画不画"，位置本身由 confineCaret 收束。
+     *
+     * @return true = 光标该画出来
+     */
+    bool caretInsertable() const;
+
+    /**
+     * 这一拍到底画不画光标（相位、可插入位置、图片选区三件事的交集）。
+     *
+     * 单独成一处是因为它有两个读者：呈现时的瞬态层与编辑账（探针读 caretVisible）。两处
+     * 各写一份的话，"账上说画了、画面上没有"迟早分叉。
+     *
+     * @return true = 这一拍该画
+     */
+    bool caretShown() const;
+
+    /**
+     * 某个流位置落在哪个控件的内容区间里。嵌套时取最内层 —— 起点最大者，同起点取跨度短者。
+     *
+     * @param f 流位置
+     * @return 控件下标；-1 = 不在任何控件的内容里
+     */
+    int innermostControlAt(FlowPos f) const;
+
+    /**
+     * 某个流位置能不能放插入点（与光标此刻在哪儿无关）。
+     *
+     * 表单模式要求它落在某个控件的内容区间里，而且那一层的祖先链上既没有业务只读的、
+     *   也没有"内容只是投影"的（值不在内容里，正文位置没有意义）；
+     * 文档模式没有限制，只读模式一个位置都不认。
+     *
+     * @param f 流位置
+     * @return true = 可以放插入点
+     */
+    bool insertableAtFlow(FlowPos f) const;
+
+    /**
+     * 这个控件的内容是不是作者打的字（值在内容里）。
+     *
+     * 值在记录上的控件（选择类、下拉、日期）内容只是投影：删除要整块、光标不停、
+     *   Tab 也不跳过。这三件事按值形态判，不占用 read_only —— 那个位留给业务只读，
+     *   两者混用会让"设了只读"与"内容只是投影"分不开。
+     * @param index 控件下标
+     * @return true = 内容可编辑（值不在内容里时为 false）
+     */
+    bool controlContentEditable(int index) const;
+
+    /**
+     * 光标的侧别（派生）：在它那个码点偏移上跨过了几枚边界括号（0 = 在所有括号之前）。
+     * 与 caret() 合起来才是光标的完整位置 —— 同一个偏移上可能有好几个插入点
+     * （控件之前 / 进入控件 / 内容末尾 / 控件之后），光有偏移表达不了。
+     * 它是段内流位置与码点偏移的差，而两者都由 focus 投影 —— 这一路没有中间状态，
+     * 所以不可能与光标位置不同步。这就是它取代 caret_side_ 与 caret_side_at_ 那两个
+     * 字段的理由（那两个字面量天然可能失配，才需要失效标记兜）。
+     *
+     * @return 光标侧别（这一处跨过了几枚括号）
+     */
+    int caretSide() const;
+
+    /**
+     * 按"用户感知字符"（簇）移动。dcp > 0 向后、< 0 向前。
+     * 返回 true 表示光标真的动了（没动就别重绘）。
+     *
+     * extend 为真时锚点不动：Shift+方向 是从锚点那一端继续扩展，而不是每次重新起头。
+     * 锚点不需要"进入扩展态"这样一个额外状态 —— 第一次按 Shift 时它自然就是那时的
+     * 光标位置（此前所有非扩展移动都把两端收到一起）。
+     *
+     * @param dcp 走几个字（负 = 向前）
+     * @param extend true = 扩展选区（锚点不动）
+     * @return true = 位置变了
+     */
+    bool moveCaretBy(int dcp, bool extend = false);
+
+    /**
+     * 到行首/行尾，不是段首/段尾 —— 这才是 Home/End 该有的语义。
+     *
+     * @param extend true = 扩展选区（锚点不动）
+     * @return true = 位置变了
+     */
+    bool moveCaretToLineStart(bool extend = false);
+
+    /**
+     * 到所在行的行尾（End 的语义，不是段尾）。
+     *
+     * @param extend true = 扩展选区（锚点不动）
+     * @return true = 位置变了
+     */
+    bool moveCaretToLineEnd(bool extend = false);
+
+    /**
+     * 到文档首 / 文档末（Ctrl+Home / Ctrl+End）。
+     *
+     * 与行首行尾分开：段与行是两个概念，而"整篇的开头"还要再退过节点边界。
+     *
+     * @param extend true = 扩展选区（锚点不动）
+     * @return true = 位置变了
+     */
+    bool moveCaretToDocStart(bool extend = false);
+
+    /**
+     * 到文档末（Ctrl+End）。落点用流位置给，段末那个位置不会翻到下一段去。
+     *
+     * @param extend true = 扩展选区（锚点不动）
+     * @return true = 位置变了
+     */
+    bool moveCaretToDocEnd(bool extend = false);
+
+    /**
+     * 在光标处插字 / 删字（删除按簇，不是按码点）
+     *
+     * @param utf8 要插入的文本
+     * @return true = 插进去了
+     */
+    bool typeTextUtf8(const std::string& utf8);
+
+    /**
+     * 退格：删光标左边一个字簇。段首时并进前一段。
+     *
+     * @return true = 删了
+     */
+    bool backspace();
+
+    /**
+     * 前删：删光标右边一个字簇。段末时并进下一段。
+     *
+     * @return true = 删了
+     */
+    bool deleteForward();
+
+    /**
+     * 撤销一步：把上一份修订拿回来（不是反向应用逆操作）。
+     *
+     * @return true = 撤了一步
+     */
+    bool undo();
+
+    /**
+     * 重做一步：把被撤销的那份修订拿回来。
+     *
+     * @return true = 重做了一步
+     */
+    bool redo();
+
+    /**
+     * 撤销栈里还有几步。宿主用它做禁用态，判据用它验"一次拖拽只留一步"。
+     * @return 步数
+     */
+    int undoDepth() const;
+
+    /**
+     * 选区 → 页面坐标矩形（跨行拆、跨页分段）。空选区是空的 —— 没有选区就没有要画的。
+     *
+     * 只返回落在页范围 [first_page, first_page + count) 里的那部分；count <= 0 表示不限页。
+     *
+     * 为什么要能限页：整篇选中的矩形条数是"文档行数"这个量级（2000 段 ≈ 4000 条），
+     *   而呈现与状态推送每拍都要过一遍。不限页时，全选之后每一拍都要造 4000 条矩形、
+     *   把它们全刻进擦除清单、再逐条混合一遍 —— 其中九成以上落在当前窗口之外，
+     *   画不到也擦不着（量到的是单线程宿主 present 从 3.6 ms 涨到 9.8 ms，
+     *   Worker 宿主每拍状态消息里那一份 197 KB）。
+     *   限页之后这两笔都只随"看得见的行数"走，与选区多大无关。
+     *
+     * @param first_page 窗口首页
+     * @param count 这一批要保证新鲜的页数
+     * @return 落在窗口内的选区矩形
+     */
+    std::vector<PageRect> selectionRectsIn(int first_page, int count) const;
+
+    /**
+     * 整篇的选区矩形。判据与审计用它（要看"选区到底盖了多少行"），
+     * 呈现与状态推送不要用它 —— 用 selectionRectsIn。
+     *
+     * @return 整篇的选区矩形（判据与审计用）
+     */
+    std::vector<PageRect> selectionRects() const;
+
+    /**
+     * 删除一个控件。keep_content 为真时拆壳留内容（那段字符变成普通正文），假时连内容一起删。
+     *
+     * 策略走 canDoStructureOp（structureLock 默认锁住）：表单模式默认拒绝、文档模式放行 ——
+     * 增删字段是设计期的事。删完段数可能变，所以走全量重编译，不进增量那条路。
+     *
+     * @param index        控件下标（对外一律用下标，节点 id 不外露）
+     * @param keep_content 真 = 保留内容，假 = 连内容一起删
+     * @param caret_before 删除之前光标在哪（流位置），撤销恢复的就是它。键盘那一路必须传；不传
+     *                     （-1）时按"选中整个控件"记，撤销会把控件重新选中、光标落到闭括号之后。
+     * @return 是否真的改了文档
+     */
+    bool removeControl(int index, bool keep_content, FlowPos caret_before = -1);
+
+    /**
+     * 在当前段之后插一张空表格，光标落进第一格。
+     *
+     * 走 InsertNode 那条结构步骤，所以撤销、位置映射与增量排版全部复用现成机制。
+     * 只在文档模式放行：插入表格是设计动作。
+     *
+     * @param rows 行数
+     * @param cols 每行的格数
+     * @param header true = 首行是标题行
+     * @return true = 插进去了
+     */
+    bool insertTable(int rows, int cols, bool header);
+
+    /**
+     * 跑一条表格结构命令。光标必须落在表格里，否则拒绝（"删一行"的主语是光标所在的那一行）。
+     *
+     * @param op 动词
+     * @return true = 改成了
+     */
+    bool tableOp(TableOp op);
+
+    /**
+     * 这条表格结构命令现在做不做得成。
+     *
+     * 与 tableOp 同一条判定：模式、光标在不在表里、结构上的前置条件都算。宿主据此置灰，
+     *   不必自己重算"只剩一行不能删"那几条 —— 重算出来的那一份迟早与引擎分叉。
+     * @param op 动词
+     * @return true = 现在执行会成功
+     */
+    bool canTableOp(TableOp op) const;
+
+    /**
+     * 改光标所在格的记录（垂直对齐）。
+     * @param patch 要改的项
+     * @return true = 改成了（幂等时也成立）
+     */
+    bool setCellSpec(const CellPatch& patch);
+
+    /**
+     * 改光标所在行的记录（标题行、跨页断行、行前分页、行高）。
+     * @param patch 要改的项
+     * @return true = 改成了（幂等时也成立）
+     */
+    bool setRowSpec(const RowPatch& patch);
+
+    /**
+     * 改光标所在表格的记录（宽度、水平位置）。
+     * @param patch 要改的项
+     * @return true = 改成了（幂等时也成立）
+     */
+    bool setTableSpec(const TablePatch& patch);
+
+    /**
+     * 在光标处插一个内容控件（表单字段），光标落进它的内容末尾。
+     *
+     * @param spec 控件记录
+     * @param label 控件内容
+     * @return true = 插进去了
+     */
+    bool insertControl(const ControlSpec& spec, const std::string& label);
+
+    /**
+     * 改控件的一个运行时属性（hidden / readonly / required / structureLock）。
+     * 与 removeControl 同一套策略门；设计期属性（类型、格式、选项）不走这里。
+     *
+     * @param index 控件下标
+     * @param prop 要改的运行时属性
+     * @param value 新值
+     * @return true = 改成了（幂等时也成立）
+     */
+    bool setControlProp(int index, ControlProp prop, bool value);
+
+    /**
+     * 在光标处插一张图片（行内原子）。光标摆到图片之后。
+     *
+     * 只在文档模式放行：插图是设计动作。插进去的图片落在当前段里，与文字同流，
+     * 所以断行、跨页、撤销与增量排版全部走现成那条路。
+     *
+     * @param spec 图片记录（资源 id、原始像素尺寸与显示尺寸）
+     * @return true = 插进去了
+     */
+    bool insertImage(const ImageSpec& spec);
+
+    /**
+     * 把显示尺寸按落点所在的单元格限宽。
+     *
+     * 落在格里的图按版心宽度排会横穿整张表（宿主只知道版心，格宽是排版算出来的）。
+     *   超出时按比例缩到格宽，保持高宽比；高度是自动的时候不必改它，由排版按比例推。
+     *
+     * @param spec 调用方给的图片记录
+     * @return 可能被收窄的记录（不在格里、或本来就不超宽时原样返回）
+     */
+    ImageSpec clampImageToContainer(const ImageSpec& spec) const;
+
+    /**
+     * 取消图片选中。
+     */
+    void clearImageSelection();
+
+    /**
+     * 当前选中的图片下标；没有选中时 -1。
+     * @return 图片下标
+     */
+    int selectedImage() const;
+
+    /**
+     * 改一张图片的显示尺寸（磅）。幂等：尺寸没变时返回 true 但不产生步骤。
+     *
+     * 尺寸落成绝对长度（作者意图），按像素与 DPI 折算的 Auto 就此被钉住 ——
+     * 拖过把手之后那张图的显示尺寸不再随 DPI 变动，这是"我把它拖成这么大"的字面意思。
+     *
+     * @param index 图片下标
+     * @param w_pt 新宽度（磅，必须为正）
+     * @param h_pt 新高度（磅，必须为正）
+     * @param continue_run 拖拽的后续每一帧传 true（并进上一步撤销）；第一帧传 false
+     * @return true = 改成了（或者本来就是这个尺寸）
+     */
+    bool resizeImage(int index, float w_pt, float h_pt, bool continue_run = false);
+
+    /**
+     * 拖拽改尺寸时的预览：只记"松手会变成多大"，不动文档、不重排。
+     *
+     * 拖动过程中每一帧都真改尺寸的话，每帧都要重排 + 重光栅该页 —— 放大一张图时
+     * 肉眼可见地卡，而且拖到一半看到的已经是最终画面，反而看不出框在跟手。
+     * 这里只更新瞬态层上的那个框（与选中框同一层），松手时宿主再发一次 resizeImage。
+     *
+     * @param index 图片下标
+     * @param w_pt 预览宽度（磅，必须为正）
+     * @param h_pt 预览高度（磅，必须为正）
+     * @param handle 正在拖的把手（0 左上顺时针）：决定框往哪个方向长
+     * @return true = 预览变了（需要重贴一格）
+     */
+    bool previewImageResize(int index, float w_pt, float h_pt, int handle);
+
+    /**
+     * 收起尺寸预览（松手、换选区、文档提交时都要收）。
+     * @return true = 收掉了一份确实存在的预览
+     */
+    bool clearImageResizePreview();
+
+    /**
+     * 拖动预览期间这一张图的有效位置：叠加瞬态位移。
+     *
+     * 绘制、命中、选中框与自审都从这一处取位置 —— 各写一份的话，拖动中框会与图错开。
+     * @param pf 已放置的浮动图
+     * @param x 出参：有效左沿（页内磅），可为空
+     * @param y 出参：有效上沿（页内磅），可为空
+     */
+    void imagePreviewPos(const PlacedFloat& pf, float* x, float* y) const;
+
+    /**
+     * 拖动预览的瞬态位移（绘制输入与命中测试共用同一份，见 floatPreviewPos）。
+     *
+     * @return 预览位移
+     */
+    FloatPreview floatPreview() const;
+
+    /**
+     * 改一个控件的定义（选项表、标签、互斥组、自由输入、日期格式与单位、业务编码）。
+     *
+     * 只改 patch 里给出的项；改完按新定义重建内容，并把指向已删选项的值一起清掉。
+     * 只在文档模式放行 —— 改定义是设计动作。
+     *
+     * @param index 控件下标
+     * @param patch 要改的项
+     * @return true = 改了（幂等时也成立）
+     */
+    bool setControlSpec(int index, const ControlPatch& patch);
+
+    /**
+     * 改一个控件的值，并重建它的显示内容。
+     *
+     * @param index 控件下标
+     * @param value 新值
+     * @return true = 改了（幂等时也成立）
+     */
+    bool setControlValue(int index, const ControlValue& value);
+
+    /**
+     * 切换一个控件的第 option 个选项（单控件传 -1）。互斥与多选规则在命令层落地。
+     * @param index 控件下标
+     * @param option 选项下标；单控件传 -1
+     * @return true = 改了
+     */
+    bool toggleControl(int index, int option);
+
+    /**
+     * 结构索引自检：表/格/槽/控件跨度的下标都在范围内。
+     * @returns true = 索引自洽
+     */
+    bool structureIndexValid() const;
+
+    /**
+     * 排版自审：用"不用缓存的全量重排"做一份对照，与当前排版结果逐字段比对，
+     * 返回不符项数（0 = 一致）。
+     * 理由与 auditFrameJson 相同：增量的正确性由"与全量一致"定义，
+     * 而不是由"看起来对"定义。逐字段而不是只比行数：增量最典型的错法是
+     * "少排了一段"或"前缀多留了一段"，两者都只差几行。
+     *
+     * @return 不符项数（0 = 一致）
+     */
+    int auditLayout();
+
+    /**
+     * 表格结构自审：格声明的块区间是否自洽，返回不符项数（0 = 一致）。
+     *
+     * 为什么不并进 auditLayout：那一条比的是"增量排版与全量排版"，两边吃的是同一份
+     *   projection_.blocks 与 projection_.tables，结构本身坏了它照样全绿 —— 一格连一个块都不剩时，两边都排不出
+     *   那一格的行盒，逐字段比对完全一致。而"格没有块""块没有结束标记"这类损坏恰恰是表格
+     *   编辑最典型的失败方式：后果是那一格连行盒都没有，光标点不进去，画面上只是少了几行字。
+     *
+     * 查五条：格至少一个块；格的块区间在表内；同表的格互不重叠、跨表只能严格包含；
+     *   格里的块都有结束标记；格行列跨度不越界。块的归属由这份区间反推，不存在第二份
+     *   记录可对照 —— "块说在格里而格没认领"在结构上不成立。
+     *
+     * @return 不符项数（0 = 一致）
+     */
+    int auditTables() const;
+
+    /**
+     * 同上的 JSON 版，供宿主与探针取证（含各类不符的计数与首个位置）。
+     *
+     * @return 各项计数与首个出问题的格
+     */
+    std::string auditTablesJson() const;
+
+    /**
+     * 投影自审：拿一次全量投影做对照，与当前增量产物逐字段比对，返回不符项数。
+     *
+     * 名称保留 auditCompile 是为了宿主诊断接口稳定；这一层已没有编译。
+     * 与 auditLayout 同一个理由：投影这一层的增量正确性由"与全量一致"定义。
+     * 只比段数看不出来 —— 增量最典型的错法是"某一段的产物还是旧的"，
+     * 而段数、行数全都对得上。没装载过文档时返回 0：那时没有可比的东西。
+     *
+     * @return 不符项数（0 = 一致；没装载过时为 0）
+     */
+    int auditCompile() const;
+
+    /**
+     * 在光标处插入 tab_spaces 个空格（缩进）。
+     *
+     * @return true = 插了
+     */
+    bool indent();
+
+    /**
+     * 删掉光标前最多 tab_spaces 个连续空格（反缩进）。
+     *
+     * @return true = 删了
+     */
+    bool outdent();
+
+    /**
+     * 几何：同一份行盒几何的正反查
+     * 正查：(段, 偏移) → 页面坐标下的光标矩形（磅）
+     *
+     * @param out 写回值
+     * @return true = 找到了行盒
+     */
+    bool caretRectPt(Rect* out) const;
+
+    /**
+     * 任意 Position 的页面矩形（磅）。
+     * @param pos 位置
+     * @param page_out 写回页号
+     * @param out 写回矩形
+     * @returns true = 找到了行盒
+     */
+    bool caretRectFor(const Position& pos, int* page_out, Rect* out) const;
+
+    /**
+     * 窗口的纵向像素：窗口页数 x 步距。
+     *
+     * @return 窗口的纵向像素（窗口页数 x 步距）
+     */
+    int frameHeight() const;
+
+    /**
+     * 把窗口内各页拼进 @p out。@p with_transient 为假时只拼内容（审计用）。
+     *
+     * @param with_transient true = 连光标与选区一起拼
+     * @param out 拼到这里
+     */
+    void assembleWindow(bool with_transient, Bitmap* out) const;
+
+    /**
+     * 自上次取走以来写过这一页的矩形（页内像素坐标）。读后清零。
+     *
+     * 口径是"这一页上画出来的东西真的变了的地方"：内容重光栅（整页或行带）+ 瞬态
+     *   （光标 / 选区）的新旧矩形。窗口平移不算 —— 页像素一个字节都没动，只是落点变了，
+     *   把它算进来会让"换窗"退化成整窗重传。
+     *
+     * @param page 页号
+     * @return 自上次取走以来写过这一页的矩形（读后清零）
+     */
+    std::vector<Rect> takePendingRects(int page);
 
     /**
      * 全文码点总数（不含块间分隔）
@@ -2681,7 +2683,6 @@ public:
      */
     doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
 
-private:
 
     /**
      * 撤销与重做共用的状态恢复序列。
@@ -2817,16 +2818,6 @@ private:
     FlowVisibility flowVisibility() const;
 
     /**
-     * 命令层的出口（EditHost）：把一批步骤落到修订上，再把产物按新修订重算一次。
-     *
-     * 重编译是必须的而不是图省事：块流、流索引、块起点、来源身份、控件集合全是修订的派生量，
-     * 少重建任何一个，下一轮就会拿旧修订的位置去对新修订的块。失败时状态一个字节都不动 ——
-     * 会话层保证"被拒的编辑不占撤销栈"，这里再保证产物不跟着半途改。
-     */
-    bool commitSteps(std::vector<Step> steps, int dirty_para, Range selection_before,
-                     Range selection_after, doc::MergeRun merge) override;
-
-    /**
      * 撤销上限（会话要的那个数）。配置里的 0 是"不限制"，与"不留历史"不是一回事。
      */
     int undoLimit() const;
@@ -2875,7 +2866,7 @@ private:
      * 光标所在页（绝对页号；-1 = 找不到行盒）。
      * 窗口化之后这是必需的一个数：宿主拿它决定窗口该锚在哪、输入法框摆在哪。
      */
-    int caretPage() const { return edit_session_.caret.caretPage(); }
+    int caretPage() const;
 
     /**
      * 统一呈现入口：按窗口逐页光栅 + 记瞬态矩形，不产生整窗帧。
@@ -2917,14 +2908,6 @@ private:
      * 这一页现在该叠哪些覆盖项（页内像素坐标）。presentInternal 按页算差集、导出按页取用。
      */
     void collectTransient(int page, OverlayScene* out) const;
-
-    /**
-     * 页位图缓存与脏矩形账（页格、光栅签名、"哪几块像素变了"）。
-     *
-     * 缓存是唯一的像素存放处，脏矩形与像素分开存活：像素长期留着，脏矩形只活到宿主取走
-     * 那一刻。两者一起搬出去，是因为它们的失效条件只由"画出来是什么"决定。
-     */
-    RenderService render_;
 
     /**
      * 记一笔"这一页上的这块变了"（累积到 takePendingRects 被取走为止）。
@@ -3083,27 +3066,6 @@ private:
     void trimPageCache(int first_page, int count);
 
     /**
-     * 本拍光栅出来的账。字形只画进页位图，所以这几个数由
-     * drawPage 累加，呈现末尾一次性上报；自审路径传空出参，不污染它们。
-     */
-    int raster_glyphs_ = 0;
-
-    /**
-     * 本拍"取字形包围盒"花掉的毫秒（记账用，不进像素）。
-     */
-    double raster_glyph_bounds_ms_ = 0.0;
-
-    /**
-     * 本拍铺面积花掉的毫秒。
-     */
-    double raster_fill_ms_ = 0.0;
-
-    /**
-     * 本拍画字形花掉的毫秒。
-     */
-    double raster_glyph_ms_ = 0.0;
-
-    /**
      * 把排版结果里的规模数搬进 stats_（页数、行数、字形数、段数）。
      */
     void syncStatsFromLayout();
@@ -3131,11 +3093,7 @@ private:
      * 与 markLayoutDirty(0) 的区别在于它禁止走后缀复用快路：整篇都脏时
      * 后缀该不该变是不知道的（页宽变了、段数变了），只有重排一遍才算数。
      */
-    void markAllLayoutDirty() {
-        layout_dirty_from_ = 0;
-        layout_dirty_to_ = -1;
-        layout_needs_full_ = true;
-    }
+    void markAllLayoutDirty();
 
     /**
      * 按损伤区间标脏：从区间起点排起，右端给后缀复用当"被换掉几段"用。
@@ -3230,7 +3188,7 @@ private:
      *
      * 光栅签名混的是这一位而不是档位 —— 切只读不改内容，只有签名能让页位图作废。
      */
-    bool marksShown() const { return cfg_.marks != MarksMode::None && mode_ != EditMode::ReadOnly; }
+    bool marksShown() const;
 
     /**
      * 光标 / 编辑模式动过之后调用：括号占位计划变了就重排。
@@ -3356,117 +3314,10 @@ private:
     TableAudit auditTablesDetail() const;
 
     /**
-     * 生效中的配置（整份替换由 setConfig 做）。
-     */
-    EngineConfig cfg_;
-
-    /**
-     * 字体库（字体链、字脸与字形缓存）。
-     */
-    FontLibrary fonts_;
-
-    /**
-     * 投影产物：块流、块位置、表格与结构索引的所有者。
-     */
-    ProjectionService projection_;
-
-    /**
-     * 文档（唯一真相）：一份修订加一条历史。投影产物都是它的派生量，
-     * 没有第二份可写的树 —— 编辑只产步骤，产物每轮由新修订重算。
-     */
-    DocumentSession session_;
-
-    /**
-     * 装载时给的样式表（命名段样式 / 字符样式）。
-     */
-    StyleSheet sheet_;
-
-    /**
-     * 装载过文档没有（setDocument 置位）。没装载过时没有树、没有流、也没有事务栈 ——
-     * 编辑入口一律拒绝，审计入口报"没有可比的东西"，而不是拿一棵空树去编出 0 段来。
-     */
-    bool loaded_ = false;
-
-    /**
-     * 筛过括号的块流。只为"名单真的排除了某些控件"而存在，其余时候为空。
-     */
-    bool filter_active_ = false;
-
-    /**
-     * 浮动图的排版输入（编译产物）。非空时排版只能整篇重排 —— 浮动框的纵向位置取决于
-     * 它前面排了多高，续排拿不到那个上下文（见 layoutDocumentRangeWithTables 的 floats）。
-     */
-    std::vector<LayoutFloat> floats_;
-
-    /**
-     * 叠加了拖动位移的那一份浮动图表（只在拖动浮动图时有内容）。
-     *
-     * 排版吃的是它，于是 placed_floats 直接就是预览位置 —— 文字当场绕开，不用等松手。
-     *   复制一份而不是就地改 floats_：后者是编译产物，取消拖动要恢复原样。
-     */
-    std::vector<LayoutFloat> floats_preview_;
-
-    /**
      * 本次排版要吃的浮动图表：拖动预览中返回叠加过位移的副本，其余时候返回编译产物。
      * @returns 浮动图表（引用，生命周期到下一次排版）
      */
     const std::vector<LayoutFloat>& floatsForLayout();
-
-    /**
-     * 控件集合下标 → 控件的节点 id（导出时按同一顺序建）。
-     */
-    std::vector<NodeId> control_node_ids_;
-
-    /**
-     * 产物的 owner（节点 id）→ 控件集合下标。导出时一并建好，命中测试与编辑归属
-     * 靠它把句柄翻译成本层对外的口径。
-     */
-    std::unordered_map<NodeId, int> owner_index_;
-
-    /**
-     * 控件几何的只读视图（控件集合 + 排版 + owner 索引三者一起看）。
-     *
-     * 它不存状态，只存三个指针，所以与 owner_index_ 一起在 refreshViews 里绑一次就够 ——
-     * 那三个容器的地址是稳定的，换的是内容。
-     */
-    ControlGeometry control_geometry_;
-
-    /**
-     * 图片资源表（宿主注册的像素）。文档只存 id，这里存字节。
-     */
-    ImageStore images_;
-
-    /**
-     * 图片节点表与它对应的修订代号。
-     */
-    mutable std::vector<NodeId> image_ids_;
-
-    /**
-     * image_ids_ 是按哪一版修订算出来的。
-     */
-    mutable uint64_t image_ids_gen_ = 0;
-
-    /**
-     * image_ids_ 算过没有（代号初值 0 与会话的初值撞车，单靠代号分不出"没算过"）。
-     */
-    mutable bool image_ids_valid_ = false;
-
-    /**
-     * 选中的图片（kInvalid = 没选中）。
-     *
-     * 它是一份对象选区，与文本选区互斥：光标一动、选区一改、文档一提交就清掉 ——
-     * 两套选区同时存在的话，"按删除键删的是哪一段"没有答案。
-     */
-    NodeId image_sel_ = kInvalidNodeId;
-
-    /**
-     * 按下那一刻落在屏障里的位置（-1 = 没有）。
-     *
-     * 光标不能停在控件里，但选区可以从里面起手：按下的那一点先记下来，等拖选第一次搬
-     * 焦点端时把它放回锚端，选区才从按下的那个字开始，而不是从控件边界开始。
-     * 只活到那次搬运为止；别的光标写入都会清掉它（见 confineCaret）。
-     */
-    FlowPos drag_anchor_ = -1;
 
     /**
      * 拖拽改尺寸时的预览（瞬态，不进文档）。
@@ -3517,121 +3368,15 @@ private:
     };
 
     /**
-     * 当前预览。
-     */
-    ImagePreview image_preview_;
-
-    /**
-     * 树口径的流索引。可见性与编译同一处取（编辑态是设计态，呈现态摘掉隐藏子树），
-     * 于是"块流里数得到的东西"与"流位置里数得到的位数"始终是同一份文档的两种说法。
-     *
-     * 它是派生量：树一改就过期，所以只在重建块流时一起重建，不单独维护。用 optional
-     * 而不是常驻对象，是因为 FlowIndex 没有默认构造 —— 它一造出来就要一棵树。
-     */
-    std::optional<doc::FlowIndex> flow_;
-
-    /**
-     * 排版产物与段级整形缓存的所有者。
-     */
-    LayoutService layout_service_;
-
-    /**
-     * 需要重排的最小段下标；>= blocks().size() 表示没有脏段。
-     * 前后两个数构成一个半开区间：前缀原样保留，后缀由 trySuffixReuse 试着搬回，
-     * 中间 [from, to) 这一段必须重排。
-     */
-    int layout_dirty_from_ = 0;
-
-    /**
-     * 脏区间的右端（不含，按重排后的块坐标）。-1 = 不知道有多长。
-     *
-     * 为什么要它：撤销没有命令层算出的落点，只有两份修订相减得到的块区间 —— 区间知道
-     * 自己到哪儿结束。没有右端时 trySuffixReuse 只能按段数差反推"被换掉几段"，而那个
-     * 反推假定一次提交只在一处动段落标记；一批跨段的编辑（删选区 + 插入 + 改格式）
-     * 会让反推偏窄，后缀就从错的地方接上去，症状是"撤销之后后半篇整体错位"。
-     */
-    int layout_dirty_to_ = -1;
-
-    /**
-     * 整篇都脏（换文档、改页度量、页度量变化）。与"从第 0 段起脏"不同：
-     * 后者只是第一段的内容变了，后缀仍有可能原样复用（见 trySuffixReuse）。
-     */
-    bool layout_needs_full_ = true;
-
-    /**
-     * 上一次 relayout 的粒度，由 presentInternal 上报到 EditStats。
-     */
-    int last_relaid_paragraphs_ = 0;
-
-    /**
-     * 上一次 relayout 里后缀原样复用的段数。
-     */
-    int last_reused_paragraphs_ = 0;
-
-    /**
-     * 后缀是被"平移复用"的（见 SuffixReuse::Shifted）—— presentInternal 上报用。
-     */
-    bool last_suffix_shifted_ = false;
-
-    /**
-     * 上一次 relayout 真正重排的行数。
-     */
-    int last_relaid_lines_ = 0;
-
-    /**
-     * 上一次 relayout 重排到的表格数（见 tablesFrom）。
-     */
-    int last_relaid_tables_ = 0;
-
-    /**
-     * 上一次 relayout 是全量还是增量。
-     */
-    bool last_layout_full_ = true;
-
-    /**
-     * 字体表的持有者：0x0，一像素都不画。
-     *
-     * Skia 的字形缓存按 strike 规格索引，规格里含字体对象的身份 —— 每块位图各建一份
-     *   字体表，缓存就分成互不相见的两份，往其中一份预热对另一份毫无帮助，而症状只是
-     *   "没变快"。它就是这个锚点：其余位图一律 shareFonts(font_owner_)。
-     */
-    Bitmap font_owner_;
-
-    /**
-     * 预热字形用的临时靶子：一条页宽的窄带，画进去的像素随用随丢。
-     *
-     * 为什么不另做一条"只光栅不画"的路径：mask 进缓存这件事由绘制路径负责
-     *   （Skia 的 strike 只认真正走过的 drawGlyphs）。另起一条就要再写一遍
-     *   缓存键的算法，而两条路径的键只要差一点，预热就毫无效果，且不会报错。
-     *   靶子够宽够高，字形不会被裁，缓存才存得下。
-     */
-    Bitmap prewarm_;
-
-    /**
-     * 排版与呈现的账（由 syncStatsFromLayout 与呈现各写一半）。
-     */
-    EngineStats stats_;
-
-    /**
-     * 编辑那一侧的账（文档规模、重排段数、上屏面积、光标读数）。
-     */
-    EditStats edit_stats_;
-
-    /**
      * 与光栅后端有关的、只能设一次的那些参数（目前是 Skia 的字形缓存预算）。
      *
-     * 为什么要有这么一个"懒做一次"的入口，而不是摆在 init() 里：wasm 宿主不走 init() ——
-     *   它是 g_engine.fonts().addFaceFromMemory(...) 直接装字体，于是摆在 init() 里的
-     *   设置在那条路上一次都不会执行（预算写成 48 MB，面板读回来仍是默认的 2 MB）。
+     * 为什么要有这么一个"懒做一次"的入口，而不是塞进某个"引擎初始化"：宿主没有初始化
+     *   这一步 —— 它是 g_engine.fonts().addFaceFromMemory(...) 直接装字体，装完就开始用，
+     *   摆在那里一次都不会执行（预算写成 48 MB，面板读回来仍是默认的 2 MB）。
      *   present 与预热是所有宿主都必经的两条路，而它们又都在"要光栅字形"之前，
      *   所以放在那儿是唯一保证生效的位置。
      */
     void ensureRenderSetup();
-
-    /**
-     * 与光栅后端有关的那些"只设一次"的参数设过了没有。
-     */
-    bool render_setup_done_ = false;
 
     /**
      * 把两份视图摆给它们各自的类：位置解析读 PositionView，命令层读 EditView。
@@ -3643,75 +3388,15 @@ private:
     void refreshViews();
 
     /**
-     * 编辑会话：光标解析、命令层与光标可见性。
+     * 实现面的类型。只有 engine 层的 .cpp 能看见它的定义（engine_impl.h）。
      */
-    EditSession edit_session_;
+    struct Impl;
 
     /**
-     * 本次呈现的窗口（见 windowFirstPage / windowPageCount）。
-     *
-     * 每页各有一张位图，页在画布上的位置由页号直接定，于是"窗口开到哪"只影响
-     *   "这一拍要保证哪几页是新鲜的"，不影响任何像素的落点。
+     * 唯一的状态句柄。成员类型在头里不可见，所以每次访问多一层解引用 —— 这是隔离的代价。
      */
-    int win_first_page_ = 0;
+    std::unique_ptr<Impl> impl_;
 
-    /**
-     * 本次呈现覆盖的页数（见 windowPageCount）。
-     */
-    int win_page_count_ = 0;
-
-    /**
-     * 视口锚点（见 setViewportAnchor）。count <= 0 = 整篇。
-     */
-    int vp_first_page_ = 0;
-
-    /**
-     * 视口锚点钉了几页（<= 0 = 没钉，按整篇）。
-     */
-    int vp_count_ = 0;
-
-    /**
-     * 本次呈现写过的页（绝对页号，升序去重）。见 pagesWrittenThisFrame()。
-     */
-    std::vector<int> last_dirty_pages_;
-
-    /**
-     * 单页导出的临时位图（只在真被读到、且这一页有瞬态时才分配）。
-     *
-     * 一页大小，"内容 + 瞬态"的合成落点。它是派生物、不是第二个真相：
-     *   唯一的数据源是页位图，下一次导出从干净的页位图重来。
-     */
-    mutable Bitmap page_export_;
-
-    /**
-     * relayout() 置位、presentInternal() 消费。
-     * 用它把"排版记账"和"光栅记账"分开：一次 relayout 后面可能跟很多次
-     * repaint（光标闪烁每 530ms 就一次），只有第一次该认领那笔排版成本。
-     */
-    bool layout_pending_ = false;
-
-    /**
-     * 表单：控件区间集合与编辑模式。
-     *
-     * 模式只决定"光标能落在哪、哪些命令可用"这一层策略（见 edit_capability），它属于
-     * 控件这一侧的口径而不是文档：同一棵树切到不同模式，块流与可见性都可能跟着变。
-     */
-    ControlSet controls_;
-
-    /**
-     * 当前编辑模式（见 setEditMode）。
-     */
-    EditMode mode_ = EditMode::Document;
-
-    /**
-     * 被拒记账：累计次数 + 最近一次的原因。
-     */
-    RejectionSink rejections_;
-
-    /**
-     * 上一次导出控件时被跳过的跨度数量（见 exportControls）。
-     */
-    int controls_dropped_ = 0;
 };
 
 // 序号就是协议：宿主按整数发命令，枚举一改就会静默错位。这三条把它变成编译错误。

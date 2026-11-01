@@ -13,7 +13,8 @@
 
 #include "core/doc/api/document.h"
 #include "core/engine/control_spans.h"
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/engine_impl.h"
 
 namespace heditor {
 
@@ -33,15 +34,15 @@ const ControlSpec* specOf(const doc::Node* n) {
 
 std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
     std::vector<ControlView> out;
-    if (!loaded_) return out;
-    out.reserve(control_node_ids_.size());
-    for (size_t i = 0; i < control_node_ids_.size(); ++i) {
-        const doc::Node* n = doc::findNode(document(), control_node_ids_[i]);
+    if (!impl_->loaded_) return out;
+    out.reserve(impl_->control_node_ids_.size());
+    for (size_t i = 0; i < impl_->control_node_ids_.size(); ++i) {
+        const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[i]);
         const ControlSpec* spec = specOf(n);
         if (spec == nullptr) continue;
         ControlView v;
         v.index = static_cast<int>(i);
-        v.id = control_node_ids_[i];
+        v.id = impl_->control_node_ids_[i];
         v.key = spec->key;
         v.controlType = spec->controlType;
         v.shape = spec->valueShape;
@@ -73,8 +74,8 @@ std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
 }
 
 bool EditorEngine::setControlSpec(int index, const ControlPatch& patch) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setControlSpec(index, patch);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.setControlSpec(index, patch);
 }
 
 bool EditorEngine::setControlSpecAndRender(int index, const ControlPatch& patch) {
@@ -85,8 +86,8 @@ bool EditorEngine::setControlSpecAndRender(int index, const ControlPatch& patch)
 }
 
 bool EditorEngine::setControlValue(int index, const ControlValue& value) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setControlValue(index, value);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.setControlValue(index, value);
 }
 
 bool EditorEngine::setControlValueAndRender(int index, const ControlValue& value) {
@@ -97,8 +98,8 @@ bool EditorEngine::setControlValueAndRender(int index, const ControlValue& value
 }
 
 bool EditorEngine::toggleControl(int index, int option) {
-    if (!loaded_) return false;
-    return edit_session_.edit.toggleControl(index, option);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.toggleControl(index, option);
 }
 
 bool EditorEngine::toggleControlAndRender(int index, int option) {
@@ -109,21 +110,21 @@ bool EditorEngine::toggleControlAndRender(int index, int option) {
 }
 
 int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
-    if (!loaded_) return -1;
+    if (!impl_->loaded_) return -1;
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
     if (!hit.ok || hit.owner < 0) return -1;
     return controlOptionAtPos(hit.pos);
 }
 
 int EditorEngine::controlOptionAtPos(FlowPos f) const {
-    if (!loaded_ || f < 0) return -1;
+    if (!impl_->loaded_ || f < 0) return -1;
     FlowPos lo = 0;
     FlowPos hi = 0;
-    if (!flow_.has_value()) return -1;
-    const int index = resolveInnermostControl(&projection_.structure.controls, *flow_,
-                                              control_node_ids_, f, &lo, &hi);
+    if (!impl_->flow_.has_value()) return -1;
+    const int index = resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_,
+                                              impl_->control_node_ids_, f, &lo, &hi);
     if (index < 0) return -1;
-    const doc::Node* n = doc::findNode(document(), control_node_ids_[static_cast<size_t>(index)]);
+    const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
     const ControlSpec* spec = specOf(n);
     if (spec == nullptr) return -1;
     std::vector<std::pair<int, int>> spans;

@@ -5,6 +5,7 @@
 //       include 根是 src/，写成 core/xxx 之后任何层都看得见任何层 —— 层与层的关系全靠人记。
 //   二、就算方向对了，上层仍能拿到下层的内部头。方向只能保证"不往上找"，保证不了
 //       "只看见契约"：doc 的 record_json.h 和 document.h 在 include 语法上没有区别。
+//   三、导出目录自己漏。api/ 里的头若引用内部头，include 一个契约头就把实现一起拿了进来。
 //
 // 所以每层的导出头单独放 <层>/api/：跨层引用必须以 core/<层>/api/ 开头，
 //   层根目录下的头只对本层开放。默认安全 —— 新加的头不放进 api/ 就自动是内部的。
@@ -33,9 +34,9 @@ const ALLOWED = {
 };
 
 // 还没有导出目录的层：它的头暂时都按契约算。
-//   engine 的公开成员是 RenderService / EditSession 这类具体类型，引擎头必须看见它们的
-//   定义 —— 这是 C++ 的物理约束，只有 pimpl 能解。做完 pimpl 从这里删掉 engine。
-const NO_API_YET = new Set(['engine']);
+//   现在是空的 —— engine 做完 pimpl 之后也把契约头放进了 api/。
+//   新加一层时如果确实还没有 api/，在这里登记；登记项本身是债，评审时看得见。
+const NO_API_YET = new Set([]);
 
 // 不在 core 下的目录（宿主入口）：它们属于最外层，只能用产品面与基础值类型。
 const HOST_DIRS = new Set(['app', 'wasm']);
@@ -44,6 +45,34 @@ const HOST_ALLOWED = ['engine', 'utils'];
 const INCLUDE_RE = /#include\s+"core\/([a-z_]+)\/([^"]+)"/g;
 
 const problems = [];
+
+// R3：导出目录必须是 include 闭包。
+//   api/ 里的头若引用了本层或别层的内部头，外部 include 一个契约头就会把内部声明一起
+//   拿进来 —— 闸看着是绿的，导出目录却漏成了筛子。
+for (const file of sources(SRC)) {
+  if (!isApiHeader(file)) continue;
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].includes('#include')) continue;
+    for (const m of lines[i].matchAll(INCLUDE_RE)) {
+      if (m[2].startsWith('api/')) continue;
+      problems.push({
+        where: path.relative(ROOT, file) + ':' + (i + 1),
+        msg: `[R3] api 头引用了 ${m[1]}/${m[2]}，导出目录只许引用 api/`,
+      });
+    }
+  }
+}
+
+/**
+ * 导出目录里的头（src/core/<层>/api/）。
+ * @param {string} file 绝对路径
+ * @returns {boolean} true = 是导出头
+ */
+function isApiHeader(file) {
+  const rel = path.relative(SRC, file).split(path.sep);
+  return rel[0] === 'core' && rel.length >= 4 && rel[2] === 'api';
+}
 
 /**
  * 列出一棵树下的所有 C/C++ 源文件。

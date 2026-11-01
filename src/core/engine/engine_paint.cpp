@@ -6,7 +6,8 @@
  * 表单标记（方括号、小点）画在页位图里，与正文共用同一份行盒几何 —— 见 page_marks.h 的 drawControlMarks。
  */
 
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/engine_impl.h"
 
 #include "core/engine/page_marks.h"
 #include "core/engine/page_raster.h"
@@ -72,31 +73,31 @@ void EditorEngine::repaint() {
     // 窗口取本次布局的页数，不能锁在"上一次画过多少页"上：文档从 N 页涨到 N+1 页时
     //   （页尾敲字、内容溢出到下一页），锁住的话新页永远不进窗口 —— 表现为"字打进去了，
     //   屏幕上什么都没多"，而且不会自愈。
-    const int total = std::max(1, stats_.page_count);
+    const int total = std::max(1, impl_->stats_.page_count);
     // 视口锚点把呈现范围缩到"看得见的那几页"。窗口越大，宿主每拍要维护的画布越多，
     //   而这一笔不随脏矩形变小（见 setViewportAnchor）。
     //   锚点越界时夹回文档范围内：文档变短、页度量变了都会让旧锚点失效，
     //   夹一下比要求每个调用方自己算安全。
     int first = 0;
     int count = total;
-    if (vp_count_ > 0) {
-        first = std::max(0, std::min(vp_first_page_, total - 1));
-        count = std::max(1, std::min(vp_count_, total - first));
+    if (impl_->vp_count_ > 0) {
+        first = std::max(0, std::min(impl_->vp_first_page_, total - 1));
+        count = std::max(1, std::min(impl_->vp_count_, total - first));
     }
     presentInternal(first, count);
 }
 
 void EditorEngine::setViewportAnchor(int first_page, int page_count) {
-    vp_first_page_ = first_page;
-    vp_count_ = page_count;
+    impl_->vp_first_page_ = first_page;
+    impl_->vp_count_ = page_count;
 }
 
-int EditorEngine::pagePxWidth() const { return pagePxWidthOf(cfg_); }
+int EditorEngine::pagePxWidth() const { return pagePxWidthOf(impl_->cfg_); }
 
-int EditorEngine::pagePxHeight() const { return pagePxHeightOf(cfg_); }
+int EditorEngine::pagePxHeight() const { return pagePxHeightOf(impl_->cfg_); }
 
 int EditorEngine::pageGapPx() const {
-    return std::max(0, static_cast<int>(std::lround(cfg_.page_gap_pt * cfg_.density)));
+    return std::max(0, static_cast<int>(std::lround(impl_->cfg_.page_gap_pt * impl_->cfg_.density)));
 }
 
 /**
@@ -120,22 +121,22 @@ constexpr float kPrewarmYOffsetPx = 40.0f;
  *   落进这条带里；纵向相位不进缓存键（掩码的纵向落点由 blit 决定）。
  */
 int EditorEngine::prewarmPageGlyphs(int page) {
-    if (layout_service_.layout.glyphs.empty() || page < 0) return 0;
+    if (impl_->layout_service_.layout.glyphs.empty() || page < 0) return 0;
     ensureRenderSetup();
     const int page_px_w = pagePxWidth();
     const int page_px_h = pagePxHeight();
     if (page_px_w <= 0 || page_px_h <= 0) return 0;
     // 带高取两行多一点：字形不会被上下裁掉，缓存才存得住（见 rasterizeGlyph 的 uncut）。
-    if (prewarm_.width() != page_px_w || prewarm_.height() != kPrewarmBandPx) {
-        prewarm_.reset(page_px_w, kPrewarmBandPx);
+    if (impl_->prewarm_.width() != page_px_w || impl_->prewarm_.height() != kPrewarmBandPx) {
+        impl_->prewarm_.reset(page_px_w, kPrewarmBandPx);
     }
     // 必须与页位图共用字体表：字形缓存按 strike 规格索引，规格里含字体对象的身份，
     //   各建一份 SkTypeface 就是两份互不相见的缓存：预热会静默地什么都不做
     //   （症状只是"没变快"）。
-    prewarm_.shareFonts(font_owner_);
-    prewarm_.clear(cfg_.page_fill);
+    impl_->prewarm_.shareFonts(impl_->font_owner_);
+    impl_->prewarm_.clear(impl_->cfg_.page_fill);
 
-    const float density = cfg_.density;
+    const float density = impl_->cfg_.density;
     const float units_to_px = density / kFontScalePerPt;
     std::vector<uint32_t> ids;
     std::vector<float> xs;
@@ -145,7 +146,7 @@ int EditorEngine::prewarmPageGlyphs(int page) {
     float run_rot = 0.0f;
     auto flush = [&]() {
         if (ids.empty()) return;
-        prewarm_.drawGlyphs(run_font, ids.data(), xs.data(), ys.data(),
+        impl_->prewarm_.drawGlyphs(run_font, ids.data(), xs.data(), ys.data(),
                             static_cast<int>(ids.size()), units_to_px, run_color, run_rot);
         ids.clear();
         xs.clear();
@@ -153,8 +154,8 @@ int EditorEngine::prewarmPageGlyphs(int page) {
     };
     int n = 0;
     // 只过这一页的字形，不整篇筛。预热是逐页调用的，整篇筛会让每次预热都付 O(全篇)。
-    for (int k : layout_service_.layout.glyphsOnPage(page)) {
-        const PlacedGlyph& pg = layout_service_.layout.glyphs[static_cast<size_t>(k)];
+    for (int k : impl_->layout_service_.layout.glyphsOnPage(page)) {
+        const PlacedGlyph& pg = impl_->layout_service_.layout.glyphs[static_cast<size_t>(k)];
         if (!pg.font) continue;
         hb_font_t* f = pg.font->hb();
         if (!ids.empty() && (f != run_font || pg.color != run_color || pg.rotate_deg != run_rot)) {
@@ -176,38 +177,38 @@ int EditorEngine::prewarmPageGlyphs(int page) {
 }
 
 bool EditorEngine::pageBitmapUsable(int page) const {
-    return render_.pages.usable(page, pagePxWidth(), pagePxHeight());
+    return impl_->render_.pages.usable(page, pagePxWidth(), pagePxHeight());
 }
 
 RenderInput EditorEngine::renderInput() {
     RenderInput in;
     in.doc = &document();
-    in.layout = &layout_service_.layout;
+    in.layout = &impl_->layout_service_.layout;
     in.blocks = &blocks();
-    in.control_node_ids = &control_node_ids_;
-    in.images = &images_;
-    in.controls = &controls_;
-    in.caret = &edit_session_.caret;
-    in.fonts = &fonts_;
-    in.cfg = &cfg_;
-    in.mode = mode_;
+    in.control_node_ids = &impl_->control_node_ids_;
+    in.images = &impl_->images_;
+    in.controls = &impl_->controls_;
+    in.caret = &impl_->edit_session_.caret;
+    in.fonts = &impl_->fonts_;
+    in.cfg = &impl_->cfg_;
+    in.mode = impl_->mode_;
     in.watermark = watermark();
     in.marks_shown = marksShown();
-    in.control_geometry = &control_geometry_;
+    in.control_geometry = &impl_->control_geometry_;
     in.float_preview = floatPreview();
     return in;
 }
 
 void EditorEngine::rasterPageInto(int page, const float* band_lo_pt, const float* band_hi_pt,
                                   PageScene* scene) {
-    PageSlot& pb = render_.pages.at(page);
+    PageSlot& pb = impl_->render_.pages.at(page);
     const int pw = pagePxWidth();
     const int ph = pagePxHeight();
     if (pb.px.width() != pw || pb.px.height() != ph) {
         pb.px.reset(pw, ph);
         // 与其余位图共用同一张字体表：字形缓存按 strike 规格索引，规格里含字体对象的
         //   身份，各建一份就是互不相见的几份缓存，预热会静默地什么都不做。
-        pb.px.shareFonts(font_owner_);
+        pb.px.shareFonts(impl_->font_owner_);
         pb.valid = false;
     }
     pb.px.resetPaintedPixels();
@@ -229,17 +230,17 @@ void EditorEngine::rasterPageInto(int page, const float* band_lo_pt, const float
         drawPage(recorder, renderInput(), page, band_lo_pt, band_hi_pt, nullptr);
         rasterPageScene(pb.px, band_scene, &cost);
     }
-    raster_fill_ms_ += cost.fill_ms;
-    raster_glyph_ms_ += cost.glyph_ms;
+    impl_->raster_fill_ms_ += cost.fill_ms;
+    impl_->raster_glyph_ms_ += cost.glyph_ms;
     // 场景由 present 在光栅之后写回；这里只记光栅配置版本，供查询类入口判断可读性。
-    pb.raster_sig = render_.pages.signature();
+    pb.raster_sig = impl_->render_.pages.signature();
     pb.valid = true;
-    raster_glyphs_ += static_cast<int>(pb.px.paintedGlyphs());
-    raster_glyph_bounds_ms_ += pb.px.glyphBoundsMs();
+    impl_->raster_glyphs_ += static_cast<int>(pb.px.paintedGlyphs());
+    impl_->raster_glyph_bounds_ms_ += pb.px.glyphBoundsMs();
 }
 
 void EditorEngine::trimPageCache(int first_page, int count) {
-    render_.pages.trim(first_page, count);
+    impl_->render_.pages.trim(first_page, count);
 }
 
 /**
@@ -249,15 +250,15 @@ void EditorEngine::trimPageCache(int first_page, int count) {
  *   并了会把中间一大片没变的像素也传上去。条数超过 16 时退回一个并集：
  *   一页几十个表单标记时逐条传反而更贵，而这一条只是"上界"，宁可多传不可少传。
  */
-void EditorEngine::notePageDirty(int page, const Rect& r) { render_.pages.noteDirty(page, r); }
+void EditorEngine::notePageDirty(int page, const Rect& r) { impl_->render_.pages.noteDirty(page, r); }
 
-std::vector<Rect> EditorEngine::takePendingRects(int page) { return render_.pages.takeDirty(page); }
+std::vector<Rect> EditorEngine::takePendingRects(int page) { return impl_->render_.pages.takeDirty(page); }
 
 /**
  * 有累积脏矩形的页号（升序）。与 takePendingRects 的分工见头文件。
  */
 std::string EditorEngine::pagesPendingBlitJson() const {
-    const std::vector<int> pages = render_.pages.pagesWrittenThisFrame();
+    const std::vector<int> pages = impl_->render_.pages.pagesWrittenThisFrame();
     std::ostringstream o;
     o << "[";
     for (size_t i = 0; i < pages.size(); ++i) {
@@ -298,7 +299,7 @@ std::string EditorEngine::takePendingRectsJson(int page) {
 
 size_t EditorEngine::pageBytes(int page) const {
     if (!pageBitmapUsable(page)) return 0;
-    const PageSlot* pb = render_.pages.find(page);
+    const PageSlot* pb = impl_->render_.pages.find(page);
     return (pb == nullptr) ? 0 : pb->px.byteSize();
 }
 
@@ -321,28 +322,28 @@ void EditorEngine::presentInternal(int first_page, int count) {
     // 光栅签名在这里按当前状态重算一次：它只管缩放、页度量这些所有页共同的参数。
     //   内容是否变了由 PageScene 的根判断；两者分开之后，新增一种画法只需要在场景里
     //   加一项，不必再往这里的清单上补一项。
-    render_.pages.setSignature(rasterSignatureNow());
+    impl_->render_.pages.setSignature(rasterSignatureNow());
     // 光栅那一组由 drawPage 累加，末尾一次性上报。
-    raster_glyphs_ = 0;
-    raster_glyph_bounds_ms_ = 0.0;
-    raster_fill_ms_ = 0.0;
-    raster_glyph_ms_ = 0.0;
+    impl_->raster_glyphs_ = 0;
+    impl_->raster_glyph_bounds_ms_ = 0.0;
+    impl_->raster_fill_ms_ = 0.0;
+    impl_->raster_glyph_ms_ = 0.0;
 
-    const int total_pages = std::max(1, stats_.page_count);
+    const int total_pages = std::max(1, impl_->stats_.page_count);
     if (first_page < 0) first_page = 0;
     if (first_page > total_pages - 1) first_page = total_pages - 1;
     count = std::max(1, std::min(count, total_pages - first_page));
     count = std::min(count, 64);  // 防御：异常文档别把窗口撑爆
 
-    win_first_page_ = first_page;
-    win_page_count_ = count;
+    impl_->win_first_page_ = first_page;
+    impl_->win_page_count_ = count;
 
     // 场景在这里按页构建；新旧两版一比就知道哪几项变了、脏矩形在哪。
     //   旧实现用页/行/表/浮动图四组指纹分别回答"哪里变了"，现在只剩一份场景。
-    edit_stats_.dirty_page_count = 0;
-    edit_stats_.scene_built_pages = 0;
-    edit_stats_.scene_reused_pages = 0;
-    last_dirty_pages_.clear();
+    impl_->edit_stats_.dirty_page_count = 0;
+    impl_->edit_stats_.scene_built_pages = 0;
+    impl_->edit_stats_.scene_reused_pages = 0;
+    impl_->last_dirty_pages_.clear();
     FrameDirty led;
     tm.setup_end = Clock::now();
 
@@ -355,19 +356,19 @@ void EditorEngine::presentInternal(int first_page, int count) {
     syncOverlayLayers(first_page, count, &led);
     // 窗口外的页不留覆盖账：它记的是"上一拍这一页叠了什么"，而那一页已经不在画布上。
     //   留着的话，读 pageRgba(窗口外的页) 会得到一个过期光标 —— 探针正是那么读的。
-    render_.pages.clearOverlaysOutside(first_page, count);
+    impl_->render_.pages.clearOverlaysOutside(first_page, count);
     tm.overlay_end = Clock::now();
 
     // 三、记账。
-    edit_stats_.repainted_pixels = led.px;
-    stats_.painted_glyphs = raster_glyphs_;
-    edit_stats_.frame_w = frameWidth();
-    edit_stats_.frame_h = frameHeight();
-    edit_stats_.repainted_x = led.any ? static_cast<int>(std::floor(led.ux0)) : 0;
-    edit_stats_.repainted_y = led.any ? static_cast<int>(std::floor(led.uy0)) : 0;
-    edit_stats_.repainted_w = led.any ? static_cast<int>(std::ceil(led.ux1 - led.ux0)) : 0;
-    edit_stats_.repainted_h = led.any ? static_cast<int>(std::ceil(led.uy1 - led.uy0)) : 0;
-    std::sort(last_dirty_pages_.begin(), last_dirty_pages_.end());
+    impl_->edit_stats_.repainted_pixels = led.px;
+    impl_->stats_.painted_glyphs = impl_->raster_glyphs_;
+    impl_->edit_stats_.frame_w = frameWidth();
+    impl_->edit_stats_.frame_h = frameHeight();
+    impl_->edit_stats_.repainted_x = led.any ? static_cast<int>(std::floor(led.ux0)) : 0;
+    impl_->edit_stats_.repainted_y = led.any ? static_cast<int>(std::floor(led.uy0)) : 0;
+    impl_->edit_stats_.repainted_w = led.any ? static_cast<int>(std::ceil(led.ux1 - led.ux0)) : 0;
+    impl_->edit_stats_.repainted_h = led.any ? static_cast<int>(std::ceil(led.uy1 - led.uy0)) : 0;
+    std::sort(impl_->last_dirty_pages_.begin(), impl_->last_dirty_pages_.end());
     tm.ledger_end = Clock::now();
 
     // 四、光标与表单读数，以及这一拍的分段账。
@@ -375,36 +376,36 @@ void EditorEngine::presentInternal(int first_page, int count) {
     tm.caret_end = Clock::now();
 
     const double paint_ms = spanMs(tm.t0, tm.caret_end);
-    stats_.paint_ms = paint_ms;
-    stats_.paint_fill_ms = raster_fill_ms_;
-    stats_.paint_glyph_ms = raster_glyph_ms_;
+    impl_->stats_.paint_ms = paint_ms;
+    impl_->stats_.paint_fill_ms = impl_->raster_fill_ms_;
+    impl_->stats_.paint_glyph_ms = impl_->raster_glyph_ms_;
     // 记账那一笔含在字形时间里，这里只是把它单独报出来（口径见 EngineStats）。
     //   取数的时机在整页循环之后、各页位图重置记账之前 —— 与 painted_glyphs 同一份账。
-    stats_.paint_glyph_bounds_ms = raster_glyph_bounds_ms_;
+    impl_->stats_.paint_glyph_bounds_ms = impl_->raster_glyph_bounds_ms_;
     // 减掉前两段，剩下的就是"脏矩形记账 + 导出准备"这一段 —— 比再插一个计时点更不容易漏。
-    stats_.paint_present_ms = std::max(0.0, paint_ms - raster_fill_ms_ - raster_glyph_ms_);
-    stats_.paint_pre_ms = spanMs(tm.t0, tm.setup_end);
-    stats_.paint_swap_ms = spanMs(tm.setup_end, tm.raster_end);
-    stats_.paint_transient_ms = spanMs(tm.raster_end, tm.overlay_end);
-    stats_.paint_overlay_ms = spanMs(tm.overlay_end, tm.ledger_end);
-    stats_.paint_ledger_ms = spanMs(tm.ledger_end, tm.caret_end);
-    stats_.paint_report_ms = msSince(tm.caret_end);
-    stats_.frame_width = frameWidth();
-    stats_.frame_height = frameHeight();
-    edit_stats_.paint_ms = paint_ms;
-    edit_stats_.total_pages = total_pages;
-    edit_stats_.window_pages = count;
-    edit_stats_.window_first_page = first_page;
+    impl_->stats_.paint_present_ms = std::max(0.0, paint_ms - impl_->raster_fill_ms_ - impl_->raster_glyph_ms_);
+    impl_->stats_.paint_pre_ms = spanMs(tm.t0, tm.setup_end);
+    impl_->stats_.paint_swap_ms = spanMs(tm.setup_end, tm.raster_end);
+    impl_->stats_.paint_transient_ms = spanMs(tm.raster_end, tm.overlay_end);
+    impl_->stats_.paint_overlay_ms = spanMs(tm.overlay_end, tm.ledger_end);
+    impl_->stats_.paint_ledger_ms = spanMs(tm.ledger_end, tm.caret_end);
+    impl_->stats_.paint_report_ms = msSince(tm.caret_end);
+    impl_->stats_.frame_width = frameWidth();
+    impl_->stats_.frame_height = frameHeight();
+    impl_->edit_stats_.paint_ms = paint_ms;
+    impl_->edit_stats_.total_pages = total_pages;
+    impl_->edit_stats_.window_pages = count;
+    impl_->edit_stats_.window_first_page = first_page;
     // 合计只算这一拍真正发生过的段：排版账是"最近一次"的，没有重排的这一拍不能把它加进来，
     //   否则光标闪烁会每次多报一次排版耗时。
-    edit_stats_.total_ms = paint_ms;
-    if (edit_stats_.layout_ran) {
-        edit_stats_.total_ms += edit_stats_.layout_ms + edit_stats_.page_fp_ms;
+    impl_->edit_stats_.total_ms = paint_ms;
+    if (impl_->edit_stats_.layout_ran) {
+        impl_->edit_stats_.total_ms += impl_->edit_stats_.layout_ms + impl_->edit_stats_.page_fp_ms;
     }
 
     // 字形缓存的预算与占用（Skia 的全局 strike 缓存）。
-    stats_.glyph_cache_bytes = font_owner_.glyphCacheUsedBytes();
-    stats_.glyph_cache_limit = font_owner_.glyphCacheBudgetBytes();
+    impl_->stats_.glyph_cache_bytes = impl_->font_owner_.glyphCacheUsedBytes();
+    impl_->stats_.glyph_cache_limit = impl_->font_owner_.glyphCacheBudgetBytes();
 }
 
 /**
@@ -435,9 +436,9 @@ void EditorEngine::noteFrameDirty(FrameDirty* led, int page, const Rect& r, int 
         led->ux1 = std::max(led->ux1, r.x + r.w);
         led->uy1 = std::max(led->uy1, wy + r.h);
     }
-    if (std::find(last_dirty_pages_.begin(), last_dirty_pages_.end(), page) ==
-        last_dirty_pages_.end()) {
-        last_dirty_pages_.push_back(page);
+    if (std::find(impl_->last_dirty_pages_.begin(), impl_->last_dirty_pages_.end(), page) ==
+        impl_->last_dirty_pages_.end()) {
+        impl_->last_dirty_pages_.push_back(page);
     }
 }
 
@@ -450,10 +451,10 @@ void EditorEngine::noteFrameDirty(FrameDirty* led, int page, const Rect& r, int 
  * @return 输入键
  */
 uint64_t EditorEngine::sceneInputKey(const RenderInput& in) const {
-    uint64_t key = render_.pages.signature();
-    key = fnvMix(key, static_cast<uint64_t>(mode_));
-    for (int ci = 0; ci < controls_.size(); ++ci) {
-        key = fnvMix(key, controls_.at(ci).read_only ? 1ull : 0ull);
+    uint64_t key = impl_->render_.pages.signature();
+    key = fnvMix(key, static_cast<uint64_t>(impl_->mode_));
+    for (int ci = 0; ci < impl_->controls_.size(); ++ci) {
+        key = fnvMix(key, impl_->controls_.at(ci).read_only ? 1ull : 0ull);
     }
     key = fnvMix(key, static_cast<uint64_t>(in.float_preview.id));
     key = fnvMixFloat(key, in.float_preview.dx_pt);
@@ -475,41 +476,41 @@ uint64_t EditorEngine::sceneInputKey(const RenderInput& in) const {
  */
 void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_key,
                                      const RenderInput& in, FrameDirty* led) {
-    const float density = cfg_.density;
+    const float density = impl_->cfg_.density;
     const int page_px_w = pagePxWidth();
     const int page_px_h = pagePxHeight();
     const int step = page_px_h + pageGapPx();
-    const Rect page_bounds{0.0f, 0.0f, cfg_.page.width_pt, cfg_.page.height_pt};
+    const Rect page_bounds{0.0f, 0.0f, impl_->cfg_.page.width_pt, impl_->cfg_.page.height_pt};
     int rastered = 0;
     double scene_ms = 0.0;
     double diff_ms = 0.0;
     for (int i = 0; i < count; ++i) {
         const int page = first_page + i;
-        const PageSlot* prev_slot = render_.pages.find(page);
+        const PageSlot* prev_slot = impl_->render_.pages.find(page);
         PageScene scene;
-        if (!layout_pending_ && prev_slot != nullptr && prev_slot->scene != nullptr &&
+        if (!impl_->layout_pending_ && prev_slot != nullptr && prev_slot->scene != nullptr &&
             prev_slot->scene_input_key == scene_key) {
             scene = *prev_slot->scene;
-            ++edit_stats_.scene_reused_pages;
+            ++impl_->edit_stats_.scene_reused_pages;
         } else {
             const auto t_scene = Clock::now();
-            scene = render_.buildScene(in, page);
+            scene = impl_->render_.buildScene(in, page);
             // 场景构建本身也要计时：全篇重排那一拍通常所有页都新鲜，若只在"不新鲜"分支累加，
             //   统计会读成 0，看起来像这一项已经不干活了。
             scene_ms += msSince(t_scene);
-            ++edit_stats_.scene_built_pages;
+            ++impl_->edit_stats_.scene_built_pages;
         }
-        if (render_.pages.fresh(page, scene, page_px_w, page_px_h)) continue;
+        if (impl_->render_.pages.fresh(page, scene, page_px_w, page_px_h)) continue;
         ++rastered;
-        ++edit_stats_.dirty_page_count;
+        ++impl_->edit_stats_.dirty_page_count;
 
         const bool has_prev = prev_slot != nullptr && prev_slot->valid &&
-                              prev_slot->raster_sig == render_.pages.signature() &&
+                              prev_slot->raster_sig == impl_->render_.pages.signature() &&
                               prev_slot->px.width() == page_px_w &&
                               prev_slot->px.height() == page_px_h;
         bool vertical = false;
-        for (int k : layout_service_.layout.linesOnPage(page)) {
-            if (layout_service_.layout.lines[static_cast<size_t>(k)].vertical) {
+        for (int k : impl_->layout_service_.layout.linesOnPage(page)) {
+            if (impl_->layout_service_.layout.lines[static_cast<size_t>(k)].vertical) {
                 vertical = true;
                 break;
             }
@@ -528,8 +529,8 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
                 led, page,
                 Rect{0.0f, 0.0f, static_cast<float>(page_px_w), static_cast<float>(page_px_h)},
                 first_page, step);
-            edit_stats_.band_y0 = 0;
-            edit_stats_.band_y1 = page_px_h;
+            impl_->edit_stats_.band_y0 = 0;
+            impl_->edit_stats_.band_y1 = page_px_h;
         } else if (scene_diff.band_hi_pt > scene_diff.band_lo_pt) {
             rasterPageInto(page, &scene_diff.band_lo_pt, &scene_diff.band_hi_pt, nullptr);
             // 取整口径与 notePageDirty 的取整完全一致（floor 起点 / ceil 终点）：
@@ -540,8 +541,8 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
             noteFrameDirty(led, page,
                            Rect{0.0f, y0, static_cast<float>(page_px_w), std::max(1.0f, y1 - y0)},
                            first_page, step);
-            edit_stats_.band_y0 = static_cast<int>(y0);
-            edit_stats_.band_y1 = static_cast<int>(y1);
+            impl_->edit_stats_.band_y0 = static_cast<int>(y0);
+            impl_->edit_stats_.band_y1 = static_cast<int>(y1);
         } else {
             // root 变了却没有可用的差异：保守起见整页重画，不能停在旧像素上。
             rasterPageInto(page, nullptr, nullptr, &scene);
@@ -549,20 +550,20 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
                 led, page,
                 Rect{0.0f, 0.0f, static_cast<float>(page_px_w), static_cast<float>(page_px_h)},
                 first_page, step);
-            edit_stats_.band_y0 = 0;
-            edit_stats_.band_y1 = page_px_h;
+            impl_->edit_stats_.band_y0 = 0;
+            impl_->edit_stats_.band_y1 = page_px_h;
         }
-        PageSlot& slot = render_.pages.at(page);
+        PageSlot& slot = impl_->render_.pages.at(page);
         slot.scene = std::make_shared<PageScene>(std::move(scene));
         slot.scene_input_key = scene_key;
-        slot.raster_sig = render_.pages.signature();
+        slot.raster_sig = impl_->render_.pages.signature();
         slot.valid = true;
     }
-    edit_stats_.repainted_pages = rastered;
+    impl_->edit_stats_.repainted_pages = rastered;
     // 这一项记"构建场景 + 比新旧两版"的耗时。字段名沿用旧的 page_fp_ms，
     //   宿主与探针的面板不必跟着改。
-    stats_.page_fp_ms = scene_ms + diff_ms;
-    edit_stats_.page_fp_ms = scene_ms + diff_ms;
+    impl_->stats_.page_fp_ms = scene_ms + diff_ms;
+    impl_->edit_stats_.page_fp_ms = scene_ms + diff_ms;
     // 淘汰放在所有光栅之后：这一拍用到的页一页都不能丢，窗口外再按距离释放。
     trimPageCache(first_page, count);
 }
@@ -580,7 +581,7 @@ void EditorEngine::syncOverlayLayers(int first_page, int count, FrameDirty* led)
     const int step = pagePxHeight() + pageGapPx();
     for (int i = 0; i < count; ++i) {
         const int page = first_page + i;
-        PageSlot* slot = render_.pages.find(page);
+        PageSlot* slot = impl_->render_.pages.find(page);
         if (slot == nullptr) continue;
         OverlayScene now;
         collectTransient(page, &now);
@@ -615,24 +616,24 @@ void EditorEngine::syncOverlayLayers(int first_page, int count, FrameDirty* led)
 void EditorEngine::recordCaretStats() {
     int caret_page = -1;
     const Rect cr = caretRectPx(&caret_page);
-    edit_stats_.caret_flow = edit_session_.caret.position().flow;
-    edit_stats_.caret_line_aff = caretLineAffinity();
+    impl_->edit_stats_.caret_flow = impl_->edit_session_.caret.position().flow;
+    impl_->edit_stats_.caret_line_aff = caretLineAffinity();
     {
         const Range sel_now = selection();
-        edit_stats_.selection_anchor = sel_now.anchor;
-        edit_stats_.selection_focus = sel_now.focus;
+        impl_->edit_stats_.selection_anchor = sel_now.anchor;
+        impl_->edit_stats_.selection_focus = sel_now.focus;
     }
-    edit_stats_.caret_vertical = caretVertical();
-    edit_stats_.caret_block_reversed = caretBlockReversed();
-    edit_stats_.caret_page = edit_session_.caret.caretPage();
+    impl_->edit_stats_.caret_vertical = caretVertical();
+    impl_->edit_stats_.caret_block_reversed = caretBlockReversed();
+    impl_->edit_stats_.caret_page = impl_->edit_session_.caret.caretPage();
     // 光标只在可插入位置上现形：表单模式的控件之外、只读模式里一律不画（见 caretInsertable）。
     //   选中图片时也不画：那是一条对象选区，文本光标留着只会叠在图的右边线上，
     //   把把手盖住（那一段既看不清也点不准）。
-    edit_stats_.caret_visible = (caretShown() && cr.w > 0.0f);
-    edit_stats_.caret_x_px = static_cast<int>(cr.x);
-    edit_stats_.caret_y_px = static_cast<int>(cr.y);
-    edit_stats_.caret_w_px = static_cast<int>(cr.w);
-    edit_stats_.caret_h_px = static_cast<int>(cr.h);
+    impl_->edit_stats_.caret_visible = (caretShown() && cr.w > 0.0f);
+    impl_->edit_stats_.caret_x_px = static_cast<int>(cr.x);
+    impl_->edit_stats_.caret_y_px = static_cast<int>(cr.y);
+    impl_->edit_stats_.caret_w_px = static_cast<int>(cr.w);
+    impl_->edit_stats_.caret_h_px = static_cast<int>(cr.h);
     (void)caret_page;
 
     // 表单
@@ -640,19 +641,19 @@ void EditorEngine::recordCaretStats() {
     //   与编辑归属同一口径（focusedControlIndex），两者永远不会互相矛盾。
     // 例外是点画布带进来的归属提示：共享边界上它比"最内层"更准，走同一个
     //   focusedControlIndex（面板/探针看到的必须与实际落笔的字段一致）。
-    edit_stats_.edit_mode = static_cast<int>(mode_);
-    edit_stats_.caret_control = focusedControlIndex();
-    edit_stats_.blocked_edits = rejections_.count;
-    edit_stats_.caret_index = edit_session_.caret.cpAtFlow(caret());
-    for (int i = 0; i < edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size());
+    impl_->edit_stats_.edit_mode = static_cast<int>(impl_->mode_);
+    impl_->edit_stats_.caret_control = focusedControlIndex();
+    impl_->edit_stats_.blocked_edits = impl_->rejections_.count;
+    impl_->edit_stats_.caret_index = impl_->edit_session_.caret.cpAtFlow(caret());
+    for (int i = 0; i < impl_->edit_session_.caret.caretBlock() && i < static_cast<int>(blocks().size());
          ++i) {
-        edit_stats_.caret_index += blocks()[static_cast<size_t>(i)].cp_text.size();
+        impl_->edit_stats_.caret_index += blocks()[static_cast<size_t>(i)].cp_text.size();
     }
 
     // 本轮有没有重排：只有呈现这一步能回答，所以这一格仍在这里结算。数字本身由
     //   relayout() 发布，这里不改写 —— 它们是"最近一次排版"的账，不是"这一拍"的。
-    edit_stats_.layout_ran = layout_pending_;
-    if (layout_pending_) layout_pending_ = false;
+    impl_->edit_stats_.layout_ran = impl_->layout_pending_;
+    if (impl_->layout_pending_) impl_->layout_pending_ = false;
 }
 
 /**
@@ -665,7 +666,7 @@ void EditorEngine::recordCaretStats() {
 void EditorEngine::collectTransient(int page, OverlayScene* out) const {
     out->items.clear();
     // 配色指纹：这三色决定覆盖项画出来的像素。光标色变了而矩形没变时，靠它判这一页脏。
-    const Color colors[3] = {cfg_.selection_color, cfg_.image_mark, cfg_.caret_color};
+    const Color colors[3] = {impl_->cfg_.selection_color, impl_->cfg_.image_mark, impl_->cfg_.caret_color};
     out->style = kFnvBasis;
     for (const Color& c : colors) {
         out->style = fnvMix(out->style, c.r);
@@ -695,8 +696,8 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
     // 连页接缝：上一条带里越过带底的选区与光标，在本带顶部还有一半。
     //   两带各画自己那半，与内容的补画是同一条规则 —— 否则接缝上会出现
     //   "字补上了、底色高亮只到一半"。
-    if (cfg_.page.continuous && page > 0) {
-        const float slab_px = cfg_.page.slabHeightPt() * cfg_.density;
+    if (impl_->cfg_.page.continuous && page > 0) {
+        const float slab_px = impl_->cfg_.page.slabHeightPt() * impl_->cfg_.density;
         const float ph = static_cast<float>(pagePxHeight());
         for (const PageRect& pr : selectionRectsPxIn(page - 1, 1)) {
             const float bot = pr.r_pt.y + pr.r_pt.h;
@@ -725,29 +726,29 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
  *   它从来没被写进任何持久位图里。
  */
 const uint8_t* EditorEngine::pageDisplayPixels(int page) const {
-    const PageSlot* pb = render_.pages.find(page);
+    const PageSlot* pb = impl_->render_.pages.find(page);
     if (pb == nullptr || !pb->valid) return nullptr;
     if (pb->px.width() != pagePxWidth() || pb->px.height() != pagePxHeight()) return nullptr;
     if (pb->overlay.items.empty()) return pb->px.data();
 
     const int pw = pb->px.width();
     const int ph = pb->px.height();
-    if (page_export_.width() != pw || page_export_.height() != ph) {
-        page_export_.reset(pw, ph);
-        page_export_.shareFonts(font_owner_);
+    if (impl_->page_export_.width() != pw || impl_->page_export_.height() != ph) {
+        impl_->page_export_.reset(pw, ph);
+        impl_->page_export_.shareFonts(impl_->font_owner_);
     }
-    page_export_.blitFrom(pb->px, Rect{0.0f, 0.0f, static_cast<float>(pw), static_cast<float>(ph)},
+    impl_->page_export_.blitFrom(pb->px, Rect{0.0f, 0.0f, static_cast<float>(pw), static_cast<float>(ph)},
                           0, 0);
     for (const OverlayItem& it : pb->overlay.items) {
         if (it.layer == OverlayLayer::Selection) {
-            page_export_.blendRect(it.rect, cfg_.selection_color);
+            impl_->page_export_.blendRect(it.rect, impl_->cfg_.selection_color);
         } else if (it.layer == OverlayLayer::ImageUi) {
-            page_export_.fillRect(it.rect, cfg_.image_mark);
+            impl_->page_export_.fillRect(it.rect, impl_->cfg_.image_mark);
         } else if (it.layer == OverlayLayer::Caret) {
-            page_export_.fillRect(it.rect, cfg_.caret_color);
+            impl_->page_export_.fillRect(it.rect, impl_->cfg_.caret_color);
         }
     }
-    return page_export_.data();
+    return impl_->page_export_.data();
 }
 
 /**
@@ -763,18 +764,18 @@ void EditorEngine::assembleWindow(bool with_transient, Bitmap* out) const {
     const int fw = pagePxWidth();
     const int fh = frameHeight();
     out->reset(fw, fh);
-    out->shareFonts(font_owner_);
-    out->clear(cfg_.background);
+    out->shareFonts(impl_->font_owner_);
+    out->clear(impl_->cfg_.background);
     const int ph = pagePxHeight();
     const int step = ph + pageGapPx();
     const size_t row_bytes = static_cast<size_t>(fw) * 4u;
-    for (int i = 0; i < win_page_count_; ++i) {
-        const int page = win_first_page_ + i;
+    for (int i = 0; i < impl_->win_page_count_; ++i) {
+        const int page = impl_->win_first_page_ + i;
         const uint8_t* src = nullptr;
         if (with_transient) {
             src = pageDisplayPixels(page);
         } else {
-            const PageSlot* slot = render_.pages.find(page);
+            const PageSlot* slot = impl_->render_.pages.find(page);
             if (slot != nullptr && slot->valid) src = slot->px.data();
         }
         if (src == nullptr) continue;
@@ -793,7 +794,7 @@ void EditorEngine::repaintAfterEdit() {
     //   像素，画布停在旧排版上）。
     //   该不变量属于引擎：放在宿主里就成了补救路径，而补救路径本身会引入记账歧义。
     //   顺带重置闪烁相位，符合输入法/编辑器的常见手感。
-    edit_session_.caret_visible = true;
+    impl_->edit_session_.caret_visible = true;
     // 编辑之后尺寸预览作废：文档已经按提交后的样子重排，再留一个旧框只会画错位置。
     clearImageResizePreview();
     repaint();

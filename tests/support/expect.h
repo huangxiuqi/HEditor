@@ -1,7 +1,7 @@
 /**
  * 判据的公共断言口与文档装载口。
  *
- * 三个判据 TU 各自写过一份 expectTrue / expectNear 与计数，一份东西三处维护 —— 改一处忘两处。
+ * 两份判据 TU 各自写过一份 expectTrue / expectNear 与计数，一份东西两处维护 —— 改一处忘一处。
  * 这里收成一份。openDoc 也放这里：它把"装文档"固定成产品的那条路（序列化 → loadDocument），
  * 判据没有第二个办法把一棵树塞进引擎。
  */
@@ -12,7 +12,7 @@
 #include <string>
 
 #include "core/doc/api/serialize.h"
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
 
 namespace testutil {
 

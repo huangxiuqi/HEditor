@@ -1,7 +1,7 @@
 // 由 scripts/gen_payloads.py 生成，勿手改。
 //
 // 来源：docs/api/payloads.json（C++ 写出代码的投影）。
-// 用途：pk::checked 拿它比对运行时写出的顶层键 —— 见 src/core/engine/payload_schema.h。
+// 用途：pk::checked 拿它比对运行时写出的顶层键 —— 见 src/core/engine/api/payload_schema.h。
 #pragma once
 
 #include <iterator>

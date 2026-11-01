@@ -5,7 +5,8 @@
  * 所以口径是尽量多、尽量直白，不做取舍。
  */
 
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/engine_impl.h"
 
 #include "core/utils/api/hash.h"
 #include "core/utils/api/time.h"
@@ -23,16 +24,16 @@ std::string EditorEngine::describeControls() const {
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(2);
-    os << "edit-mode=" << editModeName(mode_) << "  controls=" << controls_.size()
-       << "  blocked-edits=" << rejections_.count << "\n";
-    for (int i = 0; i < controls_.size(); ++i) {
-        const Control& c = controls_.at(i);
+    os << "edit-mode=" << editModeName(impl_->mode_) << "  controls=" << impl_->controls_.size()
+       << "  blocked-edits=" << impl_->rejections_.count << "\n";
+    for (int i = 0; i < impl_->controls_.size(); ++i) {
+        const Control& c = impl_->controls_.at(i);
         os << "  #" << i << " " << controlKindName(c.kind) << " id=" << (c.id.empty() ? "-" : c.id)
            << " range=[" << c.range.start << "," << c.range.end << ")"
            << (c.read_only ? " read-only" : " editable") << " depth=" << c.depth
            << " parent=" << c.parent << " boxes=" << controlRects(i).size() << "\n";
     }
-    os << "  caret-control=" << (controls_.empty() ? -1 : innermostControlAt(caretFlowPos()))
+    os << "  caret-control=" << (impl_->controls_.empty() ? -1 : innermostControlAt(caretFlowPos()))
        << "\n";
     return os.str();
 }
@@ -45,10 +46,10 @@ std::string EditorEngine::describeCaret() const {
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(3);
-    os << "caret: flow=" << caret() << " 全文下标=" << edit_stats_.caret_index
+    os << "caret: flow=" << caret() << " 全文下标=" << impl_->edit_stats_.caret_index
        << " 全文码点=" << documentCodepoints() << "\n";
 
-    const LineBox* lb = edit_session_.caret.findLineFor(caret());
+    const LineBox* lb = impl_->edit_session_.caret.findLineFor(caret());
     if (!lb) {
         os << "  找不到行盒（该段没有可排内容）\n";
         return os.str();
@@ -66,7 +67,7 @@ std::string EditorEngine::describeCaret() const {
     if (lb->clusters.size() > 12) os << " ...";
     os << "\n";
     os << "  本偏移的沿轴位置="
-       << lb->offsetAtSide(static_cast<uint32_t>(edit_session_.caret.cpAtFlow(caret())),
+       << lb->offsetAtSide(static_cast<uint32_t>(impl_->edit_session_.caret.cpAtFlow(caret())),
                            caretSide())
        << " pt\n";
 

@@ -19,8 +19,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "core/engine/engine.h"
-#include "core/engine/payload_schema.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/api/payload_schema.h"
 #include "core/utils/api/api_codes.h"
 #include "core/utils/api/utf8.h"
 

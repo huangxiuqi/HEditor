@@ -35,7 +35,7 @@
 #include "core/doc/api/para_format.h"
 #include "core/doc/api/section_spec.h"
 #include "core/doc/api/subtree.h"
-#include "core/doc/control_spec.h"
+#include "core/doc/api/control_spec.h"
 #include "core/utils/api/utf8.h"
 
 namespace heditor::doc {

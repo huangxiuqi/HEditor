@@ -39,7 +39,7 @@ const waived = new Map();
 for (const name of files) {
   const text = fs.readFileSync(path.join(DIR, name), 'utf8');
   const lines = text.split('\n');
-  // 节边界：if (runSection(N))。没有分节的 TU（doc/shaping/feature）整份算一节 0。
+  // 节边界：if (runSection(N))。没有分节的 TU（doc/shaping）整份算一节 0。
   const marks = [];
   lines.forEach((l, i) => {
     const m = l.match(/if \(runSection\((\d+)\)\)/);

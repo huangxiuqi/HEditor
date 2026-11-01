@@ -5,10 +5,11 @@
  * 不参与正常编辑 —— 混在编辑代码里会让"这段到底跑不跑"变得不清楚。
  */
 
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/engine_impl.h"
 
 #include "core/engine/page_raster.h"
-#include "core/engine/payload_schema.h"
+#include "core/engine/api/payload_schema.h"
 
 #include "core/utils/api/hash.h"
 #include "core/utils/api/time.h"
@@ -405,7 +406,7 @@ std::string EditorEngine::auditFrameJson() {
     Bitmap before;
     assembleWindow(true, &before);
 
-    render_.pages.clear();
+    impl_->render_.pages.clear();
     repaint();
 
     Bitmap after;
@@ -427,7 +428,7 @@ std::string EditorEngine::auditBaseJson() {
     Bitmap before;
     assembleWindow(false, &before);
 
-    render_.pages.clear();
+    impl_->render_.pages.clear();
     repaint();
 
     Bitmap after;
@@ -449,12 +450,12 @@ std::string EditorEngine::auditBaseJson() {
 std::string EditorEngine::auditPageJson(int page) {
     const int pw = pagePxWidth();
     const int ph = pagePxHeight();
-    const PageSlot* pb = render_.pages.find(page);
+    const PageSlot* pb = impl_->render_.pages.find(page);
     if (pb == nullptr || !pb->valid || pb->px.width() != pw || pb->px.height() != ph) {
         return pk::checked(pk::audit_page::kSpec, "{\"diff\":-1,\"cached\":0}");
     }
     Bitmap ref(pw, ph);
-    ref.shareFonts(font_owner_);
+    ref.shareFonts(impl_->font_owner_);
     // 耗时与字形数都走出参，这里传空 —— 取证不记账，也就没有"先存后还"这一步。
     BitmapSink sink(ref);
     drawPage(sink, renderInput(), page, nullptr, nullptr, nullptr);
@@ -526,8 +527,8 @@ EditorEngine::TableAudit EditorEngine::auditTablesDetail() const {
     };
     std::vector<Ref> refs;
 
-    for (size_t ti = 0; ti < projection_.tables.size(); ++ti) {
-        const LayoutTable& t = projection_.tables[ti];
+    for (size_t ti = 0; ti < impl_->projection_.tables.size(); ++ti) {
+        const LayoutTable& t = impl_->projection_.tables[ti];
         for (const LayoutCell& c : t.cells) {
             const int ci = static_cast<int>(refs.size());
             ++a.cells;
@@ -570,12 +571,12 @@ EditorEngine::TableAudit EditorEngine::auditTablesDetail() const {
 
     // 文档最后一块可以没有结束标记（末尾未结束），格里的块不行：缺了它这一格就会与
     //   下一格并成一段。
-    const bool marks_known = projection_.block_src.size() == blocks().size();
+    const bool marks_known = impl_->projection_.block_src.size() == blocks().size();
     if (marks_known) {
         for (int i = 0; i + 1 < n_blocks; ++i) {
             const size_t k = static_cast<size_t>(i);
             if (owner[k] < 0) continue;
-            if (projection_.block_src[k].mark == kInvalidNodeId) ++a.block_without_mark;
+            if (impl_->projection_.block_src[k].mark == kInvalidNodeId) ++a.block_without_mark;
         }
     }
     return a;
@@ -591,10 +592,10 @@ int EditorEngine::auditLayout() {
     // 对照必须与增量吃同一份输入：浮动图也是排版输入，漏掉它，有图的文档永远对不上 ——
     //   那会让这条审计在有图的场景里失去意义（永远非 0，于是没人看它）。
     LayoutResult ref;
-    layoutDocumentRangeWithTables(fonts_, blocks(), cfg_.page, projection_.tables, 0,
-                                  static_cast<int>(blocks().size()), freshReflowState(cfg_.page),
+    layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->projection_.tables, 0,
+                                  static_cast<int>(blocks().size()), freshReflowState(impl_->cfg_.page),
                                   nullptr, &ref, floatsForLayout());
-    return auditLayoutPair(layout_service_.layout, ref).total();
+    return auditLayoutPair(impl_->layout_service_.layout, ref).total();
 }
 
 std::string EditorEngine::auditLayoutJson() {
@@ -604,11 +605,11 @@ std::string EditorEngine::auditLayoutJson() {
 
     const auto t0 = Clock::now();
     LayoutResult ref;
-    layoutDocumentRangeWithTables(fonts_, blocks(), cfg_.page, projection_.tables, 0,
-                                  static_cast<int>(blocks().size()), freshReflowState(cfg_.page),
+    layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->projection_.tables, 0,
+                                  static_cast<int>(blocks().size()), freshReflowState(impl_->cfg_.page),
                                   nullptr, &ref, floatsForLayout());
     const double full_ms = msSince(t0);
-    const LayoutAudit a = auditLayoutPair(layout_service_.layout, ref);
+    const LayoutAudit a = auditLayoutPair(impl_->layout_service_.layout, ref);
 
     o << "{\"diff\":" << a.total();
     o << ",\"glyphDiff\":" << a.glyph_diff << ",\"lineDiff\":" << a.line_diff;
@@ -617,22 +618,22 @@ std::string EditorEngine::auditLayoutJson() {
     o << ",\"statsSame\":" << (a.stats_same ? "true" : "false");
     o << ",\"first\":{\"glyph\":" << a.glyph_first << ",\"line\":" << a.line_first
       << ",\"para\":" << a.para_first << "}";
-    o << ",\"glyphs\":" << layout_service_.layout.glyphs.size()
-      << ",\"lines\":" << layout_service_.layout.lines.size();
-    o << ",\"paras\":" << layout_service_.layout.para_index.size();
-    o << ",\"relaidParagraphs\":" << last_relaid_paragraphs_;
-    o << ",\"relaidLines\":" << last_relaid_lines_;
-    o << ",\"layoutWasFull\":" << (last_layout_full_ ? "true" : "false");
+    o << ",\"glyphs\":" << impl_->layout_service_.layout.glyphs.size()
+      << ",\"lines\":" << impl_->layout_service_.layout.lines.size();
+    o << ",\"paras\":" << impl_->layout_service_.layout.para_index.size();
+    o << ",\"relaidParagraphs\":" << impl_->last_relaid_paragraphs_;
+    o << ",\"relaidLines\":" << impl_->last_relaid_lines_;
+    o << ",\"layoutWasFull\":" << (impl_->last_layout_full_ ? "true" : "false");
     // 两个耗时都来自本次调用：curMs 是刚才那次增量续排，fullMs 是审计顺便做的
     // 全量重排 —— 分母与分子同源，不掺历史数字。
-    o << ",\"curMs\":" << layout_service_.layout.stats.layout_ms << ",\"fullMs\":" << full_ms;
+    o << ",\"curMs\":" << impl_->layout_service_.layout.stats.layout_ms << ",\"fullMs\":" << full_ms;
     o << "}";
     return pk::checked(pk::audit_layout::kSpec, o.str());
 }
 
 std::string EditorEngine::auditGlyphPagesJson() const {
-    const std::vector<PlacedGlyph>& gs = layout_service_.layout.glyphs;
-    const int pages = std::max(0, layout_service_.layout.stats.page_count);
+    const std::vector<PlacedGlyph>& gs = impl_->layout_service_.layout.glyphs;
+    const int pages = std::max(0, impl_->layout_service_.layout.stats.page_count);
     std::ostringstream o;
 
     // 参照物：一次全篇扫描，把每个字形登记到它自己声明的页上。
@@ -654,7 +655,7 @@ std::string EditorEngine::auditGlyphPagesJson() const {
     int missing = 0;
     int extra = 0;
     for (int p = 0; p < pages; ++p) {
-        const std::vector<int>& list = layout_service_.layout.glyphsOnPage(p);
+        const std::vector<int>& list = impl_->layout_service_.layout.glyphsOnPage(p);
         const int want = ref[static_cast<size_t>(p)];
         int wrong = 0;
         for (int k : list) {
@@ -679,29 +680,29 @@ std::string EditorEngine::auditGlyphPagesJson() const {
 
 int EditorEngine::auditCompile() const {
     // 没装载过文档就没有"全量编译"这个对照物，没有可比的东西。
-    if (!loaded_) return 0;
+    if (!impl_->loaded_) return 0;
     const FlowVisibility vis =
-        (mode_ == EditMode::Document) ? FlowVisibility::Design : FlowVisibility::Display;
+        (impl_->mode_ == EditMode::Document) ? FlowVisibility::Design : FlowVisibility::Display;
     // 全量投影作参照：验证增量续排留下的块流与从头投影逐字段一致。两边走同一实现，
     //   所以它查的是增量状态有没有漏更新，不承担"两条独立实现互证"的职责。
-    const doc::Projection full = doc::project(document(), sheet_, doc::ViewParams{vis});
+    const doc::Projection full = doc::project(document(), impl_->sheet_, doc::ViewParams{vis});
     // 段数不同就没法逐段对齐了：报一个大数（不是 1），让"哪里不符"一眼看得出来。
-    if (full.blocks.size() != projection_.blocks_full.size()) return 1000;
+    if (full.blocks.size() != impl_->projection_.blocks_full.size()) return 1000;
     int d = 0;
     for (size_t i = 0; i < full.blocks.size(); ++i) {
-        d += diffBlockSpec(projection_.blocks_full[i], full.blocks[i]);
+        d += diffBlockSpec(impl_->projection_.blocks_full[i], full.blocks[i]);
     }
     // 控件集合单独数一遍：它是产物的一次派生，而那次派生对"半截边界"是整对丢弃 ——
     //   一条静默降级。产物只错掉一枚边界时，块级差异常常小到看不出来，而界面上控件会
     //   整批消失（"字段没了"就是这么被放大出来的）。独立数一遍，让这一类差异可读。
     {
         const std::vector<ControlRange> want =
-            pairedControlRanges(full.blocks, projection_.block_flow);
-        if (want.size() != static_cast<size_t>(controls_.size())) {
+            pairedControlRanges(full.blocks, impl_->projection_.block_flow);
+        if (want.size() != static_cast<size_t>(impl_->controls_.size())) {
             ++d;
         } else {
             for (size_t i = 0; i < want.size(); ++i) {
-                const Control& got = controls_.at(static_cast<int>(i));
+                const Control& got = impl_->controls_.at(static_cast<int>(i));
                 if (got.range.start != want[i].start || got.range.end != want[i].end) ++d;
             }
         }
@@ -712,14 +713,14 @@ int EditorEngine::auditCompile() const {
     //   （与投影重算同一口径，刻意不共享代码），审计的价值就来自独立。
     {
         const doc::FlowIndex idx(document(), vis);
-        for (size_t i = 0; i < projection_.block_src.size(); ++i) {
+        for (size_t i = 0; i < impl_->projection_.block_src.size(); ++i) {
             int seg_start = -1;
             if (i == 0) {
-                if (!idx.intervalOf(projection_.block_src[0].first, &seg_start, nullptr)) {
+                if (!idx.intervalOf(impl_->projection_.block_src[0].first, &seg_start, nullptr)) {
                     ++d;
                     continue;
                 }
-            } else if (!idx.intervalOf(projection_.block_src[i - 1].mark, nullptr, &seg_start)) {
+            } else if (!idx.intervalOf(impl_->projection_.block_src[i - 1].mark, nullptr, &seg_start)) {
                 ++d;
                 continue;
             }
@@ -729,7 +730,7 @@ int EditorEngine::auditCompile() const {
             //   进入这一格）就夹在两者之间。所以只要求它不越过这个元素的末尾：越过了
             //   说明段起点跑进了下一块的内容里。
             (void)lo;
-            if (!idx.intervalOf(projection_.block_src[i].first, &lo, &hi) || seg_start >= hi) {
+            if (!idx.intervalOf(impl_->projection_.block_src[i].first, &lo, &hi) || seg_start >= hi) {
                 ++d;
             }
         }
@@ -737,18 +738,18 @@ int EditorEngine::auditCompile() const {
         //   这一条是独立参照物 —— projection_.block_flow 由投影的游标累加而来，标记位置由流索引数出，
         //   两条路算同一个数。格边界少算一位、上游变长没跟上，都会在这里现形，而只看
         //   "段起点不越过首元素末尾"那一条是看不出来的。
-        if (projection_.block_flow.size() != projection_.block_src.size() ||
-            projection_.block_flow_span.size() != projection_.block_src.size()) {
+        if (impl_->projection_.block_flow.size() != impl_->projection_.block_src.size() ||
+            impl_->projection_.block_flow_span.size() != impl_->projection_.block_src.size()) {
             ++d;
         } else {
-            for (size_t i = 0; i < projection_.block_src.size(); ++i) {
-                if (projection_.block_src[i].mark == kInvalidNodeId) continue;
+            for (size_t i = 0; i < impl_->projection_.block_src.size(); ++i) {
+                if (impl_->projection_.block_src[i].mark == kInvalidNodeId) continue;
                 int mark_first = -1;
-                if (!idx.intervalOf(projection_.block_src[i].mark, &mark_first, nullptr)) {
+                if (!idx.intervalOf(impl_->projection_.block_src[i].mark, &mark_first, nullptr)) {
                     ++d;
                     continue;
                 }
-                if (projection_.block_flow[i] + projection_.block_flow_span[i] != mark_first) ++d;
+                if (impl_->projection_.block_flow[i] + impl_->projection_.block_flow_span[i] != mark_first) ++d;
             }
         }
     }
@@ -756,7 +757,7 @@ int EditorEngine::auditCompile() const {
 }
 
 std::string EditorEngine::auditCompileJson() {
-    if (!loaded_)
+    if (!impl_->loaded_)
         return pk::checked(pk::audit_compile::kSpec, "{\"diff\":0,\"note\":\"not-loaded\"}");
     const auto t0 = Clock::now();
     const int d = auditCompile();
@@ -765,8 +766,8 @@ std::string EditorEngine::auditCompileJson() {
     o.setf(std::ios::fixed);
     o.precision(3);
     // curMs 是本轮提交实际花在投影上的时间，fullMs 是这一次全量投影加自审的耗时。
-    o << "{\"diff\":" << d << ",\"paras\":" << projection_.blocks_full.size()
-      << ",\"curMs\":" << edit_stats_.rebuild_projection_ms << ",\"fullMs\":" << full_ms << "}";
+    o << "{\"diff\":" << d << ",\"paras\":" << impl_->projection_.blocks_full.size()
+      << ",\"curMs\":" << impl_->edit_stats_.rebuild_projection_ms << ",\"fullMs\":" << full_ms << "}";
     return pk::checked(pk::audit_compile::kSpec, o.str());
 }
 

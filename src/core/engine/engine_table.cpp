@@ -4,11 +4,12 @@
  * 结构操作全是"一批步骤 + 一次提交"，与插入表格同一条路；重排与重画由 AndRender 那一层
  * 统一补，所以这里没有第二套刷新逻辑。
  */
-#include "core/engine/engine.h"
+#include "core/engine/api/engine.h"
+#include "core/engine/engine_impl.h"
 
 #include "core/doc/api/table_ops.h"
 #include "core/engine/page_geometry.h"
-#include "core/engine/payload_schema.h"
+#include "core/engine/api/payload_schema.h"
 #include "core/utils/api/units.h"
 
 #include <cmath>
@@ -49,26 +50,26 @@ constexpr float kGridLineTolPt = 6.0f;
 }  // namespace
 
 bool EditorEngine::tableOp(TableOp op) {
-    if (!loaded_) return false;
+    if (!impl_->loaded_) return false;
     switch (op) {
         case TableOp::InsertRowAbove:
-            return edit_session_.edit.insertTableRow(false);
+            return impl_->edit_session_.edit.insertTableRow(false);
         case TableOp::InsertRowBelow:
-            return edit_session_.edit.insertTableRow(true);
+            return impl_->edit_session_.edit.insertTableRow(true);
         case TableOp::RemoveRow:
-            return edit_session_.edit.removeTableRow();
+            return impl_->edit_session_.edit.removeTableRow();
         case TableOp::InsertColumnLeft:
-            return edit_session_.edit.insertTableColumn(false);
+            return impl_->edit_session_.edit.insertTableColumn(false);
         case TableOp::InsertColumnRight:
-            return edit_session_.edit.insertTableColumn(true);
+            return impl_->edit_session_.edit.insertTableColumn(true);
         case TableOp::RemoveColumn:
-            return edit_session_.edit.removeTableColumn();
+            return impl_->edit_session_.edit.removeTableColumn();
         case TableOp::MergeCells:
-            return edit_session_.edit.mergeTableCells();
+            return impl_->edit_session_.edit.mergeTableCells();
         case TableOp::SplitCell:
-            return edit_session_.edit.splitTableCell();
+            return impl_->edit_session_.edit.splitTableCell();
         case TableOp::RemoveTable:
-            return edit_session_.edit.removeTableAtCaret();
+            return impl_->edit_session_.edit.removeTableAtCaret();
     }
     return false;
 }
@@ -81,8 +82,8 @@ bool EditorEngine::tableOpAndRender(TableOp op) {
 }
 
 bool EditorEngine::setCellSpec(const CellPatch& patch) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setCellSpec(patch);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.setCellSpec(patch);
 }
 
 bool EditorEngine::setCellSpecAndRender(const CellPatch& patch) {
@@ -93,8 +94,8 @@ bool EditorEngine::setCellSpecAndRender(const CellPatch& patch) {
 }
 
 bool EditorEngine::setRowSpec(const RowPatch& patch) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setRowSpec(patch);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.setRowSpec(patch);
 }
 
 bool EditorEngine::setRowSpecAndRender(const RowPatch& patch) {
@@ -105,8 +106,8 @@ bool EditorEngine::setRowSpecAndRender(const RowPatch& patch) {
 }
 
 bool EditorEngine::setTableSpec(const TablePatch& patch) {
-    if (!loaded_) return false;
-    return edit_session_.edit.setTableSpec(patch);
+    if (!impl_->loaded_) return false;
+    return impl_->edit_session_.edit.setTableSpec(patch);
 }
 
 bool EditorEngine::setTableSpecAndRender(const TablePatch& patch) {
@@ -126,11 +127,11 @@ std::string EditorEngine::tableGridJson(float x_pt_doc, float y_pt_doc) const {
     o.setf(std::ios::fixed);
     o.precision(2);
     const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{cfg_.density, pagePxHeight(), pageGapPx()});
+        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
     if (!ref.in_page) return pk::checked(pk::table_grid::kSpec, "{\"ok\":false}");
     const int page = ref.page;
     const float local_y = ref.local_pt;
-    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+    for (const PlacedTable& pt : impl_->layout_service_.layout.placed_tables) {
         if (pt.cellAtPt(page, x_pt_doc, local_y, kCellHitTolX, kCellHitTolY) == nullptr) continue;
         o << "{\"ok\":true,\"table\":" << pt.handle << ",\"page\":" << page << ",\"x\":" << pt.x
           << ",\"w\":" << pt.w << ",\"cols\":[";
@@ -158,11 +159,11 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
     if (col != nullptr) *col = 0;
     if (row != nullptr) *row = -1;
     const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{cfg_.density, pagePxHeight(), pageGapPx()});
+        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
     if (!ref.in_page) return false;
     const int page = ref.page;
     const float local_y = ref.local_pt;
-    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+    for (const PlacedTable& pt : impl_->layout_service_.layout.placed_tables) {
         if (x_pt_doc < pt.x - 1.0f || x_pt_doc > pt.x + pt.w + 1.0f) continue;
         if (!pt.hasRowsOnPage(page)) continue;
         // 列边界取最近的一条：col_x 是含首尾的绝对边界序列，1..n 都算 —— 最后一条是
@@ -201,7 +202,7 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
 }
 
 bool EditorEngine::tableColWidthsOf(uint64_t handle, std::vector<float>* widths) const {
-    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+    for (const PlacedTable& pt : impl_->layout_service_.layout.placed_tables) {
         if (pt.handle != handle) continue;
         if (pt.col_x.size() < 2) return false;
         widths->clear();
@@ -215,7 +216,7 @@ bool EditorEngine::tableColWidthsOf(uint64_t handle, std::vector<float>* widths)
 }
 
 bool EditorEngine::tableRowHeightOf(uint64_t handle, int row, float* h_pt) const {
-    for (const PlacedTable& pt : layout_service_.layout.placed_tables) {
+    for (const PlacedTable& pt : impl_->layout_service_.layout.placed_tables) {
         if (pt.handle != handle) continue;
         bool found = false;
         float sum = 0.0f;
@@ -247,11 +248,11 @@ float EditorEngine::tableRowShift(uint64_t handle, int row, float dy_pt) const {
 }
 
 bool EditorEngine::setTableColBoundary(uint64_t handle, int boundary, float dx_pt) {
-    if (!loaded_) return false;
+    if (!impl_->loaded_) return false;
     std::vector<float> widths;
     if (!tableColWidthsOf(handle, &widths)) return false;
     if (boundary < 1 || boundary > static_cast<int>(widths.size())) return false;
-    return edit_session_.edit.setTableGridCols(
+    return impl_->edit_session_.edit.setTableGridCols(
         handle, doc::shiftTableColumnBoundary(widths, boundary, dx_pt));
 }
 
@@ -263,10 +264,10 @@ bool EditorEngine::setTableColBoundaryAndRender(uint64_t handle, int boundary, f
 }
 
 bool EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy_pt) {
-    if (!loaded_) return false;
+    if (!impl_->loaded_) return false;
     float h0 = 0.0f;
     if (!tableRowHeightOf(handle, row, &h0)) return false;
-    return edit_session_.edit.setTableRowHeight(handle, row, doc::shiftTableRowHeight(h0, dy_pt));
+    return impl_->edit_session_.edit.setTableRowHeight(handle, row, doc::shiftTableRowHeight(h0, dy_pt));
 }
 
 bool EditorEngine::setTableRowBoundaryAndRender(uint64_t handle, int row, float dy_pt) {
@@ -277,9 +278,9 @@ bool EditorEngine::setTableRowBoundaryAndRender(uint64_t handle, int row, float 
 }
 
 bool EditorEngine::canTableOp(TableOp op) const {
-    if (!loaded_ || !session_ || !flow_.has_value()) return false;
+    if (!impl_->loaded_ || !impl_->session_ || !impl_->flow_.has_value()) return false;
     // 改结构是设计动作：表单模式与只读模式下表格是锁住的。
-    if (mode_ != EditMode::Document) return false;
+    if (impl_->mode_ != EditMode::Document) return false;
     const int at_block = caretBlock();
     const LayoutTable* table = nullptr;
     const LayoutCell* cell = layoutCellAt(at_block, &table);
@@ -290,7 +291,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
     if (!doc::cellRefOf(doc, static_cast<NodeId>(table->handle), cell->row, cell->cell, &ref)) {
         return false;
     }
-    const doc::FlowIndex& flow = *flow_;
+    const doc::FlowIndex& flow = *impl_->flow_;
 
     // 干跑：造一批步骤就知道成不成，与真正执行走的是同一批构造函数。
     switch (op) {
@@ -309,12 +310,12 @@ bool EditorEngine::canTableOp(TableOp op) const {
         case TableOp::MergeCells: {
             // 合并的主语是整格选区，不是光标所在那一格。
             std::vector<doc::CellRef> cells;
-            for (const CaretResolver::CellBlocks& cb : edit_session_.caret.cellBlocks()) {
+            for (const CaretResolver::CellBlocks& cb : impl_->edit_session_.caret.cellBlocks()) {
                 if (cb.empty() || cb.first < 0 ||
-                    cb.first >= static_cast<int>(projection_.blocks_full.size())) {
+                    cb.first >= static_cast<int>(impl_->projection_.blocks_full.size())) {
                     return false;
                 }
-                const CellNode* node = projection_.structure.cells_index.nodeAt(cb.first);
+                const CellNode* node = impl_->projection_.structure.cells_index.nodeAt(cb.first);
                 if (node == nullptr) return false;
                 const CellSlot& slot = node->slot;
                 doc::CellRef one;
@@ -333,7 +334,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
             if (!flow.intervalOf(static_cast<NodeId>(table->handle), &lo, &hi) || hi <= lo) {
                 return false;
             }
-            return doc::canEditRange(doc, mode_, Range{lo, hi}).allowed;
+            return doc::canEditRange(doc, impl_->mode_, Range{lo, hi}).allowed;
         }
     }
     return false;
@@ -343,7 +344,7 @@ std::string EditorEngine::tableStateJson() const {
     const int at_block = caretBlock();
     const LayoutTable* table = nullptr;
     const LayoutCell* cell = layoutCellAt(at_block, &table);
-    if (!loaded_ || !session_ || cell == nullptr || table == nullptr) {
+    if (!impl_->loaded_ || !impl_->session_ || cell == nullptr || table == nullptr) {
         std::ostringstream none;
         none << "{\"inTable\":0,\"rows\":0,\"cols\":0,\"widthPt\":-1,\"align\":0,\"headerRows\":0"
              << ",\"row\":0,\"rowHeader\":0,\"rowSplit\":0,\"rowBreak\":0,\"heightPt\":-1"
@@ -396,11 +397,11 @@ std::string EditorEngine::tableStateJson() const {
     int sel_lo_col = 0;
     int sel_hi_col = 0;
     bool sel_any = false;
-    for (const CaretResolver::CellBlocks& cb : edit_session_.caret.cellBlocks()) {
+    for (const CaretResolver::CellBlocks& cb : impl_->edit_session_.caret.cellBlocks()) {
         if (cb.empty()) continue;
         const int para = cb.first;
-        if (para < 0 || para >= static_cast<int>(projection_.blocks_full.size())) continue;
-        const CellNode* node = projection_.structure.cells_index.nodeAt(para);
+        if (para < 0 || para >= static_cast<int>(impl_->projection_.blocks_full.size())) continue;
+        const CellNode* node = impl_->projection_.structure.cells_index.nodeAt(para);
         if (node == nullptr) continue;
         const CellSlot& slot = node->slot;
         ++sel_cells;
