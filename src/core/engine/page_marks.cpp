@@ -167,13 +167,12 @@ void drawBreakMark(PageSink& target, float along, float cross, float size_pt, fl
  * 被两边同时判出去，于是带缝上少画一条。
  * @param lo_pt 这一段的下界（磅，块轴）
  * @param hi_pt 这一段的上界
- * @param band_lo_pt 带的下界（空 = 不过滤带外）
- * @param band_hi_pt 带的上界
+ * @param band 带；空 = 不过滤带外
  * @return true = 落在这条带里
  */
-bool inMarkBand(float lo_pt, float hi_pt, const float* band_lo_pt, const float* band_hi_pt) {
-    if (band_lo_pt == nullptr || band_hi_pt == nullptr) return true;
-    return !(hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f);
+bool inMarkBand(float lo_pt, float hi_pt, std::optional<Band> band) {
+    if (!band.has_value()) return true;
+    return !(hi_pt < band->lo_pt - 1.0f || lo_pt > band->hi_pt + 1.0f);
 }
 
 /**
@@ -187,16 +186,14 @@ bool inMarkBand(float lo_pt, float hi_pt, const float* band_lo_pt, const float* 
  * @param density 设备像素 / 磅
  * @param slab_pt 一条带的高度（磅）
  * @param spill_only 这一趟只画越过带底的那一截
- * @param band_lo_pt 带的下界（空 = 不过滤带外）
- * @param band_hi_pt 带的上界
+ * @param band 带；空 = 不过滤带外
  * @return true = 这一行要画
  */
 bool keepMarkLine(const LineBox& lb, float dy_px, float density, float slab_pt, bool spill_only,
-                  const float* band_lo_pt, const float* band_hi_pt) {
+                  std::optional<Band> band) {
     if (!lb.bracket_font) return false;
     if (spill_only && !(lb.block_hi_pt > slab_pt)) return false;
-    return inMarkBand(lb.block_lo_pt + dy_px / density, lb.block_hi_pt + dy_px / density,
-                      band_lo_pt, band_hi_pt);
+    return inMarkBand(lb.block_lo_pt + dy_px / density, lb.block_hi_pt + dy_px / density, band);
 }
 
 }  // namespace
@@ -283,8 +280,8 @@ void paintChoiceMarker(PageSink& target, const RenderInput& in, const PlacedGlyp
     target.strokePolyline(mark, 3, color, w);
 }
 
-void drawWatermark(PageSink& target, const RenderInput& in, int page_index, const float* band_lo_pt,
-                   const float* band_hi_pt) {
+void drawWatermark(PageSink& target, const RenderInput& in, int page_index,
+                   std::optional<Band> band) {
     (void)page_index;
     const WatermarkSpec w = in.watermark;
     if (!w.enabled || w.text.empty()) return;
@@ -341,8 +338,7 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index, cons
         s += advs[i];
         if (gids[i] == 0) continue;
         // 分带重画：只画这一带里的字（上下各留一个字身，免得半个字被裁掉）。
-        if (band_lo_pt != nullptr && band_hi_pt != nullptr &&
-            (py < *band_lo_pt - w.size_pt || py > *band_hi_pt + w.size_pt)) {
+        if (band.has_value() && (py < band->lo_pt - w.size_pt || py > band->hi_pt + w.size_pt)) {
             continue;
         }
         const uint32_t one = gids[i];
@@ -363,8 +359,7 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index, cons
  * 行盒的 bracket_font / bracket_axis_pt —— 那是块主字体，标记的粗细与风格才跟正文一致。
  */
 void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
-                      const float* band_lo_pt, const float* band_hi_pt, float dy_px,
-                      bool spill_only) {
+                      std::optional<Band> band, float dy_px, bool spill_only) {
     // 档位与只读态的合成判断（只读是呈现态，标记会被印出来，与表单括号同一条）。
     if (!in.marks_shown) return;
     const MarksMode mode = in.cfg->marks;
@@ -378,7 +373,7 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
     const std::vector<LineBox>& lines = in.layout->lines;
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;
         }
 
@@ -470,8 +465,7 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
  * 的 5D 小节），不需要"矩形出口"；跟着内容缓存反而少一份逐帧擦除的账。
  */
 void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
-                      const float* band_lo_pt, const float* band_hi_pt, float dy_px,
-                      bool spill_only) {
+                      std::optional<Band> band, float dy_px, bool spill_only) {
     // 只读不画：它是呈现与打印态，括号落进版面就印出来了。
     if (in.mode == EditMode::ReadOnly) return;
 
@@ -486,7 +480,7 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     const std::vector<LineBox>& lines = in.layout->lines;
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;
         }
 
@@ -539,7 +533,7 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     //   只读态上面已经返回了：提示是编辑期的辅助，印在纸上就是凭空多出一句话。
     for (int k : in.layout->linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
-        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band_lo_pt, band_hi_pt)) {
+        if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;
         }
 
@@ -601,7 +595,7 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
             if (cr.page != page_index) continue;
             if (spill_only && !(cr.r_pt.y + cr.r_pt.h > slab_pt)) continue;
             if (!inMarkBand(cr.r_pt.y + dy_px / density, cr.r_pt.y + cr.r_pt.h + dy_px / density,
-                            band_lo_pt, band_hi_pt)) {
+                            band)) {
                 continue;
             }
             // 小点：右下角、内缩一点

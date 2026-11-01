@@ -199,8 +199,7 @@ RenderInput EditorEngine::renderInput() {
     return in;
 }
 
-void EditorEngine::rasterPageInto(int page, const float* band_lo_pt, const float* band_hi_pt,
-                                  PageScene* scene) {
+void EditorEngine::rasterPageInto(int page, std::optional<Band> band, PageScene* scene) {
     PageSlot& pb = impl_->render_.pages.at(page);
     const int pw = pagePxWidth();
     const int ph = pagePxHeight();
@@ -213,21 +212,21 @@ void EditorEngine::rasterPageInto(int page, const float* band_lo_pt, const float
     }
     pb.px.resetPaintedPixels();
     PageRasterCost cost;
-    if (band_lo_pt == nullptr && band_hi_pt == nullptr) {
+    if (!band.has_value()) {
         // 整页：先只记录（不碰像素），再按场景重放。同一份 drawPage 既定义了几何，
         //   也定义了重放顺序；记录与重放分两步，绘制只有一份实现。
         if (scene != nullptr) scene->ops.clear();
         PageScene local;
         PageScene* target = (scene != nullptr) ? scene : &local;
         RecordingSink recorder(target, pb.px.width(), pb.px.height(), nullptr);
-        drawPage(recorder, renderInput(), page, nullptr, nullptr, nullptr);
+        drawPage(recorder, renderInput(), page, std::nullopt, nullptr);
         rasterPageScene(pb.px, *target, &cost);
     } else {
         // 分带：按这一带记录，指令只覆盖带内；重放的是带内指令，带外像素不动。
         //   记录进临时场景，不写回 PageSlot —— 带内指令不能当作整页指令复用。
         PageScene band_scene;
         RecordingSink recorder(&band_scene, pb.px.width(), pb.px.height(), nullptr);
-        drawPage(recorder, renderInput(), page, band_lo_pt, band_hi_pt, nullptr);
+        drawPage(recorder, renderInput(), page, band, nullptr);
         rasterPageScene(pb.px, band_scene, &cost);
     }
     impl_->raster_fill_ms_ += cost.fill_ms;
@@ -524,20 +523,20 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
 
         const bool full = !has_prev || vertical || scene_diff.full_page;
         if (full) {
-            rasterPageInto(page, nullptr, nullptr, &scene);
+            rasterPageInto(page, std::nullopt, &scene);
             noteFrameDirty(
                 led, page,
                 Rect{0.0f, 0.0f, static_cast<float>(page_px_w), static_cast<float>(page_px_h)},
                 first_page, step);
             impl_->edit_stats_.band_y0 = 0;
             impl_->edit_stats_.band_y1 = page_px_h;
-        } else if (scene_diff.band_hi_pt > scene_diff.band_lo_pt) {
-            rasterPageInto(page, &scene_diff.band_lo_pt, &scene_diff.band_hi_pt, nullptr);
+        } else if (scene_diff.band.hi_pt > scene_diff.band.lo_pt) {
+            rasterPageInto(page, scene_diff.band, nullptr);
             // 取整口径与 notePageDirty 的取整完全一致（floor 起点 / ceil 终点）：
             //   少取一行就是"版面上留一条旧墨迹"，只在恰巧跨半像素时出现。
-            const float y0 = std::max(0.0f, scene_diff.band_lo_pt * density - 1.0f);
+            const float y0 = std::max(0.0f, scene_diff.band.lo_pt * density - 1.0f);
             const float y1 =
-                std::min(static_cast<float>(page_px_h), scene_diff.band_hi_pt * density + 1.0f);
+                std::min(static_cast<float>(page_px_h), scene_diff.band.hi_pt * density + 1.0f);
             noteFrameDirty(led, page,
                            Rect{0.0f, y0, static_cast<float>(page_px_w), std::max(1.0f, y1 - y0)},
                            first_page, step);
@@ -545,7 +544,7 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
             impl_->edit_stats_.band_y1 = static_cast<int>(y1);
         } else {
             // root 变了却没有可用的差异：保守起见整页重画，不能停在旧像素上。
-            rasterPageInto(page, nullptr, nullptr, &scene);
+            rasterPageInto(page, std::nullopt, &scene);
             noteFrameDirty(
                 led, page,
                 Rect{0.0f, 0.0f, static_cast<float>(page_px_w), static_cast<float>(page_px_h)},

@@ -583,8 +583,7 @@ SceneDiff diffPageScene(const PageScene* before, const PageScene& after, const R
         diff.full_page = true;
         return diff;
     }
-    diff.band_lo_pt = band_lo;
-    diff.band_hi_pt = band_hi;
+    diff.band = Band{band_lo, band_hi};
     return diff;
 }
 

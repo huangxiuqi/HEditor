@@ -45,11 +45,10 @@ struct PageRasterCost {
  * @param target 目标位图（尺寸必须已是页像素尺寸）
  * @param in 绘制输入
  * @param page_index 页号
- * @param band_lo_pt 带下界（磅），可为空
- * @param band_hi_pt 带上界（磅），可为空
+ * @param band 只画这条带；空 = 整页
  * @param cost 分项耗时累加到这里（可为空）
  */
-void drawPage(PageSink& target, const RenderInput& in, int page_index, const float* band_lo_pt,
-              const float* band_hi_pt, PageRasterCost* cost);
+void drawPage(PageSink& target, const RenderInput& in, int page_index, std::optional<Band> band,
+              PageRasterCost* cost);
 
 }  // namespace heditor

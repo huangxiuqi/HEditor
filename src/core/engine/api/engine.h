@@ -3019,12 +3019,10 @@ private:
     /**
      * 把这一页光栅进缓存。整页光栅时可同时把绘制指令记进场景；分带光栅不记。
      * @param page 页号
-     * @param band_lo_pt 带下界（可为 nullptr）
-     * @param band_hi_pt 带上界（可为 nullptr）
+     * @param band 只光栅这条带；空 = 整页
      * @param scene 记录目标；可为 nullptr
      */
-    void rasterPageInto(int page, const float* band_lo_pt, const float* band_hi_pt,
-                        PageScene* scene);
+    void rasterPageInto(int page, std::optional<Band> band, PageScene* scene);
 
     /**
      * 这一页"画到画布上应该是什么"：有瞬态时把内容 + 瞬态合成进一页的导出图。

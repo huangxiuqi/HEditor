@@ -31,19 +31,18 @@ namespace heditor {
  */
 constexpr float kMarginMarkPt = 18.0f;
 
-void drawPage(PageSink& target, const RenderInput& in, int page_index, const float* band_lo_pt,
-              const float* band_hi_pt, PageRasterCost* cost) {
+void drawPage(PageSink& target, const RenderInput& in, int page_index, std::optional<Band> band,
+              PageRasterCost* cost) {
     const float density = in.cfg->density;
     const int page_px_w = pagePxWidthOf(*in.cfg);
     const int page_px_h = pagePxHeightOf(*in.cfg);
     const float units_to_px = density / kFontScalePerPt;
-    const bool band = band_lo_pt && band_hi_pt;
 
     const auto t_fill0 = Clock::now();
-    if (band) {
+    if (band.has_value()) {
         // 擦除范围向外扩 1 像素：相邻两条带的边界取两行中线，留 1 像素免得接缝上留一条线。
-        const float y0 = std::max(0.0f, (*band_lo_pt) * density - 1.0f);
-        const float y1 = std::min(static_cast<float>(page_px_h), (*band_hi_pt) * density + 1.0f);
+        const float y0 = std::max(0.0f, band->lo_pt * density - 1.0f);
+        const float y1 = std::min(static_cast<float>(page_px_h), band->hi_pt * density + 1.0f);
         target.fillRect(Rect{0.0f, y0, static_cast<float>(page_px_w), std::max(0.0f, y1 - y0)},
                         in.cfg->page_fill);
     } else {
@@ -97,7 +96,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, const flo
 
     // 水印：衬在正文下方的那一层。画在格线与字形之前 —— 它是纸上的底纹，
     //   正文要压在它上面（Word 的"衬于文字下方"同一条）。连页下也画：条带就是一页。
-    drawWatermark(target, in, page_index, band_lo_pt, band_hi_pt);
+    drawWatermark(target, in, page_index, band);
 
     // 连页接缝：行按"行顶所在的条带"归属，一行最多跨一条边界，所以溢出只朝下流。
     //   上一条带的末行越过带底的那一截，要在本带的顶部再画一遍 —— 两条带各画自己
@@ -276,7 +275,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, const flo
             //   所以"落在带内"就是"属于这条带"。带向外扩了 1 像素，相邻带在中线相接。
             //   接缝那一趟要按平移之后的坐标筛（它画在本带的顶部）。
             const float y_pt = pg.y_pt + dy / density;
-            if (band && (y_pt < *band_lo_pt - 1.0f || y_pt > *band_hi_pt + 1.0f)) continue;
+            if (band.has_value() && (y_pt < band->lo_pt - 1.0f || y_pt > band->hi_pt + 1.0f)) {
+                continue;
+            }
             // 下划线：同一行内把连续带下划线的字形合成一条；换行或遇到不带下划线的
             //   字形时把上一段合上。右端取这个字形自己的 advance —— 按 0.6 em 估的话，
             //   行末那个汉字（1 em 宽）总会短掉四成。
@@ -332,7 +333,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, const flo
             if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
             const float lo_pt = lb.block_lo_pt + dy / density;
             const float hi_pt = lb.block_hi_pt + dy / density;
-            if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+            if (band.has_value() && (hi_pt < band->lo_pt - 1.0f || lo_pt > band->hi_pt + 1.0f)) {
+                continue;
+            }
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 const LineCluster& c = lb.clusters[ci];
                 if (c.atom == InlineAtom::None) continue;
@@ -357,7 +360,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, const flo
             floatPreviewPos(*in.cfg, in.float_preview, pf, &fx, &fy);
             const float lo_pt = fy + dy / density;
             const float hi_pt = lo_pt + pf.h;
-            if (band && (hi_pt < *band_lo_pt - 1.0f || lo_pt > *band_hi_pt + 1.0f)) continue;
+            if (band.has_value() && (hi_pt < band->lo_pt - 1.0f || lo_pt > band->hi_pt + 1.0f)) {
+                continue;
+            }
             const Rect box{fx * density, lo_pt * density, pf.w * density, pf.h * density};
             if (!(box.w > 0.0f) || !(box.h > 0.0f)) continue;
             const doc::Node* n = doc::findNode((*in.doc), static_cast<NodeId>(pf.handle));
@@ -396,12 +401,12 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, const flo
     //   编辑标记先画：它是注释性的浅灰，被括号或小点压住不心疼。
     {
         const auto t_mark0 = Clock::now();
-        drawEditingMarks(target, in, page_index, band_lo_pt, band_hi_pt, 0.0f, false);
+        drawEditingMarks(target, in, page_index, band, 0.0f, false);
         if (spill)
-            drawEditingMarks(target, in, page_index - 1, band_lo_pt, band_hi_pt, spill_dy, true);
-        drawControlMarks(target, in, page_index, band_lo_pt, band_hi_pt, 0.0f, false);
+            drawEditingMarks(target, in, page_index - 1, band, spill_dy, true);
+        drawControlMarks(target, in, page_index, band, 0.0f, false);
         if (spill)
-            drawControlMarks(target, in, page_index - 1, band_lo_pt, band_hi_pt, spill_dy, true);
+            drawControlMarks(target, in, page_index - 1, band, spill_dy, true);
         if (cost != nullptr) cost->glyph_ms += msSince(t_mark0);
     }
 }

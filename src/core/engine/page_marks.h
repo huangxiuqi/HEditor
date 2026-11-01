@@ -70,11 +70,10 @@ void paintChoiceMarker(PageSink& target, const RenderInput& in, const PlacedGlyp
  * @param target 光栅目标（页位图）
  * @param in 绘制输入
  * @param page_index 页号（水印每页都有，页号只用于诊断）
- * @param band_lo_pt 带下界（磅），可为空
- * @param band_hi_pt 带上界（磅），可为空
+ * @param band 只画这条带里的字；空 = 整页
  */
-void drawWatermark(PageSink& target, const RenderInput& in, int page_index, const float* band_lo_pt,
-                   const float* band_hi_pt);
+void drawWatermark(PageSink& target, const RenderInput& in, int page_index,
+                   std::optional<Band> band);
 
 /**
  * 画不可见字符标记（段落标记、空格里的中点、换行符标记）。
@@ -86,14 +85,12 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index, cons
  * @param target 页位图
  * @param in 绘制输入
  * @param page_index 页号
- * @param band_lo_pt 带下界（磅），可为空
- * @param band_hi_pt 带上界（磅），可为空
+ * @param band 只画与这条带相交的行；空 = 整页
  * @param dy_px 整笔纵向平移（连页接缝补画那半截时是负的带高）
  * @param spill_only 只画越过带底的那几条行盒
  */
 void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
-                      const float* band_lo_pt, const float* band_hi_pt, float dy_px,
-                      bool spill_only);
+                      std::optional<Band> band, float dy_px, bool spill_only);
 
 /**
  * 画表单标记（方括号、空字段提示、小点）到一页的位图上。
@@ -108,13 +105,11 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
  * @param target 页位图
  * @param in 绘制输入
  * @param page_index 页号
- * @param band_lo_pt 带下界（磅），可为空
- * @param band_hi_pt 带上界（磅），可为空
+ * @param band 只画与这条带相交的行与控件；空 = 整页
  * @param dy_px 整笔纵向平移（设备像素）
  * @param spill_only 只画越过带底的那几条
  */
 void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
-                      const float* band_lo_pt, const float* band_hi_pt, float dy_px,
-                      bool spill_only);
+                      std::optional<Band> band, float dy_px, bool spill_only);
 
 }  // namespace heditor

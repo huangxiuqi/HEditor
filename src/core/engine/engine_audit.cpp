@@ -458,7 +458,7 @@ std::string EditorEngine::auditPageJson(int page) {
     ref.shareFonts(impl_->font_owner_);
     // 耗时与字形数都走出参，这里传空 —— 取证不记账，也就没有"先存后还"这一步。
     BitmapSink sink(ref);
-    drawPage(sink, renderInput(), page, nullptr, nullptr, nullptr);
+    drawPage(sink, renderInput(), page, std::nullopt, nullptr);
 
     const uint8_t* a = pb->px.data();
     const uint8_t* b = ref.data();

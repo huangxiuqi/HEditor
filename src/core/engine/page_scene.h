@@ -420,14 +420,9 @@ struct SceneDiff {
     std::vector<Rect> rects;
 
     /**
-     * 这些矩形在块轴上的并集下沿（页内磅）。
+     * 这些矩形在块轴上的并集（页内磅）。重画只覆盖这一段。
      */
-    float band_lo_pt = 0.0f;
-
-    /**
-     * 这些矩形在块轴上的并集上沿（页内磅）。
-     */
-    float band_hi_pt = 0.0f;
+    Band band;
 };
 
 /**
