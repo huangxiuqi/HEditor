@@ -8,6 +8,9 @@ build/
 
 # 验证产物：探针 JSON、截图、日志、_scratch。全部可以重跑探针再生成。
 out
+
+# 一次性的盘点脚本与中间数据（layers / api / 拆分预览）。要用时重写，不留档。
+.workbuddy/tmp/
 备忘*.txt
 
 # 前端的打包输出：库产物（web/dist/，vite.lib.config.ts）与示例页（web/dist-app/，
