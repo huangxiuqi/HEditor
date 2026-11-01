@@ -187,9 +187,9 @@ inline void floatPreviewPos(const EngineConfig& cfg, const FloatPreview& pv, con
         px += pv.dx_pt;
         py += pv.dy_pt;
     }
-    clampFloatBoxToTextArea(cfg.page, pf.w, pf.h, &px, &py);
-    if (x != nullptr) *x = px;
-    if (y != nullptr) *y = py;
+    const Point clamped = clampFloatBoxToTextArea(cfg.page, Size{pf.w, pf.h}, Point{px, py});
+    if (x != nullptr) *x = clamped.x;
+    if (y != nullptr) *y = clamped.y;
 }
 
 }  // namespace heditor

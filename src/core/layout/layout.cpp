@@ -359,14 +359,14 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
     return bs.clusters.empty() ? nullptr : &bs;
 }
 
-void clampFloatBoxToTextArea(const PageMetrics& page, float w_pt, float h_pt, float* x_pt,
-                             float* y_pt) {
+Point clampFloatBoxToTextArea(const PageMetrics& page, Size box, Point at) {
     const float x_lo = page.margins.left;
-    const float x_hi = x_lo + page.contentWidthPt() - w_pt;
+    const float x_hi = x_lo + page.contentWidthPt() - box.w;
     const float y_lo = page.margins.top;
-    const float y_hi = y_lo + page.contentHeightPt() - h_pt;
-    if (x_pt != nullptr) *x_pt = (x_hi < x_lo) ? x_lo : std::min(std::max(*x_pt, x_lo), x_hi);
-    if (y_pt != nullptr) *y_pt = (y_hi < y_lo) ? y_lo : std::min(std::max(*y_pt, y_lo), y_hi);
+    const float y_hi = y_lo + page.contentHeightPt() - box.h;
+    at.x = (x_hi < x_lo) ? x_lo : std::min(std::max(at.x, x_lo), x_hi);
+    at.y = (y_hi < y_lo) ? y_lo : std::min(std::max(at.y, y_lo), y_hi);
+    return at;
 }
 
 /**
@@ -586,7 +586,12 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             pf.w = f.w_pt;
             pf.h = f.h_pt;
             // 框夹进版心：出去的那一截画不进页位图，图会被页边界切掉一半。
-            clampFloatBoxToTextArea(page, pf.w, pf.h, &pf.x, &pf.y);
+            {
+                const Point clamped =
+                    clampFloatBoxToTextArea(page, Size{pf.w, pf.h}, Point{pf.x, pf.y});
+                pf.x = clamped.x;
+                pf.y = clamped.y;
+            }
             const float fy = flowY(pg, pf.y);
             pf.wrap = f.wrap;
             pf.content_hash = f.content_hash;

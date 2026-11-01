@@ -2203,9 +2203,10 @@ int main() {
             }
             if (e.auditLayout() != 0) ++bad;
         }
-        std::printf("     随机 60 步：编辑 %d 步 / 只挪光标 %d 步，增量 %d / 全量 %d，与全量不符 "
-                    "%d\n",
-                    60 - moved, moved, incr, full, bad);
+        std::printf(
+            "     随机 60 步：编辑 %d 步 / 只挪光标 %d 步，增量 %d / 全量 %d，与全量不符 "
+            "%d\n",
+            60 - moved, moved, incr, full, bad);
         expectTrue(bad == 0, "★ 60 步随机动作，每一步的增量排版都等于全量");
         expectTrue(incr >= 60 - moved - 5,
                    "★ 绝大多数编辑步走的是增量（只有脏段是第一段时才只能全量）");
@@ -6053,8 +6054,7 @@ int main() {
         // (d) 连续移动不碰正文（一次拖动是很多次移动，不是一次）
         reload39(e39);
         caretAtDocOffset(e39, 1);
-        for (int k = 2; k <= 9; ++k)
-            e39.setCaretAtPosition(Position{s39 + k, 0}, true);
+        for (int k = 2; k <= 9; ++k) e39.setCaretAtPosition(Position{s39 + k, 0}, true);
         expectTrue(e39.hasSelection(), "连续移动之后有选区");
         {
             const Range r = e39.selection();
@@ -11827,8 +11827,7 @@ int main() {
         const doc::Ref split_cell85 = cellOf85(0, 0);
         const auto* split_spec85 =
             split_cell85 ? std::get_if<CellSpec>(&split_cell85->payload) : nullptr;
-        expectTrue(split_spec85 != nullptr && split_spec85->col_span == 1,
-                   "左上角那一格回到 1x1");
+        expectTrue(split_spec85 != nullptr && split_spec85->col_span == 1, "左上角那一格回到 1x1");
         expectTrue(!e85.tableOpAndRender(EditorEngine::TableOp::SplitCell), "没合并的格不能拆分");
 
         // 行记录：标题行。上面一步撤销过，这里先确认起始状态是"不是标题行"。

@@ -81,5 +81,4 @@ std::string EditorEngine::describeCaret() const {
     return os.str();
 }
 
-
 }  // namespace heditor

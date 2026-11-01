@@ -71,9 +71,8 @@ bool sameLine(const LineBox& a, const LineBox& b) {
         !samePos(a.inline_end_pt, b.inline_end_pt) || a.first_cp != b.first_cp ||
         a.last_cp != b.last_cp || a.bracket_font != b.bracket_font ||
         !samePos(a.bracket_axis_pt, b.bracket_axis_pt) || a.spans.size() != b.spans.size() ||
-        a.clusters.size() != b.clusters.size() ||
-        !samePos(a.cell_lo_pt, b.cell_lo_pt) || !samePos(a.cell_hi_pt, b.cell_hi_pt) ||
-        !samePos(a.cell_box_lo_pt, b.cell_box_lo_pt) ||
+        a.clusters.size() != b.clusters.size() || !samePos(a.cell_lo_pt, b.cell_lo_pt) ||
+        !samePos(a.cell_hi_pt, b.cell_hi_pt) || !samePos(a.cell_box_lo_pt, b.cell_box_lo_pt) ||
         !samePos(a.cell_box_hi_pt, b.cell_box_hi_pt) || !samePos(a.cell_top_pt, b.cell_top_pt) ||
         !samePos(a.cell_bottom_pt, b.cell_bottom_pt)) {
         return false;

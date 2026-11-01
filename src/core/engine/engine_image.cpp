@@ -753,7 +753,10 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
             const int pg = static_cast<int>(std::floor(flow / stride));
             float lx = cfg_.page.margins.left + next.dx_pt;
             float ly = flow - static_cast<float>(pg) * stride;
-            clampFloatBoxToTextArea(cfg_.page, w_pt, h_pt, &lx, &ly);
+            const Point clamped =
+                clampFloatBoxToTextArea(cfg_.page, Size{w_pt, h_pt}, Point{lx, ly});
+            lx = clamped.x;
+            ly = clamped.y;
             next.dx_pt = lx - cfg_.page.margins.left;
             next.dy_pt = (static_cast<float>(pg) * stride + ly) - anchor_flow;
         }
