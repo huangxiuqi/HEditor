@@ -8,8 +8,8 @@
 
 #include <cstdint>
 
-#include "core/layout/layout.h"
-#include "core/utils/types.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 

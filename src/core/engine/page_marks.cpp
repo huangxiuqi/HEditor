@@ -15,8 +15,8 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/control_spec.h"
-#include "core/utils/types.h"
+#include "core/doc/api/control_spec.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 

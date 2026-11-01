@@ -5,7 +5,7 @@
  * 跨度是唯一真相、网格是派生的；插一列 = 跨线格子加宽 + 其余行插新格；删一列 = 变窄 + 窄到
  * 零的删掉。对齐是必须的：同一份文档在两条路径上做同一件事，结果不同就是两套语义。
  */
-#include "core/doc/table_ops.h"
+#include "core/doc/api/table_ops.h"
 
 #include <algorithm>
 #include <unordered_set>

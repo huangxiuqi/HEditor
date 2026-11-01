@@ -1,7 +1,7 @@
 /**
  * 整串 UTF-8 与码点序列互转。
  */
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 

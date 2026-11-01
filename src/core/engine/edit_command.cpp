@@ -8,11 +8,11 @@
 #include "core/engine/edit_command.h"
 #include "core/engine/edit_command_util.h"
 
-#include "core/doc/subtree.h"
-#include "core/doc/table_grid.h"
+#include "core/doc/api/subtree.h"
+#include "core/doc/api/table_grid.h"
 #include "core/engine/control_spans.h"
 #include "core/engine/structure_index.h"
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 #include <algorithm>
 #include <functional>

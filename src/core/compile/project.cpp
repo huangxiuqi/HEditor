@@ -1,4 +1,4 @@
-#include "core/compile/project.h"
+#include "core/compile/api/project.h"
 
 #include <algorithm>
 #include <unordered_set>
@@ -6,8 +6,8 @@
 
 #include "core/compile/atom_map.h"
 #include "core/compile/format_map.h"
-#include "core/doc/length.h"
-#include "core/doc/table_grid.h"
+#include "core/doc/api/length.h"
+#include "core/doc/api/table_grid.h"
 
 namespace heditor::doc {
 

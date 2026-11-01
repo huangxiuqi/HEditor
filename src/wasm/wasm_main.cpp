@@ -17,13 +17,12 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/clip_fragment.h"
-#include "core/doc/para_format.h"
-#include "core/doc/record_json.h"
+#include <nlohmann/json.hpp>
+
 #include "core/engine/engine.h"
 #include "core/engine/payload_schema.h"
-#include "core/utils/api_codes.h"
-#include "core/utils/utf8.h"
+#include "core/utils/api/api_codes.h"
+#include "core/utils/api/utf8.h"
 
 #ifndef HEDITOR_BUILD_STAMP
 #define HEDITOR_BUILD_STAMP "dev"

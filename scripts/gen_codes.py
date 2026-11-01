@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 src/core/utils/api_codes.h 里的常量表生成为 web/src/codes.gen.ts。
+"""把 src/core/utils/api/api_codes.h 里的常量表生成为 web/src/codes.gen.ts。
 
 为什么要生成：同一份数据抄在两边时不会报错，只会在某一天对不上 —— 面板上是 21 厘米、
 写进文档是 20.99，或者日期选择器少一个单位。生成的失败方式是 check 红，不是用户看见。
@@ -15,7 +15,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = 'src/core/utils/api_codes.h'
+SRC = 'src/core/utils/api/api_codes.h'
 OUT = 'web/src/codes.gen.ts'
 
 TABLE_RE = re.compile(r'inline constexpr (\w+) (k\w+)\[\] = \{(.*?)\n\};', re.S)
@@ -104,7 +104,7 @@ def ts_value(kind, text):
 
 def render(tables, scalars):
     out = []
-    out.append('// 由 scripts/gen_codes.py 从 src/core/utils/api_codes.h 生成，不要手改。')
+    out.append('// 由 scripts/gen_codes.py 从 src/core/utils/api/api_codes.h 生成，不要手改。')
     out.append('// 改常量请改那个头文件，再跑 python scripts/gen_codes.py。')
     out.append('')
 

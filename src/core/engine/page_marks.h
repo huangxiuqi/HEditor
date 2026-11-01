@@ -7,8 +7,8 @@
 #pragma once
 
 #include "core/engine/render_input.h"
-#include "core/render/bitmap.h"
-#include "core/render/page_sink.h"
+#include "core/render/api/bitmap.h"
+#include "core/render/api/page_sink.h"
 
 namespace heditor {
 

@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "core/engine/render_input.h"
-#include "core/utils/types.h"
+#include "core/utils/api/types.h"
 
 struct hb_font_t;
 

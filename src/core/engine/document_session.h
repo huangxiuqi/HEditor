@@ -8,8 +8,8 @@
 
 #include <optional>
 
-#include "core/compile/project.h"
-#include "core/doc/session.h"
+#include "core/compile/api/project.h"
+#include "core/doc/api/session.h"
 
 namespace heditor {
 

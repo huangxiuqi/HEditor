@@ -7,7 +7,7 @@
 #pragma once
 
 #include "core/engine/page_scene.h"
-#include "core/render/page_sink.h"
+#include "core/render/api/page_sink.h"
 
 namespace heditor {
 

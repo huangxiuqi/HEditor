@@ -10,10 +10,10 @@
 #include <cstddef>
 #include <vector>
 
-#include "core/compile/project.h"
+#include "core/compile/api/project.h"
 #include "core/engine/control_spans.h"
-#include "core/layout/cell_index.h"
-#include "core/layout/layout.h"
+#include "core/layout/api/cell_index.h"
+#include "core/layout/api/layout.h"
 
 namespace heditor {
 

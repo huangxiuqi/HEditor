@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "core/utils/types.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 

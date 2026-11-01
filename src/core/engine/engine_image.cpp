@@ -18,13 +18,13 @@
 
 #include "core/engine/engine.h"
 
-#include "core/doc/clip_fragment.h"
-#include "core/doc/document.h"
+#include "core/doc/api/clip_fragment.h"
+#include "core/doc/api/document.h"
 #include "core/engine/page_geometry.h"
 #include "core/engine/payload_schema.h"
-#include "core/layout/layout.h"
-#include "core/utils/hash.h"
-#include "core/utils/units.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/units.h"
 
 namespace heditor {
 

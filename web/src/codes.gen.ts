@@ -1,4 +1,4 @@
-// 由 scripts/gen_codes.py 从 src/core/utils/api_codes.h 生成，不要手改。
+// 由 scripts/gen_codes.py 从 src/core/utils/api/api_codes.h 生成，不要手改。
 // 改常量请改那个头文件，再跑 python scripts/gen_codes.py。
 
 /**

@@ -8,10 +8,10 @@
 
 #include <vector>
 
-#include "core/compile/compile_result.h"
-#include "core/compile/project.h"
+#include "core/compile/api/compile_result.h"
+#include "core/compile/api/project.h"
 #include "core/engine/structure_index.h"
-#include "core/layout/layout.h"
+#include "core/layout/api/layout.h"
 
 namespace heditor {
 

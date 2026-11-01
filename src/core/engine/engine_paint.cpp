@@ -13,10 +13,10 @@
 #include "core/engine/page_recorder.h"
 #include "core/engine/page_scene.h"
 
-#include "core/utils/hash.h"
-#include "core/utils/time.h"
-#include "core/utils/units.h"
-#include "core/utils/writing_mode.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/time.h"
+#include "core/utils/api/units.h"
+#include "core/utils/api/writing_mode.h"
 
 #include <hb.h>
 
@@ -26,7 +26,7 @@
 #include <cstring>
 #include <sstream>
 
-#include "core/text/shaper.h"
+#include "core/text/api/shaper.h"
 
 namespace heditor {
 namespace {

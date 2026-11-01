@@ -5,7 +5,7 @@
  * 后缀的重新分页也从这里的块行切片出发，不再按标量状态自己扫一遍行盒。
  */
 
-#include "core/layout/fragment.h"
+#include "core/layout/api/fragment.h"
 
 #include <algorithm>
 #include <cmath>

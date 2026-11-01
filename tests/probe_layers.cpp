@@ -14,12 +14,12 @@
 #include <string>
 #include <vector>
 
-#include "core/compile/project.h"
-#include "core/doc/document.h"
-#include "core/doc/flow.h"
-#include "core/doc/serialize.h"
+#include "core/compile/api/project.h"
+#include "core/doc/api/document.h"
+#include "core/doc/api/flow.h"
+#include "core/doc/api/serialize.h"
 #include "core/engine/engine.h"
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."

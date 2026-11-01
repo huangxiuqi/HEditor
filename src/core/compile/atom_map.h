@@ -13,9 +13,9 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "core/doc/formula_spec.h"
-#include "core/doc/image_spec.h"
-#include "core/doc/length.h"
+#include "core/doc/api/formula_spec.h"
+#include "core/doc/api/image_spec.h"
+#include "core/doc/api/length.h"
 
 namespace heditor {
 /**

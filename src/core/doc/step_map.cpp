@@ -1,4 +1,4 @@
-#include "core/doc/step_map.h"
+#include "core/doc/api/step_map.h"
 
 #include <algorithm>
 #include <variant>

@@ -180,3 +180,20 @@
   own = 我这一侧正在做什么。
 - 改 `engine/api.ts` 之后必须 `npm run build:worker`：单跑 playwright 不跑 pretest，旧壳的
   症状是"状态消息缺字段 X"。
+
+## 2026-11-01 判据的位置从哪来（N14）
+
+- **判据的位置只能来自引擎**：`caret()` / 写命令返回的 `EditOutcome.caret` / `hitTestPt` 的
+  `pos`，再配语义移动（`moveCaretBy` / `moveCaretToLineStart`…）。**不许测试自己把结构换算成
+  位置**（`blockFlowStart(p) + k`）：那是第二份换算（唯一实现是 `doc::FlowIndex::flowAt`），
+  且有控件时算错 —— 括号占流位置，判据取的 `cp_text.size()` 不含它们。
+- **段号不是坐标**：`para` 是 `projection_.block_extents` 的下标，表格摊平后可能是格里的块，
+  插一张表全变。产品面 `3fa4c88` 已删段偏移入口，**不加回来**。
+- **括号是可停位置**：`moveCaretBy` 按流位置走，会停在括号上（`caret.cpp:978` 故意如此）。
+  判据跨控件就多走一步；不为测试方便改产品语义。
+- 判据读口准入：断结构读文档模型 / `paragraphs()` / `textAll()`；断可见读 `tableGrid` / 页面
+  像素；**不读 `projection_.*`** —— 换个正确的排版实现它就红，而文档根本没变。
+- 方案：写命令 `bool` → `EditOutcome{ok, caret, lo, hi}`；删 `blockFlowStart` / `tableSpecs`；
+  fuzz 改随机动作（Type/Backspace/Enter/方向键/Home/End/Undo）。详见
+  `docs/代码审查-坏味道与结构债-2026-11-01.md` 的 N14。
+- 评审不许用改动成本做驳回理由（用户级记忆同条）：代价可以陈述，不参与选型。

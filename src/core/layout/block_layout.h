@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "core/layout/api/layout.h"
 #include "core/layout/block_shape.h"
-#include "core/layout/layout.h"
 
 namespace heditor {
 

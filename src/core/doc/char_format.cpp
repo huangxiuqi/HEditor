@@ -1,4 +1,4 @@
-#include "core/doc/char_format.h"
+#include "core/doc/api/char_format.h"
 
 namespace heditor {
 

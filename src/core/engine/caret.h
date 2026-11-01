@@ -20,13 +20,13 @@
 #include <unordered_map>
 #include <vector>
 
-#include "core/doc/control.h"
-#include "core/doc/flow.h"
-#include "core/doc/flow_types.h"
-#include "core/doc/node_id.h"
-#include "core/doc/range.h"
-#include "core/layout/layout.h"
-#include "core/utils/types.h"
+#include "core/doc/api/control.h"
+#include "core/doc/api/flow.h"
+#include "core/doc/api/flow_types.h"
+#include "core/doc/api/node_id.h"
+#include "core/doc/api/range.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 /**

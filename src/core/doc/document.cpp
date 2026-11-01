@@ -1,4 +1,4 @@
-#include "core/doc/document.h"
+#include "core/doc/api/document.h"
 
 #include "core/doc/internal.h"
 

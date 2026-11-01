@@ -1,9 +1,9 @@
-#include "core/text/fallback.h"
+#include "core/text/api/fallback.h"
 
 #include <hb.h>
 
-#include "core/text/font.h"
-#include "core/utils/utf8.h"
+#include "core/text/api/font.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 

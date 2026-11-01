@@ -14,18 +14,18 @@
 #include <utility>
 #include <vector>
 
-#include "core/compile/compile_result.h"
-#include "core/compile/project.h"
-#include "core/doc/clip_fragment.h"
-#include "core/doc/document.h"
-#include "core/doc/flow.h"
-#include "core/doc/flow_types.h"
-#include "core/doc/serialize.h"
-#include "core/doc/session.h"
-#include "core/doc/step_types.h"
+#include "core/compile/api/compile_result.h"
+#include "core/compile/api/project.h"
+#include "core/doc/api/clip_fragment.h"
+#include "core/doc/api/document.h"
+#include "core/doc/api/flow.h"
+#include "core/doc/api/flow_types.h"
+#include "core/doc/api/serialize.h"
+#include "core/doc/api/session.h"
+#include "core/doc/api/step_types.h"
+#include "core/doc/api/textbuf.h"
 #include "core/doc/steps.h"
-#include "core/doc/textbuf.h"
-#include "core/layout/cell_index.h"
+#include "core/layout/api/cell_index.h"
 
 #include "block_compare.h"
 

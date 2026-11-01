@@ -14,12 +14,12 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/control.h"
+#include "core/doc/api/control.h"
 #include "core/engine/page_raster.h"
-#include "core/layout/layout.h"
-#include "core/render/bitmap.h"
-#include "core/utils/hash.h"
-#include "core/utils/time.h"
+#include "core/layout/api/layout.h"
+#include "core/render/api/bitmap.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/time.h"
 
 namespace heditor {
 namespace {

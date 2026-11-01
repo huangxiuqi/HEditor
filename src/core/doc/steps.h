@@ -12,9 +12,9 @@
 
 #include <vector>
 
-#include "core/doc/document.h"
-#include "core/doc/flow_types.h"
-#include "core/doc/step_types.h"
+#include "core/doc/api/document.h"
+#include "core/doc/api/flow_types.h"
+#include "core/doc/api/step_types.h"
 
 namespace heditor::doc {
 /**

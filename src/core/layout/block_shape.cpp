@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "core/utils/hash.h"
+#include "core/utils/api/hash.h"
 
 namespace heditor {
 

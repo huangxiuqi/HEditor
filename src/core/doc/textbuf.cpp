@@ -1,8 +1,8 @@
-#include "core/doc/textbuf.h"
+#include "core/doc/api/textbuf.h"
 
 #include <algorithm>
 
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 namespace {

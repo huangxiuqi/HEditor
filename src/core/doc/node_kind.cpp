@@ -1,4 +1,4 @@
-#include "core/doc/node_kind.h"
+#include "core/doc/api/node_kind.h"
 
 namespace heditor {
 

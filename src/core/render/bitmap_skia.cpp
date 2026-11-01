@@ -10,10 +10,10 @@
  * 要让 1 em 等于 size_pt 磅乘 density 成立，SkFont 的 size 应取 S * units_to_px（不是
  * upem*units_to_px 或 size_pt 乘 density）；S 从 hb_font_get_scale() 读，故不会随之失准。
  */
-#include "core/render/bitmap.h"
+#include "core/render/api/bitmap.h"
 
-#include "core/text/font.h"
-#include "core/text/font_source.h"
+#include "core/text/api/font.h"
+#include "core/text/api/font_source.h"
 
 #include <hb.h>
 

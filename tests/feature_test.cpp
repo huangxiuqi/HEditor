@@ -9,14 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/image_spec.h"
-#include "core/doc/section_spec.h"
-#include "core/doc/table_ops.h"
-#include "core/doc/textbuf.h"
+#include "core/doc/api/image_spec.h"
+#include "core/doc/api/section_spec.h"
+#include "core/doc/api/table_ops.h"
+#include "core/doc/api/textbuf.h"
 #include "core/engine/engine.h"
 #include "core/engine/page_scene.h"
-#include "core/layout/layout.h"
-#include "core/utils/units.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/units.h"
 #include "hit_probe.h"
 #include "support/expect.h"
 

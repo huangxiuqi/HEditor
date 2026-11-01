@@ -1,15 +1,15 @@
-#include "core/doc/clip_fragment.h"
-#include "core/utils/utf8.h"
+#include "core/doc/api/clip_fragment.h"
+#include "core/utils/api/utf8.h"
 
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
-#include "core/doc/flow.h"
+#include "core/doc/api/flow.h"
 #include "core/doc/font_refs.h"
 #include "core/doc/internal.h"
 #include "core/doc/record_json.h"
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor::doc {
 namespace {

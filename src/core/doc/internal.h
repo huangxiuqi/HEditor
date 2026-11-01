@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/document.h"
+#include "core/doc/api/document.h"
 
 namespace heditor::doc::detail {
 /**

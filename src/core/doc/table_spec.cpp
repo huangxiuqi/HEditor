@@ -1,4 +1,4 @@
-#include "core/doc/table_spec.h"
+#include "core/doc/api/table_spec.h"
 
 #include <string>
 

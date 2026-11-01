@@ -13,14 +13,14 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/control.h"
-#include "core/doc/document.h"
-#include "core/doc/para_format.h"
-#include "core/layout/layout.h"
-#include "core/utils/types.h"
-#include "core/utils/units.h"
-#include "core/utils/utf8.h"
-#include "core/utils/writing_mode.h"
+#include "core/doc/api/control.h"
+#include "core/doc/api/document.h"
+#include "core/doc/api/para_format.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/types.h"
+#include "core/utils/api/units.h"
+#include "core/utils/api/utf8.h"
+#include "core/utils/api/writing_mode.h"
 
 namespace heditor {
 namespace fixtures {

@@ -12,8 +12,8 @@
 #include <cstdint>
 #include <vector>
 
-#include "core/layout/layout.h"
-#include "core/text/shaper.h"
+#include "core/layout/api/layout.h"
+#include "core/text/api/shaper.h"
 
 namespace heditor {
 

@@ -6,10 +6,10 @@
  */
 #include "core/engine/engine.h"
 
-#include "core/doc/table_ops.h"
+#include "core/doc/api/table_ops.h"
 #include "core/engine/page_geometry.h"
 #include "core/engine/payload_schema.h"
-#include "core/utils/units.h"
+#include "core/utils/api/units.h"
 
 #include <cmath>
 #include <sstream>

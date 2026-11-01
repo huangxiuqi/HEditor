@@ -1,6 +1,6 @@
-#include "core/doc/serialize.h"
+#include "core/doc/api/serialize.h"
 #include "core/doc/font_refs.h"
-#include "core/utils/utf8.h"
+#include "core/utils/api/utf8.h"
 
 #include <algorithm>
 #include <cstdint>

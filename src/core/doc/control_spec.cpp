@@ -1,7 +1,7 @@
-#include "core/doc/control_spec.h"
-#include "core/utils/utf8.h"
+#include "core/doc/api/control_spec.h"
+#include "core/utils/api/utf8.h"
 
-#include "core/utils/hash.h"
+#include "core/utils/api/hash.h"
 
 #include <string>
 

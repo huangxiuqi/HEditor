@@ -12,9 +12,9 @@
 
 #include <functional>
 
-#include "core/compile/compile_result.h"
-#include "core/doc/style.h"
-#include "core/doc/table_spec.h"
+#include "core/compile/api/compile_result.h"
+#include "core/doc/api/style.h"
+#include "core/doc/api/table_spec.h"
 
 namespace heditor {
 /**

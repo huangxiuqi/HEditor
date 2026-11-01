@@ -1,4 +1,4 @@
-#include "core/doc/edit_mode.h"
+#include "core/doc/api/edit_mode.h"
 
 namespace heditor {
 

@@ -18,8 +18,8 @@
 #include <vector>
 
 #include "core/engine/overlay.h"
-#include "core/render/bitmap.h"
-#include "core/utils/types.h"
+#include "core/render/api/bitmap.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 

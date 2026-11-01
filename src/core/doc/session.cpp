@@ -4,7 +4,7 @@
  * 每个 kind 一行分派，全部落到 doc 的原语上 —— 这里不重算任何落点，也不复制原语的规则。
  * 会增删原子的 kind 在此处定：没写进 Edit 的那些字段保持默认值，正是"按这种编辑，它不适用"。
  */
-#include "core/doc/session.h"
+#include "core/doc/api/session.h"
 
 #include "core/doc/steps.h"
 

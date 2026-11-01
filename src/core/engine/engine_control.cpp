@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/doc/document.h"
+#include "core/doc/api/document.h"
 #include "core/engine/control_spans.h"
 #include "core/engine/engine.h"
 

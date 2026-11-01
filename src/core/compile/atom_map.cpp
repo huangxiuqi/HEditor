@@ -2,8 +2,8 @@
 
 #include <algorithm>
 
-#include "core/doc/length.h"
-#include "core/utils/hash.h"
+#include "core/doc/api/length.h"
+#include "core/utils/api/hash.h"
 
 namespace heditor {
 

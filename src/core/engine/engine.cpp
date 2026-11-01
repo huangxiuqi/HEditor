@@ -13,17 +13,18 @@
 
 #include "core/engine/engine.h"
 
-#include "core/doc/record_json.h"
+#include <nlohmann/json.hpp>
+
 #include "core/engine/control_spans.h"
 #include "core/engine/page_geometry.h"
 
-#include "core/compile/project.h"
-#include "core/doc/clip_fragment.h"
+#include "core/compile/api/project.h"
+#include "core/doc/api/clip_fragment.h"
 
-#include "core/utils/hash.h"
-#include "core/utils/time.h"
-#include "core/utils/units.h"
-#include "core/utils/writing_mode.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/time.h"
+#include "core/utils/api/units.h"
+#include "core/utils/api/writing_mode.h"
 
 #include <hb.h>
 
@@ -33,7 +34,7 @@
 #include <cstring>
 #include <sstream>
 
-#include "core/text/shaper.h"
+#include "core/text/api/shaper.h"
 
 namespace heditor {
 

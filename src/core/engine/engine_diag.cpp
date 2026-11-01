@@ -7,9 +7,9 @@
 
 #include "core/engine/engine.h"
 
-#include "core/utils/hash.h"
-#include "core/utils/time.h"
-#include "core/utils/units.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/time.h"
+#include "core/utils/api/units.h"
 
 #include <algorithm>
 #include <chrono>

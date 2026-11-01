@@ -1,4 +1,4 @@
-#include "core/doc/style.h"
+#include "core/doc/api/style.h"
 
 #include <algorithm>
 

@@ -1,6 +1,6 @@
-#include "core/text/font.h"
+#include "core/text/api/font.h"
 
-#include "core/text/font_source.h"
+#include "core/text/api/font_source.h"
 
 #include <hb-ot.h>
 #include <hb.h>

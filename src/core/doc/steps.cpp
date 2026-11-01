@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "core/doc/flow.h"
+#include "core/doc/api/flow.h"
 #include "core/doc/internal.h"
 
 namespace heditor::doc {

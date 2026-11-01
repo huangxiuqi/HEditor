@@ -22,20 +22,20 @@
 #include <string>
 #include <vector>
 
-#include "core/compile/compile_result.h"
-#include "core/doc/capability.h"
-#include "core/doc/char_format.h"
-#include "core/doc/control.h"
-#include "core/doc/document.h"
-#include "core/doc/edit_mode.h"
-#include "core/doc/flow.h"
-#include "core/doc/flow_types.h"
-#include "core/doc/range.h"
-#include "core/doc/session.h"
-#include "core/doc/step_types.h"
-#include "core/doc/table_ops.h"
+#include "core/compile/api/compile_result.h"
+#include "core/doc/api/capability.h"
+#include "core/doc/api/char_format.h"
+#include "core/doc/api/control.h"
+#include "core/doc/api/document.h"
+#include "core/doc/api/edit_mode.h"
+#include "core/doc/api/flow.h"
+#include "core/doc/api/flow_types.h"
+#include "core/doc/api/range.h"
+#include "core/doc/api/session.h"
+#include "core/doc/api/step_types.h"
+#include "core/doc/api/table_ops.h"
 #include "core/engine/caret.h"
-#include "core/layout/layout.h"
+#include "core/layout/api/layout.h"
 
 namespace heditor {
 class ControlIndex;

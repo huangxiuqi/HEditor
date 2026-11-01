@@ -15,9 +15,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "core/doc/control.h"
-#include "core/layout/layout.h"
-#include "core/utils/types.h"
+#include "core/doc/api/control.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 class CaretResolver;

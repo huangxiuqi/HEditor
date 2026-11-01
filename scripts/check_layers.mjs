@@ -1,8 +1,13 @@
-// 分层闸：core 内部的 include 只能沿一条方向走。
+// 分层闸：core 内部的 include 只能沿一条方向走，且跨层只许碰导出目录。
 //
-// 要证伪的事：目录名看着是分层的，实际谁都能 include 谁。CMake 只有一个 heditor_core，
-//   include 根是 src/，写成 core/xxx 之后任何层都看得见任何层 —— 层与层的关系全靠人记。
-// 逐层拆分目标做不到这一条：链接期只兜得住符号，纯头文件依赖（类型、inline）照样编得过。
+// 要证伪两件事：
+//   一、目录名看着是分层的，实际谁都能 include 谁。CMake 只有一个 heditor_core，
+//       include 根是 src/，写成 core/xxx 之后任何层都看得见任何层 —— 层与层的关系全靠人记。
+//   二、就算方向对了，上层仍能拿到下层的内部头。方向只能保证"不往上找"，保证不了
+//       "只看见契约"：doc 的 record_json.h 和 document.h 在 include 语法上没有区别。
+//
+// 所以每层的导出头单独放 <层>/api/：跨层引用必须以 core/<层>/api/ 开头，
+//   层根目录下的头只对本层开放。默认安全 —— 新加的头不放进 api/ 就自动是内部的。
 //
 // 用法（不需要构建）：
 //   node scripts/check_layers.mjs
@@ -27,10 +32,16 @@ const ALLOWED = {
   engine: ['compile', 'doc', 'layout', 'render', 'text', 'utils'],
 };
 
-// 不在 core 下的目录（宿主入口）：它们属于最外层，可以 include 任何一层。
-const HOST_DIRS = new Set(['app', 'wasm']);
+// 还没有导出目录的层：它的头暂时都按契约算。
+//   engine 的公开成员是 RenderService / EditSession 这类具体类型，引擎头必须看见它们的
+//   定义 —— 这是 C++ 的物理约束，只有 pimpl 能解。做完 pimpl 从这里删掉 engine。
+const NO_API_YET = new Set(['engine']);
 
-const INCLUDE_RE = /#include\s+"core\/([a-z_]+)\//g;
+// 不在 core 下的目录（宿主入口）：它们属于最外层，只能用产品面与基础值类型。
+const HOST_DIRS = new Set(['app', 'wasm']);
+const HOST_ALLOWED = ['engine', 'utils'];
+
+const INCLUDE_RE = /#include\s+"core\/([a-z_]+)\/([^"]+)"/g;
 
 const problems = [];
 
@@ -68,9 +79,44 @@ function layerOf(file) {
   return rel[1];
 }
 
+/**
+ * 宿主目录（wasm / app）：不属于任何一层，只能用产品面。
+ * @param {string} file 绝对路径
+ * @returns {string|null} 宿主目录名
+ */
+function hostOf(file) {
+  const rel = path.relative(SRC, file).split(path.sep);
+  return HOST_DIRS.has(rel[0]) ? rel[0] : null;
+}
+
 for (const file of sources(SRC)) {
   const from = layerOf(file);
-  if (from === null) continue;
+  if (from === null) {
+    const host = hostOf(file);
+    if (host === null) continue;
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].includes('#include')) continue;
+      for (const m of lines[i].matchAll(INCLUDE_RE)) {
+        const to = m[1];
+        const rest = m[2];
+        if (!HOST_ALLOWED.includes(to)) {
+          problems.push({
+            where: path.relative(ROOT, file) + ':' + (i + 1),
+            msg: `${host} -> ${to}（宿主只能用 ${HOST_ALLOWED.join(' / ')}）`,
+          });
+          continue;
+        }
+        if (!NO_API_YET.has(to) && !rest.startsWith('api/')) {
+          problems.push({
+            where: path.relative(ROOT, file) + ':' + (i + 1),
+            msg: `${host} -> ${to}/${rest}：宿主只能引用 ${to}/api/`,
+          });
+        }
+      }
+    }
+    continue;
+  }
   if (!Object.prototype.hasOwnProperty.call(ALLOWED, from)) {
     problems.push({ where: path.relative(ROOT, file), msg: `层 ${from || '(core 根)'} 没在允许边表里` });
     continue;
@@ -82,19 +128,30 @@ for (const file of sources(SRC)) {
     if (!line.includes('#include')) continue;
     for (const m of line.matchAll(INCLUDE_RE)) {
       const to = m[1];
+      const rest = m[2];
       if (to === from) continue;
-      if (ALLOWED[from].includes(to)) continue;
-      problems.push({
-        where: path.relative(ROOT, file) + ':' + (i + 1),
-        msg: `${from} -> ${to}（${from} 只允许 ${ALLOWED[from].join(' / ') || '同层'}）`,
-      });
+      if (!ALLOWED[from].includes(to)) {
+        problems.push({
+          where: path.relative(ROOT, file) + ':' + (i + 1),
+          msg: `${from} -> ${to}（${from} 只允许 ${ALLOWED[from].join(' / ') || '同层'}）`,
+        });
+        continue;
+      }
+      // 跨层只许引用导出目录。engine 还没有 api/，暂时放过（见 NO_API_YET）。
+      if (!NO_API_YET.has(to) && !rest.startsWith('api/')) {
+        problems.push({
+          where: path.relative(ROOT, file) + ':' + (i + 1),
+          msg: `${from} -> ${to}/${rest}：跨层只能引用 ${to}/api/，这是 ${to} 的内部头`,
+        });
+      }
     }
   }
 }
 
 if (problems.length === 0) {
   const layers = Object.keys(ALLOWED).join(' / ');
-  console.log(`分层闸：${layers}；宿主目录 ${[...HOST_DIRS].join(' / ')} 不设限`);
+  const pending = NO_API_YET.size ? `；${[...NO_API_YET].join(' / ')} 暂无 api/（待 pimpl）` : '';
+  console.log(`分层闸：${layers}；宿主 ${[...HOST_DIRS].join(' / ')} 只能用 ${HOST_ALLOWED.join(' / ')}/api${pending}`);
   process.exit(0);
 }
 console.log(`分层闸：${problems.length} 处越层`);

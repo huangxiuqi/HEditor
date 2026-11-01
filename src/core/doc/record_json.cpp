@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <limits>
 
-#include "core/doc/length.h"
+#include "core/doc/api/length.h"
 
 namespace heditor::recjson {
 

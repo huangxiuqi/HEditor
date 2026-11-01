@@ -16,11 +16,11 @@
 #include <utility>
 #include <vector>
 
-#include "core/doc/document.h"
+#include "core/doc/api/document.h"
 #include "core/engine/page_marks.h"
-#include "core/layout/layout.h"
-#include "core/utils/time.h"
-#include "core/utils/types.h"
+#include "core/layout/api/layout.h"
+#include "core/utils/api/time.h"
+#include "core/utils/api/types.h"
 
 namespace heditor {
 

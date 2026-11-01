@@ -16,9 +16,9 @@
 #include <numeric>
 #include <vector>
 
-#include "core/doc/flow.h"
-#include "core/doc/flow_types.h"
-#include "core/doc/node_id.h"
+#include "core/doc/api/flow.h"
+#include "core/doc/api/flow_types.h"
+#include "core/doc/api/node_id.h"
 
 namespace heditor {
 

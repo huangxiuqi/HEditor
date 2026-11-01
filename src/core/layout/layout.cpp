@@ -1,4 +1,4 @@
-#include "core/layout/layout.h"
+#include "core/layout/api/layout.h"
 
 #include <hb.h>
 
@@ -6,15 +6,15 @@
 #include <chrono>
 #include <unordered_map>
 
+#include "core/layout/api/cell_index.h"
 #include "core/layout/block_layout.h"
 #include "core/layout/block_pagination.h"
 #include "core/layout/block_shape.h"
-#include "core/layout/cell_index.h"
 #include "core/layout/float_flow.h"
-#include "core/text/fallback.h"
-#include "core/text/shaper.h"
-#include "core/utils/hash.h"
-#include "core/utils/utf8.h"
+#include "core/text/api/fallback.h"
+#include "core/text/api/shaper.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 

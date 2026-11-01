@@ -1,12 +1,12 @@
-#include "core/text/shaper.h"
+#include "core/text/api/shaper.h"
 
 #include <hb-ot.h>
 #include <hb.h>
 
 #include <cstdlib>
 
-#include "core/utils/utf8.h"
-#include "core/utils/writing_mode.h"
+#include "core/utils/api/utf8.h"
+#include "core/utils/api/writing_mode.h"
 
 namespace heditor {
 namespace {

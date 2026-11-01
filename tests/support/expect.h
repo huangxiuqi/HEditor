@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <string>
 
-#include "core/doc/serialize.h"
+#include "core/doc/api/serialize.h"
 #include "core/engine/engine.h"
 
 namespace testutil {

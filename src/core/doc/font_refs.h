@@ -12,8 +12,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/doc/api/serialize.h"
 #include "core/doc/record_json.h"
-#include "core/doc/serialize.h"
 
 namespace heditor::doc {
 

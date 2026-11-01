@@ -1,6 +1,6 @@
 #include "core/engine/image_store.h"
 
-#include "core/utils/hash.h"
+#include "core/utils/api/hash.h"
 
 namespace heditor {
 
