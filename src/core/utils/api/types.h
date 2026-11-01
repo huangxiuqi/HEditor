@@ -44,6 +44,27 @@ struct Rect {
 };
 
 /**
+ * 两个矩形的并集（能同时包住它们的最小矩形）。
+ *
+ * 页缓存合并脏矩形、场景求脏区上界都要它。放这里是因为它是纯几何，两个引擎文件
+ *   各写一份的时候连注释都是同一句话。
+ * @param a 一个矩形
+ * @param b 另一个矩形
+ * @return 并集
+ */
+inline Rect rectUnion(const Rect& a, const Rect& b) {
+    const float x0 = a.x < b.x ? a.x : b.x;
+    const float y0 = a.y < b.y ? a.y : b.y;
+    const float ax1 = a.x + a.w;
+    const float bx1 = b.x + b.w;
+    const float ay1 = a.y + a.h;
+    const float by1 = b.y + b.h;
+    const float x1 = ax1 > bx1 ? ax1 : bx1;
+    const float y1 = ay1 > by1 ? ay1 : by1;
+    return Rect{x0, y0, x1 - x0, y1 - y0};
+}
+
+/**
  * 一组宽高（磅），与位置无关。
  *
  * 图片尺寸、页度量、绘制目标都是这个形状。打包它的价值不在少写两个参数：签名里出现

@@ -30,14 +30,6 @@ bool rectsTouch(const Rect& a, const Rect& b) {
  * @param b 右矩形
  * @returns 并集
  */
-Rect rectUnion(const Rect& a, const Rect& b) {
-    const float x0 = std::min(a.x, b.x);
-    const float y0 = std::min(a.y, b.y);
-    const float x1 = std::max(a.x + a.w, b.x + b.w);
-    const float y1 = std::max(a.y + a.h, b.y + b.h);
-    return Rect{x0, y0, x1 - x0, y1 - y0};
-}
-
 }  // namespace
 
 bool PageCache::setSignature(uint64_t sig) {

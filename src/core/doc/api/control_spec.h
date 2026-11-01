@@ -736,4 +736,15 @@ struct ControlSpec {
  */
 uint64_t controlPaintDigest(const ControlSpec& spec);
 
+/**
+ * 这个控件的值是不是一段可编辑的文字。
+ *
+ * 判据只有一条（值形态是文本），但它被两处按相反的口气问：删除问"是不是整块"
+ *   （不是文字就是整块），光标屏障问"能不能停进去"（是文字才行）。两处各写一遍
+ *   valueShape == Text，就是同一件事两个真源 —— 加一种值形态时会漏改一处。
+ * @param spec 控件记录
+ * @return true = 内容就是作者打的字（文本 / 数值），false = 内容由值生成
+ */
+inline bool valueIsText(const ControlSpec& spec) { return spec.valueShape == ValueShape::Text; }
+
 }  // namespace heditor

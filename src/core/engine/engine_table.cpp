@@ -29,19 +29,6 @@ float ptOfLength(const Length& len) {
 }
 
 /**
- * 表格直接孩子里的行（跳过杂孩子，理由同投影）。
- * @param node 表格节点
- * @return 行节点
- */
-std::vector<const doc::Node*> tableRows(const doc::Node& node) {
-    std::vector<const doc::Node*> rows;
-    for (const doc::Ref& c : node.children) {
-        if (c->kind == NodeKind::TableRow) rows.push_back(c.get());
-    }
-    return rows;
-}
-
-/**
  * 拖格线时"落在格线附近"的容差（磅）。三条线都从这里取：太窄要瞄准像素、太宽会抢走
  * 贴边落光标的那几磅。
  */
@@ -368,7 +355,7 @@ std::string EditorEngine::tableStateJson() const {
     {
         const doc::Node* t = doc::findNode(doc, static_cast<NodeId>(table->handle));
         if (t != nullptr) {
-            for (const doc::Node* row : tableRows(*t)) {
+            for (const doc::Node* row : doc::rowsOf(*t)) {
                 const auto* rs = std::get_if<RowSpec>(&row->payload);
                 if (rs == nullptr || !rs->is_header) break;
                 ++header_rows;

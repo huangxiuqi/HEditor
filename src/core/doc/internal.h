@@ -40,6 +40,15 @@ Ref replaceNode(const Ref& node, NodeId target, const Ref& replacement, bool* fo
 int flowLen(const Ref& n);
 
 /**
+ * 一个文本节点占几个流位置（码点数）。非文本节点按 0 计。
+ *
+ * 流索引与步骤应用两处都要它，而两处都在 doc 层里 —— 所以只留这一份。
+ * @param n 节点
+ * @return 码点数
+ */
+int textLenOf(const Node& n);
+
+/**
  * 块级容器：内容自成段落序列，不从属于外面那一段。表格与它的行、格、节都是。
  * @param kind 节点种类
  * @return true = 块级容器（表格 / 行 / 格 / 节）

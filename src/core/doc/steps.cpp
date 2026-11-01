@@ -11,11 +11,6 @@ namespace heditor::doc {
 
 namespace {
 
-int textLenOf(const Node& n) {
-    const auto* run = std::get_if<RunPayload>(&n.payload);
-    return run == nullptr ? 0 : static_cast<int>(run->text.size());
-}
-
 /**
  * 从根到目标节点的孩子下标链。目标就是根时给出空链。
  */
@@ -155,7 +150,7 @@ bool slotAtFlow(Ctx* c, FlowPos flow, NodeId* container, int* slot) {
     const Node* n = findNode(c->doc, p.container);
     if (n == nullptr) return fail(c, "落点不在文档里");
 
-    if (isText(n->kind) && p.offset > 0 && p.offset < textLenOf(*n)) {
+    if (isText(n->kind) && p.offset > 0 && p.offset < detail::textLenOf(*n)) {
         const RunPayload& run = std::get<RunPayload>(n->payload);
         std::vector<int> full;
         if (!pathTo(c->doc.root, n->id, &full) || full.empty()) return fail(c, "落点路径失效");
@@ -431,7 +426,7 @@ bool eraseFlowRange(Ctx* c, FlowPos begin, FlowPos end) {
         }
         if (slot < 0) return fail(c, "删除区间与文档对不上");
         const Ref& node = kids[static_cast<size_t>(slot)];
-        const int span = isText(node->kind) ? textLenOf(*node) : 1;
+        const int span = isText(node->kind) ? detail::textLenOf(*node) : 1;
         if (cov.from == cov.first && cov.to == cov.first + span) {
             kids.erase(kids.begin() + slot);
             continue;
@@ -697,7 +692,7 @@ Ref normalizeNode(const Ref& node) {
     std::vector<Ref> kept;
     kept.reserve(kids.size());
     for (Ref& kid : kids) {
-        if (isText(kid->kind) && textLenOf(*kid) == 0) {
+        if (isText(kid->kind) && detail::textLenOf(*kid) == 0) {
             changed = true;
             continue;
         }

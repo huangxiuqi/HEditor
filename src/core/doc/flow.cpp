@@ -2,7 +2,7 @@
 
 namespace heditor::doc {
 
-namespace {
+namespace detail {
 
 /**
  * 文本节点占几个流位置。载荷不是文本那一支时按 0 计 —— 种类与载荷对不上是构造方的错，
@@ -12,6 +12,10 @@ int textLenOf(const Node& n) {
     const auto* run = std::get_if<RunPayload>(&n.payload);
     return run == nullptr ? 0 : static_cast<int>(run->text.size());
 }
+
+}  // namespace detail
+
+namespace {
 
 /**
  * 节点号的散列。节点号按 1、2、3 递增分配，低位几乎连续，直接取模会让相邻的号挤在
@@ -50,7 +54,7 @@ void FlowIndex::measure(const Ref& n, int& cursor, bool is_root) {
         for (const Ref& child : n->children) measure(child, cursor, false);
         if (!is_root) ++cursor;
     } else if (isText(n->kind)) {
-        cursor += textLenOf(*n);
+        cursor += detail::textLenOf(*n);
     } else {
         ++cursor;
     }
@@ -116,7 +120,7 @@ FlowPos FlowIndex::flowAt(const Pos& pos) const {
         return endAt(prev_idx);
     }
     if (isText(n->kind)) {
-        if (pos.offset > textLenOf(*n)) return -1;
+        if (pos.offset > detail::textLenOf(*n)) return -1;
         return firstAt(idx) + pos.offset;
     }
     return pos.offset == 0 ? firstAt(idx) : -1;

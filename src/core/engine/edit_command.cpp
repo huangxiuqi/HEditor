@@ -217,7 +217,7 @@ bool EditCommand::controlIsWholeUnit(int index) const {
     //   删一半再也重建不回来。文本与数值控件的值就在内容里，逐字删是正常编辑。
     //   这条与光标屏障用的不是同一个开关：屏障只管"光标能不能停"，而删除要覆盖
     //   全部生成内容 —— 下拉与日期没有屏障，但同样不该被删成半截。
-    return spec->valueShape != ValueShape::Text;
+    return !valueIsText(*spec);
 }
 
 bool EditCommand::eraseAtom(NodeId id) {

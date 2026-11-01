@@ -13,13 +13,6 @@
 
 namespace heditor::doc {
 
-namespace {
-
-/**
- * 表格的直接孩子里那些行。非 TableRow 的杂孩子跳过 —— 那种形状由不变量报，不在这里纠正。
- * @param table 表格节点
- * @return 行节点
- */
 std::vector<const Node*> rowsOf(const Node& table) {
     std::vector<const Node*> rows;
     for (const Ref& c : table.children) {
@@ -27,6 +20,8 @@ std::vector<const Node*> rowsOf(const Node& table) {
     }
     return rows;
 }
+
+namespace {
 
 /**
  * 一行的直接孩子里那些单元格。

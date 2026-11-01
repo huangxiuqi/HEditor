@@ -24,6 +24,17 @@
 #include "core/doc/api/table_grid.h"
 
 namespace heditor::doc {
+
+/**
+ * 表格的直接孩子里那些行。非 TableRow 的杂孩子跳过 —— 那种形状由不变量报，不在这里纠正。
+ *
+ * 命令层与引擎层都要它（删整行、拖格线找行）。两处各写一份时，跳过杂孩子这条口径
+ *   迟早有一边漏掉。
+ * @param table 表格节点
+ * @return 行节点（文档顺序）
+ */
+std::vector<const Node*> rowsOf(const Node& table);
+
 /**
  * 一格的节点身份与格坐标。行列号是"过滤掉非 TableRow / TableCell 之后的下标"，
  * 与 CellSlot 同一口径 —— 两个数对不上时，命令层与排版层看到的就是两张表。

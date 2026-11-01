@@ -1325,7 +1325,7 @@ bool EditorEngine::controlContentEditable(int index) const {
     const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
     if (n == nullptr) return false;
     const auto* spec = std::get_if<ControlSpec>(&n->payload);
-    return spec != nullptr && spec->valueShape == ValueShape::Text;
+    return spec != nullptr && valueIsText(*spec);
 }
 
 bool EditorEngine::insertableAtFlow(FlowPos f) const {

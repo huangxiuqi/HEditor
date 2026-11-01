@@ -397,20 +397,6 @@ bool sameRect(const Rect& a, const Rect& b) {
 }
 
 /**
- * 两个矩形的并集。
- * @param a 左矩形
- * @param b 右矩形
- * @returns 并集
- */
-Rect unionRect(const Rect& a, const Rect& b) {
-    const float x0 = std::min(a.x, b.x);
-    const float y0 = std::min(a.y, b.y);
-    const float x1 = std::max(a.x + a.w, b.x + b.w);
-    const float y1 = std::max(a.y + a.h, b.y + b.h);
-    return Rect{x0, y0, x1 - x0, y1 - y0};
-}
-
-/**
  * 把矩形裁进页内；完全在外时返回零矩形。
  * @param r 矩形
  * @param page 页面范围
@@ -560,7 +546,7 @@ SceneDiff diffPageScene(const PageScene* before, const PageScene& after, const R
         const SceneItem& a = before->items[i];
         const SceneItem& b = after.items[i];
         if (a.version == b.version && sameRect(a.bounds_pt, b.bounds_pt)) continue;
-        Rect r = unionRect(a.bounds_pt, b.bounds_pt);
+        Rect r = rectUnion(a.bounds_pt, b.bounds_pt);
         r = clipRect(r, page_bounds);
         if (r.w <= 0.0f || r.h <= 0.0f) continue;
         if (r.w >= page_bounds.w * 0.9f && r.h >= page_bounds.h * 0.9f) {
