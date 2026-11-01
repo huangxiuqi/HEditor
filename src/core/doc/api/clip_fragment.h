@@ -144,19 +144,4 @@ struct ClipReadResult {
  */
 ClipReadResult readFragment(const std::string& text, const DeserializeOptions& opt = {});
 
-/**
- * 系统剪贴板上的那一份载荷：{"f": 片段, "t": 纯文本, "h": HTML}，失败时是 {"e": 原因}。
- *
- * 为什么给一层信封：一次复制要同时交出两样东西（自家格式与纯文本投影），而 DOM 事件里
- * 拿数据是同步的 —— 两趟往返在 Worker 传输上会把"用户按 Ctrl+C"拖成两次异步等待，
- * 而剪贴板写入必须当场发生。信封只有一个键位约定，读的一方只认 f / t / e。
- * @param fragment 片段 JSON 文本（空表示失败）
- * @param text 纯文本投影
- * @param error 失败原因（非空时信封里只有这一项）
- * @param html 带格式的 HTML（别的应用读的那一份，可为空）
- * @return 载荷 JSON 文本
- */
-std::string clipboardPayload(const std::string& fragment, const std::string& text,
-                             const std::string& error, const std::string& html);
-
 }  // namespace heditor::doc

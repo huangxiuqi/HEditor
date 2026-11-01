@@ -1,4 +1,4 @@
-#include "core/doc/api/para_format.h"
+#include "core/doc/para_format.h"
 
 #include <map>
 #include <mutex>

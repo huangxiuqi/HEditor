@@ -46,21 +46,6 @@ enum class ValueShape : uint8_t {
 };
 
 /**
- * 种类名，用于诊断与报告。
- * @param shape 值形态
- * @return 名字
- */
-const char* valueShapeName(ValueShape shape);
-
-/**
- * 值形态名 → 值形态。不认识的名字返回 false。序列化按名字落盘（理由见 nodeKindFromName）。
- * @param name 名字
- * @param out 写回值形态
- * @return true = 名字认识
- */
-bool valueShapeFromName(const std::string& name, ValueShape* out);
-
-/**
  * 可以走属性入口的四个属性（第七节"属性入口只收运行时状态与策略这四个"）。
  *
  * 设计期属性（controlType / format / options / appearance）不在其中 —— 改它们等于重新定义控件，
@@ -72,13 +57,6 @@ enum class ControlProp : uint8_t {
     Required = 2,       // 必填
     StructureLock = 3,  // 结构操作锁
 };
-
-/**
- * 属性名，用于诊断与报告。
- * @param prop 属性
- * @return 名字
- */
-const char* controlPropName(ControlProp prop);
 
 /**
  * 值超出固定宽度时的三档处理。默认 expand：不静默丢数据。
@@ -93,21 +71,6 @@ enum class Overflow : uint8_t {
 };
 
 /**
- * 超出档的名字，用于诊断与落盘。
- * @param o 档位
- * @return 名字
- */
-const char* overflowName(Overflow o);
-
-/**
- * 名字转超出档。
- * @param name 名字
- * @param out 写回档位
- * @return true = 名字认识
- */
-bool overflowFromName(const std::string& name, Overflow* out);
-
-/**
  * 控件下划线的三档。与字符的 underline 标记不是一回事：它是挂在边界盒子上的装饰，
  * 不进 marks、不进内容，所以删掉里面的文字线还在（内容标记会跟着文字消失）。
  */
@@ -116,21 +79,6 @@ enum class Underline : uint8_t {
     Whole = 1,      // 整段都画
     BlankOnly = 2,  // 仅空白处画（表单填写的经典做法）
 };
-
-/**
- * 下划线档的名字。
- * @param u 档位
- * @return 名字
- */
-const char* underlineName(Underline u);
-
-/**
- * 名字转下划线档。
- * @param name 名字
- * @param out 写回档位
- * @return true = 名字认识
- */
-bool underlineFromName(const std::string& name, Underline* out);
 
 /**
  * 内容在控件里的对齐。
@@ -148,39 +96,9 @@ static_assert(static_cast<int>(Align::Start) == codes::kAligns[0].code &&
 static_assert(codes::kAlignCount == 3, "codes::kAligns 的项数与 Align 不一致");
 
 /**
- * 对齐方式的名字。
- * @param a 对齐
- * @return 名字
- */
-const char* alignName(Align a);
-
-/**
- * 名字转对齐方式。
- * @param name 名字
- * @param out 写回对齐
- * @return true = 名字认识
- */
-bool alignFromName(const std::string& name, Align* out);
-
-/**
  * 边框线型。没有"关闭"档：这一边画不画由 BorderSide::on 表态，两者不重复表达同一件事。
  */
 enum class BorderStyle : uint8_t { Solid = 0, Dashed = 1, Dotted = 2 };
-
-/**
- * 线型的名字。
- * @param s 线型
- * @return 名字
- */
-const char* borderStyleName(BorderStyle s);
-
-/**
- * 名字转线型。
- * @param name 名字
- * @param out 写回线型
- * @return true = 名字认识
- */
-bool borderStyleFromName(const std::string& name, BorderStyle* out);
 
 /**
  * 一条边。四边各自独立而不是"边框开关加统一宽度"：病历表单常见只画下边（填空线）
@@ -445,30 +363,6 @@ inline constexpr uint16_t kDateUnitsAll = kDateUnitYear | kDateUnitMonth | kDate
                                           kDateUnitHour | kDateUnitMinute | kDateUnitSecond;
 
 /**
- * 日期值的默认格式。与 docs 里那条一致：2026年10月26日 01时57分41秒。
- */
-inline constexpr const char* kDefaultDateFormat = "yyyy年MM月dd日 HH时mm分ss秒";
-
-/**
- * 把 ISO 串按格式串折成显示文字。
- *
- * 值是 ISO 串（YYYY-MM-DDTHH:MM:SS），显示才是格式串 —— 存与显分开，换格式不改数据。
- * 认的记号是 yyyy / MM / dd / HH / mm / ss，其余字符原样输出。解析不了就原样返回输入，
- * 不猜、不补零：把一份坏的日期显示成"看起来正常"的日期，比显示原文更危险。
- * @param iso ISO 串（YYYY-MM-DDTHH:MM:SS）
- * @param pattern 格式串（空 = 默认格式）
- * @return 显示文字
- */
-std::string formatControlDate(const std::string& iso, const std::string& pattern);
-
-/**
- * 串是不是一个合法的 ISO 日期时间（YYYY-MM-DDTHH:MM:SS，范围含闰年）。空串算合法。
- * @param iso ISO 串
- * @return true = 空串或合法日期时间
- */
-bool isoDateTimeValid(const std::string& iso);
-
-/**
  * 选择类控件的特有层：标签、选项、互斥组与是否多选。
  *
  * 单控件（一个控件等于一个选项）用 label + group；组控件（一个控件含多个选项）用 options。
@@ -617,13 +511,6 @@ bool controlCaretBarrier(const ControlSpec& spec);
 const TextDetail* textOf(const ControlSpec& spec);
 
 /**
- * 取自定义特有层；不是自定义类型返回 nullptr。
- * @param spec 控件记录
- * @return 自定义特有层
- */
-const CustomDetail* customOf(const ControlSpec& spec);
-
-/**
  * 按业务类型造一份记录：共同层给默认值，特有层按家族填。
  *
  * 认识的类型：text / number / radioButton / checkBox / radioGroup / checkBoxGroup /
@@ -759,17 +646,6 @@ bool applyControlPatch(ControlSpec* spec, const ControlPatch& patch, std::string
  * @param value 值（就地夹）
  */
 void pruneControlValue(const ControlSpec& spec, ControlValue* value);
-
-/**
- * 控件外观的摘要（括号颜色、边框粗细、记号颜色与尺寸）。
- *
- * 放进块流对象的内容指纹里：边界不占字形，改这些属性时位置一个都不动，行指纹若不比
- * 它，那一页就被判成新鲜 —— 命令成功了、读回的值也对，画面却停在旧帧（TRAPS 195 同族）。
- * 两个编译入口（模型树与投影）共用这一份，免得两处各写一份、迟早只改一处。
- * @param a 控件外观
- * @return 摘要
- */
-uint64_t controlAppearanceDigest(const Appearance& a);
 
 /**
  * 值对这个控件合不合法。空值一律合法（那是"没填"，由 required 管）。

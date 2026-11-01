@@ -5,7 +5,8 @@
 #include <cstdlib>
 #include <limits>
 
-#include "core/doc/api/length.h"
+#include "core/doc/enum_names.h"
+#include "core/doc/length.h"
 
 namespace heditor::recjson {
 

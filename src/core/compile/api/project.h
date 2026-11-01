@@ -317,14 +317,6 @@ struct BlockDamage {
 };
 
 /**
- * 两份块哈希列表相比，掐掉相同的头与尾，中间那段算损伤。
- * @param before 上一轮的块哈希
- * @param after 这一轮的块哈希
- * @return 损伤区间（按 after 的块序）
- */
-BlockDamage diffBlocks(const std::vector<BlockHash>& before, const std::vector<BlockHash>& after);
-
-/**
  * 把一份修订投影成引擎输入。sheet 提供样式链（空表等于"全部用默认值"）。
  *
  * blocks 既是上一轮的块流（就地保留区间之外的块），也是这一轮的输出：中段 [lo, hi)

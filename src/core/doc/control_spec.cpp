@@ -1,6 +1,7 @@
-#include "core/doc/api/control_spec.h"
+#include "core/doc/control_spec.h"
 #include "core/utils/api/utf8.h"
 
+#include "core/doc/enum_names.h"
 #include "core/utils/api/hash.h"
 
 #include <string>

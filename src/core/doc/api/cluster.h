@@ -1,30 +1,17 @@
 /**
- * 文档编辑原语与文本位置。
+ * 簇吸附：文本位置的边界换算。
+ *
+ * 光标停在一个字素簇的起点，退格删掉一个整簇（组合标记、变体选择符与基字同进同退）。
+ * 这两个函数是那件事的唯一实现 —— 引擎的光标解析与删除命令都用它们，所以它是跨层契约，
+ * 不在 doc 的内部头里。
  */
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 
-#include "core/utils/api/utf8.h"
-
 namespace heditor {
-namespace textbuf {
-/**
- * 在 offset 处插入。offset 会被夹到 [0, buf.size()]。
- */
-void insertAt(std::vector<uint32_t>& buf, size_t offset, const uint32_t* cps, size_t n);
-void insertAt(std::vector<uint32_t>& buf, size_t offset, const std::vector<uint32_t>& cps);
-
-/**
- * 删除 [begin, end)。区间会被夹到合法范围；begin >= end 时什么都不做。
- * 返回实际删掉的码点数。
- */
-size_t eraseRange(std::vector<uint32_t>& buf, size_t begin, size_t end);
-
-}  // namespace textbuf
 
 /**
  * 簇吸附

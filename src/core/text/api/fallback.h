@@ -45,15 +45,6 @@ struct FontRun {
 };
 
 /**
- * 该码点本身是否要求一个独立字形。
- * 返回 false 的码点必须"跟随前一个码点的字体"——否则会把组合标记/变体选择符
- * 与它的基字拆到两个字体里，连写与定位会散架（蒙文尤其致命）。
- * @param cp 码点
- * @return true = 这个码点要自己的字形（组合标记跟前面的字体）
- */
-bool needsOwnGlyph(uint32_t cp);
-
-/**
  * 把码点数组按"chain 中第一个能提供字形的字体"切段。
  * chain[0] 是主字体。chain 为空时返回"整段都归 face_index=-1"。
  * @param lib 字体库

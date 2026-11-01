@@ -1,4 +1,5 @@
 #include "core/doc/api/table_spec.h"
+#include "core/doc/enum_names.h"
 
 #include <string>
 

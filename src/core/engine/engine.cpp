@@ -396,6 +396,23 @@ doc::DeserializeResult EditorEngine::loadDocument(const std::string& text) {
     return r;
 }
 
+/**
+ * 剪贴板载荷：一次复制折成一封信封，键位只有 f / t / h / e 四个。
+ */
+std::string clipboardPayload(const ClipCopy& c) {
+    nlohmann::ordered_json j = nlohmann::ordered_json::object();
+    if (!c.error.empty() || c.fragment.empty()) {
+        j["e"] = c.error.empty() ? std::string("没有选中内容") : c.error;
+        return j.dump();
+    }
+    j["f"] = c.fragment;
+    j["t"] = c.text;
+    // HTML 是给"别的应用"的那一份：只带纯文本的话，粘到 Word / 浏览器里就是一段
+    //   没有格式的字。它不进自定义 MIME，段内往返仍然走 f。
+    if (!c.html.empty()) j["h"] = c.html;
+    return j.dump();
+}
+
 ClipCopy EditorEngine::copySelection() const {
     ClipCopy out;
     if (!session_) {

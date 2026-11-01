@@ -42,37 +42,6 @@ enum class ImageWrap : uint8_t {
     InFront = 3,  // 浮于文字上方：不占位，盖在文字上面
 };
 
-/**
- * 名字与枚举的互换。落盘只写名字（第六节：格式里的枚举用字符串），
- * 于是加一档不改格式、旧文件读得回来。
- * @param a 浮动方式
- * @return 名字
- */
-const char* imageAnchorName(ImageAnchor a);
-
-/**
- * 绕排方式的名字。
- * @param w 绕排方式
- * @return 名字
- */
-const char* imageWrapName(ImageWrap w);
-
-/**
- * 名字转浮动方式。
- * @param name 名字
- * @param out 写回方式
- * @return true = 名字认识
- */
-bool imageAnchorFromName(const std::string& name, ImageAnchor* out);
-
-/**
- * 名字转绕排方式。
- * @param name 名字
- * @param out 写回方式
- * @return true = 名字认识
- */
-bool imageWrapFromName(const std::string& name, ImageWrap* out);
-
 struct ImageSpec {
     /**
      * 资源标识。图片的字节不进文档（第十一节：二进制资源外置，文档只存 ID）。

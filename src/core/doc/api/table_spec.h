@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/api/control_spec.h"
 #include "core/doc/api/length.h"
+#include "core/doc/control_spec.h"
 #include "core/utils/api/api_codes.h"
 
 namespace heditor {
@@ -264,36 +264,5 @@ struct TablePatch {
      */
     std::optional<Align> align;
 };
-
-/**
- * 行高规则与单元格垂直对齐的文本形式。序列化与宿主共用同一份名字，
- * 两边各写一遍必然分叉（一个写 "atLeast"、另一个写 "at_least"）。
- * @param rule 行高规则
- * @return 名字
- */
-const char* heightRuleName(HeightRule rule);
-
-/**
- * 名字转行高规则。
- * @param name 名字
- * @param out 写回规则
- * @return true = 名字认识
- */
-bool heightRuleFromName(const std::string& name, HeightRule* out);
-
-/**
- * 格内垂直对齐的名字。
- * @param align 对齐
- * @return 名字
- */
-const char* cellVAlignName(CellVAlign align);
-
-/**
- * 名字转格内垂直对齐。
- * @param name 名字
- * @param out 写回对齐
- * @return true = 名字认识
- */
-bool cellVAlignFromName(const std::string& name, CellVAlign* out);
 
 }  // namespace heditor

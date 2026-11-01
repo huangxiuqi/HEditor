@@ -12,7 +12,7 @@
 #include "core/doc/api/image_spec.h"
 #include "core/doc/api/section_spec.h"
 #include "core/doc/api/table_ops.h"
-#include "core/doc/api/textbuf.h"
+#include "core/doc/textbuf.h"
 #include "core/engine/engine.h"
 #include "core/engine/page_scene.h"
 #include "core/layout/api/layout.h"

@@ -8,13 +8,13 @@
 #include <vector>
 
 #include "core/doc/api/char_format.h"
-#include "core/doc/api/control_spec.h"
 #include "core/doc/api/field_spec.h"
 #include "core/doc/api/formula_spec.h"
 #include "core/doc/api/image_spec.h"
 #include "core/doc/api/node_kind.h"
 #include "core/doc/api/para_format.h"
 #include "core/doc/api/table_spec.h"
+#include "core/doc/control_spec.h"
 
 namespace heditor {
 struct NodeSpec {

@@ -268,13 +268,6 @@ struct ParaFormatPatch {
 };
 
 /**
- * 把 patch 里已设置的字段盖到 base 上。base 是上一层（样式链或默认值）算出来的结果。
- * @param patch 覆盖
- * @param base 被覆盖的完整格式（就地改写）
- */
-void applyParaFormatPatch(const ParaFormatPatch& patch, ParaFormat* base);
-
-/**
  * 逐字段合并两个 patch：over 里设置了的覆盖 under，没设置的保留 under 的。
  * 样式链的解析就是它按"从根到叶"的顺序叠加。
  * @param under 下层

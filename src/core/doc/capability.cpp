@@ -1,4 +1,4 @@
-#include "core/doc/api/capability.h"
+#include "core/doc/capability.h"
 
 #include <string>
 #include <vector>

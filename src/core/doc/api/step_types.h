@@ -10,7 +10,6 @@
 
 #include "core/doc/api/char_format.h"
 #include "core/doc/api/control_spec.h"
-#include "core/doc/api/field_spec.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/formula_spec.h"
 #include "core/doc/api/fragment_value.h"
@@ -634,40 +633,6 @@ using Step = std::variant<InsertText, InsertFragment, DeleteRange, InsertParaMar
                           SetControlProp, SetControlValue, SetControlSpec, SetCellSpec, SetRowSpec,
                           SetTableSpec, SetImageSize, SetSectionSpec, SetImageSpec>;
 
-/**
- * 步骤的执行结果。失败时给出原因 —— 位置越界、类型不符都要显式说出来，不静默不做。
- */
-struct StepResult {
-    /**
-     * 成了没有。
-     */
-    bool ok = false;
-
-    /**
-     * 失败原因（位置越界、类型不符）。
-     */
-    std::string error;
-};
-
-/**
- * 删除步骤的构造结果。
- */
-struct DeleteBuild {
-    /**
-     * 构造出来的步骤；ok 为 false 时无效。
-     */
-    Step step;
-
-    /**
-     * 构造成功没有。
-     */
-    bool ok = false;
-
-    /**
-     * 失败原因。
-     */
-    std::string error;
-};
 /**
  * 段落标记删除步骤的构造结果。
  */

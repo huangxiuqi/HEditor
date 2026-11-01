@@ -1537,7 +1537,7 @@ std::string loadDocument(const std::string& text) {
  */
 std::string copySelection() {
     const ClipCopy c = g_engine.copySelection();
-    return doc::clipboardPayload(c.fragment, c.text, c.error, c.html);
+    return clipboardPayload(c);
 }
 
 /**

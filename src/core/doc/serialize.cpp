@@ -11,6 +11,8 @@
 #include <variant>
 #include <vector>
 
+#include "core/doc/document.h"
+#include "core/doc/node_kind.h"
 #include "core/doc/record_json.h"
 #include "nlohmann/json.hpp"
 

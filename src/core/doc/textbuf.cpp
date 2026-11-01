@@ -1,4 +1,4 @@
-#include "core/doc/api/textbuf.h"
+#include "core/doc/textbuf.h"
 
 #include <algorithm>
 

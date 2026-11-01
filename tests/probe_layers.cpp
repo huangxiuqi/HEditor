@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "core/compile/api/project.h"
+#include "core/compile/project.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/serialize.h"

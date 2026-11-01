@@ -1,4 +1,5 @@
-#include "core/doc/api/style.h"
+#include "core/doc/style.h"
+#include "core/doc/para_format.h"
 
 #include <algorithm>
 

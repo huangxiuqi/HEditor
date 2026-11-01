@@ -1,9 +1,10 @@
-#include "core/doc/steps.h"
+#include "core/doc/api/steps.h"
 
 #include <algorithm>
 #include <utility>
 
 #include "core/doc/api/flow.h"
+#include "core/doc/document.h"
 #include "core/doc/internal.h"
 
 namespace heditor::doc {

@@ -2,6 +2,7 @@
  * 图片记录的名字互换（声明与理由见 image_spec.h）。
  */
 #include "core/doc/api/image_spec.h"
+#include "core/doc/enum_names.h"
 
 namespace heditor {
 

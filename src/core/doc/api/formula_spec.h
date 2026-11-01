@@ -27,21 +27,6 @@ enum class FormulaBackend : uint8_t {
     Placeholder = 0,
 };
 
-/**
- * 名字与枚举的互换。落盘只写名字，理由同 image_spec.h。
- * @param b 后端
- * @return 名字
- */
-const char* formulaBackendName(FormulaBackend b);
-
-/**
- * 名字转公式后端。
- * @param name 名字
- * @param out 写回后端
- * @return true = 名字认识
- */
-bool formulaBackendFromName(const std::string& name, FormulaBackend* out);
-
 struct FormulaSpec {
     /**
      * 表达式。本期不解释它，只原样存住并写进占位框 —— 解释它需要的是排版后端，

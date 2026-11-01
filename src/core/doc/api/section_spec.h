@@ -26,21 +26,6 @@ namespace heditor {
 enum class Orientation : uint8_t { Portrait = 0, Landscape = 1 };
 
 /**
- * 方向的名字。
- * @param o 方向
- * @return 名字
- */
-const char* orientationName(Orientation o);
-
-/**
- * 名字转方向。
- * @param text 名字
- * @param out 写回方向
- * @return true = 名字认识
- */
-bool orientationFromName(const std::string& text, Orientation* out);
-
-/**
  * 纸张：宽高与方向。宽度与高度是绝对长度，默认值取 A4 —— 与 PageMetrics 的默认页度量、
  * 宿主那张规格表都来自 codes::kPaperSizes 的第一行。
  *
@@ -126,39 +111,9 @@ enum class SectionBreak : uint8_t {
 };
 
 /**
- * 分节方式的名字。
- * @param b 分节方式
- * @return 名字
- */
-const char* sectionBreakName(SectionBreak b);
-
-/**
- * 名字转分节方式。
- * @param text 名字
- * @param out 写回分节方式
- * @return true = 名字认识
- */
-bool sectionBreakFromName(const std::string& text, SectionBreak* out);
-
-/**
  * 内容在页面上的垂直分布。本期只原样存住，不参与排版。
  */
 enum class VerticalAlign : uint8_t { Top = 0, Center = 1, Bottom = 2, Both = 3 };
-
-/**
- * 垂直分布的名字。
- * @param a 分布
- * @return 名字
- */
-const char* verticalAlignName(VerticalAlign a);
-
-/**
- * 名字转垂直分布。
- * @param text 名字
- * @param out 写回分布
- * @return true = 名字认识
- */
-bool verticalAlignFromName(const std::string& text, VerticalAlign* out);
 
 enum class PageNumberFormat : uint8_t {
     Arabic = 0,
@@ -166,21 +121,6 @@ enum class PageNumberFormat : uint8_t {
     RomanLower = 2,
     Chinese = 3,
 };
-
-/**
- * 页码格式的名字。
- * @param f 格式
- * @return 名字
- */
-const char* pageNumberFormatName(PageNumberFormat f);
-
-/**
- * 名字转页码格式。
- * @param text 名字
- * @param out 写回格式
- * @return true = 名字认识
- */
-bool pageNumberFormatFromName(const std::string& text, PageNumberFormat* out);
 
 /**
  * 页码：格式、起始值、本节是否重新编号。restart 为真时本节从 start 重新起算，

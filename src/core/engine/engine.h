@@ -19,13 +19,11 @@
 #include "core/compile/api/compile_result.h"
 #include "core/compile/api/project.h"
 #include "core/doc/api/capability.h"
-#include "core/doc/api/clip_fragment.h"
 #include "core/doc/api/control.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/edit_mode.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
-#include "core/doc/api/para_format.h"
 #include "core/doc/api/serialize.h"
 #include "core/doc/api/session.h"
 #include "core/engine/caret.h"
@@ -94,6 +92,18 @@ struct ClipCopy {
      */
     std::string error;
 };
+
+/**
+ * 剪贴板载荷信封：把一次复制的结果折成 {"f": 片段, "t": 纯文本, "h": html}，
+ * 失败时是 {"e": 原因}。
+ *
+ * 为什么给一层信封：一次复制要同时交出两样东西（自家格式与纯文本投影），而 DOM 事件里
+ * 拿数据是同步的 —— 两趟往返在 Worker 传输上会把"用户按 Ctrl+C"拖成两次异步等待，
+ * 而剪贴板写入必须当场发生。信封只有一个键位约定，读的一方只认 f / t / h / e。
+ * @param c 复制结果
+ * @return 载荷 JSON 文本
+ */
+std::string clipboardPayload(const ClipCopy& c);
 
 class EditorEngine : private EditHost {
 public:

@@ -8,6 +8,10 @@
  * 两条路经过同一个块缓存，命中率与落存储的次数、字节因此可以一起统计。
  * 存储层只有一种实现：一个只读文件 —— native 上是磁盘文件，wasm 上是 MEMFS，
  * 两边都用 std::FILE，调用方不必区分。
+ *
+ * 这个头整体是导出面：FontSource 按值持有 FontStorage / SfntDirectory / FontBlockCache，
+ * 成员类型必须在定义处完整。上层（render）只用 readAt 与 FontRead，其余通过类内私有段挡住；
+ * 要把这几个实现类型也藏起来，只能把 FontSource 改成 pimpl（与 engine 同一笔债）。
  */
 #pragma once
 

@@ -8,6 +8,7 @@
 #include "core/doc/api/flow.h"
 #include "core/doc/font_refs.h"
 #include "core/doc/internal.h"
+#include "core/doc/node_kind.h"
 #include "core/doc/record_json.h"
 #include "core/utils/api/utf8.h"
 
@@ -451,21 +452,6 @@ bool parseNode(const ClipContext& ctx, const ordered_json& j, NodeSpec* out, std
 }
 
 }  // namespace
-
-std::string clipboardPayload(const std::string& fragment, const std::string& text,
-                             const std::string& error, const std::string& html) {
-    ordered_json j = ordered_json::object();
-    if (!error.empty() || fragment.empty()) {
-        j["e"] = error.empty() ? std::string("没有选中内容") : error;
-        return j.dump();
-    }
-    j["f"] = fragment;
-    j["t"] = text;
-    // HTML 是给"别的应用"的那一份：只带纯文本的话，粘到 Word / 浏览器里就是一段
-    //   没有格式的字。它不进自定义 MIME，段内往返仍然走 f。
-    if (!html.empty()) j["h"] = html;
-    return j.dump();
-}
 
 ClipCapture captureRange(const Doc& doc, FlowVisibility vis, FlowPos lo, FlowPos hi) {
     ClipCapture out;

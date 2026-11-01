@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "core/compile/api/compile_result.h"
-#include "core/compile/api/project.h"
+#include "core/compile/project.h"
 #include "core/doc/api/clip_fragment.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow.h"
@@ -23,11 +23,12 @@
 #include "core/doc/api/serialize.h"
 #include "core/doc/api/session.h"
 #include "core/doc/api/step_types.h"
-#include "core/doc/api/textbuf.h"
-#include "core/doc/steps.h"
+#include "core/doc/api/steps.h"
+#include "core/doc/textbuf.h"
 #include "core/layout/api/cell_index.h"
 
 #include "block_compare.h"
+#include "core/doc/document.h"
 
 using namespace heditor;
 using heditor::doc::Doc;

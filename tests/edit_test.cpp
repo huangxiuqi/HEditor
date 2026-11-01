@@ -28,11 +28,12 @@
 #include <vector>
 
 #include "core/compile/api/compile_result.h"
-#include "core/compile/api/project.h"
+#include "core/compile/project.h"
+#include "core/doc/api/cluster.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/section_spec.h"
-#include "core/doc/api/textbuf.h"
+#include "core/doc/textbuf.h"
 #include "core/engine/control_spans.h"
 #include "core/engine/engine.h"
 #include "core/engine/page_geometry.h"
@@ -46,6 +47,7 @@
 #include "support/expect.h"
 
 #include "block_compare.h"
+#include "core/doc/document.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
@@ -216,7 +218,10 @@ LayoutDigest digestOf(const LayoutResult& lay) {
 bool spansCross(const ControlRange& a, const ControlRange& b) {
     const bool overlap = a.start < b.end && b.start < a.end;
     if (!overlap) return false;
-    return !rangeCovers(a, b) && !rangeCovers(b, a);
+    // 闭区间语义：自己写一遍，不借引擎的包含判定 —— 判据的口径要与实现独立
+    const bool aCoversB = a.start <= b.start && b.end <= a.end;
+    const bool bCoversA = b.start <= a.start && a.end <= b.end;
+    return !aCoversB && !bCoversA;
 }
 
 /**

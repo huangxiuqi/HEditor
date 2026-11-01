@@ -19,6 +19,7 @@
 #include "core/text/api/fallback.h"
 #include "core/text/api/font_source.h"
 #include "core/text/api/shaper.h"
+#include "core/text/detail.h"
 #include "core/utils/api/hash.h"
 #include "core/utils/api/units.h"
 #include "core/utils/api/utf8.h"
@@ -26,6 +27,7 @@
 #include "support/expect.h"
 
 #include <hb.h>
+#include "core/doc/document.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."

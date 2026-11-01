@@ -14,8 +14,8 @@
 #include <vector>
 
 #include "core/doc/api/control.h"
-#include "core/doc/api/document.h"
 #include "core/doc/api/para_format.h"
+#include "core/doc/document.h"
 #include "core/layout/api/layout.h"
 #include "core/utils/api/types.h"
 #include "core/utils/api/units.h"

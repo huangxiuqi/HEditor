@@ -1,4 +1,5 @@
 #include "core/doc/api/section_spec.h"
+#include "core/doc/enum_names.h"
 
 namespace heditor {
 

@@ -6,7 +6,8 @@
  */
 #include "core/doc/api/session.h"
 
-#include "core/doc/steps.h"
+#include "core/doc/api/steps.h"
+#include "core/doc/document.h"
 
 namespace heditor::doc {
 

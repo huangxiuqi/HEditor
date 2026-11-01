@@ -18,13 +18,6 @@ namespace heditor {
 enum class StyleKind : uint8_t { Paragraph = 0, Character = 1 };
 
 /**
- * 样式种类的名字。
- * @param kind 种类
- * @return 名字
- */
-const char* styleKindName(StyleKind kind);
-
-/**
  * 一条样式。段落样式同时带段落级属性与字符级属性（段落标记自己的字符格式），
  * 字符样式只有字符级属性 —— 后者对段落样式无意义，读它没有定义。
  */
