@@ -398,3 +398,83 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await finishEdit(probe, consoleErrors, state);
   });
 });
+
+test.describe('撤销', () => {
+  test('上限：配置真的落到栈上，超出时丢最旧的那几笔', async ({ open }) => {
+    const { probe, consoleErrors } = await openEdit(open);
+    const r = await probe.read<any>(`
+      await DOC_MODE();
+      await H.setText('甲乙丙丁戊己庚辛壬癸');
+      await H.configure({ undoLimit: 3 });
+      await H.setCaret(1);
+      for (let i = 0; i < 6; ++i) await H.type('测');
+      const typed = await H.text();
+      // 一直撤到撤不动：能撤几笔就是栈里还剩几笔。
+      let undone = 0;
+      while (await H.undo()) ++undone;
+      const left = await H.text();
+
+      // 调小上限当场裁：再敲三笔、把上限降到 1，只剩最近一笔可撤。
+      for (let i = 0; i < 3; ++i) await H.type('测');
+      await H.configure({ undoLimit: 1 });
+      let undone2 = 0;
+      while (await H.undo()) ++undone2;
+      return { typed, undone, left, undone2, after: await H.text() };
+    `);
+
+    check('★ 敲了六笔', r.typed === '测测测测测测甲乙丙丁戊己庚辛壬癸', r.typed);
+    // 上限 3：只有最近三笔可撤。这条管的是"配置那一项真的转到了栈上"——
+    //   只测栈自己的上限测不出引擎漏转发，那种情况下判据照样全绿。
+    check('★ 只撤得动三笔', r.undone === 3, String(r.undone));
+    check('★ 撤不回的是最旧那三笔', r.left === '测测测甲乙丙丁戊己庚辛壬癸', r.left);
+    check('★ 调小上限当场裁到 1 笔', r.undone2 === 1, String(r.undone2));
+    check('裁掉之后只剩最近一笔的痕迹', r.after.startsWith('测'), r.after.slice(0, 4));
+    await finishEdit(probe, consoleErrors, {});
+  });
+
+  test('走增量：撤销不是全量重排，后缀照常复用', async ({ open }) => {
+    const { probe, consoleErrors } = await openEdit(open);
+    const r = await probe.read<any>(`
+      await SET_MODE(0);
+      await LOAD.bulk(120, 40, 1.0);
+      await D.stopBlink();
+      // 收到第 60 段中间：前后都有段落，撤销之后后缀才有得复用。
+      const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+      let f = 1;
+      for (let k = 0; k < 60; ++k) f += plen[k] + 1;
+      await H.setCaret(f + 10);
+      const before = D.editStats();
+      const text0 = await H.text();
+      const caret0 = CARET();
+
+      const typed = await TYPE('测');
+      const typedText = await H.text();
+      const undone = await H.undo();
+      const back = await H.text();
+      const caret1 = CARET();
+      const st = D.editStats();
+      const au = await D.auditLayout();
+      return { before, typed, typedText, text0, back, undone, st, au, caret0, caret1 };
+    `);
+
+    check('文档够长（多页，撤销才有后缀可复用）', r.before.totalPages >= 3,
+          r.before.totalPages + ' 页');
+    check('打字本身是增量的（基线）', r.typed && r.typed.layoutWasFull === false,
+          JSON.stringify(r.typed && r.typed.layoutWasFull));
+    check('★ 撤销不是全量重排', r.st.layoutWasFull === false,
+          'layoutWasFull=' + r.st.layoutWasFull);
+    check('★ 撤销复用了后缀（重排段数远小于总段数）',
+          r.st.reusedParagraphs > 0 && r.st.relaidParagraphs < r.st.totalParagraphs,
+          '重排 ' + r.st.relaidParagraphs + ' / 复用 ' + r.st.reusedParagraphs +
+          ' / 共 ' + r.st.totalParagraphs);
+    check('★ 撤销之后文字逐字回到编辑之前', r.back === r.text0,
+          r.text0.length + ' 字对 ' + r.back.length + ' 字');
+    check('★★ 撤销的增量排版 == 全量重排（逐字段）', !!r.au && r.au.diff === 0,
+          r.au ? 'diff ' + r.au.diff : 'null');
+    // 撤销没有命令层算出的落点，它的排版脏区间只能从损伤区间来。这条钉住"区间取对了"：
+    //   取错时内容照样对，但重排的是另一段，画面与账都对不上。
+    check('★ 撤销恢复了光标位置', r.caret1.flow === r.caret0.flow,
+          r.caret0.flow + ' → ' + r.caret1.flow);
+    await finishEdit(probe, consoleErrors, {});
+  });
+});

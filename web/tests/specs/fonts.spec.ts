@@ -131,3 +131,47 @@ test.describe('字体注册', () => {
     check('格式没动', r.mark0 === r.mark1, JSON.stringify([r.mark0, r.mark1]));
   });
 });
+
+test.describe('回退链', () => {
+  // 两份夹具只差一个字段：段落格式的 fb（回退字体下标表）。主字体是中文，文本里
+  //   带 U+2079（上标 9）—— 中文主字体没有这个字形，拉丁有。所以"缺不缺字"只由
+  //   回退链决定，别的一个字都没变。
+  const OPEN = (n: string) => `
+    await (async () => {
+      await DOC_MODE();
+      const res = await fetch('/assets/samples/fixtures/${n}', { cache: 'no-store' });
+      if (!res.ok) throw new Error('夹具读取失败：${n}');
+      await H.open(await res.text());
+    })();`;
+
+  test('只换回退链：缺字数从 1 变成 0，字形数不变', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      ${OPEN('fallback-off.json')}
+      const off = D.editStats();
+      const offHash = await PIXH();
+      const offText = await H.text();
+
+      ${OPEN('fallback-on.json')}
+      const on = D.editStats();
+      const onHash = await PIXH();
+      const onText = await H.text();
+      return { off, on, offHash, onHash, offText, onText };`);
+
+    // 前提：缺口是真的。少了这一条，下面"变 0"可能只是因为主字体本来就有这个字形，
+    //   那这条判据就什么都没验。
+    check('★ 前提：无回退链时确实缺 1 个字', r.off.missingGlyphCount === 1,
+          String(r.off.missingGlyphCount));
+    check('★ 带回退链后不缺字', r.on.missingGlyphCount === 0,
+          String(r.on.missingGlyphCount));
+    // 换的只是"缺的那一个从哪来"：字形总数不该变（缺字也算一个字形位）。
+    check('字形总数不变', r.off.glyphCount === r.on.glyphCount,
+          r.off.glyphCount + ' 对 ' + r.on.glyphCount);
+    // 文字一个都没变：这条排掉"两份夹具本来就不同"的可能。
+    check('★ 两份夹具的文字相同', r.offText === r.onText, JSON.stringify(r.offText));
+    // 画面确实不同：缺字是一个豆腐块，回退后是上标 9。只验读数的话，
+    //   "缺口补上了但没重画"这种会漏过去。
+    check('★ 补上缺字后画面变了', r.offHash !== r.onHash,
+          r.offHash + ' 对 ' + r.onHash);
+  });
+});

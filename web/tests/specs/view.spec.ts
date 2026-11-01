@@ -192,3 +192,83 @@ test.describe('页度量', () => {
           r.px > 0 && r.repainted > 0, 'repaintedPixels=' + r.px);
   });
 });
+
+test.describe('分节', () => {
+  // 两份夹具只差第二节的节记录（sec.brk）：一份写着"下一页"，一份不写。
+  //   于是"页数从 1 变 2"只能是分节符带来的，不是内容多少或别的什么。
+  const OPEN = (n: string) => `
+    await (async () => {
+      await DOC_MODE();
+      const res = await fetch('/assets/samples/fixtures/${n}', { cache: 'no-store' });
+      if (!res.ok) throw new Error('夹具读取失败：${n}');
+      await H.open(await res.text());
+    })();`;
+
+  // 第二节段首的全局流位置：第一段的码点数 + 段落标记（1）+ 文首偏移（1）。
+  const SEC2_START = `
+    const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
+    const sec2 = 1 + plen[0] + 1;
+  `;
+
+  test('强制分页：第二节从新页开始，第一节还在第一页', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      ${OPEN('sections.json')}
+      const g = await H.geometry();
+      const paras = await H.paragraphs();
+      ${SEC2_START}
+      await H.setCaret(1);
+      const first = CARET();
+      await H.setCaret(sec2);
+      const second = CARET();
+      return { pages: g.pages, paras, first, second };`);
+
+    check('两节都装进来了', r.paras.length === 2 && r.paras[1] === '第二节的正文',
+          JSON.stringify(r.paras));
+    check('★ 第二节的分节符让文档变成两页', r.pages === 2, String(r.pages));
+    check('第一节仍在第 0 页', r.first.page === 0, String(r.first.page));
+    check('★ 第二节从新页开始', r.second.page === 1, String(r.second.page));
+  });
+
+  test('对照：同一份文档不写分节符就还是一页', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      ${OPEN('sections-continuous.json')}
+      const g = await H.geometry();
+      ${SEC2_START}
+      await H.setCaret(sec2);
+      const second = CARET();
+      return { pages: g.pages, second };`);
+
+    // 没有这一条，上面那条"两页"可能只是内容刚好放不下 —— 两页对一页才是
+    //   "分节符起了作用"的证明。
+    check('★ 不写分节符时只有一页', r.pages === 1, String(r.pages));
+    check('★ 第二节留在同一页', r.second.page === 0, String(r.second.page));
+  });
+
+  test('跨节编辑：在第二节打字只动第二节，第一节逐字不变', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      ${OPEN('sections.json')}
+      const before = await H.paragraphs();
+      ${SEC2_START}
+      // 就插在第二节段首：这一条要钉的是"编辑只落在这一节"，插在段内第几个字无关。
+      //   用绝对偏移找段内位置反而容易差一格 —— 段落标记也占一个流位置。
+      await H.setCaret(sec2);
+      await H.type('插');
+      const after = await H.paragraphs();
+      const st = D.editStats();
+      const g = await H.geometry();
+      const au = await D.auditLayout();
+      return { before, after, st, pages: g.pages, au };`);
+
+    check('第一节一个字都没动', r.after[0] === r.before[0],
+          JSON.stringify([r.before[0], r.after[0]]));
+    check('★ 第二节多了那个字', r.after[1] === '插第二节的正文', r.after[1]);
+    check('★ 分页没被编辑破坏（仍是两页）', r.pages === 2, String(r.pages));
+    check('跨节编辑是增量的（不是整篇重排）', r.st.layoutWasFull === false,
+          'layoutWasFull=' + r.st.layoutWasFull);
+    check('★★ 跨节编辑后增量排版 == 全量重排（逐字段）', !!r.au && r.au.diff === 0,
+          r.au ? 'diff ' + r.au.diff : 'null');
+  });
+});
