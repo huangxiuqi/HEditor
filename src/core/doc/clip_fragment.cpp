@@ -36,8 +36,13 @@ bool isShell(NodeKind kind) {
  *
  * 内容控件不加宽：它被盖住一半时不该把整块带走（复制一半控件比用户选的多），
  *   那一半由 collect 下沉成"选区里那几段文字"（控件壳不进片段）。
+ *
+ * @param parent 复制根
+ * @param idx 流索引
+ * @param span 原始区间
+ * @return 加宽后的区间（可能原样返回）
  */
-void widenToWholeBlocks(const Node& parent, const FlowIndex& idx, FlowPos* lo, FlowPos* hi) {
+FlowSpan widenToWholeBlocks(const Node& parent, const FlowIndex& idx, FlowSpan span) {
     bool changed = true;
     while (changed) {
         changed = false;
@@ -45,20 +50,21 @@ void widenToWholeBlocks(const Node& parent, const FlowIndex& idx, FlowPos* lo, F
             int f = 0;
             int e = 0;
             if (!idx.intervalOf(c->id, &f, &e)) continue;
-            if (e <= *lo || f >= *hi) continue;
-            if (f >= *lo && e <= *hi) continue;
+            if (e <= span.lo || f >= span.hi) continue;
+            if (f >= span.lo && e <= span.hi) continue;
             if (isShell(c->kind) || isText(c->kind)) continue;
             if (c->kind == NodeKind::ContentControl) continue;
-            if (f < *lo) {
-                *lo = f;
+            if (f < span.lo) {
+                span.lo = f;
                 changed = true;
             }
-            if (e > *hi) {
-                *hi = e;
+            if (e > span.hi) {
+                span.hi = e;
                 changed = true;
             }
         }
     }
+    return span;
 }
 
 /**
@@ -471,11 +477,9 @@ ClipCapture captureRange(const Doc& doc, FlowVisibility vis, FlowPos lo, FlowPos
         out.error = "取片段：找不到复制根";
         return out;
     }
-    FlowPos wlo = lo;
-    FlowPos whi = hi;
-    widenToWholeBlocks(*root, idx, &wlo, &whi);
+    const FlowSpan widened = widenToWholeBlocks(*root, idx, FlowSpan{lo, hi});
     std::string error;
-    if (!collect(*root, idx, wlo, whi, &out.nodes, &error)) {
+    if (!collect(*root, idx, widened.lo, widened.hi, &out.nodes, &error)) {
         out.nodes.clear();
         out.error = std::move(error);
         return out;
@@ -484,8 +488,8 @@ ClipCapture captureRange(const Doc& doc, FlowVisibility vis, FlowPos lo, FlowPos
         out.error = "没有选中内容";
         return out;
     }
-    out.lo = wlo;
-    out.hi = whi;
+    out.lo = widened.lo;
+    out.hi = widened.hi;
     for (const NodeSpec& s : out.nodes) appendText(s, &out.text);
     out.ok = true;
     return out;

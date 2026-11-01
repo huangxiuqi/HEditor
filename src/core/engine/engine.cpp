@@ -853,15 +853,14 @@ int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
         }
         // 区间直接从流索引取：两枚括号各占一格，退掉两头就是内容。不再由 (块, 码点) 现算 ——
         //   那种算法要在这一层重新数一遍括号，数法一分叉就是"括号画在别处"而两边各自看都对。
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlContentSpanOf(*impl_->flow_, s.node->id, &lo, &hi)) {
+        const std::optional<FlowSpan> span = controlContentSpanOf(*impl_->flow_, s.node->id);
+        if (!span.has_value()) {
             ++dropped;
             continue;
         }
         Control c;
-        c.range.start = lo;
-        c.range.end = hi;
+        c.range.start = span->lo;
+        c.range.end = span->hi;
         // 标签刻意不填：它是内容。标识、种类与锁定态是节点上的数据。
         if (const auto* spec = std::get_if<ControlSpec>(&s.node->payload)) {
             c.id = spec->key;
@@ -1287,41 +1286,38 @@ int EditorEngine::cpAtFlow(FlowPos flow) const { return impl_->edit_session_.car
 
 Position EditorEngine::caretPosition() const { return impl_->edit_session_.caret.position(); }
 
-bool EditorEngine::controlContentSpan(int index, FlowPos* lo, FlowPos* hi) const {
-    if (!impl_->flow_.has_value()) return false;
+std::optional<FlowSpan> EditorEngine::controlContentSpan(int index) const {
+    if (!impl_->flow_.has_value()) return std::nullopt;
     // 不退回逐节点线性扫描：结构索引与 flow_ 是同一拍建的（见 finishRebuildProjection 里
     //   flow_.emplace 之后紧跟 rebuildStructureIndex），flow_ 有值而索引为空只可能是
     //   rebuild 漏调 —— 那一刻格与槽同样是旧的。退回线性扫描只会把"漏调"藏成一条慢路径。
-    return impl_->projection_.structure.controls.contentSpan(index, lo, hi);
+    return impl_->projection_.structure.controls.contentSpan(index);
 }
 
 int EditorEngine::innermostControlAt(FlowPos f) const {
     if (!impl_->flow_.has_value()) return -1;
-    return resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_, impl_->control_node_ids_, f);
+    const std::optional<ControlSpanHit> hit =
+        resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_,
+                                impl_->control_node_ids_, f);
+    return hit.has_value() ? hit->control : -1;
 }
 
-bool EditorEngine::barrierAtFlow(FlowPos f) const {
-    FlowPos first = 0;
-    FlowPos end = 0;
-    return barrierSpanAt(f, &first, &end);
-}
+bool EditorEngine::barrierAtFlow(FlowPos f) const { return barrierSpanAt(f).has_value(); }
 
-bool EditorEngine::barrierSpanAt(FlowPos f, FlowPos* first, FlowPos* end) const {
+std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
     for (int i = 0; i < static_cast<int>(impl_->control_node_ids_.size()); ++i) {
-        FlowPos a = 0;
-        FlowPos b = 0;
-        if (!controlContentSpan(i, &a, &b)) continue;
-        if (f < a || f > b) continue;
+        const std::optional<FlowSpan> span = controlContentSpan(i);
+        if (!span.has_value()) continue;
+        if (f < span->lo || f > span->hi) continue;
         const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(i)]);
         if (n == nullptr) continue;
         const auto* spec = std::get_if<ControlSpec>(&n->payload);
         if (spec == nullptr) continue;
         if (!controlCaretBarrier(*spec)) continue;
-        if (first != nullptr) *first = a - 1;
-        if (end != nullptr) *end = b + 1;
-        return true;
+        // 屏障向两侧各让一格：括号本身也是屏障的一部分。
+        return FlowSpan{span->lo - 1, span->hi + 1};
     }
-    return false;
+    return std::nullopt;
 }
 
 bool EditorEngine::controlContentEditable(int index) const {
@@ -1397,9 +1393,10 @@ bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
         // 文档与只读模式只挡屏障：目标落进选择类的内容里时跳到块外。
         //   移动贴"来的那一侧"的对面 —— 贴回原侧会让方向键在控件边上原地不动，永远过不去。
         //   落点贴离点击处最近的那一侧 —— 按来向取对面会让同一处点击在控件左右来回跳。
-        FlowPos first = 0;
-        FlowPos end = 0;
-        if (!barrierSpanAt(now, &first, &end)) return now != before;
+        const std::optional<FlowSpan> barrier = barrierSpanAt(now);
+        if (!barrier.has_value()) return now != before;
+        const FlowPos first = barrier->lo;
+        const FlowPos end = barrier->hi;
         FlowPos target = end;
         if (why == CaretConfine::Place) {
             target = ((now - first) * 2 <= (end - first)) ? first : end;
@@ -1415,23 +1412,19 @@ bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
     }
     if (caretInsertable()) return now != before;
 
-    FlowPos lo = 0;
-    FlowPos hi = 0;
-    bool found = false;
+    std::optional<FlowSpan> inner;
     for (int i = 0; i < impl_->controls_.size(); ++i) {
-        FlowPos a = 0;
-        FlowPos b = 0;
-        if (!controlContentSpan(i, &a, &b)) continue;
-        if (before < a || before > b) continue;
+        const std::optional<FlowSpan> span = controlContentSpan(i);
+        if (!span.has_value()) continue;
+        if (before < span->lo || before > span->hi) continue;
         // 嵌套时取最内层（起点最大者，同起点取跨度短的）：夹进外层会把光标带到两层之间的
         //   空档里，而那个空档下一格还是走不进去。
-        if (!found || a > lo || (a == lo && (b - a) < (hi - lo))) {
-            lo = a;
-            hi = b;
-            found = true;
+        if (!inner.has_value() || span->lo > inner->lo ||
+            (span->lo == inner->lo && (span->hi - span->lo) < (inner->hi - inner->lo))) {
+            inner = span;
         }
     }
-    if (!found) {
+    if (!inner.has_value()) {
         // 这一步之前就不在任何控件里（停在正文）：整下不动 —— 表单模式下正文没有插入点，
         //   方向键不该把它带进去。
         if (now == before) return false;
@@ -1439,8 +1432,8 @@ bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
         return false;
     }
     FlowPos target = now;
-    if (target < lo) target = lo;
-    if (target > hi) target = hi;
+    if (target < inner->lo) target = inner->lo;
+    if (target > inner->hi) target = inner->hi;
     // 夹出来的落点仍可能不可插入：区间中间嵌着一层只读控件时，夹回外层区间还是落在只读的
     //   内层里。那种情形整下不动 —— 一步之前的那个位置一定是可插入的。
     if (!insertableAtFlow(target)) target = before;
@@ -1847,10 +1840,10 @@ bool EditorEngine::selectCellAtFlowAndRender(FlowPos flow) {
 /**
  * 整格内容的流区间。嵌套表格取最短的那一格 = 最内层（见头文件）。
  */
-bool EditorEngine::cellFlowRangeAt(int para, FlowPos* lo, FlowPos* hi) const {
+std::optional<FlowSpan> EditorEngine::cellFlowRangeAt(int para) const {
     const LayoutCell* c = layoutCellAt(para, nullptr);
-    if (c == nullptr) return false;
-    return cellFlowRangeOf(*c, lo, hi);
+    if (c == nullptr) return std::nullopt;
+    return cellFlowRangeOf(*c);
 }
 
 void EditorEngine::rebuildStructureIndex() {
@@ -1916,24 +1909,24 @@ bool EditorEngine::structureIndexValid() const {
     }
     if (impl_->flow_.has_value()) {
         for (int i = 0; i < static_cast<int>(impl_->control_node_ids_.size()); ++i) {
-            FlowPos a = 0;
-            FlowPos b = 0;
-            const bool linear =
-                controlContentSpanOf(*impl_->flow_, impl_->control_node_ids_[static_cast<size_t>(i)], &a, &b);
-            FlowPos ia = 0;
-            FlowPos ib = 0;
-            const bool indexed = impl_->projection_.structure.controls.contentSpan(i, &ia, &ib);
-            if (linear != indexed) return false;
-            if (linear && (a != ia || b != ib)) return false;
-            FlowPos ba = 0;
-            FlowPos bb = 0;
-            FlowPos bia = 0;
-            FlowPos bib = 0;
-            const bool bracket_linear =
-                controlSpanOf(*impl_->flow_, impl_->control_node_ids_[static_cast<size_t>(i)], &ba, &bb);
-            const bool bracket_indexed = impl_->projection_.structure.controls.bracketSpan(i, &bia, &bib);
-            if (bracket_linear != bracket_indexed) return false;
-            if (bracket_linear && (ba != bia || bb != bib)) return false;
+            const std::optional<FlowSpan> linear =
+                controlContentSpanOf(*impl_->flow_, impl_->control_node_ids_[static_cast<size_t>(i)]);
+            const std::optional<FlowSpan> indexed =
+                impl_->projection_.structure.controls.contentSpan(i);
+            if (linear.has_value() != indexed.has_value()) return false;
+            if (linear.has_value() && (linear->lo != indexed->lo || linear->hi != indexed->hi)) {
+                return false;
+            }
+            const std::optional<FlowSpan> bracket_linear =
+                controlSpanOf(*impl_->flow_, impl_->control_node_ids_[static_cast<size_t>(i)]);
+            const std::optional<FlowSpan> bracket_indexed =
+                impl_->projection_.structure.controls.bracketSpan(i);
+            if (bracket_linear.has_value() != bracket_indexed.has_value()) return false;
+            if (bracket_linear.has_value() &&
+                (bracket_linear->lo != bracket_indexed->lo ||
+                 bracket_linear->hi != bracket_indexed->hi)) {
+                return false;
+            }
         }
     }
     return true;
@@ -1958,20 +1951,18 @@ const LayoutCell* EditorEngine::layoutCellAt(int para, const LayoutTable** table
 /**
  * 一格的内容区间：首块起点到末块末端。
  */
-bool EditorEngine::cellFlowRangeOf(const LayoutCell& c, FlowPos* lo, FlowPos* hi) const {
-    if (c.block_count <= 0) return false;
+std::optional<FlowSpan> EditorEngine::cellFlowRangeOf(const LayoutCell& c) const {
+    if (c.block_count <= 0) return std::nullopt;
     const int first = c.first_block;
     const int last_b = first + c.block_count - 1;
     if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_flow.size()) ||
         last_b >= static_cast<int>(impl_->projection_.block_flow_span.size()))
-        return false;
+        return std::nullopt;
     const FlowPos a = impl_->projection_.block_flow[static_cast<size_t>(first)];
     const FlowPos b = impl_->projection_.block_flow[static_cast<size_t>(last_b)] +
                       impl_->projection_.block_flow_span[static_cast<size_t>(last_b)];
-    if (b <= a) return false;
-    if (lo) *lo = a;
-    if (hi) *hi = b;
-    return true;
+    if (b <= a) return std::nullopt;
+    return FlowSpan{a, b};
 }
 
 /**
@@ -2256,9 +2247,10 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
     int owner = -1;
     if (!impl_->control_node_ids_.empty() && impl_->flow_.has_value()) {
         {
-            const int ci = resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_,
-                                                   impl_->control_node_ids_, hit_flow);
-            owner = ci >= 0 ? ci : LineBox::kInlineOffsetOuter;
+            const std::optional<ControlSpanHit> hit =
+                resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_,
+                                        impl_->control_node_ids_, hit_flow);
+            owner = hit.has_value() ? hit->control : LineBox::kInlineOffsetOuter;
         }
     }
     // 落在行内内容的起止之外（页边距、行末那一段空白）：落点照旧吸附到最近的字，

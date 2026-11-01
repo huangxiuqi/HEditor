@@ -14,6 +14,7 @@
  */
 #include <algorithm>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 #include "core/doc/api/flow.h"
@@ -25,23 +26,22 @@ namespace heditor {
 /**
  * 控件在流里的区间（含两枚括号，半开）。
  *
- * 宽 2 = 空控件（两枚括号相邻）。不在流里（隐藏、摘除、未装载）返回假。
+ * 宽 2 = 空控件（两枚括号相邻）。不在流里（隐藏、摘除、未装载）返回空。
+ *
+ * 有没有区间与区间是什么，由一个返回值同时说：分成"返回 bool + 两个出参"时，
+ *   "返回 false 却读了 lo"编译得过，跑起来拿到的是 0。
  *
  * @param flow 流索引
  * @param id 控件节点
- * @param lo 写回区间起点（开括号那一格）
- * @param hi 写回区间终点（闭括号之后，不含）
- * @return true = 这个控件在流里
+ * @return 区间 [开括号那一格, 闭括号之后)；空 = 这个控件不在流里
  */
-inline bool controlSpanOf(const doc::FlowIndex& flow, NodeId id, FlowPos* lo, FlowPos* hi) {
+inline std::optional<FlowSpan> controlSpanOf(const doc::FlowIndex& flow, NodeId id) {
     FlowPos first = 0;
     FlowPos end = 0;
-    if (!flow.intervalOf(id, &first, &end)) return false;
+    if (!flow.intervalOf(id, &first, &end)) return std::nullopt;
     // 一个控件至少有两枚括号。少于此说明索引给的不是控件（节点被摘掉了一半）。
-    if (end - first < 2) return false;
-    if (lo != nullptr) *lo = first;
-    if (hi != nullptr) *hi = end;
-    return true;
+    if (end - first < 2) return std::nullopt;
+    return FlowSpan{first, end};
 }
 
 /**
@@ -51,18 +51,31 @@ inline bool controlSpanOf(const doc::FlowIndex& flow, NodeId id, FlowPos* lo, Fl
  *
  * @param flow 流索引
  * @param id 控件节点
- * @param lo 写回内容起点（开括号之后）
- * @param hi 写回内容末尾（闭括号之前）
- * @return true = 这个控件在流里
+ * @return 内容区间 [开括号之后, 闭括号之前]；空 = 这个控件不在流里
  */
-inline bool controlContentSpanOf(const doc::FlowIndex& flow, NodeId id, FlowPos* lo, FlowPos* hi) {
-    FlowPos first = 0;
-    FlowPos end = 0;
-    if (!controlSpanOf(flow, id, &first, &end)) return false;
-    if (lo != nullptr) *lo = first + 1;
-    if (hi != nullptr) *hi = end - 1;
-    return true;
+inline std::optional<FlowSpan> controlContentSpanOf(const doc::FlowIndex& flow, NodeId id) {
+    const std::optional<FlowSpan> span = controlSpanOf(flow, id);
+    if (!span.has_value()) return std::nullopt;
+    return FlowSpan{span->lo + 1, span->hi - 1};
 }
+
+/**
+ * 命中的控件：下标与它占的内容区间。
+ *
+ * 两样必须同来同往：下标与区间分两处给时，"要区间"的调用方得先声明两个变量再祈祷
+ *   返回的不是 -1；拿到的要么是完整的一条，要么什么都没有。
+ */
+struct ControlSpanHit {
+    /**
+     * 控件下标（= 文档顺序 = control_node_ids 的下标）。
+     */
+    int control = -1;
+
+    /**
+     * 它的内容区间（两端都含）。
+     */
+    FlowSpan content;
+};
 
 /**
  * 某个流位置落在哪个控件的内容区间里。嵌套时取最内层 —— 起点最大者，同起点取跨度短者。
@@ -76,29 +89,22 @@ inline bool controlContentSpanOf(const doc::FlowIndex& flow, NodeId id, FlowPos*
  * @param flow 流索引
  * @param ids 控件节点表（文档顺序）
  * @param f 流位置
- * @param out_lo 写回它的内容起点（可为空）
- * @param out_hi 写回它的内容末尾（可为空）
- * @return 控件下标；-1 = 不在任何控件的内容里
+ * @return 命中的控件与它的内容区间；空 = 不在任何控件的内容里
  */
-inline int innermostControlAtFlow(const doc::FlowIndex& flow, const std::vector<NodeId>& ids,
-                                  FlowPos f, FlowPos* out_lo = nullptr, FlowPos* out_hi = nullptr) {
-    int best = -1;
-    FlowPos best_lo = 0;
-    FlowPos best_hi = 0;
+inline std::optional<ControlSpanHit> innermostControlAtFlow(const doc::FlowIndex& flow,
+                                                            const std::vector<NodeId>& ids,
+                                                            FlowPos f) {
+    std::optional<ControlSpanHit> best;
     for (int i = 0; i < static_cast<int>(ids.size()); ++i) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlContentSpanOf(flow, ids[static_cast<size_t>(i)], &lo, &hi)) continue;
-        if (f < lo || f > hi) continue;
-        if (best < 0 || lo > best_lo || (lo == best_lo && (hi - lo) < (best_hi - best_lo))) {
-            best = i;
-            best_lo = lo;
-            best_hi = hi;
+        const std::optional<FlowSpan> span = controlContentSpanOf(flow, ids[static_cast<size_t>(i)]);
+        if (!span.has_value()) continue;
+        if (f < span->lo || f > span->hi) continue;
+        // 起点最大者胜；同起点取跨度短者（内层包在外层里，起点可以相同）。
+        if (!best.has_value() || span->lo > best->content.lo ||
+            (span->lo == best->content.lo &&
+             (span->hi - span->lo) < (best->content.hi - best->content.lo))) {
+            best = ControlSpanHit{i, *span};
         }
-    }
-    if (best >= 0) {
-        if (out_lo != nullptr) *out_lo = best_lo;
-        if (out_hi != nullptr) *out_hi = best_hi;
     }
     return best;
 }
@@ -122,15 +128,14 @@ public:
         entries_.clear();
         by_control_.assign(ids.size(), -1);
         for (int i = 0; i < static_cast<int>(ids.size()); ++i) {
-            FlowPos b_lo = 0;
-            FlowPos b_hi = 0;
-            if (!controlSpanOf(flow, ids[static_cast<size_t>(i)], &b_lo, &b_hi)) continue;
+            const std::optional<FlowSpan> span = controlSpanOf(flow, ids[static_cast<size_t>(i)]);
+            if (!span.has_value()) continue;
             Entry e;
             e.control = i;
-            e.bracket_lo = b_lo;
-            e.bracket_hi = b_hi;
-            e.content_lo = b_lo + 1;
-            e.content_hi = b_hi - 1;
+            e.bracket_lo = span->lo;
+            e.bracket_hi = span->hi;
+            e.content_lo = span->lo + 1;
+            e.content_hi = span->hi - 1;
             entries_.push_back(e);
         }
         std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) {
@@ -192,47 +197,37 @@ public:
     /**
      * 内容区间。
      * @param control 控件下标
-     * @param lo 写回内容起点（可为空）
-     * @param hi 写回内容末尾（可为空）
-     * @returns 这个控件在索引里吗
+     * @returns 内容区间；空 = 这个控件不在索引里
      */
-    bool contentSpan(int control, FlowPos* lo, FlowPos* hi) const {
-        if (control < 0 || control >= static_cast<int>(by_control_.size())) return false;
+    std::optional<FlowSpan> contentSpan(int control) const {
+        if (control < 0 || control >= static_cast<int>(by_control_.size())) return std::nullopt;
         const int i = by_control_[static_cast<size_t>(control)];
-        if (i < 0) return false;
+        if (i < 0) return std::nullopt;
         const Entry& e = entries_[static_cast<size_t>(i)];
-        if (lo != nullptr) *lo = e.content_lo;
-        if (hi != nullptr) *hi = e.content_hi;
-        return true;
+        return FlowSpan{e.content_lo, e.content_hi};
     }
 
     /**
      * 括号区间（含两枚括号）。
      * @param control 控件下标
-     * @param lo 写回区间起点（可为空）
-     * @param hi 写回区间终点（可为空）
-     * @returns 这个控件在索引里吗
+     * @returns 区间 [开括号, 闭括号之后)；空 = 这个控件不在索引里
      */
-    bool bracketSpan(int control, FlowPos* lo, FlowPos* hi) const {
-        if (control < 0 || control >= static_cast<int>(by_control_.size())) return false;
+    std::optional<FlowSpan> bracketSpan(int control) const {
+        if (control < 0 || control >= static_cast<int>(by_control_.size())) return std::nullopt;
         const int i = by_control_[static_cast<size_t>(control)];
-        if (i < 0) return false;
+        if (i < 0) return std::nullopt;
         const Entry& e = entries_[static_cast<size_t>(i)];
-        if (lo != nullptr) *lo = e.bracket_lo;
-        if (hi != nullptr) *hi = e.bracket_hi;
-        return true;
+        return FlowSpan{e.bracket_lo, e.bracket_hi};
     }
 
     /**
      * 最内层控件。规则与 innermostControlAtFlow 同一条：起点最大者，同起点取跨度短者。
      * 这一份是索引路径（生产走它），那一份是索引未建时的线性路径。
      * @param f 流位置
-     * @param lo 写回内容起点（可为空）
-     * @param hi 写回内容末尾（可为空）
-     * @returns 控件下标；-1 = 不在任何控件内容里
+     * @returns 命中的控件与内容区间；空 = 不在任何控件内容里
      */
-    int innermost(FlowPos f, FlowPos* lo = nullptr, FlowPos* hi = nullptr) const {
-        if (entries_.empty()) return -1;
+    std::optional<ControlSpanHit> innermost(FlowPos f) const {
+        if (entries_.empty()) return std::nullopt;
         const auto it =
             std::upper_bound(entries_.begin(), entries_.end(), f,
                              [](FlowPos v, const Entry& e) { return v < e.content_lo; });
@@ -240,13 +235,11 @@ public:
         while (i >= 0) {
             const Entry& e = entries_[static_cast<size_t>(i)];
             if (e.content_lo <= f && f <= e.content_hi) {
-                if (lo != nullptr) *lo = e.content_lo;
-                if (hi != nullptr) *hi = e.content_hi;
-                return e.control;
+                return ControlSpanHit{e.control, FlowSpan{e.content_lo, e.content_hi}};
             }
             i = e.parent;
         }
-        return -1;
+        return std::nullopt;
     }
 
     /**
@@ -366,15 +359,14 @@ private:
  * @param flow 流索引
  * @param ids 控件节点表（文档顺序）
  * @param f 流位置
- * @param out_lo 写回它的内容起点（可为空）
- * @param out_hi 写回它的内容末尾（可为空）
- * @return 控件下标；-1 = 不在任何控件的内容里
+ * @return 命中的控件与内容区间；空 = 不在任何控件的内容里
  */
-inline int resolveInnermostControl(const ControlIndex* index, const doc::FlowIndex& flow,
-                                   const std::vector<NodeId>& ids, FlowPos f,
-                                   FlowPos* out_lo = nullptr, FlowPos* out_hi = nullptr) {
-    if (index != nullptr && !index->empty()) return index->innermost(f, out_lo, out_hi);
-    return innermostControlAtFlow(flow, ids, f, out_lo, out_hi);
+inline std::optional<ControlSpanHit> resolveInnermostControl(const ControlIndex* index,
+                                                             const doc::FlowIndex& flow,
+                                                             const std::vector<NodeId>& ids,
+                                                             FlowPos f) {
+    if (index != nullptr && !index->empty()) return index->innermost(f);
+    return innermostControlAtFlow(flow, ids, f);
 }
 
 }  // namespace heditor

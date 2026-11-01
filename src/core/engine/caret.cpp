@@ -245,9 +245,9 @@ int CaretResolver::caretSide() const { return sideForFlow(caretFlow()); }
 int CaretResolver::caretFieldHint() const {
     if (!view_.hasFlow() || view_.control_node_ids == nullptr || view_.control_node_ids->empty())
         return -1;
-    const int ci = resolveInnermostControl(view_.control_index, view_.flowIndex(),
-                                           *view_.control_node_ids, caretFlow());
-    return ci >= 0 ? ci : LineBox::kInlineOffsetOuter;
+    const std::optional<ControlSpanHit> hit = resolveInnermostControl(
+        view_.control_index, view_.flowIndex(), *view_.control_node_ids, caretFlow());
+    return hit.has_value() ? hit->control : LineBox::kInlineOffsetOuter;
 }
 
 /**

@@ -28,6 +28,7 @@
 #include "core/doc/api/control.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/edit_mode.h"
+#include "core/engine/control_spans.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/range.h"
@@ -906,7 +907,9 @@ private:
         r.detail = std::move(detail);
         const bool flow_ok = hasFlow();
         r.at = flow_ok ? pos().caret() : 0;
-        r.control = flow_ok ? innermostControl(r.at) : -1;
+        const std::optional<ControlSpanHit> hit =
+            flow_ok ? innermostControl(r.at) : std::nullopt;
+        r.control = hit.has_value() ? hit->control : -1;
         r.seq = ++view_.rejections->count;
     }
 
@@ -1083,20 +1086,16 @@ private:
     /**
      * 控件的流区间。不在流里（隐藏、摘除）返回 false。
      * @param index 控件下标
-     * @param lo 写回区间起点（可为空）
-     * @param hi 写回区间终点（可为空）
-     * @returns 这个控件在流里吗
+     * @returns 括号区间（含两枚括号）；空 = 这个控件不在索引里
      */
-    bool controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const;
+    std::optional<FlowSpan> controlFlowSpan(int index) const;
 
     /**
      * 某个流位置的最内层控件；有索引走索引，没有就退回线性扫描。
      * @param f 流位置
-     * @param lo 写回内容起点（可为空）
-     * @param hi 写回内容末尾（可为空）
-     * @returns 控件下标；-1 = 不在控件内容里
+     * @returns 命中的控件与内容区间；空 = 不在控件内容里
      */
-    int innermostControl(FlowPos f, FlowPos* lo = nullptr, FlowPos* hi = nullptr) const;
+    std::optional<ControlSpanHit> innermostControl(FlowPos f) const;
 
     /**
      * 控件内部除了自己那两枚括号什么都没有。只有它为真才允许一次按键删掉整个控件 ——

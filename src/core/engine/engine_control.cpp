@@ -118,18 +118,17 @@ int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
 
 int EditorEngine::controlOptionAtPos(FlowPos f) const {
     if (!impl_->loaded_ || f < 0) return -1;
-    FlowPos lo = 0;
-    FlowPos hi = 0;
     if (!impl_->flow_.has_value()) return -1;
-    const int index = resolveInnermostControl(&impl_->projection_.structure.controls, *impl_->flow_,
-                                              impl_->control_node_ids_, f, &lo, &hi);
-    if (index < 0) return -1;
+    const std::optional<ControlSpanHit> hit = resolveInnermostControl(
+        &impl_->projection_.structure.controls, *impl_->flow_, impl_->control_node_ids_, f);
+    if (!hit.has_value()) return -1;
+    const int index = hit->control;
     const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
     const ControlSpec* spec = specOf(n);
     if (spec == nullptr) return -1;
     std::vector<std::pair<int, int>> spans;
     if (!controlOptionSpans(*spec, &spans)) return -1;
-    const int offset = f - lo;
+    const int offset = f - hit->content.lo;
     for (size_t i = 0; i < spans.size(); ++i) {
         if (offset >= spans[i].first && offset < spans[i].second) return static_cast<int>(i);
     }

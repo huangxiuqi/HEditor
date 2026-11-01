@@ -52,13 +52,12 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     std::vector<WholeControl> units;
     if (hasFlow()) {
         for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-            FlowPos lo = 0;
-            FlowPos hi = 0;
-            if (!controlFlowSpan(i, &lo, &hi)) continue;
+            const std::optional<FlowSpan> span = controlFlowSpan(i);
+            if (!span.has_value()) continue;
             // 只认整块落在区间里的：端点压在选区边界上时那一块是"只选中一部分"，删一半
             //   的控件再也重建不回来 —— 那种情形由 expandWholeUnits 事先把区间扩到整块。
-            if (lo < from || hi > to) continue;
-            units.push_back(WholeControl{controlNodeIds()[static_cast<size_t>(i)], lo, hi});
+            if (span->lo < from || span->hi > to) continue;
+            units.push_back(WholeControl{controlNodeIds()[static_cast<size_t>(i)], span->lo, span->hi});
         }
         // 嵌套：外层整块被覆盖时内层不必再发一步（摘掉外层，内层的节点就不在了）。
         //   按 lo 升序之后，落在前一块区间里的那几项丢掉即可。
@@ -289,20 +288,19 @@ std::vector<Step> EditCommand::eraseCellContents(FlowPos from, FlowPos to) const
         for (const CaretResolver::CellBlocks& c : pos().cellBlocks())
             spans.push_back({c.first, c.count});
     } else {
-        const auto span_of = [this](int first_b, int count, FlowPos* lo, FlowPos* hi) -> bool {
+        const auto span_of = [this](int first_b, int count) -> std::optional<FlowSpan> {
             const int last_b = first_b + count - 1;
             if (first_b < 0 || count <= 0 || last_b >= static_cast<int>(blockFlow().size()) ||
                 last_b >= static_cast<int>(blockFlowSpan().size()))
-                return false;
-            *lo = blockFlow()[static_cast<size_t>(first_b)];
-            *hi = blockFlow()[static_cast<size_t>(last_b)] +
-                  blockFlowSpan()[static_cast<size_t>(last_b)];
-            return true;
+                return std::nullopt;
+            return FlowSpan{blockFlow()[static_cast<size_t>(first_b)],
+                            blockFlow()[static_cast<size_t>(last_b)] +
+                                blockFlowSpan()[static_cast<size_t>(last_b)]};
         };
         const auto add_cell = [&](int first_b, int count) {
-            FlowPos lo = -1;
-            FlowPos hi = -1;
-            if (!span_of(first_b, count, &lo, &hi)) return;
+            const std::optional<FlowSpan> cell = span_of(first_b, count);
+            if (!cell.has_value()) return;
+            const FlowPos lo = cell->lo;
             // 交集判据按块看：这一格有没有段落在区间里。空格的段是零长的，
             //   按流位置判"hi <= from"会把它判成不相交 —— 它本来也不该被删。
             const int last_b = first_b + count - 1;
@@ -458,18 +456,17 @@ std::vector<Step> EditCommand::eraseAcrossControls(FlowPos from, FlowPos to) con
     std::vector<FlowPos> brackets;
     bool crossed = false;
     for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(i, &lo, &hi) || hi <= lo) continue;
-        if (hi <= from || lo >= to) continue;
+        const std::optional<FlowSpan> span = controlFlowSpan(i);
+        if (!span.has_value() || span->hi <= span->lo) continue;
+        if (span->hi <= from || span->lo >= to) continue;
         crossed = true;
-        if (lo >= from && hi <= to) {
-            wholes.push_back(Unit{i, lo, hi, false});
+        if (span->lo >= from && span->hi <= to) {
+            wholes.push_back(Unit{i, span->lo, span->hi, false});
             continue;
         }
         // 只盖住一部分的两个边：这两枚括号不能跟着区间走。
-        if (lo >= from) brackets.push_back(lo);
-        if (hi - 1 < to) brackets.push_back(hi - 1);
+        if (span->lo >= from) brackets.push_back(span->lo);
+        if (span->hi - 1 < to) brackets.push_back(span->hi - 1);
     }
     if (!crossed) return steps;
     for (Unit& w : wholes) {

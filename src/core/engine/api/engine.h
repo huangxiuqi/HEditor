@@ -582,11 +582,9 @@ public:
      * 按最短挑才不会被外层截走。
      *
      * @param para 段号（块下标）
-     * @param lo 写回区间起点（全局流位置）
-     * @param hi 写回区间终点（不含）
-     * @return true = 这一段在表格里
+     * @return 区间 [起点, 终点)；空 = 这一段不在表格里
      */
-    bool cellFlowRangeAt(int para, FlowPos* lo, FlowPos* hi) const;
+    std::optional<FlowSpan> cellFlowRangeAt(int para) const;
 
     /**
      * 光标位置（流位置 + 行别）。
@@ -598,11 +596,9 @@ public:
      * 一个控件的内容流区间（闭区间）。不在流里（隐藏、摘除）返回假。
      *
      * @param index 控件下标
-     * @param lo 写回内容起点（开括号之后那一格）
-     * @param hi 写回内容末尾（闭括号自己那一格）
-     * @return true = 这个控件在流里
+     * @return 内容区间 [开括号之后那一格, 闭括号自己那一格]；空 = 这个控件不在流里
      */
-    bool controlContentSpan(int index, FlowPos* lo, FlowPos* hi) const;
+    std::optional<FlowSpan> controlContentSpan(int index) const;
 
     /**
      * 光标当前的行别：折行处贴上一行行尾（0）还是贴下一行行首（1）。
@@ -2682,8 +2678,11 @@ private:
      *
      * 光标被屏障挡住时要贴到块的外面，而"外面"只能由整块区间的两端给出：
      * 内容区间的两端仍在块里。
+     *
+     * @param f 流位置
+     * @return 屏障区间；空 = f 不在任何屏障控件里
      */
-    bool barrierSpanAt(FlowPos f, FlowPos* first, FlowPos* end) const;
+    std::optional<FlowSpan> barrierSpanAt(FlowPos f) const;
 
     /**
      * 光标被挡住时怎么选落点，取决于是哪一种动作把它带到那里的。
@@ -3211,9 +3210,12 @@ private:
     void rebuildStructureIndex();
 
     /**
-     * 一格的内容流区间（左闭右开）。空格子或坐标与块表对不上时返回假。
+     * 一格的内容流区间（左闭右开）。空格子或坐标与块表对不上时返回空。
+     *
+     * @param c 这一格
+     * @return 区间 [首块起点, 末块末端)；空 = 空格子或坐标与块表对不上
      */
-    bool cellFlowRangeOf(const LayoutCell& c, FlowPos* lo, FlowPos* hi) const;
+    std::optional<FlowSpan> cellFlowRangeOf(const LayoutCell& c) const;
 
     /**
      * 拖选 / Shift 扩展之后重算选区粒度：两端落在两个不同的格里就是单元格选区。

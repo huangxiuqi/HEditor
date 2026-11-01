@@ -402,9 +402,8 @@ bool EditCommand::filterTypedText(FlowPos at_flow, const std::vector<uint32_t>& 
                                   std::vector<uint32_t>* out) const {
     if (out == nullptr) return false;
     out->clear();
-    FlowPos lo = 0;
-    FlowPos hi = 0;
-    const int index = innermostControl(at_flow, &lo, &hi);
+    const std::optional<ControlSpanHit> hit = innermostControl(at_flow);
+    const int index = hit.has_value() ? hit->control : -1;
     const TextDetail* filter = nullptr;
     std::string current;
     if (index >= 0) {

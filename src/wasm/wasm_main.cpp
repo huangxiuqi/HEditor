@@ -707,10 +707,9 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
         o << ",\"cellPara\":" << hit.cell_para;
         // 顺带给出这一格的内容区间：空格的两端相等（长度 0）。判据拿它区分"有内容"与
         //   "空格"两种整格选区；宿主不用它 —— 选格只需要段号。
-        FlowPos lo = -1;
-        FlowPos hi = -1;
-        if (g_engine.cellFlowRangeAt(hit.cell_para, &lo, &hi)) {
-            o << ",\"cell\":[" << lo << "," << hi << "]";
+        const std::optional<FlowSpan> cell = g_engine.cellFlowRangeAt(hit.cell_para);
+        if (cell.has_value()) {
+            o << ",\"cell\":[" << cell->lo << "," << cell->hi << "]";
         } else {
             o << ",\"cell\":[" << 0 << "," << 0 << "]";
         }
@@ -1361,10 +1360,9 @@ std::string controlsJson() {
         }
         o << "],\"depth\":" << c.depth << ",\"parent\":" << c.parent << ",\"s\":";
         {
-            FlowPos lo = 0;
-            FlowPos hi = 0;
-            if (g_engine.controlContentSpan(i, &lo, &hi)) {
-                o << lo << ",\"e\":" << hi;
+            const std::optional<FlowSpan> span = g_engine.controlContentSpan(i);
+            if (span.has_value()) {
+                o << span->lo << ",\"e\":" << span->hi;
             } else {
                 o << -1 << ",\"e\":" << -1;
             }

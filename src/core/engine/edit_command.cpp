@@ -127,27 +127,28 @@ bool EditCommand::typeTextUtf8(const std::string& utf8) {
     return pasteNodes(nodesFromPlainText(utf8));
 }
 
-bool EditCommand::controlFlowSpan(int index, FlowPos* lo, FlowPos* hi) const {
-    if (!hasFlow()) return false;
+std::optional<FlowSpan> EditCommand::controlFlowSpan(int index) const {
+    if (!hasFlow()) return std::nullopt;
     // 只有索引一条路：索引在构建时就跳过了查不到区间的控件，所以"索引里没有"与
     //   "线性扫也找不到"是同一件事。两套实现并存时，任何一次口径调整都要改两处，
     //   而两条路给出的答案不会互相报警。
     const ControlIndex* idx = controlIndex();
-    return idx != nullptr && idx->bracketSpan(index, lo, hi);
+    if (idx == nullptr) return std::nullopt;
+    return idx->bracketSpan(index);
 }
 
-int EditCommand::innermostControl(FlowPos f, FlowPos* lo, FlowPos* hi) const {
-    if (!hasFlow()) return -1;
+std::optional<ControlSpanHit> EditCommand::innermostControl(FlowPos f) const {
+    if (!hasFlow()) return std::nullopt;
     const ControlIndex* idx = controlIndex();
-    return idx != nullptr ? idx->innermost(f, lo, hi) : -1;
+    if (idx == nullptr) return std::nullopt;
+    return idx->innermost(f);
 }
 
 bool EditCommand::controlIsEmpty(int index) const {
-    FlowPos lo = 0;
-    FlowPos hi = 0;
-    if (!controlFlowSpan(index, &lo, &hi)) return false;
+    const std::optional<FlowSpan> span = controlFlowSpan(index);
+    if (!span.has_value()) return false;
     // 容器的两枚边界各占一格，中间什么都没有时区间恰好两格宽。
-    return hi - lo == 2;
+    return span->hi - span->lo == 2;
 }
 
 int EditCommand::controlEndingAt(FlowPos p) const {
@@ -253,10 +254,8 @@ bool EditCommand::eraseWholeUnitBeside(FlowPos cur, bool left) {
     //   （只剩程序化摆位能造出第三种，照样按整块处理，不给"进去删字"留门）。
     int ci = left ? controlEndingAt(cur) : controlStartingAt(cur);
     if (ci < 0) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        const int inner = innermostControl(cur, &lo, &hi);
-        if (inner >= 0) ci = inner;
+        const std::optional<ControlSpanHit> hit = innermostControl(cur);
+        if (hit.has_value()) ci = hit->control;
     }
     if (ci < 0 || !controlIsWholeUnit(ci)) return false;
     // 有值的下拉 / 日期：这一下先清值，再按一次才删控件。填表的人按退格想删的是
@@ -284,10 +283,9 @@ int EditCommand::soleWholeUnitIn(FlowPos from, FlowPos to) const {
     if (to <= from) return -1;
     for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
         if (!controlIsWholeUnit(i)) continue;
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(i, &lo, &hi)) continue;
-        if (lo == from && hi == to) return i;
+        const std::optional<FlowSpan> unit = controlFlowSpan(i);
+        if (!unit.has_value()) continue;
+        if (unit->lo == from && unit->hi == to) return i;
     }
     return -1;
 }
@@ -299,16 +297,15 @@ void EditCommand::expandWholeUnits(FlowPos* from, FlowPos* to) const {
         bool grew = false;
         for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
             if (!controlIsWholeUnit(i)) continue;
-            FlowPos lo = 0;
-            FlowPos hi = 0;
-            if (!controlFlowSpan(i, &lo, &hi)) continue;
-            if (*to <= lo || *from >= hi) continue;  // 不相交
-            if (*from > lo) {
-                *from = lo;
+            const std::optional<FlowSpan> unit = controlFlowSpan(i);
+            if (!unit.has_value()) continue;
+            if (*to <= unit->lo || *from >= unit->hi) continue;  // 不相交
+            if (*from > unit->lo) {
+                *from = unit->lo;
                 grew = true;
             }
-            if (*to < hi) {
-                *to = hi;
+            if (*to < unit->hi) {
+                *to = unit->hi;
                 grew = true;
             }
         }
@@ -323,15 +320,14 @@ EditCommand::BracketHit EditCommand::bracketBackspace(FlowPos* at) {
 
     const int open_before = controlStartingAt(cur - 1);
     if (open_before >= 0) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(open_before, &lo, &hi)) return BracketHit::None;
+        const std::optional<FlowSpan> span = controlFlowSpan(open_before);
+        if (!span.has_value()) return BracketHit::None;
         if (controlIsEmpty(open_before) &&
             removeControl(open_before, /*keep_content=*/false, cur)) {
             return BracketHit::Handled;
         }
         // 有内容，或者空控件被结构锁挡住：两种都退到开括号左面，不删任何东西。
-        *at = lo;
+        *at = span->lo;
         return BracketHit::MoveOnly;
     }
 
@@ -341,10 +337,9 @@ EditCommand::BracketHit EditCommand::bracketBackspace(FlowPos* at) {
         if (ci < 0) break;
         if (controlIsEmpty(ci)) {
             if (removeControl(ci, /*keep_content=*/false, cur)) return BracketHit::Handled;
-            FlowPos lo = 0;
-            FlowPos hi = 0;
-            if (!controlFlowSpan(ci, &lo, &hi)) return BracketHit::None;
-            *at = lo;  // 删不掉（结构锁）：至少让光标退出控件，别吞掉这一下
+            const std::optional<FlowSpan> span = controlFlowSpan(ci);
+            if (!span.has_value()) return BracketHit::None;
+            *at = span->lo;  // 删不掉（结构锁）：至少让光标退出控件，别吞掉这一下
             return BracketHit::MoveOnly;
         }
         p -= 1;  // 进入控件：光标落到闭括号左面，也就是内容末尾
@@ -374,10 +369,9 @@ EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
     if (ci < 0) return BracketHit::None;
     if (controlIsEmpty(ci)) {
         if (removeControl(ci, /*keep_content=*/false, cur)) return BracketHit::Handled;
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(ci, &lo, &hi)) return BracketHit::None;
-        *at = lo;
+        const std::optional<FlowSpan> span = controlFlowSpan(ci);
+        if (!span.has_value()) return BracketHit::None;
+        *at = span->lo;
         return BracketHit::MoveOnly;
     }
 
@@ -388,10 +382,9 @@ EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
             if (controlIsEmpty(inner)) {
                 // 右边紧挨着一个空控件：删掉它（"删一个字符或空控件"里的后半句）。
                 if (removeControl(inner, /*keep_content=*/false, cur)) return BracketHit::Handled;
-                FlowPos lo = 0;
-                FlowPos hi = 0;
-                if (!controlFlowSpan(inner, &lo, &hi)) return BracketHit::None;
-                *at = lo;
+                const std::optional<FlowSpan> span = controlFlowSpan(inner);
+                if (!span.has_value()) return BracketHit::None;
+                *at = span->lo;
                 return BracketHit::MoveOnly;
             }
             p += 1;  // 进入右边那个控件，删它的第一个字
@@ -465,14 +458,13 @@ bool EditCommand::eraseInsideCaretControl(FlowPos from, FlowPos to) const {
     if (!hasFlow()) return false;
     // "光标在哪个控件里"与落点判据同一个查询面（ControlSpans）—— 两处各写一遍遍历的话，
     //   嵌套时"取最内层"的规则迟早会有一边写反。
-    const int ci = innermostControl(pos().position().flow);
-    if (ci < 0) return false;
-    FlowPos lo = 0;
-    FlowPos hi = 0;
-    if (!controlSpanOf(flowIndex(), controlNodeIds()[static_cast<size_t>(ci)], &lo, &hi))
-        return false;
+    const std::optional<ControlSpanHit> hit = innermostControl(pos().position().flow);
+    if (!hit.has_value()) return false;
+    const std::optional<FlowSpan> span =
+        controlSpanOf(flowIndex(), controlNodeIds()[static_cast<size_t>(hit->control)]);
+    if (!span.has_value()) return false;
     // 内容槽是 (lo, hi)：两枚括号各占一格，删除区间只要碰到它们就已经越界。
-    return from > lo && to < hi;
+    return from > span->lo && to < span->hi;
 }
 
 /**
@@ -488,11 +480,10 @@ bool EditCommand::eraseInsideCaretControl(FlowPos from, FlowPos to) const {
  */
 bool EditCommand::rangeWithinOneControl(FlowPos from, FlowPos to) const {
     for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        if (!controlFlowSpan(i, &lo, &hi)) continue;
-        if (hi <= from || lo >= to) continue;
-        if (!(lo < from && to < hi)) return false;
+        const std::optional<FlowSpan> span = controlFlowSpan(i);
+        if (!span.has_value()) continue;
+        if (span->hi <= from || span->lo >= to) continue;
+        if (!(span->lo < from && to < span->hi)) return false;
     }
     return true;
 }
