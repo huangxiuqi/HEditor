@@ -209,6 +209,7 @@ add_library(heditor_core STATIC
   src/core/engine/edit_command_control.cpp
   src/core/engine/edit_command_format.cpp
   src/core/engine/edit_command_table.cpp
+  src/core/engine/edit_command_object.cpp
   src/core/engine/engine_layout.cpp
   src/core/engine/engine_paint.cpp
   src/core/engine/control_geometry.cpp
