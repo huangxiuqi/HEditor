@@ -164,3 +164,19 @@
   `[` 时必须写 `(await x.m())`；箭头函数体里带 await 的把箭头改 async（`until(() => ...)`）。
 - 判据等"某个值变了"不够：`configure` 的尾巴是 `config.page = await syncPageSetup(...)`，
   引擎先变、影子后同步。等条件要同时看影子，否则紧接着按差集算的 configure 是空操作。
+
+## 2026-11-01 主线程状态收敛（S10 / S8）
+
+- 主线程的引擎状态只有一份：`web/src/host/snapshot.ts` 的 `HostSnapshot`，`onState` 整份替换；
+  `snapshotOf` 逐字段 `need()`，缺一格就抛（不退回上一拍）。字段表与 `sendState` 由
+  `scripts/idl_check.mjs` 第七项对账，封套 t/ts/label/changed 不算状态。
+- 快照只装同步栈真的要读的：caretVertical / caretBlockReversed / geom / 光标矩形与窗口 /
+  scrollReset / 选区与控件表（输入层点控件）/ textAll（变更事件的 text 是同步属性）/ fonts
+  （fontIndexOf 同步）/ 诊断面那几本账。加字段前先问"谁在同步栈里读它"。
+- 上一拍只留派生值，不留整份读数：`scrollFlow`（滚视口只看流位置）、`caretKey`（caret 事件
+  看流位置+行别+页+相位）、`lastSelKey`。`finish` / `scrollCaretIntoView` / `noteCaret` 不收
+  状态参数，读数只从快照取。
+- 宿主本机状态收在 `dom.ts` 的 `DomState`（实例 `own`）：快照 = 引擎这一刻是什么，
+  own = 我这一侧正在做什么。
+- 改 `engine/api.ts` 之后必须 `npm run build:worker`：单跑 playwright 不跑 pretest，旧壳的
+  症状是"状态消息缺字段 X"。

@@ -23,9 +23,9 @@ export const PRELUDE = `
   const IME = () => EL('.heditor-ime');
   const MODES = ['document', 'form', 'readOnly'];
   // 扁平光标：流位置 + 页号 + 页内插入点矩形 + 全文码点数。
-  //   全部取自 editStats 的镜像，不经公开面的 caret()：读数前言必须同步，而公开面
+  //   全部取自 editStats 的快照，不经公开面的 caret()：读数前言必须同步，而公开面
   //   那批读方法已经是 Promise —— 这里改成异步之后，漏一个 await 就是"字段是
-  //   undefined 而断言照过"。公开面的 caret() 本来就由这份镜像拼成，读数一致。
+  //   undefined 而断言照过"。公开面的 caret() 本来就由这份快照拼成，读数一致。
   const CARET = () => {
     const st = D.editStats() || {};
     return {

@@ -704,19 +704,20 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     alive();
     return Promise.resolve(
       then1(link.write(name, args), () =>
-        then1(link.settle(name), (st) => {
-          const stats = (st as { stats?: unknown } | null)?.stats ?? link.read('editStats');
+        then1(link.settle(name), () => {
           // 与宿主 afterEdit 同一口径：滚动要先把位置交给引擎（可能换窗），收尾再按
           //   新窗口建画布 —— 顺序颠倒就是"这一拍贴的是旧窗口那几页"。
+          // 读数由宿主从传输层那份快照里取，这里不另递一份：两次读之间的状态可能不是
+          //   同一拍，而"按哪一拍滚"正是滚动行为本身。
           if (!reveal) {
             // 位置要记进这一拍的基线（只记账，不滚）：不记的话该位移会留给下一条命令
             //   去消费 —— 全选之后改一次段落格式，afterEdit 拿文首的旧基线比文末的光标，
             //   判成"光标挪了"并把视口拽到文末，中间那一下是白跳的。
-            dom.noteCaret(stats as never);
-            dom.finish(stats as never);
+            dom.noteCaret();
+            dom.finish();
             return undefined;
           }
-          return then1(dom.scrollCaretIntoView(stats as never), () => {
+          return then1(dom.scrollCaretIntoView(), () => {
             dom.finish();
             return undefined;
           });
@@ -740,7 +741,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   }
 
   /**
-   * 事件推送那一半：从镜像拼光标。
+   * 事件推送那一半：从快照拼光标。
    * @param l 引擎通道
    * @returns 光标
    */
@@ -790,7 +791,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   }
 
   /**
-   * 事件推送那一半：从镜像拼选区。
+   * 事件推送那一半：从快照拼选区。
    * @param l 引擎通道
    * @returns 选区
    */
@@ -1620,14 +1621,11 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       //   读是异步的传输下必须先等到值：拿到一个 Promise 写进配置影子，之后每一次
       //   config() 都把它当对象读（widthPt 是 undefined），而那正是"夹取没生效"的样子。
       if (changed.caretStyle !== undefined) {
-        config.caretStyle = (await Promise.resolve(
-          link.read('caretStyleJson'),
-        )) as typeof config.caretStyle;
+        config.caretStyle = (await link.fresh('caretStyleJson')) as typeof config.caretStyle;
       }
       if (changed.selectionStyle !== undefined) {
-        config.selectionStyle = (await Promise.resolve(
-          link.read('selectionStyleJson'),
-        )) as typeof config.selectionStyle;
+        const style = await link.fresh('selectionStyleJson');
+        config.selectionStyle = style as typeof config.selectionStyle;
       }
       // 页度量同样以引擎为准：文档写过纸张时它会盖过传进来的那一份，照抄用户的输入
       //   会让面板显示一张并不存在的纸。
@@ -1698,10 +1696,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     //   症状是每次读回的都是上一次的样式，而调用方以为只是"夹取规则不对"。
     return then1(args ? link.write(opName, args) : null, () =>
       then1(link.settle(opName), (st) => {
-        // settle 回的是"收尾结果"（{ moved, scrolled, stats }），不是 stats 本身。
-        //   两种传输必须同形 —— 少了这一层解包，收尾拿到的是包装对象，光标位置与页号
-        //   全是 undefined（IME 被收成一像素），而 editStats 看上去仍然是对的。
-        dom.finish((st as { stats?: unknown } | null)?.stats ?? link.read('editStats'));
+        // 收尾从传输层那份快照读（见 DomHost.finish）：settle 已经等过那一拍的回推，
+        //   两者同源。传进来的 st 只用来给调用方回话。
+        dom.finish();
         return st;
       }),
     );

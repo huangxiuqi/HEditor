@@ -128,7 +128,7 @@ export interface EngineApi {
    * 视口变化：落滚动位置、按需换窗、必要时呈现并重贴。
    * @param m 视口消息（scrollY、视口尺寸、提前量）
    */
-  view(m: Args): { moved: boolean; scrolled: boolean; workMs: number; stats?: any };
+  view(m: Args): { moved: boolean; scrolled: boolean; stats?: any };
 
   /**
    * 一页画布到达：登记并补贴那一页。
@@ -159,9 +159,8 @@ export interface EngineApi {
    * @param label 这一拍的来源（命令名）
    * @param stats 编辑那本账
    * @param changed 文档内容有没有变
-   * @param workMs 这一下在引擎侧花了多少毫秒
    */
-  sendState(ts: number, label: string, stats: any, changed?: boolean, workMs?: number): void;
+  sendState(ts: number, label: string, stats: any, changed?: boolean): void;
 
   /**
    * 几何快照（页度量、窗口、槽数上限）。
@@ -191,9 +190,8 @@ export interface EngineApi {
    * @param label 来源
    * @param stats 编辑那本账
    * @param changed 内容有没有变
-   * @param workMs 引擎侧耗时
    */
-  state(ts: number, label: string, stats: any, changed?: boolean, workMs?: number): void;
+  state(ts: number, label: string, stats: any, changed?: boolean): void;
 }
 
 // 协议表
@@ -792,16 +790,6 @@ function render(opName: any) {
 }
 
 /**
- * 回话的打包成本（构造那份状态对象 + 结构化克隆），随每一份状态带回宿主。
- *
- * 它是"往返里没算进 work 的那一段"里最容易被忽略的一块：work 只从消息进来到
- *   present/blit 结束为止，而一份状态里有整段文本、控件、选区、光标报告、排版账，
- *   构造它们与克隆它们都在这之后。收与发都在 Worker 这边，所以量在这里最准。
- */
-let packSum = 0, packMax = 0, packN = 0;
-const packAvg = () => (packN ? packSum / packN : 0);
-
-/**
  * 全文缓存。
  *
  * 为什么不每拍都算一遍 documentTextAll：它是 O(文档)，而状态每拍都推（光标移动也算）。
@@ -809,41 +797,43 @@ const packAvg = () => (packN ? packSum / packN : 0);
  */
 let textAllCache = '';
 
-function sendState(ts: number, label: string, stats: any, changed?: boolean, workMs?: number) {
-  const tPack = performance.now();
+/**
+ * 回推一份状态。宿主侧把它整份收进 host/snapshot.ts 的 HostSnapshot —— 那边的字段表
+ *   与这里由 scripts/idl_check.mjs 对账，两侧多一个少一个都会被报出来。
+ *
+ * 为什么这些字段要随每一拍推（而不是让宿主现问）：宿主在同步栈里读它们 —— 方向键的
+ *   keydown 要在 preventDefault 之前知道是不是竖排文档，IME 摆位与滚动跟随按光标矩形
+ *   定位，变更事件的 text 是同步属性。一次往返之后浏览器已经滚过或挪过光标。
+ *
+ * @param ts 回哪一条写命令（0 = 不是回话）
+ * @param label 产生这一拍的命令名（调试时认帧）
+ * @param stats 这一拍的编辑账
+ * @param changed 有没有真的改动
+ */
+function sendState(ts: number, label: string, stats: any, changed?: boolean) {
   if (changed) textAllCache = mod.documentTextAll();
-  const blit = host.blitStats();
   post({
     t: 'state', ts: ts || 0, label: label || '',
     stats, geom: geom(stats),
     scrollReset,
-    // 这一下在 Worker 里花了多少毫秒。只有视口那条路会填；0 = 与视口无关的一份状态
-    //   （编辑、装载、画布到达）。宿主拿它和往返比（见 host.viewDiag）。
-    workMs: workMs || 0,
-    // 打包那一段（构造 + 克隆）的近期均值与峰值。宿主只读不判 —— 它只为把
-    //   "往返减 work"那段缺口拆成两半，好知道时间花在打包上还是花在路上。
-    packAvgMs: packAvg(), packMaxMs: packMax,
     // 这一拍重贴了几页画布、传了多少像素、花了多少毫秒。挪窗时贴的是全窗，而真正需要
     //   新像素的只有新露出来那一页 —— 其余页的画布在文档流里位置没动、像素本来就是对的。
     //   px 是"实际 putImageData 的面积"：按脏矩形贴之后它应该比 pages × 页面积小两三个
     //   数量级（光标移动一次几十像素），这是"上屏没有整页搬"的唯一直接证据。
-    blitMs: blit.ms, blitPages: blit.pages, blitPx: blit.px,
+    //   账只在贴图那一侧有（主线程没有 putImageData 可记）。
+    blit: host.blitStats(),
     // 这一下到底有没有真的改动。宿主门面的契约是"没改 => 返回 null"，
     //   引擎那一步的返回值就是它，必须一路带到主线程。
     changed: !!changed,
     heapMB: mod.HEAPU8.length / 1048576,
-    fontMode,
-    // 顺带把主线程要"同步读"的那几样一起推过去 —— 它们都很小，但每拍去 ask 一次
-    //   就是一次往返（200 µs）。推一次让宿主侧的门面能保持同步读的形态。
-    text0: mod.documentText(0),
-    // 整篇文本：主线程的 text() / paragraphs() 是同步读，不能在读的那一刻再问一次。
+    // 整篇文本：变更事件的 text 是同步属性，读的那一刻不能再问一次。
     textAll: textAllCache,
+    // 控件表：点控件是同步栈，值、类型、只读位都从这一份里取。
     controls: JSON.parse(mod.controlsJson()),
     blockedEdits: mod.blockedEdits(),
     pagesWrittenThisFrame: JSON.parse(mod.pagesWrittenThisFrameJson()),
     caretReport: mod.caretReport(),
-    // 选区取证（两端全局流位置 + 页面坐标矩形）。与 caretReport 同档：小字符串，
-    //   随 state 推过去，主线程的 host.selection 于是仍是同步读。
+    // 选区取证（两端全局流位置 + 页面坐标矩形）。事件推送与缩进收选区都要同步读它。
     selection: JSON.parse(mod.selectionReport()),
     // 引擎实时光标偏移（直读，不经过 editStats 那本账）。宿主拿它和 editStats 里的
     //   光标位置比，就能判出"有没有哪个改了状态的入口忘了给自己收尾"。
@@ -857,18 +847,10 @@ function sendState(ts: number, label: string, stats: any, changed?: boolean, wor
     //   页数 / 字形 run 数 / 分阶段形状耗时这些字段读出来全是 undefined。
     //   undefined 不会让任何断言变红，只会让报告里少几列：那是查错方向都定不下来的那种错。
     layout: JSON.parse(mod.statsJson()),
-    // 样式现状。与 selection 同档：小字符串，随 state 推过去，主线程读它是同步的 ——
-    //   面板初始化控件要用它，而默认值只在 EngineConfig 里有一份。
-    caretStyle: JSON.parse(mod.caretStyleJson()),
-    selectionStyle: JSON.parse(mod.selectionStyleJson()),
-    // 字体清单：主线程的 fonts() 是同步读，工具栏建下拉框时不能等一次往返。
-    //   它只在注册字体时变，长度是三到十条，随状态推的成本可以忽略。
+    // 字体清单：发命令之前要按名字查出下标，那一步是同步的，等一次往返就会让
+    //   "没注册的名字"变成一次超时。它只在注册字体时变，长度是三到十条。
     fonts: fontInfo,
   });
-  const pack = performance.now() - tPack;
-  packSum += pack;
-  ++packN;
-  if (pack > packMax) packMax = pack;
   scrollReset = false;   // 一次性信号：随这一份状态送出去就清掉
 }
 
@@ -1472,7 +1454,7 @@ const READ = collect('r', {
   windowPageCount: () => mod.windowPageCount(),
   /**
    * 几何快照（页度量、窗口、槽数、dpr）。公开面的 geometry 走这条：
-   *   它要的是引擎此刻认为的页与窗口，而不是主线程镜像里上一拍的。
+   *   它要的是引擎此刻认为的页与窗口，而不是主线程快照里上一拍的。
    *
    * 总页数不在 geom 里（它是排版账的一项），一并带上 —— 否则调用方为同一个问题
    *   还要再问一次，而两次读之间文档可能又变了。
@@ -1730,11 +1712,12 @@ async function askOp(m: any) {
 /**
  * 视口变化：更新位置、按需换窗、必要时呈现并重贴。
  *
- * 返回 { moved, scrolled, workMs }：moved 表示窗口换了（已经 present + 重贴过），
+ * 返回 { moved, scrolled }：moved 表示窗口换了（已经 present + 重贴过），
  *   scrolled 表示滚动位置变了（连页模式下调用方要重贴）。
+ * @param m 视口消息（滚动位置、视口尺寸、提前量）
+ * @returns 窗口换没换、滚动动没动，以及换了窗口时那一拍的账
  */
 function view(m: any) {
-  const tWork = performance.now();
   const prevScrollY = scrollY;
   scrollY = Math.max(0, m.scrollY || 0);
   scrollLead = Number(m.leadPx) || 0;
@@ -1749,15 +1732,14 @@ function view(m: any) {
   //   所以滚动量一变就必须重贴 —— 哪怕窗口一动没动（否则画面停在上一拍的位置，
   //   而那正是"滚动后有的页看着还是旧内容"的来源）。
   if (!retarget(JSON.parse(mod.editStatsJson()))) {
-    return { moved: false, scrolled, workMs: performance.now() - tWork };
+    return { moved: false, scrolled };
   }
   mod.present();
   host.blitPages();
   schedulePrewarm(scrollY - prevScrollY);
   // 把这一拍的状态一起带回去：薄壳要拿它回推，而"读一次 editStats 再拼一份 state"
   //   是两件应该留在一侧的事 —— 让薄壳伸手读引擎，那条边界就又有第二个入口了。
-  return { moved: true, scrolled, workMs: performance.now() - tWork,
-           stats: JSON.parse(mod.editStatsJson()) };
+  return { moved: true, scrolled, stats: JSON.parse(mod.editStatsJson()) };
 }
 
 /**
@@ -1810,7 +1792,7 @@ return {
   scrollY: () => scrollY,
   // 视口尺寸（设备像素）。
   viewSize: () => ({ w: viewW, h: viewH }),
-  state: (ts, label, stats, changed, workMs) => sendState(ts, label, stats, changed, workMs),
+  state: (ts, label, stats, changed) => sendState(ts, label, stats, changed),
 };
 }
 

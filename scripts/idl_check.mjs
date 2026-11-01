@@ -243,6 +243,70 @@ for (const key of shellHits.keys()) {
 }
 
 
+// 七、状态消息的字段表：Worker 推的与宿主快照收的必须是同一个集合。
+//
+//   这一条的失效方式是"少推一个字段"：宿主侧 snapshotOf 只认它声明的那些字段，消息少
+//   一格就是 undefined —— 症状要到输入层按错分支（方向键全按竖排处理）或 IME 摆到上一处
+//   才显形，而那时已经看不出是消息少了一格。反过来多推一格则是每拍白付一次克隆。
+const ENVELOPE = new Set(['t', 'ts', 'label', 'changed']);
+const SNAPSHOT_TS = 'web/src/host/snapshot.ts';
+
+/**
+ * 深度遍历一棵语法树。
+ * @param {object} node 起点
+ * @param {(n: object) => void} fn 每到一个节点调一次
+ */
+function walk(node, fn) {
+  fn(node);
+  ts.forEachChild(node, (child) => walk(child, fn));
+}
+
+/**
+ * 取一组属性（对象字面量的 properties 或接口的 members）的名字与行号。
+ * @param {object} list 属性节点数组
+ * @param {Map<string, number>} out 名字到行号
+ */
+function propsOf(list, out) {
+  for (const p of list) {
+    if (!p.name || !ts.isIdentifier(p.name)) continue;
+    out.set(p.name.text, p.getSourceFile().getLineAndCharacterOfPosition(p.getStart()).line + 1);
+  }
+}
+
+const sentFields = new Map();
+const declaredFields = new Map();
+{
+  const apiFile = ts.createSourceFile('api.ts', apiTs, ts.ScriptTarget.ES2020, true);
+  walk(apiFile, (n) => {
+    if (!ts.isFunctionDeclaration(n) || !n.name || n.name.text !== 'sendState' || !n.body) return;
+    walk(n.body, (m) => {
+      if (!ts.isCallExpression(m) || !ts.isIdentifier(m.expression)) return;
+      if (m.expression.text !== 'post') return;
+      const arg = m.arguments[0];
+      if (arg && ts.isObjectLiteralExpression(arg)) propsOf(arg.properties, sentFields);
+    });
+  });
+  const snapFile = ts.createSourceFile(SNAPSHOT_TS, read(SNAPSHOT_TS), ts.ScriptTarget.ES2020, true);
+  walk(snapFile, (n) => {
+    if (ts.isInterfaceDeclaration(n) && n.name.text === 'HostSnapshot') propsOf(n.members, declaredFields);
+  });
+}
+if (!sentFields.size || !declaredFields.size) {
+  note(API_TS, '状态消息或 HostSnapshot 的形状改了 —— 字段表对账那条线断了');
+} else {
+  let checked = 0;
+  for (const [k, line] of sentFields) {
+    if (ENVELOPE.has(k)) continue;
+    checked += 1;
+    if (!declaredFields.has(k)) note(API_TS, `第 ${line} 行：状态消息多推了 ${k}（快照里没有）`);
+  }
+  for (const [k, line] of declaredFields) {
+    if (!sentFields.has(k)) note(SNAPSHOT_TS, `第 ${line} 行：快照声明了 ${k}，状态消息没推`);
+  }
+  console.log(`状态消息：${checked} 个字段（封套 ${[...ENVELOPE].join(' ')} 除外），宿主快照同集`);
+}
+
+
 const byKindCount = (k) => IDL.byKind(k).length;
 const present = IDL.presentAlways();
 console.log(`协议表：${IDL.commands.length} 条（写 ${byKindCount('w')} / 读 ${byKindCount('r')} / ` +

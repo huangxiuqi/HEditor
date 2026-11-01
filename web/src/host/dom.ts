@@ -1,7 +1,6 @@
 // 浏览器宿主：标记、页画布、输入接线、光标与 IME 的位置、滚动跟随。
-// 这一份是两套传输（同线程 / Worker）共有的那一半。分成两份的写法会让"点了没反应"
-//   这类问题要在两处各查一遍；差别只剩三处，全部收进 EngineLink：结果何时到
-//   （同步值还是 Promise）、片元在哪贴（这里 / Worker）、状态从哪读（引擎 / 镜像）。
+// 与引擎打交道的两处差别都收在 EngineLink：结果何时到（写与查询是 Promise）、
+//   片元在哪贴（画布归 Worker，那一侧自己贴）。宿主这一侧只管标记、命中与摆放。
 // 一条纪律：宿主不持有文档，也不做任何字符索引。偏移的单位在引擎里是码点，
 //   而 JS 字符串是 UTF-16 码元，JS 侧只要碰过 offset 算术，错就只在中文/上标/emoji
 //   上出现，而英文测试全过。
@@ -48,11 +47,11 @@ export interface HostView extends ScrollGeometry {
 }
 
 /**
- * 传输层交出来的引擎入口。同步宿主返回同步值，Worker 宿主返回 Promise / 镜像。
+ * 传输层交出来的引擎入口。写与查询返回 Promise，同步读走主线程那份快照。
  */
 export interface EngineLink {
   /**
-   * 读命令。Worker 侧读的是主线程镜像，所以是同步的。
+   * 读命令。Worker 侧读的是主线程快照（host/snapshot.ts），所以是同步的。
    * @param name 读命令名
    * @param args 参数
    */
@@ -61,7 +60,7 @@ export interface EngineLink {
   /**
    * 读命令，取引擎此刻的值（一次往返）。
    *
-   * 与 read 的分工：read 读主线程镜像，可能是上一次状态推送时的；公开面的读方法承诺
+   * 与 read 的分工：read 读主线程快照，可能是上一次状态推送时的；公开面的读方法承诺
    *   返回时是这一趟请求的值，所以走这条。postMessage 保序，因此它一定排在之前发出的
    *   写命令之后处理 —— 写完立刻读，读到的是那次写之后的状态。
    * @param name 读命令名
@@ -100,11 +99,6 @@ export interface EngineLink {
    * @param continuous 是否连页
    */
   setViewMode(gap: number, continuous: boolean): Maybe<any>;
-
-  /**
-   * 引擎把滚动位置归零了（装载类操作）—— 宿主跟着追平一次。
-   */
-  takeScrollReset(): boolean;
 
   /**
    * 整份序列化成 JSON 文本。同线程直接读，Worker 是一次往返。
@@ -275,9 +269,11 @@ export interface DomHost {
 
   /**
    * 收尾：对齐窗口、贴页、摆 IME、发事件。
-   * @param st 这一拍的账；不传就现读
+   *
+   * 读的是传输层那一份快照（见 host/snapshot.ts），不接受调用方另递一份状态 ——
+   *   两份状态在同一时刻可能是两拍的数据。
    */
-  finish(st?: any): void;
+  finish(): void;
 
   /**
    * 一次编辑的完整收尾（滚动 → 对窗口 → 上屏）。
@@ -315,10 +311,9 @@ export interface DomHost {
 
   /**
    * 把光标滚进视口（装载、程序化定位之后用）。
-   * @param st 这一拍的账；不传就现读
    * @param reveal 是否真的改滚动位置（false = 只同步窗口与状态）
    */
-  scrollCaretIntoView(st?: any, reveal?: boolean): Maybe<boolean>;
+  scrollCaretIntoView(reveal?: boolean): Maybe<boolean>;
 
   /**
    * 把这一拍的光标记成"滚动判据的基线"，但不动视口也不对窗口。
@@ -326,10 +321,9 @@ export interface DomHost {
    * 给"只挪光标、不该滚"的那几条命令用（选区类：select / selectAll / clearSelection）。
    *   不记的话那次位移会留给下一条命令去消费：全选之后改一次段落格式，afterEdit 拿文首
    *   的旧基线比文末的光标，判成"挪了"并把视口拽到文末。
-   * 与 scrollCaretIntoView(st, false) 的区别是它还会 pages.sync 一遍；这里只记账。
-   * @param st 这一拍的账；不传就现读
+   * 与 scrollCaretIntoView(false) 的区别是它还会 pages.sync 一遍；这里只记账。
    */
-  noteCaret(st?: any): void;
+  noteCaret(): void;
 
   /**
    * 把滚动位置归零（引擎换过文档时它自己已经把滚动位置清了，宿主跟着追平）。
@@ -459,6 +453,59 @@ function needPart<T extends HTMLElement>(el: T | null, part: string): T {
 }
 
 /**
+ * 宿主自己记住的那一堆：引擎不推、也不该推。
+ *
+ * 与传输层那份快照（host/snapshot.ts）合起来就是宿主的全部状态：快照是"引擎这一刻是什么"，
+ *   这里是"我这一侧正在做什么"。三组互不相干（生命周期、光标与手势、滚动与异步定时器），
+ *   收在一处只为让"宿主记得什么"在一屏里看得完。
+ */
+interface DomState {
+  // 生命周期：创建到销毁翻一次；busy 在命令在途时翻。
+  disposed: boolean;
+  ready: boolean;
+  busy: boolean;
+
+  // 拒绝去重：上一次报出去的序号，只增。
+  lastRejectionSeq: number;
+
+  // 光标：相位、拖动搬运期间收起、闪烁定时器。
+  caretOn: boolean;
+  caretHidden: boolean;
+  blinkTimer: number;
+
+  // 收尾去重的两个基线：落点身份与选区两端（派生值，不存整份状态）。
+  lastCaretKey: string;
+  lastSelKey: string;
+
+  // 滚动判据的基线：光标在流里的位置（见 scrollFlow）。
+  lastScrollFlow: number | null;
+
+  // 这一条写命令的名字：收尾时用它归属改动来源。
+  pendingOp: string;
+
+  // 窗口自愈：在途标志与"补过哪一处滚动位置"（见 healWindow）。
+  healing: boolean;
+  healedFor: number;
+
+  // 拖选：只在接管输入时建。
+  drag: DragSelect | null;
+
+  // 指针捕获：按下时记 id，下一次按下时释放上一次的。
+  lastPointerId: number | null;
+  capturedId: number | null;
+
+  // 滚动：合帧标志与上一次的位置（判"真的变了"）。
+  scrollRaf: number;
+  lastScrollTop: number;
+
+  // 手势浮层：懒建的两个元素与各自的合帧标志。
+  guideEl: HTMLElement | null;
+  dropEl: HTMLElement | null;
+  dropRaf: number;
+  hoverRaf: number;
+}
+
+/**
  * 造宿主：标记、页画布、输入接线、滚动跟随。
  * @param o 容器、link 与各回调
  * @returns 宿主句柄（输入层、拖选、贴页与收尾都在上面）
@@ -480,6 +527,32 @@ export function createDomHost(o: DomHostOptions): DomHost {
   if (getComputedStyle(pagesEl).position === 'static') pagesEl.style.position = 'relative';
   const zoom = createZoom();
   const pages: CanvasStore = o.canvasStore(pagesEl);
+
+  const own: DomState = {
+    disposed: false,
+    ready: false,
+    busy: false,
+    lastRejectionSeq: 0,
+    // 拖动搬运期间把闪的那颗光标收起来：它与落点竖条同时出现时，页面上就是"两个光标"。
+    caretOn: true,
+    caretHidden: false,
+    blinkTimer: 0,
+    lastCaretKey: '',
+    lastSelKey: '',
+    lastScrollFlow: null,
+    pendingOp: '',
+    healing: false,
+    healedFor: -1,
+    drag: null,
+    lastPointerId: null,
+    capturedId: null,
+    scrollRaf: 0,
+    lastScrollTop: 0,
+    guideEl: null,
+    dropEl: null,
+    dropRaf: 0,
+    hoverRaf: 0,
+  };
 
   const read = (name: string, args?: Args): any => link.read(name, args);
   const dpr = (): number => window.devicePixelRatio || 1;
@@ -515,26 +588,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
     return scroller.scrollTop - pagesEl.offsetTop;
   }
 
-  let disposed = false;
-  let ready = false;
-  let busy = false;
-  /**
-   * 上一次报出去的拒绝序号。只增，用来挡"同一笔拒绝被读两次"与"幂等无操作"。
-   */
-  let lastRejectionSeq = 0;
-
-  let caretOn = true;
-  // 拖动搬运期间把闪的那颗光标收起来：它与落点竖条同时出现时，页面上就是"两个光标"。
-  let caretHidden = false;
-  let blinkTimer = 0;
-  // finish 上一次看到的光标读数。与 afterEdit 里的 lastState 不是同一份：那一份记的是
-  //   scrollCaretIntoView 上一次的读数，两者的"上一次"不是同一拍。
-  let lastCaretState: any = null;
-  let lastSelKey = '';
-  let pendingOp = '';
-  // 窗口自愈的在途标志与"补过哪一处滚动位置"（见 healWindow）。
-  let healing = false;
-  let healedFor = -1;
 
   /**
    * 这一拍的上屏账。像素在 Worker 侧贴，这条线程只转发对面推来的数。
@@ -546,53 +599,29 @@ export function createDomHost(o: DomHostOptions): DomHost {
   const view = (): HostView => link.geom();
 
   /**
-   * 光标在文本流里是否挪了（流位置）。
+   * 滚动判据要的那一个数：光标在文本流里的位置。
    *
-   * 滚动只认这三个字段，其余都是排版给的：页会随"文档变长"而变，行别会随"折行位置变了"
-   *   而翻 —— 改一次行距，两者都可能变，而光标在文档里一步没动。少这一层，切样例时
-   *   "全选 + 改行距"就会把视口拽到文末（8 页的样例从第 6 页跑到第 8 页，
-   *   afterEdit 判成"挪了"，于是滚过去）。
-   * 一个数就够了：每个边界各占一位，相邻控件之间挪一格就是流位置加一 ——
-   *   不需要再拿"段 / 偏移 / 侧别"三件套拼出"有没有动"。
-   * @param a 上一次读数；空表示还没读过
-   * @param b 这一次读数；空表示文档已卸载
-   * @returns 位置是否变了
+   * 只看它，不看页与行别 —— 那两样都是排版给的：文档变长会换页，折行位置变了会换行别，
+   *   而光标在文档里一步没动。按它们滚的后果是"改一次行距，视口跳到文末"。
+   * @param st 这一拍的账；空表示还没有读数
+   * @returns 流位置；没有读数时为 null
    */
-  function caretsMovedInText(a: any, b: any): boolean {
-    if (!a || !b) return a !== b;
-    return a.caretFlow !== b.caretFlow;
+  function scrollFlow(st: any): number | null {
+    return st && typeof st.caretFlow === 'number' ? st.caretFlow : null;
   }
 
   /**
-   * 光标的位置是否挪了：文本流位置再加行别与页。
+   * 一次读数里"光标换了落点"的全部依据：流位置、行别、页、闪烁相位。
    *
-   * 行别与页只进这一份、不进滚动那一份（见 caretsMovedInText）：折行处上下换行时前三项
-   *   都相同，少了行别输入法候选框就不跟；换了页同理。但那两样都不代表用户移动了光标，
-   *   视口不该跟着跑。字段表只在 caretsMovedInText 里有一份，这两项各在各自那一层加。
-   * @param a 上一次读数；空表示还没读过
-   * @param b 这一次读数；空表示文档已卸载
-   * @returns 位置是否变了
+   * 发不发 caret 事件看它：相位翻转也要通知宿主（那一拍光标是隐的）。页与行别只进这一份、
+   *   不进滚动判据（见 scrollFlow），所以两者是两把尺子而不是一个函数的两种用法。
+   * @param st 这一拍的账；空表示还没有读数
+   * @returns 派生键
    */
-  function caretRelocated(a: any, b: any): boolean {
-    if (!a || !b) return a !== b;
-    return (
-      caretsMovedInText(a, b) || a.caretLineAff !== b.caretLineAff || a.caretPage !== b.caretPage
-    );
-  }
-
-  /**
-   * 两次读数之间光标是否换了身份：caretRelocated 的五项再加闪烁相位。
-   *
-   * 两处消费者要的不是同一个答案，所以分成两个函数而不是两个调用点各写一遍：发不发
-   * caret 事件看相位（隐藏的那一拍也要通知宿主），滚不滚视口只看位移（按相位滚会让
-   * 光标每闪一下就把视口拽回原处）。字段表只在 caretsMovedInText 里有一份，页与相位
-   * 各在各自那一层加。
-   * @param a 上一次读数
-   * @param b 这一次读数
-   * @returns 是否算换了落点
-   */
-  function caretMoved(a: any, b: any): boolean {
-    return caretRelocated(a, b) || (!!a && !!b && a.caretVisible !== b.caretVisible);
+  function caretKey(st: any): string {
+    if (!st) return '';
+    const visible = st.caretVisible ? 1 : 0;
+    return st.caretFlow + ':' + st.caretLineAff + ':' + st.caretPage + ':' + visible;
   }
 
   // IME 与滚动
@@ -635,7 +664,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    */
   function applyScrollReset(): void {
     scroller.scrollTop = 0;
-    lastScrollTop = 0;
+    own.lastScrollTop = 0;
   }
 
   /**
@@ -649,12 +678,12 @@ export function createDomHost(o: DomHostOptions): DomHost {
    *     旧位置：症状是"pages 很高、末尾一段没有画布"（TRAPS 186）。sync 是幂等的。
    *   二、改完当场把位置交给引擎，不等 scroll 事件 —— 理由同上：被夹住时值没变，
    *     浏览器不会派发事件，而"最后一下粘贴"之后也不会再有下一拍来补。
-   * @param st 这一拍的状态读数（省略则现读）
+   * @param reveal 是否真的改滚动位置
    * @returns 有没有产生视口变化
    */
-  function scrollCaretIntoView(st?: any, reveal = true): Maybe<boolean> {
-    const s = st ?? link.read('editStats');
-    lastState = s;
+  function scrollCaretIntoView(reveal = true): Maybe<boolean> {
+    const s = link.read('editStats');
+    own.lastScrollFlow = scrollFlow(s);
 
     if (!s || s.windowPages === undefined) return false;
     const g = view();
@@ -691,7 +720,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
   function nudgeViewport(before: number): Maybe<boolean> {
     const top = scroller.scrollTop;
     if (top === before) return false;
-    lastScrollTop = top;
+    own.lastScrollTop = top;
     return then1(link.view(docScrollTop() * dpr()), () => true);
   }
 
@@ -709,20 +738,20 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param g 这一拍的几何（窗口、页步距与屏幕像素比）
    */
   function healWindow(g: HostView): void {
-    if (healing || disposed || g.count <= 0) return;
+    if (own.healing || own.disposed || g.count <= 0) return;
     const step = g.ph + g.gap;
     if (step <= 0) return;
     const top = Math.round(docScrollTop());
-    if (top === healedFor) return;
+    if (top === own.healedFor) return;
     const d = dpr();
     const visFirst = Math.floor((top * d) / step);
     const visLast = Math.floor((top * d + scroller.clientHeight * d - 1) / step);
     if (g.first <= visFirst && visLast <= g.first + g.count - 1) return;
-    healedFor = top;
-    healing = true;
+    own.healedFor = top;
+    own.healing = true;
     fireAndForget(
       then1(link.view(top * d), () => {
-        healing = false;
+        own.healing = false;
         finish();
       }),
     );
@@ -730,29 +759,29 @@ export function createDomHost(o: DomHostOptions): DomHost {
 
   /**
    * 收尾：对齐窗口、贴页、摆 IME、发事件。同一次状态可以重复来（Worker 会多拍）。
+   *
+   * 读数只认传输层那一份快照：引擎归零滚动位置也已经在状态到达时应用过
+   *   （见 transport/worker.ts 的 onState），这里不必再看第二遍。
    */
-  function finish(st?: any): void {
-    if (disposed) return;
-    // 引擎自己归零过滚动位置（换文档、诊断装载）：这一拍把页面追平。
-    //   必须在这里消费，不能只在 afterEdit 里 —— 装载与诊断装载走的是 settle + finish，
-    //   标记于是挂到下一次编辑才生效：多页文档上点一下，视口被那次"迟到的归零"拽回
-    //   第 0 页（症状是"点第二页，页面跳回顶上、光标不见了"）。
-    if (link.takeScrollReset()) applyScrollReset();
-    const s = st ?? link.read('editStats');
+  function finish(): void {
+    if (own.disposed) return;
+    const s = link.read('editStats');
     const g = view();
     // 画布集合跟着窗口走。这是唯一的建画布时机 —— 建好一张就 transfer 一张。
     pages.sync(g.first, g.count, g.totalPages, g);
     healWindow(g);
     positionIme(s);
-    // 落点身份由 caretMoved 一处判定（段、偏移、侧别、行别、页、相位）：这里决定发不发
-    //   caret 事件。相位翻转也要发 —— 闪烁那一下宿主得知道光标此刻是显示还是隐藏。
-    const prevCaret = lastCaretState;
-    lastCaretState = s;
-    if (caretMoved(prevCaret, s)) o.onCaret?.();
+    // 落点身份由 caretKey 一处判定（流位置、行别、页、相位）：这里决定发不发 caret
+    //   事件。相位翻转也要发 —— 闪烁那一下宿主得知道光标此刻是显示还是隐藏。
+    const key = caretKey(s);
+    if (key !== own.lastCaretKey) {
+      own.lastCaretKey = key;
+      o.onCaret?.();
+    }
     // 选区两端是流位置：只挪一个槽、另一侧不变时它也得算变。
     const selKey = s ? `${s.selectionAnchor}:${s.selectionFocus}` : '';
-    if (selKey !== lastSelKey) {
-      lastSelKey = selKey;
+    if (selKey !== own.lastSelKey) {
+      own.lastSelKey = selKey;
       o.onSelection?.();
     }
     o.onRender?.(blitStats().pages, blitStats().ms);
@@ -772,16 +801,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
   function fireAndForget(p: Maybe<any>): void {
     if (!p || typeof (p as Promise<any>).then !== 'function') return;
     (p as Promise<any>).catch((e) => {
-      if (disposed) return;
+      if (own.disposed) return;
       o.onPageError?.('异步收尾失败：' + String((e as Error)?.message ?? e));
     });
   }
 
   function afterEdit(opName: string, source: ChangeSource): Maybe<boolean> {
-    if (disposed) return false;
+    if (own.disposed) return false;
     // 编辑之后光标必须当场可见：相位要在 settle 之前写 —— settle 里的 present 才会把
     //   它画出来（present 之后再写只能等下一拍）。
-    caretOn = true;
+    own.caretOn = true;
     writeOp('phase', { on: true });
     return then1(link.settle(opName), (r: any) => {
       // settle 回的是 { moved, scrolled, stats }（两种传输同形，见 EngineLink.settle）。
@@ -793,15 +822,15 @@ export function createDomHost(o: DomHostOptions): DomHost {
       //   上一次编辑所在的那一页 —— 看起来就是"点一下页面乱跳、光标不见了"。
       // 光标没动就别滚（见 scrollCaretIntoView 的 reveal）：搬图、改格式、提交表单
       //   都不挪光标，而这时视口停在用户自己滚到的位置。
-      // 这里用 caretsMovedInText 而不是 caretRelocated：行别与页都是排版给的，改一次格式
-      //   就可能翻（文档变长换页、折行位置变了换行别），按它们滚等于"改一次行距，视口
-      //   跳到文末"。相位同理不算（按相位滚会让光标每闪一下就把视口拽回原处）。
-      //   比较对象是 lastState —— scrollCaretIntoView 上一次的读数，与 finish 里那份不是同一拍。
-      const relocated = caretsMovedInText(lastState, s);
+      // 这里只看流位置（见 scrollFlow）：行别与页都是排版给的，改一次格式就可能翻
+      //   （文档变长换页、折行位置变了换行别），按它们滚等于"改一次行距，视口跳到文末"。
+      //   相位同理不算（按相位滚会让光标每闪一下就把视口拽回原处）。
+      //   基线是 scrollCaretIntoView 上一次记下的流位置，与 finish 里那份不是同一拍。
+      const relocated = scrollFlow(s) !== own.lastScrollFlow;
       // 滚动与收尾之间还要等一次视口消息：滚动之后引擎可能得换窗，而 finish 是按
       //   "引擎这一刻的窗口"建画布、贴页的。不等的话这一拍贴的是旧窗口那几页，
       //   新窗口要等下一拍 —— 连续粘贴时就是每一拍都落后一点，越粘差距越大。
-      return then1(scrollCaretIntoView(s, relocated), () => {
+      return then1(scrollCaretIntoView(relocated), () => {
         finish();
         // 计时器在这里重新起：相位从"可见"开始，530 ms 后翻到隐藏。放在 finish 里会
         //   被每一份状态重置（Worker 每拍都推一份），于是永远停在可见那一拍。
@@ -821,8 +850,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
   function reportRejection(): Maybe<RejectedEdit | null> {
     return then1(link.read('rejection'), (raw: unknown) => {
       const r = (typeof raw === 'string' ? JSON.parse(raw) : raw) as RejectedEdit | null;
-      if (!r || !r.seq || r.seq <= lastRejectionSeq) return null;
-      lastRejectionSeq = r.seq;
+      if (!r || !r.seq || r.seq <= own.lastRejectionSeq) return null;
+      own.lastRejectionSeq = r.seq;
       o.onRejected?.(r);
       return r;
     }) as Maybe<RejectedEdit | null>;
@@ -930,10 +959,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
     );
   }
 
-  // 输入
-
-  let drag: DragSelect | null = null;
-
   /**
    * 文档坐标（设备像素）：基准取页容器 —— 它的顶边就是文档第 0 页的顶边。
    * @param clientX 客户端横坐标
@@ -983,18 +1008,15 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const pos = hit && hit.position;
     if (!pos || typeof pos.flow !== 'number' || pos.flow < 0) return;
     writeOp('extendTo', { flow: pos.flow, affinity: pos.affinity | 0 });
-    caretOn = true;
+    own.caretOn = true;
     writeOp('phase', { on: true });
     then1(link.settle('extendTo'), () => finish());
   }
 
   function writeOp(name: string, args?: Args): Maybe<boolean> {
-    pendingOp = name;
+    own.pendingOp = name;
     return link.write(name, args);
   }
-
-  // 最近一次状态：预编辑层要按光标位置摆（组合事件不带坐标）。
-  let lastState: any = null;
 
   /**
    * 输入法组合串的显示。
@@ -1010,7 +1032,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
       if (preeditEl.style.display !== 'none') preeditEl.style.display = 'none';
       return;
     }
-    const st = lastState;
+    // 组合事件不带坐标：按这一拍的光标摆。读快照而不是自己留一份 —— 留下来的那一份
+    //   停在上一次编辑收尾的时刻，与页面的现状可能已经差了两拍。
+    const st = link.read('editStats');
     const inWindow =
       st && st.caretPage >= st.windowFirstPage && st.caretPage < st.windowFirstPage + st.windowPages;
     if (!st || !inWindow) return;
@@ -1035,11 +1059,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
   // 判定与落地都在这一侧：引擎给几何（tableGrid），宿主把指针增量换成磅、画一条指示线、
   //   松手才提交一次 —— 拖动过程中每帧提交会重排重画整张表，撤销栈也会留下几十步。
 
-  let guideEl: HTMLElement | null = null;
-  let dropEl: HTMLElement | null = null;
-  let dropRaf = 0;
-  let hoverRaf = 0;
-
   /**
    * 指示线元素（懒建）。绝对定位在页容器上，不接指针事件。
    *
@@ -1047,7 +1066,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @returns 那一个 div
    */
   function gridGuide(): HTMLElement {
-    if (guideEl && guideEl.isConnected) return guideEl;
+    if (own.guideEl && own.guideEl.isConnected) return own.guideEl;
     const el = document.createElement('div');
     el.dataset.role = 'grid-guide';
     el.style.position = 'absolute';
@@ -1056,7 +1075,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     el.style.display = 'none';
     el.style.zIndex = '3';
     pagesEl.appendChild(el);
-    guideEl = el;
+    own.guideEl = el;
     return el;
   }
 
@@ -1065,7 +1084,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @returns 那个元素（首次调用时创建）
    */
   function dropBar(): HTMLElement {
-    if (dropEl && dropEl.isConnected) return dropEl;
+    if (own.dropEl && own.dropEl.isConnected) return own.dropEl;
     const el = document.createElement('div');
     el.style.position = 'absolute';
     // 与正文光标同一个样子：拖动期间闪的那颗光标是隐起来的，这一条就是"松手插在哪"，
@@ -1075,7 +1094,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     el.style.display = 'none';
     el.style.zIndex = '4';
     pagesEl.appendChild(el);
-    dropEl = el;
+    own.dropEl = el;
     return el;
   }
 
@@ -1283,7 +1302,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
   }
 
   const input = createInput({
-    isReady: () => ready && !disposed,    isBusy: () => busy,
+    isReady: () => own.ready && !own.disposed,    isBusy: () => own.busy,
     ta,
     hot: () => ({
       vertical: !!read('caretVerticalNow'),
@@ -1304,8 +1323,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
      * @param on true = 显示（恢复闪烁），false = 收起
      */
     setCaretPhase: (on: boolean) => {
-      caretHidden = !on;
-      caretOn = on;
+      own.caretHidden = !on;
+      own.caretOn = on;
       writeOp('phase', { on });
       if (on) resetBlink();
       return repaint();
@@ -1320,16 +1339,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
     dropMark: (pt: { x: number; y: number } | null) => {
       const el = dropBar();
       if (pt === null) {
-        if (dropRaf) {
-          cancelAnimationFrame(dropRaf);
-          dropRaf = 0;
+        if (own.dropRaf) {
+          cancelAnimationFrame(own.dropRaf);
+          own.dropRaf = 0;
         }
         el.style.display = 'none';
         return null;
       }
-      if (dropRaf) return null;
-      dropRaf = requestAnimationFrame(() => {
-        dropRaf = 0;
+      if (own.dropRaf) return null;
+      own.dropRaf = requestAnimationFrame(() => {
+        own.dropRaf = 0;
         const p = docPt(pt.x, pt.y);
         void then1(read('dropSpot', { x: p.x, y: p.y }), (r: any) => {
           if (!r || typeof r.page !== 'number') {
@@ -1355,18 +1374,18 @@ export function createDomHost(o: DomHostOptions): DomHost {
       return null;
     },
     capturePointer: () => {
-      if (lastPointerId === null) return;
+      if (own.lastPointerId === null) return;
       try {
-        pagesEl.setPointerCapture(lastPointerId);
-        capturedId = lastPointerId;
+        pagesEl.setPointerCapture(own.lastPointerId);
+        own.capturedId = own.lastPointerId;
       } catch {
         // 合成事件没有指针
       }
-      lastPointerId = null;
+      own.lastPointerId = null;
     },
-    beginDrag: (ev) => drag?.begin(ev, false),
+    beginDrag: (ev) => own.drag?.begin(ev, false),
     get drag() {
-      return drag ?? undefined;
+      return own.drag ?? undefined;
     },
         // preventScroll 不是可选的：承接层是一个绝对定位在文档里的 textarea，焦点一给它，
     //   浏览器就会把滚动容器滚到它当前所在的位置 —— 而它此刻还停在上一次光标那里。
@@ -1379,28 +1398,28 @@ export function createDomHost(o: DomHostOptions): DomHost {
         resetBlink();
         return true;
       }
-      return afterEdit(pendingOp, 'user');
+      return afterEdit(own.pendingOp, 'user');
     },
     place: (act) => {
       // 落点身份就是命中的 flow：侧别已经含在里面，不必再由段号与偏移现拼一次。
       writeOp('setCaretPosition', { flow: act.flow, affinity: act.affinity });
-      caretOn = true;
+      own.caretOn = true;
       writeOp('phase', { on: true });
       return afterEdit('setCaretPosition', 'user');
     },
     selectCellPara: (para) => {
       writeOp('selectCellAtPara', { para });
-      caretOn = true;
+      own.caretOn = true;
       writeOp('phase', { on: true });
       return afterEdit('selectCellAtPara', 'user');
     },
     cellSelected: () => {
-      caretOn = true;
+      own.caretOn = true;
       void afterEdit('cellSelectAt', 'user');
     },
     images: () => then1(read('imageList'), (r: any) => (r && Array.isArray(r.images) ? r.images : [])),
     controlToggle: (h: any) => {
-      // 只看"点了哪个控件"：值、类型、选项都在主线程这份状态镜像里，不必再问引擎一趟。
+      // 只看"点了哪个控件"：值、类型、选项都在主线程这份快照里，不必再问引擎一趟。
       const st = (read('controls') ?? {}) as any;
       const items = Array.isArray(st.items) ? st.items : [];
       const it = items[h.field];
@@ -1428,7 +1447,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       writeOp('toggleControl', { i: index, option }),
     onControlTap: (index: number) => {
       // 弹出层要落在控件上，所以把它的第一块矩形一起带出去（页面坐标、磅）。
-      //   只读位一并带出：宿主不必再回头查一次镜像，也免得两处读到不同时刻的那一份。
+      //   只读位一并带出：宿主不必再回头查一次快照，也免得两处读到不同时刻的那一份。
       const st = (read('controls') ?? {}) as any;
       const items = Array.isArray(st.items) ? st.items : [];
       const rs = Array.isArray(items[index]?.rects) ? items[index].rects : [];
@@ -1455,12 +1474,12 @@ export function createDomHost(o: DomHostOptions): DomHost {
    *   在这里也 present 一次的结果是编辑后多跑一趟，还把账覆盖成闪烁那一笔。
    */
   function resetBlink(): void {
-    caretOn = true;
-    if (blinkTimer) clearInterval(blinkTimer);
-    blinkTimer = window.setInterval(() => {
-      if (!ready || busy || disposed || input.composing || caretHidden) return;
-      caretOn = !caretOn;
-      writeOp('phase', { on: caretOn });
+    own.caretOn = true;
+    if (own.blinkTimer) clearInterval(own.blinkTimer);
+    own.blinkTimer = window.setInterval(() => {
+      if (!own.ready || own.busy || own.disposed || input.composing || own.caretHidden) return;
+      own.caretOn = !own.caretOn;
+      writeOp('phase', { on: own.caretOn });
       void repaint();
     }, 530);
   }
@@ -1470,13 +1489,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
    */
   function repaint(): Maybe<any> {
     writeOp('present', {});
-    return then1(link.settle('present'), (r: any) => {
-      finish(r?.stats ?? link.read('editStats'));
+    return then1(link.settle('present'), () => {
+      finish();
     });
   }
-
-  let lastPointerId: number | null = null;
-  let capturedId: number | null = null;
 
   const inputOn = o.input !== false;
   if (inputOn) {
@@ -1489,17 +1505,17 @@ export function createDomHost(o: DomHostOptions): DomHost {
   //   三个事件一律拦掉默认行为：放行的话承接层会收到那行假文本（复制走的是它），
   //   或把别处来的文字塞进 textarea 与输入法组合搅在一起。
   ta.addEventListener('copy', (ev) => {
-    if (!ready || disposed) return;
+    if (!own.ready || own.disposed) return;
     ev.preventDefault();
     void copyToClipboard(ev.clipboardData);
   });
   ta.addEventListener('cut', (ev) => {
-    if (!ready || disposed) return;
+    if (!own.ready || own.disposed) return;
     ev.preventDefault();
     void cutToClipboard(ev.clipboardData);
   });
   ta.addEventListener('paste', (ev) => {
-    if (!ready || disposed || !ev.clipboardData) return;
+    if (!own.ready || own.disposed || !ev.clipboardData) return;
     const dt = ev.clipboardData;
     const fragment = dt.getData(FRAGMENT_MIME);
     const text = dt.getData('text/plain');
@@ -1532,7 +1548,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    *   变成不能用的。
    */
   const onContextMenu = (ev: MouseEvent): void => {
-    if (!ready || disposed) return;
+    if (!own.ready || own.disposed) return;
     const notify = o.onContextMenu;
     if (!notify) return;
     const px = pointAt(ev.clientX, ev.clientY);
@@ -1561,18 +1577,18 @@ export function createDomHost(o: DomHostOptions): DomHost {
     // 记下指针 id：mousedown 上没有 pointerId，而按下时要拿它去 setPointerCapture。
     //   顺便把上一次的捕获放掉 —— 捕获只在 pointerup 时由浏览器自动释放，
     //   而"抬起事件丢了"正是要处理的情形。
-    if (capturedId !== null) {
+    if (own.capturedId !== null) {
       try {
-        pagesEl.releasePointerCapture(capturedId);
+        pagesEl.releasePointerCapture(own.capturedId);
       } catch {
         // 已经没了
       }
-      capturedId = null;
+      own.capturedId = null;
     }
-    lastPointerId = ev.pointerId;
+    own.lastPointerId = ev.pointerId;
   });
 
-  drag = createDragSelect({
+  own.drag = createDragSelect({
     container: scroller,
     pointAt,
     // 拖选用夹取那一档：指针拖出画布（左右出页、上下进页间空隙）之后仍要能继续选。
@@ -1589,19 +1605,16 @@ export function createDomHost(o: DomHostOptions): DomHost {
 
   // 滚动与视口
 
-  let scrollRaf = 0;
-  let lastScrollTop = 0;
-
   function onScroll(): void {
-    if (!ready || disposed || scrollRaf) return;
-    scrollRaf = requestAnimationFrame(() => {
-      scrollRaf = 0;
-      if (!ready || disposed) return;
+    if (!own.ready || own.disposed || own.scrollRaf) return;
+    own.scrollRaf = requestAnimationFrame(() => {
+      own.scrollRaf = 0;
+      if (!own.ready || own.disposed) return;
       const top = scroller.scrollTop;
-      if (top === lastScrollTop) return;
-      lastScrollTop = top;
+      if (top === own.lastScrollTop) return;
+      own.lastScrollTop = top;
       // 位置真的变了：允许自愈在这一处再补一次（见 healWindow）。
-      healedFor = -1;
+      own.healedFor = -1;
       // 滚动不重排：窗口没变就什么都不做，画布摆在文档流里，浏览器已经把像素搬走了。
       fireAndForget(
         then1(link.view(docScrollTop() * dpr()), (r: any) => {
@@ -1633,13 +1646,13 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param ev 鼠标移动
    */
   function onHoverCursor(ev: MouseEvent): void {
-    if (!ready || disposed) return;
+    if (!own.ready || own.disposed) return;
     if (typeof ev.buttons === 'number' && ev.buttons !== 0) return;
-    if (hoverRaf) return;
+    if (own.hoverRaf) return;
     const px = pointAt(ev.clientX, ev.clientY);
     if (!px) return;
-    hoverRaf = requestAnimationFrame(() => {
-      hoverRaf = 0;
+    own.hoverRaf = requestAnimationFrame(() => {
+      own.hoverRaf = 0;
       void then1(hitAt(px.x, px.y), (h) => {
         if (!h) {
           pagesEl.style.cursor = 'text';
@@ -1668,7 +1681,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
   pagesEl.addEventListener('mousemove', onHoverCursor, { passive: true });
 
   const stopDprWatch = armDprWatch((next) => {
-    if (!ready || disposed) return;
+    if (!own.ready || own.disposed) return;
     if (next === zoom.dpr) return;
     // 倍数不变、密度按新屏幕重算：屏幕上仍是同一个百分比。
     //   反推倍数必须用 storedDpr（旧屏幕），不能用新 DPR —— 那会读到一个平白缩掉
@@ -1682,11 +1695,11 @@ export function createDomHost(o: DomHostOptions): DomHost {
   });
 
   const onWindowError = (e: ErrorEvent): void => {
-    if (disposed) return;
+    if (own.disposed) return;
     o.onPageError?.('error: ' + String(e.message));
   };
   const onRejection = (e: PromiseRejectionEvent): void => {
-    if (disposed) return;
+    if (own.disposed) return;
     o.onPageError?.('unhandledrejection: ' + String(e.reason));
   };
   window.addEventListener('error', onWindowError);
@@ -1701,7 +1714,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     zoom,
     input,
     get drag() {
-      return drag;
+      return own.drag;
     },
     syncPages: () => {
       const g = view();
@@ -1756,18 +1769,18 @@ export function createDomHost(o: DomHostOptions): DomHost {
      * 只把滚动判据的基线挪到这一拍（见接口处的说明）：不改视口、不对窗口。
      * @param st 这一拍的账；不传就现读
      */
-    noteCaret(st?: any): void {
-      lastState = st ?? link.read('editStats');
+    noteCaret(): void {
+      own.lastScrollFlow = scrollFlow(link.read('editStats'));
     },
     resetScroll: applyScrollReset,
     blitStats,
     startBlink: () => resetBlink(),
     stopBlink() {
-      if (blinkTimer) {
-        clearInterval(blinkTimer);
-        blinkTimer = 0;
+      if (own.blinkTimer) {
+        clearInterval(own.blinkTimer);
+        own.blinkTimer = 0;
       }
-      caretOn = true;
+      own.caretOn = true;
       // 只写相位、不 present：present 会把 edit_stats 覆盖成"只重画了个光标"，
       //   而调用方紧接着要读的往往是上一次全量呈现的账。
       writeOp('phase', { on: true });
@@ -1781,27 +1794,27 @@ export function createDomHost(o: DomHostOptions): DomHost {
     //   scrollCaretIntoView 按落点算。
     focus: () => ta.focus({ preventScroll: true }),
     start() {
-      ready = true;
-      lastScrollTop = scroller.scrollTop;
+      own.ready = true;
+      own.lastScrollTop = scroller.scrollTop;
       resetBlink();
     },
     setBusy(on: boolean) {
-      busy = on;
+      own.busy = on;
     },
     resize() {
       return then1(link.view(docScrollTop() * dpr()), () => finish());
     },
     destroy() {
-      if (disposed) return;
-      disposed = true;
-      ready = false;
-      if (blinkTimer) clearInterval(blinkTimer);
-      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      if (own.disposed) return;
+      own.disposed = true;
+      own.ready = false;
+      if (own.blinkTimer) clearInterval(own.blinkTimer);
+      if (own.scrollRaf) cancelAnimationFrame(own.scrollRaf);
       stopDprWatch();
       window.removeEventListener('error', onWindowError);
       window.removeEventListener('unhandledrejection', onRejection);
-      drag?.end();
-      drag = null;
+      own.drag?.end();
+      own.drag = null;
       pages.destroy();
       root.innerHTML = '';
     },

@@ -248,8 +248,8 @@ async function handle(m: Args): Promise<void> {
     if (m.t === 'viewMode') return void api.viewMode(m);
     if (m.t === 'view') {
       const r = api.view(m);
-      if (!r.moved) return void post({ t: 'ack', ts: m.ts, workMs: r.workMs });
-      return void api.state(m.ts, 'view', r.stats, undefined, r.workMs);
+      if (!r.moved) return void post({ t: 'ack', ts: m.ts });
+      return void api.state(m.ts, 'view', r.stats);
     }
     if (m.t === 'do') return void (await api.do(m));
     if (m.t === 'ask') return void (await api.ask(m));
@@ -258,7 +258,7 @@ async function handle(m: Args): Promise<void> {
     const err = e as { stack?: string } | null;
     if (m.t === 'ask') post({ t: 'reply', id: m.id, error: String(err?.stack || e) });
     // 视口消息抛了异常也要回一条：宿主靠回话解门闩，丢一条就把之后的滚动锁死。
-    if (m.t === 'view') post({ t: 'ack', ts: m.ts, workMs: -1 });
+    if (m.t === 'view') post({ t: 'ack', ts: m.ts });
     post({
       t: 'error',
       where: String(m.t) + (m.name ? ':' + String(m.name) : ''),

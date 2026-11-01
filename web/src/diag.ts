@@ -72,7 +72,7 @@ export function makeDiag(
     hit: (x: number, y: number) => read('hit', { x, y }),
     controlAt: (x: number, y: number) => read('controlAt', { x, y }),
     describeControls: () => str('describeControls'),
-    // 下面三条读的是随状态推过来的镜像：两种传输都是同步值。
+    // 下面几条读的是随状态推过来的快照：同步值。
     blockedEdits: () => Number(read('blockedEdits') ?? 0),
     pagesWrittenThisFrame: () => (read('pagesWrittenThisFrame') as number[]) ?? [],
     pagePx: () => {
@@ -96,7 +96,7 @@ export function makeDiag(
       ua: navigator.userAgent,
       url: location.href,
       dpr: window.devicePixelRatio || 1,
-      // heap 是随状态推过来的镜像，两种传输都是同步读。
+      // heap 是随状态推过来的快照，同步读。
       heapMB: Number(read('heap') ?? 0) / 1048576,
     }),
     fonts: () => read('stats'),

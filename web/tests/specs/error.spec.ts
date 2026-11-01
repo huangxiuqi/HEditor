@@ -135,4 +135,42 @@ test.describe('错误降级', () => {
       check('不再假装有内容（一页画布都没有）', r.canvases === 0, r.canvases + ' 张');
     });
   });
+
+  test('状态消息缺字段：当场失败，不退回上一拍', async ({ page, pageBase }) => {
+    // 宿主对每条状态逐个字段验收（host/snapshot.ts 的 need）：少一格就抛，而不是留着
+    //   上一拍的值继续跑。这里在 Worker 的边界上删掉 caretVertical —— 它本该由键位映射
+    //   同步读，退化成旧值的症状是"方向键按竖排文档处理"，而界面上没有任何报错。
+    await page.addInitScript(() => {
+      const proto = Worker.prototype as any;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'onmessage');
+      if (!desc || !desc.set) return;
+      const put = desc.set;
+      Object.defineProperty(proto, 'onmessage', {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get,
+        set(fn: any) {
+          if (typeof fn !== 'function') return put.call(this, fn);
+          put.call(this, (ev: MessageEvent) => {
+            if (ev.data && ev.data.t === 'state') delete ev.data.caretVertical;
+            fn(ev);
+          });
+        },
+      });
+    });
+    await page.goto(pageBase + 'index.html');
+    await page.waitForFunction(
+      () => !!(window as Window & { __demoStartError?: string }).__demoStartError,
+      undefined,
+      { timeout: 20_000 },
+    );
+    const r = await page.evaluate(() => ({
+      error: (window as Window & { __demoStartError?: string }).__demoStartError || '',
+      editor: !!(window as Window & { __demo?: unknown }).__demo,
+      canvases: document.querySelectorAll('.heditor-pages canvas').length,
+    }));
+    check('编辑器没有起来（缺字段不许半启动）', r.editor === false, JSON.stringify(r));
+    check('原因点名了缺哪个字段', r.error.includes('caretVertical'), r.error.slice(0, 120));
+    check('没有画出"看起来能用"的页', r.canvases === 0, String(r.canvases));
+  });
 });

@@ -1,11 +1,11 @@
-// Worker 传输：引擎在另一条线程上，主线程只持镜像与画布。
-// 与同线程传输的区别只有两处，都收在 EngineLink 里：结果何时到（命令返回 Promise，
-//   worker 推回 state 才 resolve）与片元在哪贴（画布 transfer 给 worker，那一侧自己贴；
-//   pixels 恒为 null）。
-// 镜像（mirror）是"同步查询"的代价：caret / selection / geometry / text 都是同步读，
-//   而跨线程读只能异步 —— 所以 worker 每一拍把这几样随状态一起推过来（见 api 的
-//   sendState）。推的都是小对象，省掉的是每拍一次 200 µs 的往返。
+// Worker 传输：引擎在另一条线程上，主线程只持一份状态快照与画布。
+// 两处与直接调引擎不同的地方都收在 EngineLink 里：结果何时到（命令返回 Promise，
+//   worker 推回 state 才 resolve）与片元在哪贴（画布 transfer 给 worker，那一侧自己贴）。
+// 快照（host/snapshot.ts）是"同步读"的代价：输入层的键位映射、IME 摆位、滚动跟随都在
+//   同步栈里，而跨线程读只能异步 —— 所以 worker 每一拍把那份状态随消息一起推过来
+//   （见 api 的 sendState）。其余读一律走 fresh，现问引擎。
 import type { DomHost, EngineLink, HostView } from '../host/dom';
+import { EMPTY_SNAPSHOT, snapshotOf, type HostSnapshot, type StateMessage } from '../host/snapshot';
 import { SlotCanvases, type CanvasStore } from '../host/pages';
 import { stageOf } from '../host/parts';
 import type { Args } from '../input/keymap';
@@ -47,47 +47,7 @@ export interface WorkerOptions {
 }
 
 /**
- * worker 推回来的那一份状态（只列主线程要用的）。
- */
-interface Mirror {
-  ready: boolean;
-  stats: any;
-  geom: any;
-  layout: any;
-  selection: any;
-  controls: any;
-  textAll: string;
-  blockedEdits: number;
-  pagesWrittenThisFrame: number[];
-  caretReport: string;
-  caretLive: number;
-  caretVertical: boolean;
-  caretBlockReversed: boolean;
-  caretStyle: any;
-  selectionStyle: any;
-
-  /**
-   * 已注册的字体清单。
-   *
-   * 必须是同步读：工具栏在启动时按它建字体下拉框，等一次往返会让"字体"那一格先空着
-   *   再弹出来；注册新字体之后它也要立刻可读（宿主拿返回值直接用）。
-   */
-  fonts: any[];
-  heapMB: number;
-  scrollReset: boolean;
-
-  /**
-   * 这一拍 Worker 贴了几页、写了多少像素、花了多少毫秒。
-   *
-   * 账在贴图那一侧 —— 主线程没有 putImageData 可记。不推过来的话 blitStats 恒为
-   *   {0,0,0}，而"按脏矩形贴"的判据正是靠它：一个恒报 0 的计数器让"上屏面积只有
-   *   几十像素"与"贴了整页"看起来一样。
-   */
-  blit: { ms: number; pages: number; px: number };
-}
-
-/**
- * 造 Worker 传输：引擎在另一条线程上，主线程只持镜像与画布。
+ * 造 Worker 传输：引擎在另一条线程上，主线程只持一份状态快照与画布。
  * @param opts 容器、素材、缩放与造宿主的方法
  * @returns link（异步）、host、start 与 destroy
  */
@@ -100,27 +60,15 @@ export function createWorker(opts: WorkerOptions): {
   const { container, assets } = opts;
   const dpr = (): number => window.devicePixelRatio || 1;
 
-  const mirror: Mirror = {
-    ready: false,
-    stats: null,
-    geom: null,
-    layout: null,
-    selection: null,
-    controls: null,
-    textAll: '',
-    blockedEdits: 0,
-    pagesWrittenThisFrame: [],
-    caretReport: '',
-    caretLive: -1,
-    caretVertical: false,
-    caretBlockReversed: false,
-    caretStyle: null,
-    selectionStyle: null,
-    fonts: [],
-    heapMB: 0,
-    scrollReset: false,
-    blit: { ms: 0, pages: 0, px: 0 },
-  };
+  /**
+   * 引擎这一拍的状态。整份替换，任何时刻都与最近一条状态消息同源。
+   */
+  let snap: HostSnapshot = EMPTY_SNAPSHOT;
+  /**
+   * Worker 报过 ready（它先报 ready 再装载，否则装载里一抛异常宿主就永远等不到）。
+   * 这是链路状态，不是引擎状态，所以不进快照。
+   */
+  let ready = false;
 
   const workerUrl = assets.worker ?? new URL('heditor_worker.js', document.baseURI).href;
   const worker = new Worker(workerUrl);
@@ -183,7 +131,7 @@ export function createWorker(opts: WorkerOptions): {
   }
 
   /**
-   * 等队列排空：在途的写与查询都收到了回话，且那一条的状态已经落到镜像上。
+   * 等队列排空：在途的写与查询都收到了回话，且那一条的状态已经落到快照上。
    * @returns 排空时 resolve
    */
   function whenIdle(): Promise<void> {
@@ -218,7 +166,7 @@ export function createWorker(opts: WorkerOptions): {
   /**
    * 引擎那份几何快照 → 宿主视图。
    *
-   * 镜像与往返两条入口共用这一份映射：各写一份的话，漏一个字段就是 NaN，
+   * 快照与往返两条入口共用这一份映射：各写一份的话，漏一个字段就是 NaN，
    *   而 NaN 会一路流进滚动高度与页位置，看起来像"页没了"。
    * @param g 引擎报的几何
    * @param stats 这一拍的账（总页数只在它里面）
@@ -243,59 +191,50 @@ export function createWorker(opts: WorkerOptions): {
     read(name: string, args?: Args): any {
       switch (name) {
         case 'editStats':
-          return mirror.stats;
+          return snap.stats;
         case 'stats':
-          return mirror.layout;
+          return snap.layout;
         case 'textAll':
-          return mirror.textAll;
-        case 'text': {
-          const i = Number(args?.i ?? 0) | 0;
-          const parts = mirror.textAll.split('\n');
-          return parts[i] ?? '';
-        }
+          return snap.textAll;
         case 'selectionReport':
-          return mirror.selection;
+          return snap.selection;
         case 'controls':
-          return mirror.controls;
+          return snap.controls;
         case 'blockedEdits':
-          return mirror.blockedEdits;
+          return snap.blockedEdits;
         case 'pagesWrittenThisFrame':
-          return mirror.pagesWrittenThisFrame;
+          return snap.pagesWrittenThisFrame;
         case 'caretReport':
-          return mirror.caretReport;
+          return snap.caretReport;
         case 'caretFlowLive':
-          return mirror.caretLive;
+          return snap.caretLive;
         // 这两个是键位映射的热读，必须是同步布尔：hot() 拿它分支，而 ask 返回的
         //   Promise 恒为真 —— 少了这两条，Worker 下方向键全部按竖排文档处理
         //   （左右变成上下，位移读数为零），而 API 的 moveCaret 照样正常。
         case 'caretVerticalNow':
-          return mirror.caretVertical;
+          return snap.caretVertical;
         case 'caretBlockReversedNow':
-          return mirror.caretBlockReversed;
-        case 'caretStyleJson':
-          return mirror.caretStyle;
-        case 'selectionStyleJson':
-          return mirror.selectionStyle;
+          return snap.caretBlockReversed;
         case 'fontList':
-          return mirror.fonts;
+          return snap.fonts;
         case 'heap':
-          return mirror.heapMB * 1048576;
+          return snap.heapMB * 1048576;
         case 'pagePxWidth':
-          return mirror.geom?.pageW ?? 0;
+          return snap.geom?.pageW ?? 0;
         case 'pagePxHeight':
-          return mirror.geom?.pageH ?? 0;
+          return snap.geom?.pageH ?? 0;
         case 'pageGapPx':
-          return mirror.geom?.gap ?? 0;
+          return snap.geom?.gap ?? 0;
         case 'windowFirstPage':
-          return mirror.geom?.first ?? 0;
+          return snap.geom?.first ?? 0;
         case 'windowPageCount':
-          return mirror.geom?.count ?? 0;
+          return snap.geom?.count ?? 0;
         case 'hit':
           // 命中是输入层的必经之路，不是诊断：少了它，Worker 模式下单击不落光标、
           //   拖选永远是空的。它必须是一次真往返（ask），不能落进下面的 default。
           return ask('hit', args);
         default:
-          // 其余读命令（审计、帧摘要、控件表……）没有本地镜像，走一次真往返。
+          // 其余读命令（审计、帧摘要、行格式……）没有本地快照，走一次真往返。
           //   不能返回 null：诊断面在 worker 传输下会整体变成"读到 null 也算成功"，
           //   而 diag 的每个成员只做转发 —— 它没有别的地方能发现自己是空的。
           return ask(name, args);
@@ -313,12 +252,12 @@ export function createWorker(opts: WorkerOptions): {
     async settle() {
       // Worker 侧已经在 doOp 的收尾里 present + 贴页 + 回推，这一侧没有收尾可做 ——
       //   但要等那一拍的回推到达：write 是排队 + 回推 state，不等的话这里拿到的是
-      //   上一拍的镜像（光标位置、页号、窗口全是旧的）。上层拿它决定"要不要滚视口"
+      //   上一拍的快照（光标位置、页号、窗口全是旧的）。上层拿它决定"要不要滚视口"
       //   与"IME 摆哪"，多页文档上点第二页就会被拽回上一次编辑所在的那一页。
-      // 返回值与同线程那一份同形（{ stats } 而不是 true）：调用方拿的是 st.stats，
-      //   给一个布尔会让收尾拿到 true 当状态读 —— 光标位置、页号全是 undefined。
+      // 返回值与调用方的期待同形（{ stats } 而不是 true）：收尾拿的是 st.stats，
+      //   给一个布尔会让它把 true 当状态读 —— 光标位置、页号全是 undefined。
       await whenIdle();
-      return { moved: true, scrolled: false, stats: mirror.stats };
+      return { moved: true, scrolled: false, stats: snap.stats };
     },
     view(scrollY: number) {
       const vs = viewSize();
@@ -327,15 +266,10 @@ export function createWorker(opts: WorkerOptions): {
       }));
     },
     geom(): HostView {
-      return toHostView(mirror.geom, mirror.stats);
+      return toHostView(snap.geom, snap.stats);
     },
     setViewMode(gap: number, continuous: boolean) {
       return waitOp('viewMode', { t: 'viewMode', gap, continuous }).then(() => true);
-    },
-    takeScrollReset() {
-      const v = mirror.scrollReset;
-      mirror.scrollReset = false;
-      return v;
     },
     serialize() {
       return ask('serialize').then((v) => String(v ?? ''));
@@ -375,51 +309,32 @@ export function createWorker(opts: WorkerOptions): {
     };
     store = s;
     return s;
-  }, () => mirror.blit);
+  }, () => snap.blit);
 
   // 消息
 
-  function onState(m: Args): void {
+  function onState(m: StateMessage): void {
     if (disposed) return;
-    mirror.stats = m.stats ?? mirror.stats;
-    mirror.geom = m.geom ?? mirror.geom;
-    if (m.layout) mirror.layout = m.layout;
-    if (m.selection) mirror.selection = m.selection;
-    if (m.controls) mirror.controls = m.controls;
-    if (typeof m.textAll === 'string') mirror.textAll = m.textAll;
-    if (typeof m.blockedEdits === 'number') mirror.blockedEdits = m.blockedEdits;
-    if (m.pagesWrittenThisFrame) mirror.pagesWrittenThisFrame = m.pagesWrittenThisFrame;
-    if (typeof m.caretReport === 'string') mirror.caretReport = m.caretReport;
-    if (typeof m.caretLive === 'number') mirror.caretLive = m.caretLive;
-    if (typeof m.caretVertical === 'boolean') mirror.caretVertical = m.caretVertical;
-    if (typeof m.caretBlockReversed === 'boolean') mirror.caretBlockReversed = m.caretBlockReversed;
-    if (m.caretStyle) mirror.caretStyle = m.caretStyle;
-    if (m.selectionStyle) mirror.selectionStyle = m.selectionStyle;
-    // 空数组也是有效值（一份字体都没装误配时，宿主该看到"没有字体"而不是上一份清单）。
-    if (Array.isArray(m.fonts)) mirror.fonts = m.fonts;
-    if (typeof m.heapMB === 'number') mirror.heapMB = m.heapMB;
-    // 引擎把滚动位置归零了：当场应用，不停在镜像里等下一次 finish。
-    //   留在镜像里会被"下一次任意一拍"消费 —— 用户已经滚到第十页时来一份状态，视口
-    //   被拽回顶部（多页文档上就是"点一下就乱跳"）。这里用掉即清，宿主侧不会再看到它。
-    if (m.scrollReset) {
-      host.resetScroll();
-      mirror.scrollReset = false;
-    }
-    if (typeof m.blitPx === 'number') {
-      mirror.blit = { ms: Number(m.blitMs ?? 0), pages: Number(m.blitPages ?? 0), px: m.blitPx };
-    }
+    // 整份替换：逐字段合并会让"这一拍没推"与"推了空值"变成同一件事，而缺字段现在
+    //   由 snapshotOf 当场抛出，不再有"停在上一拍"这种中间态。
+    const next = snapshotOf(m);
+    // 引擎把滚动位置归零了：当场应用，不停在快照里等下一次 finish。
+    //   留着会被"下一次任意一拍"消费 —— 用户已经滚到第十页时来一份状态，视口被拽回
+    //   顶部（多页文档上就是"点一下就乱跳"）。这里用掉即清，宿主侧不会再看到它。
+    snap = next.scrollReset ? { ...next, scrollReset: false } : next;
+    if (next.scrollReset) host.resetScroll();
 
     if (m.ts) {
-      const p = pending.get(m.ts as number);
+      const p = pending.get(m.ts);
       if (p) {
         clearTimeout(p.timer);
-        pending.delete(m.ts as number);
+        pending.delete(m.ts);
         p.resolve(m);
       }
     }
     // 画布集合跟着窗口走：新进窗口的页要先建槽再转移，缺这一步那几页永远是空白。
     host.syncPages();
-    host.finish(mirror.stats);
+    host.finish();
     // 普通写的回话点是这里，不是 ack：一次写只推一条 state，ts 挂在它上面。
     //   唤醒放在 finish 之后 —— flush 的语义是"连这一拍的状态都落地了"，早一点唤醒
     //   就会读到上一拍的几何（缩放后页宽还是旧值）。
@@ -441,7 +356,7 @@ export function createWorker(opts: WorkerOptions): {
     try {
       switch (m.t) {
         case 'state':
-          onState(m);
+          onState(m as StateMessage);
           break;
         case 'ack': {
           const p = m.ts ? pending.get(m.ts as number) : null;
@@ -466,7 +381,7 @@ export function createWorker(opts: WorkerOptions): {
           break;
         }
         case 'ready':
-          mirror.ready = true;
+          ready = true;
           break;
         case 'error':
           onWorkerError(m);
@@ -491,7 +406,7 @@ export function createWorker(opts: WorkerOptions): {
     return new Promise((resolve, reject) => {
       const t0 = performance.now();
       const tick = (): void => {
-        if (mirror.ready) return resolve();
+        if (ready) return resolve();
         if (dead) return reject(new Error(errors.join(' | ') || 'Worker 启动失败'));
         if (performance.now() - t0 > CALL_TIMEOUT_MS) return reject(new Error('Worker 启动超时'));
         window.setTimeout(tick, 20);
@@ -528,7 +443,7 @@ export function createWorker(opts: WorkerOptions): {
       host.start();
       // 首帧：引擎装载时已经排完画完，这边只差"把像素搬上画布"。
       await waitOp('present', { t: 'do', name: 'present', args: {} });
-      host.finish(mirror.stats);
+      host.finish();
     },
     destroy(): void {
       disposed = true;

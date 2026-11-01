@@ -2,7 +2,7 @@
 //
 // 三件事都不该由每个 spec 重复一遍：打开示例页并等到就绪、把一段代码包成异步 IIFE
 // 再求值（并拼上读数前言）、求值之后等宿主排空。第三条是 Worker 传输的必要条件：
-//   门面是异步的，不排空就拿到上一拍的镜像，断言会拿旧值判定，看起来只是某条莫名红了。
+//   门面是异步的，不排空就拿到上一拍的快照，断言会拿旧值判定，看起来只是某条莫名红了。
 import { expect, test as base, type CDPSession, type Page } from '@playwright/test';
 
 import { PRELUDE } from './readings';
