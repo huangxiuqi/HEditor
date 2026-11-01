@@ -490,15 +490,6 @@ bool EditorEngine::clearImageSelectionAndRender() {
     return true;
 }
 
-int EditorEngine::selectedImage() const {
-    if (impl_->image_sel_ == kInvalidNodeId) return -1;
-    const std::vector<ImageBox> all = images();
-    for (const ImageBox& b : all) {
-        if (b.id == impl_->image_sel_) return b.index;
-    }
-    return -1;
-}
-
 bool EditorEngine::resizeImage(int index, float w_pt, float h_pt, bool continue_run) {
     if (!impl_->loaded_) return false;
     if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return false;

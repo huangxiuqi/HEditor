@@ -1991,14 +1991,6 @@ private:
     std::string effectiveFormatAtJson() const;
 
     /**
-     * 流的总长度（最后一个合法位置 + 1）。它是流索引给的，与块流那边数出来的前缀和是
-     * 两份独立的口径 —— 两者对不上就说明有一侧算错了。
-     *
-     * @return 流的总长度（最后一个合法位置 + 1）
-     */
-    FlowPos flowSize() const;
-
-    /**
      * 第 para 块内容起点的流位置 / 它占的位数。越界时给 0。
      *
      * 对外只给这两个读数，不给数组：调用方拿数组就会有人按下标扫一遍，那是 O(n) 的隐藏
@@ -2018,33 +2010,20 @@ private:
     int blockFlowSpan(int para) const;
 
     /**
-     * 程序化定位：把光标摆到这个流位置（不夹屏障）。
+     * 落光标的唯一实现：定位、扩展、Tab / 焦点跳转都走它。
      *
-     * 与 setCaretAtPosition 的差别只有一处：这里不夹"用户点不到的地方"。宿主恢复光标、
-     *   判据摆位走这条路 —— 属性面板也要能把光标停进只读字段。
+     * 三件收尾每一条都不能漏，所以只写一次：清图片选区（"删的是哪一段"要有唯一答案）、
+     *   按新的括号计划收口（占位改行宽，要重排）、扩展时重算整格粒度。
      *
-     * @param flow 全局流位置
-     * @param line_aff 行别（-1 = 按位置推）
-     */
-    void setCaretAtFlowPlain(FlowPos flow, int line_aff = -1);
-
-    /**
-     * 摆一次落点并按新的括号计划收口（扩展时再重算整格粒度）。
+     * 从这里再分出去的入口只剩两处差异，且都是策略而不是收尾：用户落点要夹屏障
+     *   （setCaretAtPosition），宿主程序化落点不夹（setCaretAtPositionPlain）。
      *
      * @param flow 目标流位置
      * @param extend true = 只搬焦点端（拖选 / Shift）
      * @param line_aff 行别（-1 = 按位置推）
+     * @return false = 没有可写的位置（未装载、没有流）
      */
-    void placeCaretAtFlow(FlowPos flow, bool extend = false, int line_aff = -1);
-
-    /**
-     * 把光标摆到一个流位置上（绝对）。编辑路径全用它：删除后的落点是删除区间的起点、
-     * 插入后是插入区间的终点、Tab 的目标、撤销恢复的位置，它们都已经是流位置。
-     *
-     * @param flow 全局流位置
-     * @return true = 摆好了
-     */
-    bool setCaretAtFlow(FlowPos flow);
+    bool placeCaretAtFlow(FlowPos flow, bool extend = false, int line_aff = -1);
 
     /**
      * 选区两端的位置。
@@ -2450,12 +2429,6 @@ private:
      * 取消图片选中。
      */
     void clearImageSelection();
-
-    /**
-     * 当前选中的图片下标；没有选中时 -1。
-     * @return 图片下标
-     */
-    int selectedImage() const;
 
     /**
      * 改一张图片的显示尺寸（磅）。幂等：尺寸没变时返回 true 但不产生步骤。

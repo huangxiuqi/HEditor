@@ -17,24 +17,6 @@
 namespace heditor {
 
 /**
- * 把光标摆到一个流位置上（吸附到字素簇边界）。只摆位置、不触发重排。
- *
- * "摆两次"留在引擎侧（见 EditorEngine::setCaret）：聚焦档下"显示哪些括号"由光标位置决定，
- * 摆一次之后占位集合可能变，排版要按新表再收一次口。
- *
- * @param flow 目标流位置
- * @param extend true = 扩展选区（锚点不动）
- * @param line_aff 行别（-1 = 按位置推）
- */
-void CaretResolver::placeCaret(FlowPos flow, bool extend, int line_aff) {
-    if (view_.blocks->empty()) {
-        setCaretAtFlow(0, !extend);
-        return;
-    }
-    setCaretAtFlow(snapFlowToCluster(flow), !extend, line_aff);
-}
-
-/**
  * 重排之后重新投影一次光标：位置的输入（段, 偏移, 侧别）没变，但排版换了簇表，
  * 簇吸附要按新表再来一遍 —— 这就是 EditorEngine::projectCaret 摆两次里的第二次。
  * 收敛：第二次不会再触发重排。
@@ -287,6 +269,24 @@ FlowPos CaretResolver::settleFlow(FlowPos f) const {
         f = (b + 1 < n) ? (*view_.block_flow)[static_cast<size_t>(b + 1)] : base + span;
     }
     return snapFlowToCluster(f);
+}
+
+/**
+ * 把光标摆到一个流位置上（吸附到字素簇边界）。只摆位置、不触发重排。
+ *
+ * 行首 / 行尾那两个移动用它：位置由同一行算出来，不会跨行，因此不必重排。
+ *   引擎面落光标不要用它 —— 那条路要按新的括号计划收口（见 EditorEngine::placeCaretAtFlow）。
+ *
+ * @param flow 目标流位置
+ * @param extend true = 扩展选区（锚点不动）
+ * @param line_aff 行别（-1 = 按位置推）
+ */
+void CaretResolver::placeCaret(FlowPos flow, bool extend, int line_aff) {
+    if (view_.blocks->empty()) {
+        setCaretAtFlow(0, !extend);
+        return;
+    }
+    setCaretAtFlow(snapFlowToCluster(flow), !extend, line_aff);
 }
 
 /**

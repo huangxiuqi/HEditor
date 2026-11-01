@@ -819,8 +819,6 @@ int EditorEngine::caretSide() const { return impl_->edit_session_.caret.caretSid
 
 int EditorEngine::caretFieldHint() const { return impl_->edit_session_.caret.caretFieldHint(); }
 
-FlowPos EditorEngine::flowSize() const { return impl_->flow_ ? impl_->flow_->size() : 0; }
-
 FlowPos EditorEngine::blockFlowStart(int para) const {
     if (para < 0 || para >= static_cast<int>(impl_->projection_.block_flow.size())) return 0;
     return impl_->projection_.block_flow[static_cast<size_t>(para)];
@@ -1098,16 +1096,20 @@ FlowPos EditorEngine::caret() const { return impl_->edit_session_.caret.caret();
  * @param extend true = 只搬焦点端
  * @param line_aff 行别（-1 = 按位置推）
  */
-void EditorEngine::placeCaretAtFlow(FlowPos flow, bool extend, int line_aff) {
+bool EditorEngine::placeCaretAtFlow(FlowPos flow, bool extend, int line_aff) {
+    if (!impl_->loaded_ || !impl_->flow_.has_value()) return false;
     // 光标一动就说明用户在选文字，图片选区（对象选区）随之作废：两套选区同时存在，
     //   "按删除键删的是哪一段"就没有答案。
     impl_->image_sel_ = kInvalidNodeId;
     const int plan_before = bracketPlanId();
-    impl_->edit_session_.caret.placeCaret(flow, extend, line_aff);
+    if (!impl_->edit_session_.caret.setPosition(Position{flow, line_aff}, /*collapse=*/!extend)) {
+        return false;
+    }
     relayoutIfBracketPlanChanged(plan_before);
     // 落点换了，粒度跟着重算 —— 扩展跨过格边界就整格，回到同一格就退回文字。
-    //   定位（非扩展）不吸附：一次点击落在字上是文字光标，清空由 placeCaret 自己做。
+    //   定位（非扩展）不吸附：一次点击落在字上是文字光标，清空由 setPosition 自己做。
     if (extend) syncCellSelection();
+    return true;
 }
 
 void EditorEngine::syncCellSelection() {
@@ -1148,15 +1150,18 @@ void EditorEngine::syncCellSelection() {
     }
 }
 
-void EditorEngine::setCaretAtFlowPlain(FlowPos flow, int line_aff) {
-    if (!impl_->loaded_ || !impl_->flow_.has_value()) return;
-    impl_->image_sel_ = kInvalidNodeId;
-    const int plan_before = bracketPlanId();
-    if (!impl_->edit_session_.caret.setPosition(Position{flow, line_aff}, /*collapse=*/true)) return;
-    relayoutIfBracketPlanChanged(plan_before);
+/**
+ * 程序化定位：把光标摆到这个流位置（不夹屏障）。
+ *
+ * 与 setCaretAtPosition 的差别只有一处：这里不夹"用户点不到的地方"。宿主恢复光标、
+ *   属性面板把光标停进只读字段，走的都是这条路。
+ *
+ * @param p 目标位置（流位置 + 行别）
+ * @return false = 没有可写的位置（未装载、没有流）
+ */
+bool EditorEngine::setCaretAtPositionPlain(const Position& p) {
+    return placeCaretAtFlow(p.flow, /*extend=*/false, p.affinity);
 }
-
-bool EditorEngine::setCaretAtFlow(FlowPos flow) { return impl_->edit_session_.caret.setCaretAtFlow(flow); }
 
 /**
  * 把拖选按下时记下的锚端补回去（见 setCaretAtPosition）。
@@ -1198,15 +1203,6 @@ bool EditorEngine::setCaretAtPosition(const Position& p, bool extend) {
     const bool in_barrier = barrierAtFlow(pressed);
     confineCaret(before, CaretConfine::Place);
     if (in_barrier) impl_->drag_anchor_ = pressed;
-    return true;
-}
-
-bool EditorEngine::setCaretAtPositionPlain(const Position& p) {
-    if (!impl_->loaded_ || !impl_->flow_.has_value()) return false;
-    impl_->image_sel_ = kInvalidNodeId;
-    const int plan_before = bracketPlanId();
-    if (!impl_->edit_session_.caret.setPosition(p, /*collapse=*/true)) return false;
-    relayoutIfBracketPlanChanged(plan_before);
     return true;
 }
 
@@ -1711,10 +1707,7 @@ bool EditorEngine::focusControl(bool forward) {
         if (!found) target = starts.back();
     }
     if (target == now) return false;
-    const int plan_before = bracketPlanId();
-    setCaretAtFlow(target);
-    relayoutIfBracketPlanChanged(plan_before);
-    return true;
+    return placeCaretAtFlow(target);
 }
 
 bool EditorEngine::indent() { return impl_->edit_session_.edit.indent(); }
@@ -1757,7 +1750,6 @@ bool EditorEngine::tabCaret(bool backward) {
     //   由宿主当缩进处理，见 EngineConfig::tab_spaces。
     if (impl_->mode_ != EditMode::Form) return false;
 
-    const int plan_before = bracketPlanId();
     if (!impl_->flow_.has_value()) return false;
     const FlowPos before = caretFlowPos();
     const doc::TabStop stop = doc::tabFrom(document(), impl_->mode_, before, backward);
@@ -1766,11 +1758,10 @@ bool EditorEngine::tabCaret(bool backward) {
     // 目标落在控件的内容起点上，共享边界上"前一个控件的末尾"与"这个控件的开头"是
     //   同一个偏移 —— 位置与侧别都由目标流位置一次算准（重推会推成前一个控件，
     //   Tab 跳过去就打不进字）。
-    setCaretAtFlow(stop.target);
+    placeCaretAtFlow(stop.target);
     // 判等按流位置：相邻两个字段的内容起点是同一个 (段, 偏移)，按地址比会把
     //   "从甲的末尾跳到乙的开头"判成没动，宿主于是跳过重绘并把 Tab 让给浏览器。
     if (caretFlowPos() == before) return false;
-    relayoutIfBracketPlanChanged(plan_before);
     return true;
 }
 
