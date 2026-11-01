@@ -298,15 +298,6 @@ bool EditorEngine::adoptPageFromDocument() {
     return true;
 }
 
-/**
- * 文档装载：产品只接受修订；模型树由调用方投影后再走这里。
- */
-void EditorEngine::setDocument(doc::Doc doc, const StyleSheet& sheet) {
-    refreshViews();
-    sheet_ = sheet;
-    installDocument(std::move(doc));
-}
-
 bool EditorEngine::replaceDocument(doc::Doc doc, const StyleSheet& sheet, bool keep_caret) {
     const FlowPos before = caret();
     const int line_aff = keep_caret ? caretLineAffinity() : 0;
@@ -314,7 +305,9 @@ bool EditorEngine::replaceDocument(doc::Doc doc, const StyleSheet& sheet, bool k
     if (keep_caret) {
         for (const BlockSpec& b : blocks()) text_before += b.textUtf8();
     }
-    setDocument(std::move(doc), sheet);
+    refreshViews();
+    sheet_ = sheet;
+    installDocument(std::move(doc));
     if (!keep_caret) return false;
     std::string text_after;
     for (const BlockSpec& b : blocks()) text_after += b.textUtf8();

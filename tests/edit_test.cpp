@@ -43,6 +43,7 @@
 #include "core/utils/units.h"
 #include "fixtures/doc_fixtures.h"
 #include "hit_probe.h"
+#include "support/expect.h"
 
 #include "block_compare.h"
 
@@ -56,21 +57,13 @@ using heditor::fixtures::DemoFieldSpec;
 using testcmp::blockDiff;
 using testcmp::sameBlock;
 using testprobe::hitAt;
+using testutil::expectNear;
+using testutil::expectTrue;
+using testutil::g_checks;
+using testutil::g_failures;
+using testutil::openDoc;
 
 namespace {
-
-int g_failures = 0;
-int g_checks = 0;
-
-void expectTrue(bool cond, const std::string& what) {
-    ++g_checks;
-    if (cond) {
-        std::printf("  [PASS] %s\n", what.c_str());
-    } else {
-        ++g_failures;
-        std::printf("  [FAIL] %s\n", what.c_str());
-    }
-}
 
 /**
  * 排版摘要：把一次排版的全部几何压成一个 64 位值，给"只改结构、不改结果"的重构上锁。
@@ -214,20 +207,6 @@ LayoutDigest digestOf(const LayoutResult& lay) {
     return d;
 }
 
-template <typename A, typename B>
-void expectNear(A a, B b, double tol, const std::string& what) {
-    ++g_checks;
-    const double diff = std::fabs(static_cast<double>(a) - static_cast<double>(b));
-    if (diff <= tol) {
-        std::printf("  [PASS] %s   (%.4f ≈ %.4f)\n", what.c_str(), static_cast<double>(a),
-                    static_cast<double>(b));
-    } else {
-        ++g_failures;
-        std::printf("  [FAIL] %s   期望 %.4f，实际 %.4f（偏差 %.4f > %.4f）\n", what.c_str(),
-                    static_cast<double>(b), static_cast<double>(a), diff, tol);
-    }
-}
-
 /**
  * 两个控件区间是否"互相穿过"：半开区间有交集。
  * 相邻（只共享边界点，如 [5,9) 与 [9,12)）不算 —— 那正是合法且必要的一格；
@@ -364,7 +343,7 @@ DemoFieldSpec field(int block, int from, int to, const char* key, bool readonly,
 void loadBlocks(EditorEngine& e, const std::vector<BlockSpec>& blocks,
                 const std::vector<DemoFieldSpec>& fields) {
     g_last_blocks[&e] = blocks;
-    e.setDocument(fixtures::demoDoc(blocks, fields), StyleSheet{});
+    openDoc(e, fixtures::demoDoc(blocks, fields));
 }
 
 /**
@@ -377,7 +356,7 @@ void loadControls(EditorEngine& e, const std::vector<DemoFieldSpec>& fields) {
     std::vector<BlockSpec> blocks;
     const auto it = g_last_blocks.find(&e);
     if (it != g_last_blocks.end()) blocks = it->second;
-    e.setDocument(fixtures::demoDoc(blocks, fields), StyleSheet{});
+    openDoc(e, fixtures::demoDoc(blocks, fields));
     e.relayout();
 }
 
@@ -4114,7 +4093,7 @@ int main() {
         const doc::Ref s1 = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, std::move(first));
         const doc::Ref s2 = doc::makeNode(id++, NodeKind::Section, second_spec, second);
         const NodeId root_id = id++;
-        e.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {s1, s2}), id));
+        openDoc(e, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {s1, s2}), id));
         e.relayout();
         e.repaint();
         expectTrue(e.stats().page_count >= 2, "分节强制分页真的起了新页");
@@ -4807,7 +4786,7 @@ int main() {
         EngineConfig ec;
         ec.density = 1.0f;
         e.setConfig(ec);
-        e.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
+        openDoc(e, fixtures::demoDoc(bl, fd));
         e.setEditMode(EditMode::Form);
         e.relayout();
         auto textOf = [&]() {
@@ -4926,7 +4905,7 @@ int main() {
         // 两次回车的落点都必须"落在闭括号之内"（侧别 0），否则回车本身就被策略据掉；
         //   退格那一步的侧别两种都试 —— 它是"段首有没有那枚边界"的直接触发点。
         for (int s3 = 0; s3 <= 1; ++s3) {
-            e2.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
+            openDoc(e2, fixtures::demoDoc(bl, fd));
             e2.setEditMode(EditMode::Form);
             e2.relayout();
             e2.setCaretAtPosition(Position{e2.controls().at(2).range.end, 0});
@@ -4987,7 +4966,7 @@ int main() {
         ec3.density = 1.0f;
         e3.setConfig(ec3);
         auto reload = [&]() {
-            e3.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
+            openDoc(e3, fixtures::demoDoc(bl, fd));
             e3.setEditMode(EditMode::Form);
             e3.relayout();
         };
@@ -5085,7 +5064,7 @@ int main() {
         ec4.density = 1.0f;
         e4.setConfig(ec4);
         auto reload4 = [&]() {
-            e4.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
+            openDoc(e4, fixtures::demoDoc(bl, fd));
             e4.setEditMode(EditMode::Document);
             e4.relayout();
         };
@@ -5226,7 +5205,7 @@ int main() {
             EngineConfig ec5;
             ec5.density = 1.0f;
             e5.setConfig(ec5);
-            e5.setDocument(fixtures::demoDoc(b5, f5), StyleSheet{});
+            openDoc(e5, fixtures::demoDoc(b5, f5));
             e5.setEditMode(EditMode::Form);
             e5.relayout();
 
@@ -5271,7 +5250,7 @@ int main() {
             EngineConfig ec6;
             ec6.density = 1.0f;
             e6.setConfig(ec6);
-            e6.setDocument(fixtures::demoDoc(b6, f6), StyleSheet{});
+            openDoc(e6, fixtures::demoDoc(b6, f6));
             e6.setEditMode(EditMode::Form);
             e6.relayout();
             expectTrue(e6.setControlProp(0, ControlProp::Hidden, true),
@@ -5288,7 +5267,7 @@ int main() {
             tail.eo = 6;
             tail.key = "k6b";
             f6b.push_back(tail);
-            e6.setDocument(fixtures::demoDoc(b6, f6b), StyleSheet{});
+            openDoc(e6, fixtures::demoDoc(b6, f6b));
             e6.setEditMode(EditMode::Form);
             e6.relayout();
             expectTrue(e6.setControlProp(0, ControlProp::Hidden, true), "可见性：再隐藏一次 BB");
@@ -5332,7 +5311,7 @@ int main() {
         ec5.density = 1.0f;
         e5.setConfig(ec5);
         auto reload5 = [&]() {
-            e5.setDocument(fixtures::demoDoc(bl, fd), StyleSheet{});
+            openDoc(e5, fixtures::demoDoc(bl, fd));
             e5.setEditMode(EditMode::Document);
             e5.relayout();
         };
@@ -5441,7 +5420,7 @@ int main() {
             EngineConfig ec6;
             ec6.density = 1.0f;
             e6.setConfig(ec6);
-            e6.setDocument(fixtures::demoDoc(bl2, fd2), StyleSheet{});
+            openDoc(e6, fixtures::demoDoc(bl2, fd2));
             e6.setEditMode(EditMode::Document);
             e6.relayout();
             expectTrue(e6.controls().size() == 2, "两个字段紧挨着（甲、乙各一个）");
@@ -5485,7 +5464,7 @@ int main() {
             EngineConfig ec7;
             ec7.density = 1.0f;
             e7.setConfig(ec7);
-            e7.setDocument(fixtures::demoDoc(bl3, fd3), StyleSheet{});
+            openDoc(e7, fixtures::demoDoc(bl3, fd3));
             e7.setEditMode(EditMode::Document);
             e7.relayout();
             expectTrue(e7.controls().size() == 2, "两个字段（一个套在另一个里）");
@@ -5607,7 +5586,7 @@ int main() {
         c36.density = 1.0f;
         c36.undo_limit = 3;
         e36.setConfig(c36);
-        e36.setDocument(fixtures::demoDoc(bl36, {}), StyleSheet{});
+        openDoc(e36, fixtures::demoDoc(bl36, {}));
         e36.setEditMode(EditMode::Document);
         e36.relayout();
         expectTrue(e36.config().undo_limit == 3, "配置里的上限是 3（装载之前就设好了）");
@@ -5659,7 +5638,7 @@ int main() {
         c37.page.width_pt = 200.0f;
         c37.page.margins = PageMargins::all(20.0f);
         e37.setConfig(c37);
-        e37.setDocument(fixtures::demoDoc(bl37, {}), StyleSheet{});
+        openDoc(e37, fixtures::demoDoc(bl37, {}));
         e37.setEditMode(EditMode::Document);
         e37.relayout();
 
@@ -5806,7 +5785,7 @@ int main() {
             bl[0].setText("零一二三四五六七八九十");
             bl[1].setText("甲乙丙丁戊己庚辛壬癸");
             bl[2].setText("子丑寅卯");
-            e.setDocument(fixtures::demoDoc(bl, {}), StyleSheet{});
+            openDoc(e, fixtures::demoDoc(bl, {}));
             e.setEditMode(EditMode::Document);
             e.relayout();
         };
@@ -6001,7 +5980,7 @@ int main() {
             bl[0].setText("零一二三四五六七八九十");
             bl[1].setText("甲乙丙丁戊己庚辛壬癸");
             bl[2].setText("子丑寅卯");
-            e.setDocument(fixtures::demoDoc(bl, {}), StyleSheet{});
+            openDoc(e, fixtures::demoDoc(bl, {}));
             e.setEditMode(EditMode::Document);
             e.relayout();
         };
@@ -6485,7 +6464,7 @@ int main() {
             const NodeId root_id = id++;
             return doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id);
         };
-        e44.setDocument(mkDoc(96, 48), StyleSheet{});
+        openDoc(e44, mkDoc(96, 48));
         e44.relayout();
         expectTrue(e44.auditLayout() == 0, "装载之后：增量排版与整篇重排逐字段一致");
         expectTrue(e44.auditCompile() == 0, "装载之后：产物与整树全量编译一致");
@@ -6535,7 +6514,7 @@ int main() {
         // 换一枚更高的原子（整篇重载）：行盒必须跟着变高，且与整篇重排一致。
         //   192 px / 96 dpi = 144 磅，远高于一行 19.2 磅 —— 这是"盒高真的进了行盒"的
         //   端到端一半（排版层那一半在 shaping_test 的 [8]）。
-        e44.setDocument(mkDoc(96, 192), StyleSheet{});
+        openDoc(e44, mkDoc(96, 192));
         e44.relayout();
         expectTrue(e44.auditLayout() == 0, "★ 换一枚更高的原子之后仍与整篇重排一致");
         float line_h = 0.0f;
@@ -6580,7 +6559,7 @@ int main() {
             EditorEngine ea;
             expectTrue(ea.init({cjkPath, mnPath, latinPath}), "引擎初始化（删原子）");
             ea.setConfig(c44);
-            ea.setDocument(mkOne(), StyleSheet{});
+            openDoc(ea, mkOne());
             ea.setEditMode(EditMode::Document);
             ea.relayout();
             expectTrue(atomCount(ea) == 1 && ea.blocks()[0].textUtf8() == "甲乙丙丁",
@@ -6610,7 +6589,7 @@ int main() {
             EditorEngine es;
             expectTrue(es.init({cjkPath, mnPath, latinPath}), "引擎初始化（选区跨原子）");
             es.setConfig(c44);
-            es.setDocument(mkOne(), StyleSheet{});
+            openDoc(es, mkOne());
             es.setEditMode(EditMode::Document);
             es.relayout();
             const FlowPos s_es = docStartFlow(es);
@@ -6656,8 +6635,7 @@ int main() {
         const doc::Ref table = doc::makeNode(id++, NodeKind::Table, TableSpec{}, rows);
         const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table});
         const NodeId root_id = id++;
-        e45.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e45, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e45.relayout();
         expectTrue(e45.auditLayout() == 0, "装载之后：增量与整篇重排逐字段一致");
         expectTrue(e45.auditCompile() == 0, "装载之后：产物与整树全量编译一致");
@@ -6779,9 +6757,7 @@ int main() {
             const doc::Ref section2 =
                 doc::makeNode(id2++, NodeKind::Section, SectionSpec{}, {table_node});
             const NodeId root2 = id2++;
-            e2.setDocument(
-                doc::adopt(doc::makeNode(root2, NodeKind::Document, {}, {section2}), id2),
-                StyleSheet{});
+            openDoc(e2, doc::adopt(doc::makeNode(root2, NodeKind::Document, {}, {section2}), id2));
             e2.relayout();
             const LayoutResult& lay2 = e2.layout();
             const float cw2 = lay2.lines[0].cell_hi_pt - lay2.lines[0].cell_lo_pt;
@@ -6854,8 +6830,7 @@ int main() {
             id++, NodeKind::Section, SectionSpec{},
             {table, doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
         const NodeId root_id = id++;
-        e47.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e47, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e47.relayout();
         const LayoutResult& lay = e47.layout();
         expectTrue(lay.lines.size() == 2, "表格一行 + 空段落一行，共两个行盒");
@@ -6900,7 +6875,7 @@ int main() {
             const NodeId root_id = id++;
             return doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id);
         };
-        e46.setDocument(mkDoc(), StyleSheet{});
+        openDoc(e46, mkDoc());
         e46.relayout();
         expectTrue(e46.blocks().size() == 3, "前、表格、后共三段");
 
@@ -6984,8 +6959,7 @@ int main() {
         const doc::Ref table = doc::makeNode(id++, NodeKind::Table, TableSpec{}, {row});
         const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table});
         const NodeId root_id = id++;
-        e47.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e47, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e47.relayout();
         const LayoutResult& lay = e47.layout();
         expectTrue(lay.lines.size() == 2, "格内两段编出两行");
@@ -7085,8 +7059,7 @@ int main() {
         const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{},
                                                {table, text_run("尾巴"), mark()});
         const NodeId root_id = id++;
-        e48.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e48, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e48.relayout();
         const LayoutResult& lay = e48.layout();
         expectTrue(lay.lines.size() >= 4,
@@ -7285,8 +7258,7 @@ int main() {
         const doc::Ref section =
             doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table, text_run("尾"), mark()});
         const NodeId root_id = id++;
-        e49.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e49, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e49.relayout();
         const LayoutResult& lay49 = e49.layout();
         expectTrue(lay49.lines.size() == 10, "3x3 表编出九行，加表后正文一行（实际 " +
@@ -7452,8 +7424,7 @@ int main() {
         const doc::Ref section =
             doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table, run("尾"), mark()});
         const NodeId root_id = id++;
-        e50.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e50, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e50.relayout();
         expectTrue(e50.blocks().size() == 5, "四段格内容加表后正文共五块（实际 " +
                                                  std::to_string(e50.blocks().size()) + " 块）");
@@ -7536,8 +7507,7 @@ int main() {
         const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{},
                                                {run("头"), mark(), table, run("尾"), mark()});
         const NodeId root_id = id++;
-        e51.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e51, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e51.relayout();
         expectTrue(e51.blocks().size() == 4,
                    "头、甲、乙、尾共四块（实际 " + std::to_string(e51.blocks().size()) + " 块）");
@@ -7644,8 +7614,7 @@ int main() {
         const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{},
                                                {run("前"), mark(), table, run("尾"), mark()});
         const NodeId root_id = id++;
-        e52.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                        StyleSheet{});
+        openDoc(e52, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         e52.relayout();
         expectTrue(e52.blocks().size() == 4,
                    "前、两格、尾共四块（实际 " + std::to_string(e52.blocks().size()) + " 块）");
@@ -7828,9 +7797,7 @@ int main() {
                 doc::makeNode(id++, NodeKind::Section, SectionSpec{},
                               {run("表前"), mark(), table, run("表后"), mark()});
             const NodeId root_id = id++;
-            eb.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(eb, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             eb.relayout();
             // 合并格之后的格号与网格列不是一回事：网格列只能由本行的跨度累加得到，
             //   反推回去必须还是同一格。
@@ -7938,7 +7905,7 @@ int main() {
             paras.emplace_back(cps.begin(), cps.end());
         }
         const StyleSheet sheet;
-        e.setDocument(doc::makeTextDoc(paras), sheet);
+        openDoc(e, doc::makeTextDoc(paras), sheet);
         e.relayout();
         const int blocks = static_cast<int>(e.blocks().size());
         expectTrue(blocks == 6, "六段六块");
@@ -8157,7 +8124,7 @@ int main() {
             paras57.emplace_back(cps.begin(), cps.end());
         }
         const StyleSheet sheet57;
-        e57.setDocument(doc::makeTextDoc(paras57), sheet57);
+        openDoc(e57, doc::makeTextDoc(paras57), sheet57);
         e57.relayout();
         e57.setViewportAnchor(0, 4);
         e57.repaint();
@@ -8251,7 +8218,7 @@ int main() {
                 utf8ToCodepoints("第" + std::to_string(i) + "段：按页接口与脏矩形。");
             paras58.emplace_back(cps.begin(), cps.end());
         }
-        e58.setDocument(doc::makeTextDoc(paras58), StyleSheet{});
+        openDoc(e58, doc::makeTextDoc(paras58));
         e58.relayout();
         e58.setViewportAnchor(0, 4);
         e58.repaint();
@@ -8520,7 +8487,7 @@ int main() {
         EditorEngine e61;
         expectTrue(e61.init({cjkPath, mnPath, latinPath}), "引擎初始化（表格增量）");
         e61.setConfig(c61);
-        e61.setDocument(std::move(doc61), StyleSheet{});
+        openDoc(e61, std::move(doc61));
         e61.relayout();
         e61.repaint();
         // 只打印，不做断言：耗时的绝对值随机器变，判据只认"走了哪条路"。
@@ -8655,7 +8622,7 @@ int main() {
         EditorEngine e62;
         expectTrue(e62.init({cjkPath, mnPath, latinPath}), "引擎初始化（两张表）");
         e62.setConfig(c61);
-        e62.setDocument(t61c, StyleSheet{});
+        openDoc(e62, t61c);
         e62.relayout();
         e62.repaint();
         const int n62 = static_cast<int>(e62.blocks().size());
@@ -8806,7 +8773,7 @@ int main() {
         EditorEngine ea;
         expectTrue(ea.init({cjkPath, mnPath, latinPath}), "引擎初始化（位置划分·正文）");
         ea.setConfig(c62);
-        ea.setDocument(a62, StyleSheet{});
+        openDoc(ea, a62);
         ea.relayout();
         checkPartition(&ea, "正文（文档模式）", 2);
         ea.setEditMode(EditMode::Form);
@@ -8815,7 +8782,7 @@ int main() {
         EditorEngine eb;
         expectTrue(eb.init({cjkPath, mnPath, latinPath}), "引擎初始化（位置划分·表格）");
         eb.setConfig(c62);
-        eb.setDocument(b62, StyleSheet{});
+        openDoc(eb, b62);
         eb.relayout();
         checkPartition(&eb, "表格在中间", 2);
         // 表里改一个字之后再看一遍：位置是每轮重算的，改完就该仍然成立。
@@ -8826,7 +8793,7 @@ int main() {
         EditorEngine ec;
         expectTrue(ec.init({cjkPath, mnPath, latinPath}), "引擎初始化（位置划分·以表结尾）");
         ec.setConfig(c62);
-        ec.setDocument(t62c, StyleSheet{});
+        openDoc(ec, t62c);
         ec.relayout();
         checkPartition(&ec, "以表格结尾", 5);
     }
@@ -8865,7 +8832,7 @@ int main() {
             return 2;
         }
         e63.setConfig(c63);
-        e63.setDocument(makeTree63(), StyleSheet{});
+        openDoc(e63, makeTree63());
         e63.relayout();
         e63.repaint();
 
@@ -8987,7 +8954,7 @@ int main() {
             return 2;
         }
         e64.setConfig(c64);
-        e64.setDocument(t64, StyleSheet{});
+        openDoc(e64, t64);
         e64.relayout();
         e64.repaint();
 
@@ -9068,7 +9035,7 @@ int main() {
             return 2;
         }
         e65.setConfig(c65);
-        e65.setDocument(t65, StyleSheet{});
+        openDoc(e65, t65);
         e65.relayout();
         e65.repaint();
 
@@ -9145,7 +9112,7 @@ int main() {
             return 2;
         }
         e66.setConfig(c66);
-        e66.setDocument(t66, StyleSheet{});
+        openDoc(e66, t66);
         e66.relayout();
         e66.repaint();
 
@@ -9218,7 +9185,7 @@ int main() {
             return 2;
         }
         e67.setConfig(c67);
-        e67.setDocument(t67, StyleSheet{});
+        openDoc(e67, t67);
         e67.relayout();
         e67.repaint();
 
@@ -9269,7 +9236,7 @@ int main() {
             return 2;
         }
         e68.setConfig(c67);
-        e68.setDocument(t68, StyleSheet{});
+        openDoc(e68, t68);
         e68.relayout();
         e68.repaint();
         e68.selectAll();
@@ -9345,7 +9312,7 @@ int main() {
             return 2;
         }
         e68.setConfig(c68);
-        e68.setDocument(t68, StyleSheet{});
+        openDoc(e68, t68);
         e68.relayout();
         e68.repaint();
         expectTrue(e68.blocks().size() == 2, "装载之后两段");
@@ -9442,7 +9409,7 @@ int main() {
             return 2;
         }
         e69.setConfig(c69);
-        e69.setDocument(t69, StyleSheet{});
+        openDoc(e69, t69);
         e69.relayout();
         e69.repaint();
         expectTrue(e69.controls().size() == 0, "装载之后没有控件");
@@ -9603,8 +9570,7 @@ int main() {
             const doc::Ref table = doc::makeNode(id++, NodeKind::Table, TableSpec{}, {row0, row1});
             const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table});
             const NodeId root_id = id++;
-            e.setDocument(doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                          StyleSheet{});
+            openDoc(e, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
         }
         e.relayout();
         const LayoutResult& lay = e.layout();
@@ -9682,9 +9648,7 @@ int main() {
                               {doc::makeNode(id++, NodeKind::TableRow, RowSpec{}, {c00, c01})});
             const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table});
             const NodeId root_id = id++;
-            e2.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(e2, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             e2.relayout();
             const LayoutResult& l2 = e2.layout();
             const PlacedTable& pt2 = l2.placed_tables.at(0);
@@ -9783,8 +9747,7 @@ int main() {
             const doc::Ref section4 =
                 doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table4});
             const NodeId root4 = id++;
-            e4.setDocument(doc::adopt(doc::makeNode(root4, NodeKind::Document, {}, {section4}), id),
-                           StyleSheet{});
+            openDoc(e4, doc::adopt(doc::makeNode(root4, NodeKind::Document, {}, {section4}), id));
             e4.relayout();
             const LayoutResult& l4 = e4.layout();
             const PlacedTable& pt4 = l4.placed_tables.at(0);
@@ -9839,8 +9802,7 @@ int main() {
             const doc::Ref section5 =
                 doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table5});
             const NodeId root5 = id++;
-            e5.setDocument(doc::adopt(doc::makeNode(root5, NodeKind::Document, {}, {section5}), id),
-                           StyleSheet{});
+            openDoc(e5, doc::adopt(doc::makeNode(root5, NodeKind::Document, {}, {section5}), id));
             e5.relayout();
             const PlacedTable& pt5 = e5.layout().placed_tables.at(0);
             expectTrue(pt5.placed.size() == 2, "两行都在第一页");
@@ -9876,8 +9838,7 @@ int main() {
             const doc::Ref section3 =
                 doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table3});
             const NodeId root3 = id++;
-            e3.setDocument(doc::adopt(doc::makeNode(root3, NodeKind::Document, {}, {section3}), id),
-                           StyleSheet{});
+            openDoc(e3, doc::adopt(doc::makeNode(root3, NodeKind::Document, {}, {section3}), id));
             e3.relayout();
             const LayoutResult& l3 = e3.layout();
             const PlacedTable& pt3 = l3.placed_tables.at(0);
@@ -9921,7 +9882,7 @@ int main() {
         c.page.margins = PageMargins::all(10.0f);
         e.setConfig(c);
         e.setEditMode(EditMode::Document);
-        e.setDocument(doc::makeTextDoc({U"甲乙"}), StyleSheet{});
+        openDoc(e, doc::makeTextDoc({U"甲乙"}));
         e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "插一张 2x2 表");
         e.selectAll();
@@ -9971,7 +9932,7 @@ int main() {
             EditorEngine narrow;
             expectTrue(narrow.init({cjkPath, mnPath, latinPath}), "引擎初始化（退化格宽）");
             narrow.setConfig(c);
-            narrow.setDocument(doc::makeTextDoc({U"甲"}), StyleSheet{});
+            openDoc(narrow, doc::makeTextDoc({U"甲"}));
             narrow.setCaretAtFlowPlain(1);
             expectTrue(narrow.insertTableAndRender(1, 40, false), "插一张 1x40 窄表");
             expectTrue(narrow.typeTextAndRender("甲乙"), "首格敲两个字");
@@ -10016,7 +9977,7 @@ int main() {
         e.setEditMode(EditMode::Document);
         {
             // 表格之前先有一段正文：切片之后"第二页从内容区上沿起"才有对照物。
-            e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
+            openDoc(e, doc::makeTextDoc({U"首段"}));
         }
         e.setCaretAtFlowPlain(3);
         expectTrue(e.insertTableAndRender(3, 3, false), "插一张 3x3 表");
@@ -10199,9 +10160,7 @@ int main() {
             const doc::Ref table = doc::makeNode(id++, NodeKind::Table, TableSpec{}, rows);
             const doc::Ref section = doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {table});
             const NodeId root_id = id++;
-            e2.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(e2, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             e2.relayout();
             const PlacedTable& pt2 = e2.layout().placed_tables.at(0);
             // 每行的首片：顶边必须严格递增（行与行不重叠、也不塌回带顶）。
@@ -10240,7 +10199,7 @@ int main() {
             expectTrue(e3.init({cjkPath, mnPath, latinPath}), "引擎初始化（小表对照）");
             e3.setConfig(c72);
             e3.setEditMode(EditMode::Document);
-            e3.setDocument(doc::makeTextDoc({U"甲乙"}), StyleSheet{});
+            openDoc(e3, doc::makeTextDoc({U"甲乙"}));
             e3.setCaretAtFlowPlain(3);
             expectTrue(e3.insertTableAndRender(2, 2, false), "插一张 2x2 表");
             // 坐标从行盒取：两列都是空段，格的内框与行顶都在行盒上，比写死一个 y 稳。
@@ -10293,7 +10252,7 @@ int main() {
             e.setConfig(c73);
             e.setEditMode(EditMode::Document);
             {
-                e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
+                openDoc(e, doc::makeTextDoc({U"首段"}));
             }
             e.setCaretAtFlowPlain(3);
             expectTrue(e.insertTableAndRender(2, 5, false), "插 2x5 表");
@@ -10359,7 +10318,7 @@ int main() {
             e.setConfig(c73);
             e.setEditMode(EditMode::Document);
             {
-                e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
+                openDoc(e, doc::makeTextDoc({U"首段"}));
             }
             e.setCaretAtFlowPlain(3);
             expectTrue(e.insertTableAndRender(2, 5, false), "插 2x5 表");
@@ -10395,7 +10354,7 @@ int main() {
             EditorEngine e;
             expectTrue(e.init({cjkPath, mnPath, latinPath}), "引擎初始化（正文逐字）");
             e.setConfig(c73);
-            e.setDocument(doc::makeTextDoc({U""}), StyleSheet{});
+            openDoc(e, doc::makeTextDoc({U""}));
             e.setCaretAtFlowPlain(1);
             int stale = 0;
             for (int i = 0; i < 12; ++i) {
@@ -10424,7 +10383,7 @@ int main() {
         e.setConfig(c74);
         e.setEditMode(EditMode::Document);
         {
-            e.setDocument(doc::makeTextDoc({U"首段"}), StyleSheet{});
+            openDoc(e, doc::makeTextDoc({U"首段"}));
         }
         e.setCaretAtFlowPlain(3);
         expectTrue(e.insertTableAndRender(3, 3, false), "插一张 3x3 表");
@@ -10506,7 +10465,7 @@ int main() {
             return 2;
         }
         e76.setConfig(c76);
-        e76.setDocument(t76, StyleSheet{});
+        openDoc(e76, t76);
         e76.relayout();
 
         ControlSpec sp76;
@@ -10775,7 +10734,7 @@ int main() {
             return 2;
         }
         e79.setConfig(c79);
-        e79.setDocument(t79, StyleSheet{});
+        openDoc(e79, t79);
         e79.relayout();
 
         // 单色块：缩放采样之后中心仍是同一个颜色，判据不必挑采样算法。
@@ -10884,7 +10843,7 @@ int main() {
             return 2;
         }
         e80.setConfig(c80);
-        e80.setDocument(t80, StyleSheet{});
+        openDoc(e80, t80);
         e80.relayout();
 
         const std::vector<ControlOption> opts80 = {
@@ -11118,7 +11077,7 @@ int main() {
             return 2;
         }
         e81.setConfig(c81);
-        e81.setDocument(t81, StyleSheet{});
+        openDoc(e81, t81);
         e81.relayout();
 
         const std::vector<ControlOption> opts81 = {
@@ -11256,7 +11215,7 @@ int main() {
             return 2;
         }
         e82.setConfig(c82);
-        e82.setDocument(t82, StyleSheet{});
+        openDoc(e82, t82);
         e82.relayout();
 
         auto ins82 = [&](const std::string& type, const std::string& label) {
@@ -11397,9 +11356,7 @@ int main() {
                                doc::RunPayload{utf8ToCodepoints("甲乙"), CharFormat{}, {}}, {}),
                  doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
             const NodeId root_id = id++;
-            e83.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(e83, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             e83.relayout();
         };
         int close_line = -1;
@@ -11466,9 +11423,7 @@ int main() {
                 id++, NodeKind::Section, SectionSpec{},
                 {control, doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
             const NodeId root_id = id++;
-            e83.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(e83, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             e83.relayout();
             expectTrue(e83.controlViews().size() == 1, "构造：一个复选");
 
@@ -11526,9 +11481,7 @@ int main() {
                                doc::RunPayload{utf8ToCodepoints(tail_text), CharFormat{}, {}}, {}),
                  doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
             const NodeId root_id = id++;
-            e84.setDocument(
-                doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id),
-                StyleSheet{});
+            openDoc(e84, doc::adopt(doc::makeNode(root_id, NodeKind::Document, {}, {section}), id));
             e84.relayout();
         };
 
@@ -11616,7 +11569,7 @@ int main() {
 
         // 图片选中时不画文本光标：那条竖线正落在图的右边线上，会把右中把手盖住。
         {
-            e84.setDocument(doc::makeTextDoc({U"甲乙丙丁"}), StyleSheet{});
+            openDoc(e84, doc::makeTextDoc({U"甲乙丙丁"}));
             e84.relayout();
 
             const int iw = 96;
@@ -11678,7 +11631,7 @@ int main() {
             return 2;
         }
         e85.setConfig(c85);
-        e85.setDocument(t85, StyleSheet{});
+        openDoc(e85, t85);
         e85.relayout();
         e85.repaint();
 
@@ -11974,7 +11927,7 @@ int main() {
             return 2;
         }
         e86.setConfig(c86);
-        e86.setDocument(t86, StyleSheet{});
+        openDoc(e86, t86);
         e86.relayout();
         e86.repaint();
 
@@ -12059,7 +12012,7 @@ int main() {
                 return 2;
             }
             e87.setConfig(c86);
-            e87.setDocument(t87, StyleSheet{});
+            openDoc(e87, t87);
             e87.relayout();
             e87.repaint();
             std::string err87;
@@ -12100,7 +12053,7 @@ int main() {
                 return 2;
             }
             e88.setConfig(c86);
-            e88.setDocument(t88, StyleSheet{});
+            openDoc(e88, t88);
             e88.relayout();
             e88.repaint();
             e88.setCaretAtFlowPlain(3);
@@ -12137,7 +12090,7 @@ int main() {
                 return 2;
             }
             e89.setConfig(c86);
-            e89.setDocument(t89, StyleSheet{});
+            openDoc(e89, t89);
             e89.relayout();
             e89.repaint();
             std::string err89;
@@ -12226,7 +12179,7 @@ int main() {
             EditorEngine ev;
             if (!ev.init(fonts86)) return "字体加载失败";
             ev.setConfig(cv);
-            ev.setDocument(tv, StyleSheet{});
+            openDoc(ev, tv);
             ev.relayout();
             ev.repaint();
             std::string err;
@@ -12371,7 +12324,7 @@ int main() {
             cv.page.height_pt = 842.0f;
             cv.page.margins = PageMargins::all(72.0f);
             ev.setConfig(cv);
-            ev.setDocument(tv, StyleSheet{});
+            openDoc(ev, tv);
             ev.relayout();
             ev.repaint();
             std::string err;
@@ -12484,7 +12437,7 @@ int main() {
                 return 2;
             }
             eg.setConfig(c86);
-            eg.setDocument(tg, StyleSheet{});
+            openDoc(eg, tg);
             eg.relayout();
             eg.repaint();
             std::string errg;
@@ -12535,9 +12488,7 @@ int main() {
                     return 2;
                 }
                 ef.setConfig(c86);
-                ef.setDocument(
-                    doc::adopt(doc::makeNode(rootf, NodeKind::Document, {}, {secf}), idf),
-                    StyleSheet{});
+                openDoc(ef, doc::adopt(doc::makeNode(rootf, NodeKind::Document, {}, {secf}), idf));
                 ef.relayout();
                 ef.repaint();
                 const int nf = static_cast<int>(ef.blocks().size());
@@ -12590,7 +12541,7 @@ int main() {
             return 2;
         }
         e87.setConfig(c87);
-        e87.setDocument(t87, StyleSheet{});
+        openDoc(e87, t87);
         e87.relayout();
 
         expectTrue(e87.documentCodepoints() == 6,
@@ -12608,7 +12559,7 @@ int main() {
             return 2;
         }
         e87b.setConfig(c87);
-        e87b.setDocument(t87b, StyleSheet{});
+        openDoc(e87b, t87b);
         e87b.relayout();
         expectTrue(
             e87b.documentWordCount() == 0,
@@ -12665,7 +12616,7 @@ int main() {
             return 2;
         }
         e88.setConfig(c88);
-        e88.setDocument(t88, StyleSheet{});
+        openDoc(e88, t88);
         e88.relayout();
 
         e88.setCaretAtFlowPlain(2);
@@ -12735,7 +12686,7 @@ int main() {
             return 2;
         }
         e89.setConfig(c89);
-        e89.setDocument(t89, StyleSheet{});
+        openDoc(e89, t89);
         e89.relayout();
 
         ControlSpec spec89 = makeControlSpec("text");
@@ -12877,7 +12828,7 @@ int main() {
             EditorEngine e89d;
             expectTrue(e89d.init(fonts89), "引擎初始化（空下拉）");
             e89d.setConfig(c89);
-            e89d.setDocument(td, StyleSheet{});
+            openDoc(e89d, td);
             e89d.relayout();
 
             // 提示槽在哪一条行盒上（同一条判据给下面两次用）。
@@ -12952,7 +12903,7 @@ int main() {
             return 2;
         }
         e90.setConfig(c90);
-        e90.setDocument(t90, StyleSheet{});
+        openDoc(e90, t90);
         e90.relayout();
 
         // 选区盖住"乙"与控件里的前一段（"丙"）：复制的应当只有这两段文字，
@@ -13031,7 +12982,7 @@ int main() {
             EditorEngine e90b;
             expectTrue(e90b.init(fonts90), "引擎初始化（嵌套控件）");
             e90b.setConfig(c90);
-            e90b.setDocument(tn, StyleSheet{});
+            openDoc(e90b, tn);
             e90b.relayout();
             // 从外层的第一段文字到外层的最后一个字：外层被切开，内层整个在内。
             const ControlRange outer_n = e90b.controls().at(0).range;  // 外层的内容区间
@@ -13079,7 +13030,7 @@ int main() {
         EditorEngine e91;
         expectTrue(e91.init(fonts91), "引擎初始化（连页增量）");
         e91.setConfig(c91);
-        e91.setDocument(t91, StyleSheet{});
+        openDoc(e91, t91);
         e91.relayout();
 
         // 一段首行的全局块轴位置 = 页号 x 条带高 + 页内 y。
@@ -13158,7 +13109,7 @@ int main() {
             const NodeId root92 = id++;
             const doc::Doc t92 =
                 doc::adopt(doc::makeNode(root92, NodeKind::Document, {}, {sec92}), id);
-            e92.setDocument(t92, StyleSheet{});
+            openDoc(e92, t92);
             e92.relayout();
             const auto tableTop = [&e92, slab91]() -> float {
                 if (e92.layout().placed_tables.empty()) return -1.0f;
@@ -13207,7 +13158,7 @@ int main() {
         EditorEngine e;
         expectTrue(e.init(fonts92), "引擎初始化（行盒几何）");
         e.setConfig(c92);
-        e.setDocument(t92, StyleSheet{});
+        openDoc(e, t92);
         e.relayout();
 
         const LayoutResult& lay = e.layout();
@@ -13315,7 +13266,7 @@ int main() {
             EngineConfig c2 = c92;
             c2.page.height_pt = 200.0f;
             e2.setConfig(c2);
-            e2.setDocument(doc::makeTextDoc({U"前", U"后"}), StyleSheet{});
+            openDoc(e2, doc::makeTextDoc({U"前", U"后"}));
             e2.relayout();
             ParaFormatPatch pbreak;
             pbreak.space_before = Length::abs(ptToEmu(10.0));
@@ -13337,7 +13288,7 @@ int main() {
             EditorEngine e3;
             expectTrue(e3.init(fonts92), "引擎初始化（首段段前距）");
             e3.setConfig(c92);
-            e3.setDocument(t92, StyleSheet{});
+            openDoc(e3, t92);
             e3.relayout();
             ParaFormatPatch pfirst;
             pfirst.space_before = Length::abs(ptToEmu(12.0));
@@ -13354,7 +13305,7 @@ int main() {
             EditorEngine e6;
             expectTrue(e6.init(fonts92), "引擎初始化（字在行槽中间）");
             e6.setConfig(c92);
-            e6.setDocument(t92, StyleSheet{});
+            openDoc(e6, t92);
             e6.relayout();
             expectNear(e6.layout().lines.front().slotLoPt(), e6.layout().lines.front().block_lo_pt,
                        0.01, "前提：单倍行距下行槽顶就是字面盒顶（没有多余空白）");
@@ -13393,7 +13344,7 @@ int main() {
             EditorEngine e7;
             expectTrue(e7.init(fonts92), "引擎初始化（从软换行处起选）");
             e7.setConfig(c92);
-            e7.setDocument(t92, StyleSheet{});
+            openDoc(e7, t92);
             e7.relayout();
             const ParaIndex pi7 = e7.layout().para_index[0];
             expectTrue(pi7.line_end - pi7.line_begin >= 2, "前提：第一段折成两行");
@@ -13441,7 +13392,7 @@ int main() {
         EditorEngine e;
         expectTrue(e.init({cjkPath, mnPath, latinPath}), "引擎初始化（行距三态）");
         e.setConfig(c93);
-        e.setDocument(t93, StyleSheet{});
+        openDoc(e, t93);
         e.relayout();
         const LayoutResult& lay = e.layout();
         expectTrue(lay.para_index.size() >= 3, "前提：文档有三段");
@@ -13506,7 +13457,7 @@ int main() {
             EditorEngine e4;
             expectTrue(e4.init({cjkPath, mnPath, latinPath}), "引擎初始化（固定值行距）");
             e4.setConfig(c4);
-            e4.setDocument(doc::makeTextDoc({U"甲乙丙丁"}), StyleSheet{});
+            openDoc(e4, doc::makeTextDoc({U"甲乙丙丁"}));
             e4.relayout();
             const LayoutResult lay_auto = e4.layout();
             ParaFormatPatch p4;
@@ -13557,7 +13508,7 @@ int main() {
         a.setConfig(EngineConfig{});
         expectTrue(a.registerImage("save-res", 4, 4, px.data(), px.size(), nullptr),
                    "注册图片资源");
-        a.setDocument(doc, StyleSheet{});
+        openDoc(a, doc);
         const doc::SerializeResult saved = a.saveDocument();
         expectTrue(saved.ok, "带资源的文档保存成功");
 
@@ -13574,7 +13525,7 @@ int main() {
         EditorEngine e;
         expectTrue(e.init({cjkPath, mnPath, latinPath}), "引擎初始化（换行折段）");
         e.setConfig(EngineConfig{});
-        e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
+        openDoc(e, doc::makeTextDoc({U"头"}));
 
         // (a) 程序化插入：落点在段末，含换行的文本折成两段。
         expectTrue(e.insertTextAtFlow(2, "甲\n乙"), "含换行的文本插得进去");
@@ -13591,11 +13542,11 @@ int main() {
                    "撤销之后回到一段（实际 " + std::to_string(e.blocks().size()) + " 段）");
 
         // (b) 打字入口与纯文本粘贴对同一段文本产出同一份节点序列。
-        e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
+        openDoc(e, doc::makeTextDoc({U"头"}));
         expectTrue(e.pastePlainText("甲\n乙").empty(), "纯文本粘贴成功");
         std::string byPaste;
         for (const BlockSpec& b : e.blocks()) byPaste += "[" + b.textUtf8() + "]";
-        e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
+        openDoc(e, doc::makeTextDoc({U"头"}));
         expectTrue(e.typeTextUtf8("甲\n乙"), "含换行的打字插得进去");
         std::string byType;
         for (const BlockSpec& b : e.blocks()) byType += "[" + b.textUtf8() + "]";
@@ -13605,7 +13556,7 @@ int main() {
         expectTrue(byType == "[甲][乙头]", "两段各是半截 —— 实际 " + byType);
 
         // (c) 段文本不含 U+000A：含换行的输入在入口就折成段落标记，这是按 \n 拼全文的前提。
-        e.setDocument(doc::makeTextDoc({U"头"}), StyleSheet{});
+        openDoc(e, doc::makeTextDoc({U"头"}));
         const long long blocked = e.blockedEdits();
         expectTrue(e.insertTextAtFlow(2, "甲\r\n乙"), "CRLF 也按一次折段插进去");
         expectTrue(e.blockedEdits() == blocked, "折段不算被拒的编辑");
@@ -13668,7 +13619,7 @@ int main() {
         EditorEngine e97;
         expectTrue(e97.init({cjkPath, mnPath, latinPath}), "引擎初始化（占位序号）");
         e97.setConfig(c97);
-        e97.setDocument(doc::makeTextDoc({U"甲"}), StyleSheet{});
+        openDoc(e97, doc::makeTextDoc({U"甲"}));
         expectTrue(e97.insertControlAndRender(makeControlSpec("checkBox"), "一"), "插第一个控件");
         expectTrue(e97.insertControlAndRender(makeControlSpec("text"), "二"), "紧接着插第二个控件");
 
@@ -13766,7 +13717,7 @@ int main() {
         std::u32string body98;
         for (int k = 0; k < 6; ++k) body98 += U"一二三四五六七八九十";
         for (int i = 0; i < 40; ++i) paras98.push_back(body98);
-        a98.setDocument(doc::makeTextDoc(paras98), StyleSheet{});
+        openDoc(a98, doc::makeTextDoc(paras98));
         a98.relayout();
         const size_t lines_wide98 = a98.layout().lines.size();
 

@@ -173,17 +173,6 @@ public:
     const CellIndex& cellIndex() const { return projection_.structure.cells_index; }
 
     /**
-     * 文档装载：直接装入一份修订，不再经过模型树。
-     *
-     * 装载会复位光标、作废页缓存并整篇标脏。修订的节点身份原样保留，调用方随后可用
-     * document() / saveDocument() 取回。
-     *
-     * @param doc 修订
-     * @param sheet 样式表
-     */
-    void setDocument(doc::Doc doc, const StyleSheet& sheet = {});
-
-    /**
      * 换一份文档，可选把光标搬回原位。
      *
      * 换文档会把光标归零。但重建同一份文本的树（改控件定义、改只读标记）时光标不该动；

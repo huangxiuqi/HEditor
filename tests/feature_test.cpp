@@ -18,6 +18,7 @@
 #include "core/layout/layout.h"
 #include "core/utils/units.h"
 #include "hit_probe.h"
+#include "support/expect.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
@@ -25,26 +26,13 @@
 
 using namespace heditor;
 using testprobe::hitAt;
+using testutil::expectNear;
+using testutil::expectTrue;
+using testutil::g_checks;
+using testutil::g_failures;
+using testutil::openDoc;
 
 namespace {
-
-int g_checks = 0;
-int g_failures = 0;
-
-/**
- * 记一条断言。
- * @param cond 成立条件
- * @param what 说明
- */
-void expectTrue(bool cond, const std::string& what) {
-    ++g_checks;
-    if (cond) {
-        std::printf("  [PASS] %s\n", what.c_str());
-        return;
-    }
-    ++g_failures;
-    std::printf("  [FAIL] %s\n", what.c_str());
-}
 
 /**
  * 拼路径。
@@ -138,7 +126,7 @@ int main() {
     // 1 双击选词
     std::printf("\n[1] 双击选词\n");
     {
-        e.setDocument(makeDoc({"患者主诉：反复心悸三天，加重一天。"}));
+        openDoc(e, makeDoc({"患者主诉：反复心悸三天，加重一天。"}));
         e.relayout();
         // "患者主诉：反复心悸三天" —— 心在第 7 位、悸在第 8 位。
         e.setCaretAtFlowPlain(9);
@@ -154,7 +142,7 @@ int main() {
         expectTrue(e.selectWordAtPt(c2.x, c2.y), "双击落在逗号上");
         expectTrue(selectedText(e) == "，", "标点自成一类（实际「" + selectedText(e) + "」）");
         // 空段落没有可选内容：返回假，宿主据此退回落光标。
-        e.setDocument(makeDoc({"", ""}));
+        openDoc(e, makeDoc({"", ""}));
         e.relayout();
         e.setCaretAtFlowPlain(1);
         const Point c3 = caretCenter(e, nullptr);
@@ -164,7 +152,7 @@ int main() {
     // 2 三击选段
     std::printf("\n[2] 三击选段\n");
     {
-        e.setDocument(makeDoc({"第一段文字内容", "第二段文字"}));
+        openDoc(e, makeDoc({"第一段文字内容", "第二段文字"}));
         e.relayout();
         e.setCaretAtFlowPlain(4);
         const Point c = caretCenter(e, nullptr);
@@ -175,7 +163,7 @@ int main() {
     // 3 水印
     std::printf("\n[3] 水印\n");
     {
-        e.setDocument(makeDoc({"正文一段"}));
+        openDoc(e, makeDoc({"正文一段"}));
         e.relayout();
         WatermarkSpec w;
         w.enabled = true;
@@ -200,7 +188,7 @@ int main() {
     // 4 表格列宽与行高
     std::printf("\n[4] 表格列宽与行高\n");
     {
-        e.setDocument(makeDoc({"表格前一段"}));
+        openDoc(e, makeDoc({"表格前一段"}));
         e.relayout();
         e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "插入 2x2 表格");
@@ -319,7 +307,7 @@ int main() {
     // 5 拖拽移动
     std::printf("\n[5] 拖拽移动选区与图片\n");
     {
-        e.setDocument(makeDoc({"abcdefghij"}));
+        openDoc(e, makeDoc({"abcdefghij"}));
         e.relayout();
         // 目标点先取：段首那个字的位置。
         e.setCaretAtFlowPlain(1);
@@ -424,7 +412,7 @@ int main() {
     {
         std::string long_line;
         for (int i = 0; i < 40; ++i) long_line += "文字内容";
-        e.setDocument(makeDoc({long_line, "第二段", "第三段"}));
+        openDoc(e, makeDoc({long_line, "第二段", "第三段"}));
         e.relayout();
 
         std::vector<uint8_t> px(4u * 4u * 4u, 200);
@@ -648,7 +636,7 @@ int main() {
     std::printf("\n[5] Position 往返\n");
     {
         // 普通位置：同一个流位置原样读回。
-        e.setDocument(makeDoc({"甲乙丙丁"}));
+        openDoc(e, makeDoc({"甲乙丙丁"}));
         e.relayout();
         e.setCaretAtFlowPlain(3);
         const FlowPos f0 = e.caretFlowPos();
@@ -658,7 +646,7 @@ int main() {
         // 折行处：同一个流位置带两个行别，两条都要原样读回，而且画在不同的行上。
         std::string long_text;
         for (int i = 0; i < 40; ++i) long_text += "折行";
-        e.setDocument(makeDoc({long_text}));
+        openDoc(e, makeDoc({long_text}));
         e.relayout();
         int wrap_cp = -1;
         for (const LineBox& lb : e.layout().lines) {
@@ -686,7 +674,7 @@ int main() {
         }
 
         // 段间空隙：格边界那几位不是可停位置，归一化到下一段的段首。
-        e.setDocument(makeDoc({"表前"}));
+        openDoc(e, makeDoc({"表前"}));
         e.relayout();
         e.setCaretAtFlowPlain(1);
         expectTrue(e.insertTableAndRender(2, 2, false), "空隙：先插一张表");
@@ -730,7 +718,7 @@ int main() {
         ControlSpec inner;
         inner.key = "inner";
         inner.controlType = "text";
-        e.setDocument(makeDoc({"甲乙丙丁"}));
+        openDoc(e, makeDoc({"甲乙丙丁"}));
         e.relayout();
         e.setCaretAtFlowPlain(3);
         expectTrue(e.insertControlAndRender(inner, "张三"), "等价：先插一个控件");
@@ -766,7 +754,7 @@ int main() {
         }
 
         // 拖选：anchor 不动，焦点端两条入口给出同一个选区。
-        e.setDocument(makeDoc({"甲乙丙丁戊己庚辛"}));
+        openDoc(e, makeDoc({"甲乙丙丁戊己庚辛"}));
         e.relayout();
         e.setCaretAtPosition(Position{1, 0});
         const TextSelection drag_anchor = e.selectionPositions();
@@ -847,7 +835,7 @@ int main() {
             saved.ok ? doc::deserialize(saved.text, &doc) : doc::DeserializeResult{};
         expectTrue(opened.ok, "修订直接装载：先能反序列化一份修订");
         if (opened.ok) {
-            e.setDocument(std::move(doc));
+            openDoc(e, std::move(doc));
             const doc::SerializeResult again = e.saveDocument();
             expectTrue(again.ok && again.text == saved.text, "修订直接装载：保存文本与装载前一致");
         }

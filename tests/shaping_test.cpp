@@ -23,6 +23,7 @@
 #include "core/utils/units.h"
 #include "core/utils/utf8.h"
 #include "fixtures/doc_fixtures.h"
+#include "support/expect.h"
 
 #include <hb.h>
 
@@ -31,35 +32,13 @@
 #endif
 
 using namespace heditor;
+using testutil::expectNear;
+using testutil::expectTrue;
+using testutil::g_checks;
+using testutil::g_failures;
+using testutil::openDoc;
 
 namespace {
-
-int g_failures = 0;
-int g_checks = 0;
-
-void expectTrue(bool cond, const std::string& what) {
-    ++g_checks;
-    if (cond) {
-        std::printf("  [PASS] %s\n", what.c_str());
-    } else {
-        ++g_failures;
-        std::printf("  [FAIL] %s\n", what.c_str());
-    }
-}
-
-template <typename A, typename B>
-void expectNear(A a, B b, double tol, const std::string& what) {
-    ++g_checks;
-    const double diff = std::fabs(static_cast<double>(a) - static_cast<double>(b));
-    if (diff <= tol) {
-        std::printf("  [PASS] %s   (%.4f ≈ %.4f)\n", what.c_str(), static_cast<double>(a),
-                    static_cast<double>(b));
-    } else {
-        ++g_failures;
-        std::printf("  [FAIL] %s   期望 %.4f，实际 %.4f（偏差 %.4f > %.4f）\n", what.c_str(),
-                    static_cast<double>(b), static_cast<double>(a), diff, tol);
-    }
-}
 
 std::string joinPath(const std::string& dir, const std::string& name) {
     if (dir.empty()) return name;
@@ -150,7 +129,8 @@ doc::Doc docFromBlocks(const std::vector<BlockSpec>& blocks) {
         mark.marks = base;
         section_kids.push_back(doc::makeNode(next++, NodeKind::ParagraphMark, std::move(mark), {}));
     }
-    doc::Ref section = doc::makeNode(next++, NodeKind::Section, {}, std::move(section_kids));
+    doc::Ref section =
+        doc::makeNode(next++, NodeKind::Section, SectionSpec{}, std::move(section_kids));
     doc::Ref root = doc::makeNode(next++, NodeKind::Document, {}, {std::move(section)});
     return doc::adopt(std::move(root), next);
 }
@@ -407,7 +387,7 @@ int main() {
     {
         EditorEngine engine;
         expectTrue(engine.init({cjkPath, mnPath, latinPath}), "引擎初始化（加载三个字体）");
-        engine.setDocument(docFromBlocks(fixtures::sampleDocument(0, 1, 2)));
+        openDoc(engine, docFromBlocks(fixtures::sampleDocument(0, 1, 2)));
         engine.relayout();
         const LayoutResult& r = engine.layout();
         std::printf("     pages=%d glyphs=%d lines/cols=%d clusters=%d shape=%.2fms\n",
@@ -509,8 +489,8 @@ int main() {
         expectTrue(eOff.init({cjkPath, mnPath, latinPath}), "引擎初始化（三个字体）");
         expectTrue(eOn.init({cjkPath, mnPath, latinPath}), "引擎初始化（三个字体）");
 
-        eOff.setDocument(docFromBlocks({fixtures::mixedParagraphBlock(cjk)}));        // 不回退
-        eOn.setDocument(docFromBlocks({fixtures::mixedParagraphBlock(cjk, latin)}));  // 回退到拉丁
+        openDoc(eOff, docFromBlocks({fixtures::mixedParagraphBlock(cjk)}));        // 不回退
+        openDoc(eOn, docFromBlocks({fixtures::mixedParagraphBlock(cjk, latin)}));  // 回退到拉丁
         eOff.relayout();
         eOn.relayout();
 
@@ -588,7 +568,7 @@ int main() {
         b.language = "mn";
         b.setText(kMongol_word);
         const std::string word = b.textUtf8();
-        e.setDocument(docFromBlocks({b}));
+        openDoc(e, docFromBlocks({b}));
         e.relayout();
 
         const LayoutResult& r = e.layout();

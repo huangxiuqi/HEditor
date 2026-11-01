@@ -1207,7 +1207,7 @@ int main(int argc, char** argv) {
     EngineConfig cfg;
     cfg.density = 1.5f;
     eng.setConfig(cfg);
-    eng.setDocument(d, sheet);
+    eng.replaceDocument(d, sheet, false);
     eng.relayout();
 
     // 投影产物单跑一次拿全：project() 不给 blocks 参数时整份产物都装在返回值里。
