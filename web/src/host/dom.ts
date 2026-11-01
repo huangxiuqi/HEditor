@@ -59,6 +59,18 @@ export interface EngineLink {
   read(name: string, args?: Args): any;
 
   /**
+   * 读命令，取引擎此刻的值（一次往返）。
+   *
+   * 与 read 的分工：read 读主线程镜像，可能是上一次状态推送时的；公开面的读方法承诺
+   *   返回时是这一趟请求的值，所以走这条。postMessage 保序，因此它一定排在之前发出的
+   *   写命令之后处理 —— 写完立刻读，读到的是那次写之后的状态。
+   * @param name 读命令名
+   * @param args 参数
+   * @returns 引擎那一刻的值
+   */
+  fresh(name: string, args?: Args): Promise<any>;
+
+  /**
    * 写命令的引擎那一步（不含收尾）；返回"有没有改动"。
    * @param name 写命令名
    * @param args 参数

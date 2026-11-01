@@ -24,7 +24,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       await TYPE('字');
       await H.flush();
       const typed = D.blitStats();
-      const g = H.geometry();
+      const g = await H.geometry();
       return {
         idle: { px: idle.px, pages: idle.pages },
         typed: { px: typed.px, pages: typed.pages },
@@ -62,7 +62,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
       await TYPE('字');
       await H.flush();
       const b = D.blitStats();
-      const g = H.geometry();
+      const g = await H.geometry();
       const st = D.editStats() || {};
       return { px: b.px, pages: b.pages, pagePx: g.page.w * g.page.h,
                relaidLines: st.relaidLines, wasFull: st.layoutWasFull };
@@ -253,7 +253,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
         const c = CARET();
         const f = FRAME().getBoundingClientRect();
         return { flow: c.flow, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
-                 frame: { left: f.left, top: f.top }, dpr: H.geometry().dpr,
+                 frame: { left: f.left, top: f.top }, dpr: (await H.geometry()).dpr,
                  zoom: H.config().zoom };
       `);
       check('设备像素比真的是 2', Math.abs(at.dpr - 2) < 0.01, `dpr=${at.dpr}`);
@@ -292,7 +292,7 @@ test.describe('上屏：脏区、设备像素比、缩放', () => {
         const c = CARET();
         const f = FRAME().getBoundingClientRect();
         return { flow: c.flow, rect: { x: c.x, y: c.y, w: c.w, h: c.h },
-                 frame: { left: f.left, top: f.top }, dpr: H.geometry().dpr,
+                 frame: { left: f.left, top: f.top }, dpr: (await H.geometry()).dpr,
                  zoom: H.config().zoom };
       `);
       check('缩放真的落在 1.25', Math.abs(at.zoom - 1.25) < 0.01, `zoom=${at.zoom}`);

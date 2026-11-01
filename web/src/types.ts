@@ -2116,19 +2116,24 @@ export interface Editor {
 
   /**
    * 整篇文本（段间 \n）。
+   * @returns 整篇文本
    */
-  text(): string;
+  text(): Promise<string>;
 
   /**
    * 第 i 段的文本；越界返回空串。
+   *
+   * 段内不含换行：段与段之间的分界只由 paragraphs 与流位置表达。
    * @param i 段号（0 起）
+   * @returns 这一段的文本
    */
-  paragraph(i: number): string;
+  paragraph(i: number): Promise<string>;
 
   /**
    * 整篇分段。
+   * @returns 每一段的文本
    */
-  paragraphs(): string[];
+  paragraphs(): Promise<string[]>;
 
   /**
    * 序列化成 JSON 文本。
@@ -2149,10 +2154,11 @@ export interface Editor {
   addFont(...sources: Array<FontInput | FontInput[]>): Promise<FontInfo[]>;
 
   /**
-   * 已注册的字体清单（同步读）。名字由字体文件自己报，工具栏照它建下拉框就行，
+   * 已注册的字体清单。名字由字体文件自己报，工具栏照它建下拉框就行，
    *   不要另抄一份"下标 → 名字"。
+   * @returns 已注册的字体（带下标、族名与角色）
    */
-  fonts(): FontInfo[];
+  fonts(): Promise<FontInfo[]>;
 
   /**
    * 在指定位置插入一段文本（模板填充），进撤销栈。
@@ -2270,6 +2276,7 @@ export interface Editor {
    * 把表格现状摊成一张属性表单（表 / 行 / 格三层字段放在一起）。
    *
    * 宽度与行高的"自动"在面板上写 0 而不是 -1：用户不该看到负的磅值。
+   *   与 describeControl 同类：纯数据，保持同步。
    * @param state 表格现状（tableState() 的那一份）
    * @param opts 标签替换表
    * @returns 字段表；不在表格里时 inTable 为假、字段为空
@@ -2531,9 +2538,9 @@ export interface Editor {
 
   /**
    * 当前光标。
-   * @returns 位置、页号与页内矩形（同步读镜像）
+   * @returns 位置、页号与页内矩形
    */
-  caret(): Caret;
+  caret(): Promise<Caret>;
 
   /**
    * 程序化定位，并把光标滚进视野。
@@ -2576,9 +2583,9 @@ export interface Editor {
 
   /**
    * 当前选区。
-   * @returns 两端位置与每页矩形（同步读镜像）
+   * @returns 两端位置与每页矩形
    */
-  selection(): Selection;
+  selection(): Promise<Selection>;
 
   // 控件（表单）
 
@@ -2632,7 +2639,7 @@ export interface Editor {
    *   算在内 —— 它们就是流里的文字；图片这类原子不产字符。
    * @returns chars 是全部码点，words 是非空白码点
    */
-  counts(): { chars: number; words: number };
+  counts(): Promise<{ chars: number; words: number }>;
 
   /**
    * 控件清单。
@@ -2645,6 +2652,8 @@ export interface Editor {
    *
    * 给哪些项、每项是什么种类、当前值是什么，全按控件类型算 —— 宿主只负责画。
    *   这是纯数据，不读写文档；现读一份随参数给进来，面板显示的就是菜单看到的那一拍。
+   *   不读引擎，所以与另外几个读方法不同，它保持同步：同步 UI 工厂（面板、菜单）要能
+   *   直接用它建元素，包一层 Promise 只换到"看起来一致"。
    * @param control 控件现状（form() 的一项）
    * @param opts 标签替换表
    * @returns 字段表（不认识类型时只有行为那几项）
@@ -2667,9 +2676,9 @@ export interface Editor {
 
   /**
    * 视口与页度量。
-   * @returns 页宽高、间隙、页数、窗口（同步读镜像）
+   * @returns 页宽高、间隙、页数、窗口
    */
-  geometry(): Geometry;
+  geometry(): Promise<Geometry>;
 
   /**
    * 滚到某页或某个纵向位置（CSS 像素）。
@@ -2697,6 +2706,7 @@ export interface Editor {
    *
    * 边距与宽高按厘米给值（人按厘米想页边距），折回磅在 applyPageSetupForm 里做。
    *   纸张不是自定义时，宽高两项带 disabled —— 宿主按纸张字段的变化再开一次。
+   *   读的是库自己的配置影子，与 describeControl 同类：保持同步。
    * @param opts 标签替换表
    * @returns 字段表与面板标题
    */

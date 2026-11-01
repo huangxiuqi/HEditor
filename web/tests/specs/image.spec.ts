@@ -35,7 +35,7 @@ test.describe('插入图片', () => {
         // 图右侧 40 磅处是正文（同一个行盒里的字）
         tx: q.x + q.w + 40, ty: q.y + q.h / 2,
         digest0: await PIXH(),
-        caret0: H.caret().flow,
+        caret0: (await H.caret()).flow,
       };`);
 
     const at = (xPt: number, yPt: number) => ({
@@ -51,7 +51,7 @@ test.describe('插入图片', () => {
 
     await click(geo.cx, geo.cy);
     const afterImage = await p.read<any>(`
-      return { digest: await PIXH(), caret: H.caret().flow };`);
+      return { digest: await PIXH(), caret: (await H.caret()).flow };`);
     check('★ 点图片：拖拽框画出来了（帧变了）', afterImage.digest !== geo.digest0,
           geo.digest0 + ' → ' + afterImage.digest);
     check('★ 点图片不落光标', afterImage.caret === geo.caret0,
@@ -75,7 +75,7 @@ test.describe('插入图片', () => {
 
     await click(geo.tx, geo.ty);
     const afterText = await p.read<any>(`
-      return { digest: await PIXH(), caret: H.caret().flow };`);
+      return { digest: await PIXH(), caret: (await H.caret()).flow };`);
     check('★ 点正文：光标移过去了（图片没把这一下吞掉）', afterText.caret !== geo.caret0,
           afterText.caret + ' vs ' + geo.caret0);
     check('★ 点正文之后拖拽框消失（帧回到没有框的样子）',
@@ -198,7 +198,7 @@ test.describe('插入图片', () => {
       const q = box.rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h, w0: box.w,
-               caret0: H.caret().flow };
+               caret0: (await H.caret()).flow };
     `);
     const at = (xPt: number, yPt: number) => ({
       x: geo.left + xPt * geo.zoom * geo.sx,
@@ -238,7 +238,7 @@ test.describe('插入图片', () => {
       await H.undo();
       await H.flush();
       const b = (await H.images())[0];
-      return { w: b.w, caret: H.caret().flow };`);
+      return { w: b.w, caret: (await H.caret()).flow };`);
     check('★ 一次撤销回到拖动之前的尺寸', Math.abs(undone.w - geo.w0) < 0.01,
           undone.w + ' / 期望 ' + geo.w0);
     check('★ 撤销之后光标没有被甩到文档开头', undone.caret === geo.caret0,
@@ -262,7 +262,7 @@ test.describe('插入图片', () => {
       const q = box.rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h, w0: box.w,
-               caretVisible0: H.caret().visible };`);
+               caretVisible0: (await H.caret()).visible };`);
     check('前置：大图插进来了', geo.qw > 100 && geo.qh > 100, JSON.stringify(geo));
     check('前置：插完图光标是可见的', geo.caretVisible0 === true, String(geo.caretVisible0));
 
@@ -291,7 +291,7 @@ test.describe('插入图片', () => {
     await p.page.mouse.click(center.x, center.y);
     await p.page.waitForTimeout(150);
     const selected = await p.read<any>(`
-      return { visible: H.caret().visible, sel: H.caret().flow };`);
+      return { visible: (await H.caret()).visible, sel: (await H.caret()).flow };`);
     // 光标那条竖线正落在图的右边线上，留着只会盖住把手 —— 选中图片时不画。
     check('★ 选中图片时不画文本光标', selected.visible === false, String(selected.visible));
 
@@ -333,7 +333,7 @@ test.describe('插入图片', () => {
       await H.flush();
       await D.stopBlink();
       const box = (await H.images())[0];
-      const c = H.caret();
+      const c = await H.caret();
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       const q = box.rects[0];
@@ -400,7 +400,7 @@ test.describe('插入图片', () => {
       // 光标进第一格，插一张"按版心宽度"的大图（宿主就是这么算的）：版心比格宽得多。
       await e.setCaret(9);
       await e.flush();
-      const g = e.geometry();
+      const g = await e.geometry();
       const page = e.config().page;
       const textW = g.page.w * 0.75 - page.margins.left - page.margins.right;
       const w = 400;
@@ -952,7 +952,7 @@ test.describe('图片拖动', () => {
       await H.flush();
       await D.stopBlink();
       const z = ZOOM();
-      const g = H.geometry();
+      const g = await H.geometry();
       const b = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
       return { pageW: g.page.w / z, pageH: g.page.h / z, w: b.w, h: b.h, r: b.rects[0],

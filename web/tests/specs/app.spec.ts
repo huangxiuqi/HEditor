@@ -55,7 +55,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       //   （比"按磅换算"可靠：缩放与 DPR 都在 clip 里算好了）。
       await H.setCaret(7);
       await H.flush();
-      const caret = H.caret();
+      const caret = await H.caret();
       const cpage = canvases[caret.page] || canvases[0];
       const cr = cpage.getBoundingClientRect();
       rightClick(cr.left + caret.rect.x + caret.rect.w * 0.5,
@@ -111,7 +111,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
 
       await H.setCaret(7);
       await H.flush();
-      const caret = H.caret();
+      const caret = await H.caret();
       const cpage = canvases[caret.page] || canvases[0];
       const cr = cpage.getBoundingClientRect();
       stage.dispatchEvent(
@@ -139,7 +139,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       );
       const keyInput = keyField ? keyField.querySelector('input') : null;
       const keyShown = keyInput ? keyInput.value : '';
-      const c0 = H.form()[0];
+      const c0 = (await H.form())[0];
       return { hasPropsItem, title, before, keyShown, key: c0 ? c0.key : '' };`);
 
     check(' 控件菜单里有「属性…」', r.hasPropsItem === true, String(r.hasPropsItem));

@@ -725,8 +725,12 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     ) as Promise<void>;
   };
 
-  function caretOf(l: EngineLink): Caret {
-    const st = l.read('editStats') ?? {};
+  /**
+   * 从一份 editStats 拼出光标：事件推送与公开面共用这一份。
+   * @param st 这一拍的账
+   * @returns 光标（位置、页号、页内矩形、可见）
+   */
+  function caretFrom(st: any): Caret {
     return {
       flow: st.caretFlow ?? 0,
       page: st.caretPage ?? 0,
@@ -735,19 +739,32 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     };
   }
 
-  function selectionOf(l: EngineLink): Selection {
-    const raw = (l.read('selectionReport') ?? {}) as {
-      anchor?: number;
-      focus?: number;
-      empty?: boolean;
-      rects?: Array<{ page?: number; x?: number; y?: number; w?: number; h?: number }>;
-      cells?: {
-        table?: number;
-        rows?: [number, number];
-        cols?: [number, number];
-        focus?: [number, number];
-      } | null;
-    };
+  /**
+   * 事件推送那一半：从镜像拼光标。
+   * @param l 引擎通道
+   * @returns 光标
+   */
+  function caretOf(l: EngineLink): Caret {
+    return caretFrom(l.read('editStats') ?? {});
+  }
+
+  /**
+   * 从一份 selectionReport 拼选区。
+   * @param raw 引擎报的选区
+   * @returns 两端流位置与每页矩形
+   */
+  function selectionFrom(raw: {
+    anchor?: number;
+    focus?: number;
+    empty?: boolean;
+    rects?: Array<{ page?: number; x?: number; y?: number; w?: number; h?: number }>;
+    cells?: {
+      table?: number;
+      rows?: [number, number];
+      cols?: [number, number];
+      focus?: [number, number];
+    } | null;
+  }): Selection {
     // 引擎给的是磅（selectionReport 取 selectionRectsVisible，字段名 r_pt），直接透传。
     //   在这里再按 dpr 除一次就既不是磅也不是 CSS 像素；而 DPR=1 下那次除法是恒等，
     //   判据看不见，只在 2x 屏上让选区矩形缩成一半。
@@ -772,6 +789,15 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     return { anchor: raw.anchor ?? 0, focus: raw.focus ?? 0, empty: !!raw.empty, rects, cells };
   }
 
+  /**
+   * 事件推送那一半：从镜像拼选区。
+   * @param l 引擎通道
+   * @returns 选区
+   */
+  function selectionOf(l: EngineLink): Selection {
+    return selectionFrom((l.read('selectionReport') ?? {}) as never);
+  }
+
   const editor: Editor = {
     // 内容
 
@@ -794,14 +820,14 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       await edit('textDoc', { text: String(text ?? ''), repeat });
     },
 
-    text() {
+    async text() {
       alive();
-      return String(link.read('textAll') ?? '');
+      return String((await link.fresh('textAll')) ?? '');
     },
 
-    paragraph(i) {
+    async paragraph(i) {
       alive();
-      return String(link.read('text', { i }) ?? '');
+      return String((await link.fresh('text', { i })) ?? '');
     },
 
     toggleFormat(field) {
@@ -828,16 +854,19 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       });
     },
 
-    counts() {
+    async counts() {
       alive();
-      // 两个数都在每一拍推过来的 stats 里：读它不额外往返，也不必把全文搬到主线程。
-      const st = (link.read('editStats') ?? {}) as { docCodepoints?: number; wordCount?: number };
+      // 两个数都在 editStats 里，不必把全文搬到主线程数一遍。
+      const st = ((await link.fresh('editStats')) ?? {}) as {
+        docCodepoints?: number;
+        wordCount?: number;
+      };
       return { chars: Number(st.docCodepoints ?? 0), words: Number(st.wordCount ?? 0) };
     },
 
-    paragraphs() {
+    async paragraphs() {
       alive();
-      return String(link.read('textAll') ?? '').split('\n');
+      return String((await link.fresh('textAll')) ?? '').split('\n');
     },
 
     async save() {
@@ -857,7 +886,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       await Promise.resolve(link.settle('addFont'));
       // 回哪几份由"这一次交出去的地址或文件名"对回来：引擎只认自己装了什么，
       //   而清单里那一条正是它。重复注册同一份时对回来的是既有那一条 —— 那正是想要的。
-      const list = editor.fonts();
+      const list = await editor.fonts();
       const out: FontInfo[] = [];
       for (const e of entries) {
         const key = String(e.name || e.url || '').split('/').pop()!.split('?')[0];
@@ -868,9 +897,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       return out;
     },
 
-    fonts() {
+    async fonts() {
       alive();
-      const raw = link.read('fontList');
+      const raw = await link.fresh('fontList');
       return (Array.isArray(raw) ? raw : []) as FontInfo[];
     },
 
@@ -1268,9 +1297,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     // 光标与选区
 
-    caret() {
+    async caret() {
       alive();
-      return caretOf(link);
+      return caretFrom((await link.fresh('editStats')) ?? {});
     },
 
     async setCaret(flow, o?: SetCaretOptions) {
@@ -1332,9 +1361,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       dom.focus();
     },
 
-    selection() {
+    async selection() {
       alive();
-      return selectionOf(link);
+      return selectionFrom(((await link.fresh('selectionReport')) ?? {}) as never);
     },
 
     // 控件
@@ -1431,9 +1460,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     // 视图
 
-    geometry(): Geometry {
+    async geometry(): Promise<Geometry> {
       alive();
-      const g = link.geom();
+      const g = (await link.fresh('viewGeometry')) as ReturnType<EngineLink['geom']>;
       const dpr = g.dpr || 1;
       const pages = Math.max(1, Math.round(g.totalPages));
       return {
@@ -1449,7 +1478,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async scrollTo(target) {
       alive();
-      const g = this.geometry();
+      const g = await this.geometry();
       const y = target.y ?? (target.page ?? 0) * (g.page.h + g.gap);
       const scroller =
         stageOf(opts.container) ?? opts.container;

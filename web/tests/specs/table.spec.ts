@@ -45,7 +45,7 @@ test.describe('表格：跨页切片', () => {
       const at = async (flow) => {
         await e.setCaret(flow);
         await e.flush();
-        const c = e.caret();
+        const c = await e.caret();
         // caret().rect 是设备像素，换成磅再送进 diag.hit。
         return { page: c.page, x: c.rect.x / Z, y: c.rect.y / Z };
       };
@@ -65,10 +65,10 @@ test.describe('表格：跨页切片', () => {
       // 端到端：真的点一下，光标要跟着走。
       await D.clickAt({ x: (c1.x + 40) * Z, y: yDoc * Z });
       await e.flush();
-      const after = e.caret();
+      const after = await e.caret();
       return { c1, c2, row1, page, localY, yDoc, hits,
                after: { flow: after.flow, page: after.page },
-               pages: e.geometry().pages };`);
+               pages: (await e.geometry()).pages };`);
 
     check('前提：表格确实跨页了', r.pages >= 2, `${r.pages} 页`);
     check('前提：第二页那一片在行 1 的上面（点的确实是续排片段）', r.localY < r.row1.y,
@@ -92,7 +92,7 @@ test.describe('表格：跨页切片', () => {
       await e.flush();
       const sel = SEL();
       return { rects: sel.rects, pages: sel.rects.map((x) => x.page),
-               empty: sel.empty, text: e.paragraph(2) };`);
+               empty: sel.empty, text: await e.paragraph(2) };`);
     // 空格子的选区在流里是一对相等的端点（selection().empty 因此是 true），
     //   但整格反白照样要画满 —— 这一条判的就是"别拿 empty 当'没有选区'"。
     check('前提：选的是那个空格子（它没有内容）', r.text === '', JSON.stringify(r.text));
@@ -144,7 +144,7 @@ test.describe('表格：跨页切片', () => {
     const r = await p.read<any>(`
       await H.flush();
       const st = await H.tableState();
-      const sel = H.selection();
+      const sel = await H.selection();
       const c = CARET();
       return { cells: st.selCells, caret: c, range: sel.cells,
                selRow: st.cellRow, selCol: st.cellCol,
@@ -171,7 +171,7 @@ test.describe('表格：跨页切片', () => {
     const text = await p.read<any>(`
       await H.select(1, 2);
       await H.flush();
-      const sel = H.selection();
+      const sel = await H.selection();
       return { range: sel.cells, empty: sel.empty };`);
     check('反向：文字选区没有整格矩形（有字被选中，但不是整格）',
           text.range === null && text.empty === false,
@@ -192,13 +192,13 @@ test.describe('表格：跨页切片', () => {
                    '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十' +
                    '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十');
       await e.flush();
-      const text = e.paragraph(1);
+      const text = await e.paragraph(1);
       const cp = Array.from(text).length;
       // 这一格起于 7，九十个字排完停在 97（格内那枚标记之前）。
       const at = async (flow) => {
         await e.setCaret(flow);
         await e.flush();
-        const c = e.caret();
+        const c = await e.caret();
         return { page: c.page, x: c.rect.x, y: c.rect.y };
       };
       const head = await at(7);
@@ -221,7 +221,7 @@ test.describe('表格：跨页切片', () => {
       };
       const inkFirst = ink(head.y, 20);
       const inkSecond = ink(tail.y, 20);
-      const pages = e.geometry().pages;
+      const pages = (await e.geometry()).pages;
       const audits = [];
       for (let pg = 0; pg < pages; pg++) audits.push((await D.auditPage(pg)).diff);
       return { head, tail, inkFirst, inkSecond, pages, audits, cp };`);
@@ -252,17 +252,17 @@ test.describe('表格：跨页切片', () => {
         await e.splitParagraph();
       }
       await e.flush();
-      const n = e.paragraphs().length;
+      const n = (await e.paragraphs()).length;
       // 三行第一格的起点（这张 3x2 打满 20 行之后的固定版式）：7、188、196。
       const ys = [];
       for (const flow of [7, 188, 196]) {
         await e.setCaret(flow);
         await e.flush();
-        const c = e.caret();
+        const c = await e.caret();
         ys.push({ flow, page: c.page, y: c.rect.y });
       }
       const layoutDiff = (await D.auditLayout()).diff;
-      const pages = e.geometry().pages;
+      const pages = (await e.geometry()).pages;
       await e.configure({ pageMode: 'paged' });
       return { ys, layoutDiff, pages, n };`);
     check('三行的首行位置严格递增（表没有塌回带顶）',
@@ -286,7 +286,7 @@ test.describe('表格：跨页切片', () => {
       for (const flow of [2210, 2213, 2218, 2221, 2224]) {
         await e.setCaret(flow);
         await e.flush();
-        const c = e.caret();
+        const c = await e.caret();
         spots.push({ flow, page: c.page, x: c.rect.x, y: c.rect.y });
       }
       // 光标挪走再数墨：帧里那一条竖线会盖住采样区。
@@ -312,11 +312,11 @@ test.describe('表格：跨页切片', () => {
       };
       return {
         spots: spots.map((s) => ({ ...s, ink: ink(s) })),
-        pages: e.geometry().pages,
+        pages: (await e.geometry()).pages,
         // 每一页的位图都要与从零光栅相同（标记漏画时这一步也会红）。
         audits: await (async () => {
           const out = [];
-          const n = e.geometry().pages;
+          const n = (await e.geometry()).pages;
           for (let pg = 0; pg < n; pg++) out.push((await D.auditPage(pg)).diff);
           return out;
         })(),
@@ -343,7 +343,7 @@ test.describe('表格：跨页切片', () => {
       const e = ${D};
       const LONG_TEXT = ${JSON.stringify(LONG)};
       ${BUILD}
-      const pages = e.geometry().pages;
+      const pages = (await e.geometry()).pages;
       const digests = [];
       for (let pg = 0; pg < pages; pg++) digests.push(await D.auditPage(pg));
       await D.stopBlink();
@@ -353,7 +353,7 @@ test.describe('表格：跨页切片', () => {
       await e.configure({ pageMode: 'paged', zoom: 1 });
       await e.flush();
       const after = await PIXH();
-      const text = e.text();
+      const text = await e.text();
       return { pages, digests, before, after, textLen: Array.from(text).length,
                layoutDiff: (await D.auditLayout()).diff };`);
     check('跨页的表至少两页', r.pages >= 2, String(r.pages));
@@ -387,7 +387,7 @@ test.describe('表格：跨页切片', () => {
       return { left: rect.left, top: rect.top, sx: rect.width / cv.width,
                sy: rect.height / cv.height, zoom: ZOOM(),
                qx: q.x, qy: q.y, qw: q.w, qh: q.h,
-               flag: !!H.form()[0].value.flag,
+               flag: !!(await H.form())[0].value.flag,
                cells: (await H.tableState()).selCells };`);
     check('前置：控件在格里且有矩形', geo.qw > 0 && geo.cells === 0, JSON.stringify(geo));
 
@@ -404,8 +404,8 @@ test.describe('表格：跨页切片', () => {
     const after = await p.read<any>(`
       const e = ${D};
       const ts = await H.tableState();
-      return { flag: !!H.form()[0].value.flag, cells: ts.selCells,
-               sel: H.selection().empty, text: e.text() };`);
+      return { flag: !!(await H.form())[0].value.flag, cells: ts.selCells,
+               sel: (await H.selection()).empty, text: await e.text() };`);
     check('★ 连点三次没有把整格选中（第三下落在控件上）', after.cells === 0,
           JSON.stringify(after));
     check('★ 三次切换一次不落（单选从关到开、关、再开）', after.flag === true,
@@ -458,8 +458,8 @@ test.describe('表格：跨页切片', () => {
       };
       const below = inkIn(q.x, q.y + q.h, q.w + 60, 40);
       const other = inkIn(q.x + q.w + 80, q.y, 60, 30);
-      return { text: e.paragraph(1), otherText: e.paragraph(2), below, other,
-               pages: e.geometry().pages, layoutDiff: (await D.auditLayout()).diff };`);
+      return { text: await e.paragraph(1), otherText: await e.paragraph(2), below, other,
+               pages: (await e.geometry()).pages, layoutDiff: (await D.auditLayout()).diff };`);
     check('前提：格内那一段有图也有字', r.text.includes('戊己庚辛') && r.layoutDiff === 0,
           JSON.stringify({ text: r.text, diff: r.layoutDiff }));
     check('★ 图片下沿之下数得出墨（字真的画出来了）', r.below > 20, String(r.below));
@@ -531,7 +531,7 @@ test.describe('表格：跨页切片', () => {
       const page = await D.auditPage(0);
       return { tableWidth: ts0.widthPt, cols: ts0.cols, row: ts.row, cell2, cell2row2,
                img: { x: q.x, y: q.y, w: q.w, h: q.h },
-               text1: e.paragraph(1), text2: e.paragraph(2),
+               text1: await e.paragraph(1), text2: await e.paragraph(2),
                layoutDiff: lay.diff, firstLine: lay.first, pageDiff: page.diff,
                pageBox: page.box, pagePx: [page.w, page.h], zoom: Z,
                dirty: D.pagesWrittenThisFrame(), steps: first.length,
@@ -728,7 +728,7 @@ test.describe('表格拖拽', () => {
       await H.flush();
       const c = CARET();
       const z = ZOOM();
-      const docY = (c.page * Math.round(H.geometry().page.h) + c.y) / z;
+      const docY = (c.page * Math.round((await H.geometry()).page.h) + c.y) / z;
       const grid = await H.tableGrid(c.x / z, docY);
       const fr = FRAME().getBoundingClientRect();
       return { grid, z, left: fr.left, top: fr.top };`);

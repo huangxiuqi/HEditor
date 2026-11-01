@@ -47,7 +47,7 @@ test.describe('属性面板', () => {
       await H.setCaret(7);
       await H.flush();
       await D.stopBlink();
-      const c = H.caret();
+      const c = await H.caret();
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
@@ -193,7 +193,7 @@ test.describe('属性面板', () => {
 
   test('页面设置：宽高在固定纸张下置灰，选自定义之后可用，改完页宽跟着走', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const w0 = await p.read<number>(`return H.geometry().page.w;`);
+    const w0 = await p.read<number>(`return (await H.geometry()).page.w;`);
 
     // 页面设置的按钮在"视图"页签里，默认那一页看不见它 —— 按 DOM 直接点，与工具栏那半同一手法。
     await p.page.evaluate(() => {
@@ -215,8 +215,8 @@ test.describe('属性面板', () => {
     await panel.locator('[data-act="prop-apply"]').click();
 
     const w1 = await p.read<number>(`
-      ${UNTIL('Math.abs(H.geometry().page.w - 15 * 28.3465 * 4 / 3) < 2')}
-      return H.geometry().page.w;
+      ${UNTIL('Math.abs((await H.geometry()).page.w - 15 * 28.3465 * 4 / 3) < 2')}
+      return (await H.geometry()).page.w;
     `);
     check('★ 应用之后页宽按填的 15 厘米走',
       Math.abs(w1 - 15 * 28.3465 * 4 / 3) < 2, w0 + ' → ' + w1);
@@ -233,17 +233,17 @@ test.describe('属性面板', () => {
       });
       await H.flush();
       const saved = await H.save();
-      const wA5 = H.geometry().page.w;
+      const wA5 = (await H.geometry()).page.w;
       // 换掉内容再打开它：装载是"文档说了算"那条路，而配置影子里留的是上一次那张纸。
       await H.setText('一二三');
       await H.flush();
       await H.open(saved);
       await H.flush();
-      const after = { paper: H.config().page.paper, field: paperField(), w: H.geometry().page.w };
+      const after = { paper: H.config().page.paper, field: paperField(), w: (await H.geometry()).page.w };
       // 改缩放只改密度：纸张跟着回退的症状是"缩一下就变回默认那张"。
       await H.configure({ zoom: 1.2 });
       await H.flush();
-      const zoomed = { paper: H.config().page.paper, w: H.geometry().page.w };
+      const zoomed = { paper: H.config().page.paper, w: (await H.geometry()).page.w };
       return { wA5, after, zoomed };
     `);
     check('★ 打开之后面板报的是文档那张纸（A5）', r.after.field === 'A5', String(r.after.field));

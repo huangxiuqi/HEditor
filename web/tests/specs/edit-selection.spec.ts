@@ -171,7 +171,7 @@ test.describe('编辑面：选区与样式', () => {
     check('★ Shift+右 选中两个字（走真事件）',
               s19.empty === false && s19.focus === s19.anchor + 2, JSON.stringify(s19));
     await probe.read(key('测'));
-    const t19 = await probe.read('return H.paragraph(0);');
+    const t19 = await probe.read('return await H.paragraph(0);');
     check('★ 选中再打字 = 原文 − 选区 + 新字', t19 === '零一测四五六七八九十', t19);
     const r19 = await probe.read('return SEL();');
     check('★ 替换之后没有残选区（反向：不许留一条看不见的选区）', r19.empty === true,
@@ -199,7 +199,7 @@ test.describe('编辑面：选区与样式', () => {
     await load19();
     await selectTwo19();
     await probe.read(key('Backspace'));
-    const b19 = await probe.read('return H.paragraph(0);');
+    const b19 = await probe.read('return await H.paragraph(0);');
     check('★ 退格只删掉选中的两个字（不多吃一个字）', b19 === '零一四五六七八九十', b19);
 
     // (e) 反向一半：没有选区时退格照旧删一个字。
@@ -207,14 +207,14 @@ test.describe('编辑面：选区与样式', () => {
     await load19();
     await probe.read('await H.setCaret(4); return true;');
     await probe.read(key('Backspace'));
-    const b19b = await probe.read('return H.paragraph(0);');
+    const b19b = await probe.read('return await H.paragraph(0);');
     check('★ 空选区时退格照旧删一个字', b19b === '零一三四五六七八九十', b19b);
 
     // (f) 前删同理
     await load19();
     await selectTwo19();
     await probe.read(key('Delete'));
-    const d19 = await probe.read('return H.paragraph(0);');
+    const d19 = await probe.read('return await H.paragraph(0);');
     check('★ 前删也只删选区', d19 === '零一四五六七八九十', d19);
 
     // (g) 跨段：选区跨过段落标记，退格把两段并起来
@@ -576,7 +576,7 @@ test.describe('编辑面：选区与样式', () => {
       if (!(x >= 0 && y >= 0 && x < w && y < h)) return null;
       const i = (y * w + x) * 4;
       return [f[i], f[i + 1], f[i + 2], f[i + 3]];`;
-    const frameArea = await probe.read(`const g = H.geometry(); const p = D.pagePx();
+    const frameArea = await probe.read(`const g = await H.geometry(); const p = D.pagePx();
       return p.w * Math.max(1, g.window.count) * (p.h + p.gap);`);
 
     const defCaret = await probe.read('return H.config().caretStyle;');
@@ -980,7 +980,7 @@ test.describe('编辑面：拖拽搬运', () => {
     const width = await p.read<any>(`
       const bar = [...EL('.heditor-pages').children].find(
         (e) => e.tagName === 'DIV' && e.style.display === 'block');
-      const caretW = CARET().w / (H.geometry().dpr || 1);
+      const caretW = CARET().w / ((await H.geometry()).dpr || 1);
       return { bar: bar ? parseFloat(getComputedStyle(bar).width) : -1, caret: caretW };`);
     check('★ 落点竖条与编辑光标一样宽', Math.abs(width.bar - width.caret) <= 1,
           width.bar + ' vs ' + width.caret);
@@ -1103,17 +1103,17 @@ test.describe('编辑面：拖拽搬运', () => {
       st.scrollTop = 0;
       await new Promise((r) => requestAnimationFrame(r));
       const before = Math.round(st.scrollTop);
-      const wasVisible = H.caret().visible;
+      const wasVisible = (await H.caret()).visible;
       let events = 0;
       const off = H.on('caret', () => { ++events; });
       // 宿主 530 ms 翻一次相位：等一次翻转再留余量。
       await new Promise((r) => setTimeout(r, 800));
-      const nowVisible = H.caret().visible;
+      const nowVisible = (await H.caret()).visible;
       off();
       return {
         before, after: Math.round(st.scrollTop), events,
         flipped: wasVisible !== undefined && wasVisible !== nowVisible,
-        pages: H.geometry().pages,
+        pages: (await H.geometry()).pages,
       };`);
     check('前提：文档够长（多页）', r.pages >= 4, String(r.pages));
     check('前提：等到了相位翻转', r.flipped === true, '相位未翻转');
@@ -1139,10 +1139,10 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
       await H.flush();
       await H.select(1, 4);
       await H.flush();
-      const sel = H.selection();
-      const caret = H.caret();
+      const sel = await H.selection();
+      const caret = await H.caret();
       return { rects: sel.rects, caret: caret.rect, density: H.diag.stats().density,
-               dpr: H.geometry().dpr };`);
+               dpr: (await H.geometry()).dpr };`);
     check('前提：DPR 真的是 2', r.dpr === 2, String(r.dpr));
     check('前提：有选区矩形', Array.isArray(r.rects) && r.rects.length >= 1,
           JSON.stringify(r.rects));
@@ -1165,13 +1165,13 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
       await H.setText('第一段文字足够长，用来量行高');
       await H.setCaret(3);
       await H.flush();
-      const c = H.caret();
+      const c = await H.caret();
       const ta = document.querySelector('.heditor-ime');
       const st = document.querySelector('.heditor-stage');
       const pgs = document.querySelector('.heditor-pages');
       const sr = st.getBoundingClientRect(), pr = pgs.getBoundingClientRect();
       return {
-        dpr: H.geometry().dpr,
+        dpr: (await H.geometry()).dpr,
         caret: c.rect,
         left: parseFloat(ta.style.left), top: parseFloat(ta.style.top),
         baseL: pr.left - sr.left, baseT: pr.top - sr.top + st.scrollTop,

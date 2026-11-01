@@ -359,6 +359,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['pageGapPx',             'r', ['pageGapPx'],                                           'none'],
   ['windowFirstPage',       'r', ['windowFirstPage'],                                     'none'],
   ['windowPageCount',       'r', ['windowPageCount'],                                     'none'],
+  ['viewGeometry',          'r', ['pageGapPx', 'pagePxHeight', 'pagePxWidth', 'windowFirstPage', 'windowPageCount'], 'none'],
 
   // 查询：光标与选区
   ['caretFlowLive',         'r', ['caretFlowLive'],                                       'none'],
@@ -612,7 +613,7 @@ function installFonts(mode: string): Promise<number> {
 
 // 几何
 
-function geom(st: any) {
+function geom(st?: any) {
   const ph = mod.pagePxHeight();
   const step = ph + mod.pageGapPx();
   const first = mod.windowFirstPage();
@@ -1469,6 +1470,17 @@ const READ = collect('r', {
   pageGapPx: () => mod.pageGapPx(),
   windowFirstPage: () => mod.windowFirstPage(),
   windowPageCount: () => mod.windowPageCount(),
+  /**
+   * 几何快照（页度量、窗口、槽数、dpr）。公开面的 geometry 走这条：
+   *   它要的是引擎此刻认为的页与窗口，而不是主线程镜像里上一拍的。
+   *
+   * 总页数不在 geom 里（它是排版账的一项），一并带上 —— 否则调用方为同一个问题
+   *   还要再问一次，而两次读之间文档可能又变了。
+   */
+  viewGeometry: () => {
+    const st = JSON.parse(mod.editStatsJson());
+    return { ...geom(), totalPages: st.totalPages | 0 };
+  },
 
   // 光标与选区的即时读数。它们不经过 edit_stats 那本账，拿它当分母会读错。
   caretFlowLive: () => mod.caretFlowLive(),

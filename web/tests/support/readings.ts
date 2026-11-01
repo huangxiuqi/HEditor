@@ -23,13 +23,15 @@ export const PRELUDE = `
   const IME = () => EL('.heditor-ime');
   const MODES = ['document', 'form', 'readOnly'];
   // 扁平光标：流位置 + 页号 + 页内插入点矩形 + 全文码点数。
+  //   全部取自 editStats 的镜像，不经公开面的 caret()：读数前言必须同步，而公开面
+  //   那批读方法已经是 Promise —— 这里改成异步之后，漏一个 await 就是"字段是
+  //   undefined 而断言照过"。公开面的 caret() 本来就由这份镜像拼成，读数一致。
   const CARET = () => {
-    const c = H.caret();
     const st = D.editStats() || {};
     return {
-      flow: c.flow, page: c.page,
-      x: c.rect.x, y: c.rect.y, w: c.rect.w, h: c.rect.h,
-      visible: c.visible, docCodepoints: st.docCodepoints,
+      flow: st.caretFlow, page: st.caretPage,
+      x: st.caretX, y: st.caretY, w: st.caretW, h: st.caretH,
+      visible: !!st.caretVisible, docCodepoints: st.docCodepoints,
     };
   };
   // 选区：判据比较的是全局流位置，公开面的 selection() 给的是两端 Pos。
@@ -37,22 +39,25 @@ export const PRELUDE = `
     const r = D.selectionRaw() || {};
     return { anchor: r.anchor, focus: r.focus, empty: !!r.empty, rects: r.rects || [] };
   };
-  // 密度：设备像素 / 磅。按公开面的倍数折回来，不读 diag 的 density —— 那是 float32，
+  // 设备像素比：主线程这个值与引擎上报的同源，读它不必过公开面。
+  const DPR = () => D.env().dpr || 1;
+  // 密度：设备像素 / 磅。按原始倍数折回来，不读 diag 的 density —— 那是 float32，
   //   末位差异会让压在字符边界上的采样点翻到另一侧（横扫判据会随机红一个点）。
-  const ZOOM = () => H.config().zoom * (4 / 3) * (H.geometry().dpr || 1);
+  const ZOOM = () => H.config().zoom * (4 / 3) * DPR();
   // 一磅占多少 CSS 像素：密度除以 DPR。鼠标坐标与 DOM 覆盖物位置都用它，别拿 ZOOM 直接算。
-  const CSSPT = () => ZOOM() / (H.geometry().dpr || 1);
-  // 窗口与可见页：引擎装着的窗口来自 geometry，可见页按滚动位置与页步距算 ——
+  const CSSPT = () => ZOOM() / DPR();
+  // 窗口与可见页：引擎装着的窗口来自 editStats，可见页按滚动位置与页步距算 ——
   //   滚动没动窗口时（还在余量内）两者会不一样，判据要能分别看。滚动在 .heditor-stage 上，
   //   它由库的骨架提供，不是页面的滚动容器。
   const VIEWPORT = () => {
-    const g = H.geometry();
-    const step = g.page.h + g.gap;
+    const px = D.pagePx();                                   // 设备像素
+    const st = D.editStats() || {};
+    const step = (px.h + px.gap) / DPR();
     const sc = EL('.heditor-stage');
     const top = sc ? sc.scrollTop : 0;
     const h = sc ? sc.clientHeight : 0;
     return {
-      engineFirst: g.window.first, engineCount: g.window.count,
+      engineFirst: st.windowFirstPage, engineCount: st.windowPages,
       canvases: D.pageCanvases(),
       visible: {
         first: Math.floor(top / Math.max(step, 1)),
@@ -66,13 +71,14 @@ export const PRELUDE = `
   const FRAME = () => {
     const pages = EL('.heditor-pages');
     const r = pages.getBoundingClientRect();
-    const g = H.geometry();
     const px = D.pagePx();                                   // 设备像素
-    const count = Math.max(1, g.window.count);
+    const st = D.editStats() || {};
+    const dpr = DPR();
+    const count = Math.max(1, st.windowPages);
     const pixelH = count * (px.h + px.gap);
-    const top = r.top + g.window.first * (g.page.h + g.gap);
-    const width = px.w / g.dpr;
-    const height = pixelH / g.dpr;
+    const top = r.top + (st.windowFirstPage * (px.h + px.gap)) / dpr;
+    const width = px.w / dpr;
+    const height = pixelH / dpr;
     return {
       width: px.w, height: pixelH,
       getBoundingClientRect() {
@@ -92,10 +98,11 @@ export const PRELUDE = `
     // 呈现挂在 rAF 上：不等两帧读到的是上一拍。selfCheck 比"画布 vs 引擎页像素"时
     //   两边都旧，差额也是 0 —— 判据会假绿，所以这个等待不是保守，是必要条件。
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const g = H.geometry();
     const px = D.pagePx();                                   // 设备像素
+    const st = D.editStats() || {};
+    const first = st.windowFirstPage | 0;
     const step = px.h + px.gap;
-    const count = Math.max(1, g.window.count);
+    const count = Math.max(1, st.windowPages);
     const w = px.w;
     const h = count * step;
     const out = new Uint8ClampedArray(w * h * 4).fill(255);
@@ -103,7 +110,7 @@ export const PRELUDE = `
     for (const c of EL('.heditor-pages').querySelectorAll('canvas')) {
       byPage[c.dataset.page] = c;
     }
-    for (let p = g.window.first; p < g.window.first + count; ++p) {
+    for (let p = first; p < first + count; ++p) {
       const el = byPage[p];
       if (!el) throw new Error('窗口内缺页画布：' + p);
       if (el.width !== w) throw new Error('页画布宽 ' + el.width + ' 与页度量 ' + w + ' 不一致');
@@ -113,7 +120,7 @@ export const PRELUDE = `
       const c2 = t.getContext('2d');
       c2.drawImage(el, 0, 0);
       const d = c2.getImageData(0, 0, el.width, el.height).data;
-      const base = (p - g.window.first) * step;
+      const base = (p - first) * step;
       for (let y = 0; y < el.height && base + y < h; ++y) {
         out.set(d.subarray(y * w * 4, (y + 1) * w * 4), (base + y) * w * 4);
       }

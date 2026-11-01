@@ -35,9 +35,9 @@ test.describe('输入层', () => {
     const snap = async (label: string): Promise<Step> => {
       const s = await p.ev<Step>(`
         const e = window.__demo;
-        const c = e.caret();
-        const sel = e.selection();
-        return { label: ${JSON.stringify(label)}, text: e.text(),
+        const c = await e.caret();
+        const sel = await e.selection();
+        return { label: ${JSON.stringify(label)}, text: await e.text(),
                  page: c.page, flow: c.flow,
                  empty: sel.empty, anchor: sel.anchor, focus: sel.focus };`);
       trail.push(s);
@@ -62,7 +62,7 @@ test.describe('输入层', () => {
     // 页内坐标换成视口坐标。caret().rect 是页内像素，页号另给（TRAPS 140）。
     const caretPoint = async (dx = 0, dy = 0) => {
       const c = await p.ev<{ rect: { x: number; y: number; h: number } }>(
-        'return window.__demo.caret()');
+        'return await window.__demo.caret()');
       const b = await pageBox();
       if (!b) throw new Error('页面上没有画布');
       return { x: b.x + c.rect.x + dx, y: b.y + c.rect.y + c.rect.h / 2 + dy };
@@ -207,7 +207,7 @@ test.describe('输入层', () => {
         await e.setText('甲\\n\\n乙');
         await e.select(3, 4);
         await e.flush();
-        return e.selection().rects.length;`);
+        return (await e.selection()).rects.length;`);
       check('★ 选中空段：选区矩形不是空的（看得见高亮）', rects > 0, String(rects));
 
       // 双击选词：库里没有这条，旧宿主也没有 —— 这是产品缺口，不是回归。
@@ -236,7 +236,7 @@ test.describe('输入层', () => {
         await new Promise((r) => setTimeout(r, 20));
         ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '你' }));
         await new Promise((r) => setTimeout(r, 60));
-        return { text: e.text(), off: e.caret().flow };`);
+        return { text: await e.text(), off: (await e.caret()).flow };`);
       const s = await snap('ime');
       check('输入法上屏的字进了文档', r.text.includes('你'), r.text.split('\n')[0]);
       check('上屏后光标在插入的字之后', r.off >= 2, 'flow=' + r.off);
@@ -258,8 +258,8 @@ test.describe('输入层', () => {
         const e = window.__demo;
         await e.configure({ zoom: 1.5 });
         await e.flush?.();
-        const g = e.geometry();
-        return { w: g.page.w, pages: g.pages, flow: e.caret().flow, text: e.text() };`);
+        const g = await e.geometry();
+        return { w: g.page.w, pages: g.pages, flow: (await e.caret()).flow, text: await e.text() };`);
       check('缩放后页宽变大', z.w > 600, String(z.w));
       check('缩放不动内容', z.text.includes('第一行 abc') && z.flow > 0, 'flow=' + z.flow);
     });
@@ -286,12 +286,12 @@ test.describe('光标相位', () => {
       await H.setCaret(3);
       await H.flush();
       await D.stopBlink();
-      return { caret: H.caret().flow };`);
+      return { caret: (await H.caret()).flow };`);
     // 把相位摆到隐藏并呈现一次：这一刻画面上确实没有光标（闪烁正好停在暗的那半拍）。
     //   showCaret 是静默写（只改引擎状态、不回推），所以要自己 present 一次，
     //   主线程那份读数才跟着变。
     await p.read(`D.showCaret(false); D.present(); await H.flush(); return null;`);
-    const hidden = await p.read<boolean>(`return H.caret().visible;`);
+    const hidden = await p.read<boolean>(`return (await H.caret()).visible;`);
     check('前置：相位已是隐藏', hidden === false, String(hidden));
 
     // 键盘事件进的是承接层那个 textarea：先把焦点还给它，否则按键落在 body 上。
@@ -302,7 +302,7 @@ test.describe('光标相位', () => {
     await p.send('Input.dispatchKeyEvent', { type: 'keyUp', ...left });
     await p.page.waitForTimeout(150);
     const after = await p.read<any>(`
-      return { visible: H.caret().visible, flow: H.caret().flow };`);
+      return { visible: (await H.caret()).visible, flow: (await H.caret()).flow };`);
     check('★ 方向键移动之后光标立刻可见', after.visible === true, String(after.visible));
     check('★ 光标确实移动了一格', after.flow !== start.caret, after.flow + ' vs ' + start.caret);
   });

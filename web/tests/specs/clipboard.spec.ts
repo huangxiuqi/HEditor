@@ -31,8 +31,8 @@ test.describe('剪贴板', () => {
       await e.flush();
       return {
         before: copied ? 'ok' : 'fail',
-        after: e.paragraphs().join('|'),
-        controls: e.form().length,
+        after: (await e.paragraphs()).join('|'),
+        controls: (await e.form()).length,
         pasted: pasted ? 1 : 0,
       };`);
     check('复制返回成功', r.before === 'ok', r.before);
@@ -54,14 +54,14 @@ test.describe('剪贴板', () => {
       await e.select(1, 3);
       const copied = await e.copy();
       await new Promise((r) => setTimeout(r, 150));
-      const before = { paras: e.paragraphs().length, text: e.text() };
+      const before = { paras: (await e.paragraphs()).length, text: await e.text() };
       await e.setCaret(6);
       const pasted = await e.paste();
       await e.flush();
       await e.select(6, 7);
       await e.flush();
       const eff = await e.formatAt({ effective: true });
-      return { copied, pasted, before, after: { paras: e.paragraphs().length, text: e.text() }, eff };`);
+      return { copied, pasted, before, after: { paras: (await e.paragraphs()).length, text: await e.text() }, eff };`);
     check('复制成功', r.copied === true, String(r.copied));
     check('粘贴成功（读不到剪贴板也不该失败）', r.pasted === true, String(r.pasted));
     check('★ 粘进来的字还带粗体', r.eff.bold === true, JSON.stringify(r.eff));
@@ -85,7 +85,7 @@ test.describe('剪贴板', () => {
       await e.setCaret(4);
       await e.paste();
       await e.flush();
-      return { first, second, text: e.text() };`);
+      return { first, second, text: await e.text() };`);
     check('有选区时复制成功', r.first, String(r.first));
     check('空选区复制返回 false', !r.second, String(r.second));
     check('空选区复制没有破坏剪贴板（粘回来的仍是上一次那份）', r.text === '甲乙丙甲乙', r.text);
@@ -102,7 +102,7 @@ test.describe('剪贴板', () => {
       await e.setCaret(4);
       await e.paste();
       await e.flush();
-      return { paras: e.paragraphs(), count: e.paragraphs().length };`);
+      return { paras: await e.paragraphs(), count: (await e.paragraphs()).length };`);
     check('段数从 2 变成 3（段落标记跟着复制过来了）', r.count === 3, JSON.stringify(r.paras));
     check('插进来的那一段在第一段之前', r.paras[0] === '甲', JSON.stringify(r.paras));
   });
@@ -114,7 +114,7 @@ test.describe('剪贴板', () => {
       await e.open(await (await fetch('/assets/samples/fixtures/form-0.json')).text());
       await e.configure({ mode: 'form' });
       await e.flush();
-      const before = e.form().length;
+      const before = (await e.form()).length;
       await e.selectAll();
       const copied = await e.copy();
       // 换一份空文档再粘：跨文档（也是跨实例内容）的往返。
@@ -123,12 +123,12 @@ test.describe('剪贴板', () => {
       await e.configure({ mode: 'document' });
       await e.paste();
       await e.flush();
-      const after = e.form().length;
+      const after = (await e.form()).length;
       return {
         before,
         after,
-        text: e.text(),
-        labels: copied ? e.form().map((c) => c.label) : [],
+        text: await e.text(),
+        labels: copied ? (await e.form()).map((c) => c.label) : [],
       };`);
     check('前提：示例里有控件', r.before > 0, String(r.before));
     check('★ 粘回来之后控件数量不变', r.after === r.before, r.before + ' → ' + r.after);
@@ -145,7 +145,7 @@ test.describe('剪贴板', () => {
       await e.setCaret(3);
       const ok = await e.paste();
       await e.flush();
-      return { paras: ok ? e.paragraphs() : ['粘贴失败'] };`);
+      return { paras: ok ? await e.paragraphs() : ['粘贴失败'] };`);
     check('两行文本粘成两段', r.paras.length === 2, JSON.stringify(r.paras));
     check('第一行接在原文后面', r.paras[0] === '起点外部第一行', JSON.stringify(r.paras));
     check('第二行是独立的一段', r.paras[1] === '外部第二行', JSON.stringify(r.paras));
@@ -161,18 +161,20 @@ test.describe('剪贴板', () => {
       await e.setCaret(2);
       await e.type('甲\\n乙');
       await e.flush();
-      const typed = e.paragraphs();
+      const typed = await e.paragraphs();
       // 两条公开方法必须给出同一个段号空间：paragraph(i) 按块号取，paragraphs() 按分隔符切。
-      const same = typed.every((t, i) => e.paragraph(i) === t) &&
-                   e.paragraph(typed.length) === '';
+      const same =
+        (await Promise.all(typed.map(async (t, i) => (await e.paragraph(i)) === t))).every(
+          Boolean,
+        ) && (await e.paragraph(typed.length)) === '';
       await e.undo();
       await e.flush();
-      const undone = e.paragraphs();
+      const undone = await e.paragraphs();
       await e.setText('头');
       await e.setCaret(2);
       await e.insertText(2, '甲\\n乙');
       await e.flush();
-      return { typed, same, undone, inserted: e.paragraphs() };`);
+      return { typed, same, undone, inserted: await e.paragraphs() };`);
     check('打字含换行折成两段', r.typed.length === 2, JSON.stringify(r.typed));
     check('前一段是落点之前的内容加上换行前半', r.typed[0] === '头甲', r.typed[0]);
     check('后一段就是换行之后那半', r.typed[1] === '乙', r.typed[1]);
@@ -193,13 +195,13 @@ test.describe('剪贴板', () => {
       await e.select(1, 3);
       await e.copy();
       await e.setCaret(5);
-      const before = e.paragraphs().join('|');
+      const before = (await e.paragraphs()).join('|');
       await e.paste();
       await e.flush();
-      const after = e.paragraphs().join('|');
+      const after = (await e.paragraphs()).join('|');
       await e.undo();
       await e.flush();
-      return { before, after, undone: e.paragraphs().join('|') };`);
+      return { before, after, undone: (await e.paragraphs()).join('|') };`);
     check('粘贴确实改了文档', r.after !== r.before, r.before + ' → ' + r.after);
     check('★ 一次撤销就回到粘贴之前（粘贴是一条事务）', r.undone === r.before,
           r.undone + ' vs ' + r.before);
@@ -224,7 +226,7 @@ test.describe('剪贴板', () => {
     await p.page.locator('.heditor-ime').focus();
     await p.page.keyboard.press('Control+v');
     await p.page.waitForTimeout(300);
-    const after = await p.ev<string>(`return ${D}.text();`);
+    const after = await p.ev<string>(`return await ${D}.text();`);
     check('键盘复制粘贴得到同一段文字（事件路径接上了）', after === '键盘复制键盘', after);
   });
 
@@ -236,11 +238,11 @@ test.describe('剪贴板', () => {
       await e.select(1, 3);
       const cut = await e.cut();
       await e.flush();
-      const afterCut = e.text();
+      const afterCut = await e.text();
       await e.setCaret(2);
       await e.paste();
       await e.flush();
-      return { cut, afterCut, afterPaste: e.text() };`);
+      return { cut, afterCut, afterPaste: await e.text() };`);
     check('剪切返回成功', r.cut, String(r.cut));
     check('剪掉之后文档里少了那两个字', r.afterCut === '丙', r.afterCut);
     check('★ 剪掉的内容还能粘回来', r.afterPaste === '丙甲乙', r.afterPaste);
@@ -259,12 +261,12 @@ test.describe('剪贴板', () => {
       await e.selectAll();
       await e.copy();
       await e.setCaret(5877);
-      const before = e.geometry().pages;
+      const before = (await e.geometry()).pages;
       const bad = [];
       for (let k = 0; k < 4; ++k) {
         await e.paste();
         await e.flush();
-        const g = e.geometry();
+        const g = await e.geometry();
         const stage = e.element.querySelector('.heditor-stage');
         const step = g.page.h + g.gap;
         const top = stage.scrollTop;
@@ -274,12 +276,12 @@ test.describe('剪贴板', () => {
           .filter((c) => c.dataset.page !== undefined)
           .map((c) => Number(c.dataset.page)));
         for (let q = first; q <= last; ++q) if (!have.has(q)) bad.push(k + ':无画布' + q);
-        const cp = e.caret().page;
+        const cp = (await e.caret()).page;
         if (cp < g.window.first || cp >= g.window.first + g.window.count) {
           bad.push(k + ':光标在窗口外' + cp + '/' + g.window.first + '+' + g.window.count);
         }
       }
-      return { bad, pages: e.geometry().pages, grew: e.geometry().pages > before };`);
+      return { bad, pages: (await e.geometry()).pages, grew: (await e.geometry()).pages > before };`);
     check('判据有效：文档被撑到了多页', r.grew && r.pages >= 24, String(r.pages));
     check('★ 每粘一次，可见页都有画布、光标都落在窗口里', r.bad.length === 0, r.bad.join(', '));
   });
@@ -311,7 +313,7 @@ test.describe('剪贴板', () => {
       const e = window.__demo;
       const st = e.element.querySelector('.heditor-stage');
       const pages = e.element.querySelector('.heditor-pages');
-      const g = e.geometry();
+      const g = await e.geometry();
       const step = g.page.h + g.gap;
       // 页容器在滚动内容里带着外边距：文档坐标 = scrollTop 减去它在内容里的偏移
       //   （宿主那一侧由 docScrollTop 做同一件事，判据必须用同一个折算）。
@@ -356,7 +358,7 @@ test.describe('剪贴板', () => {
       await b.paste();
       await a.flush();
       await b.flush();
-      return { a: a.text(), b: b.text(), ok };`);
+      return { a: await a.text(), b: await b.text(), ok };`);
     check('A 复制成功', r.ok, String(r.ok));
     check('★ B 粘到了 A 的那一段内容（跨实例）', r.b === '实例乙：实例甲的文', r.b);
     check('A 自己的文档没被改动', r.a === '实例甲的文字', r.a);

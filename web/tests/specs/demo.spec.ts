@@ -152,8 +152,8 @@ test.describe('示例页的公开面', () => {
 
     const state = await p.ev<any>(`
       const e = window.__demo;
-      const rect = () => JSON.stringify(e.caret().rect);
-      const before = { mode: e.config().showMarks, paras: e.paragraphs().length, rect: rect() };
+      const rect = async () => JSON.stringify((await e.caret()).rect);
+      const before = { mode: e.config().showMarks, paras: (await e.paragraphs()).length, rect: await rect() };
       return before;`);
 
     const withPara = await shot();  // 默认：只显示段落标记
@@ -166,8 +166,8 @@ test.describe('示例页的公开面', () => {
       const e = window.__demo;
       PICK('marks', 'paragraph');
       await new Promise((r) => setTimeout(r, 300));
-      return { mode: e.config().showMarks, paras: e.paragraphs().length,
-               rect: JSON.stringify(e.caret().rect), toolbar: SELECT_VALUE('marks') };`);
+      return { mode: e.config().showMarks, paras: (await e.paragraphs()).length,
+               rect: JSON.stringify((await e.caret()).rect), toolbar: SELECT_VALUE('marks') };`);
 
     check('默认档是"只显示段落标记"', state.mode === 'paragraph', String(state.mode));
     check('★ 关掉标记：画面真的变了', withPara !== off, '两拍一模一样');
@@ -187,10 +187,10 @@ test.describe('示例页的公开面', () => {
     const p = await open('index.html', { viewport: { width: 1280, height: 900 } });
     const r = await p.ev<any>(`
       const e = window.__demo;
-      const box = () => {
+      const box = async () => {
         const pages = e.element.querySelector('.heditor-pages');
         const stage = e.element.querySelector('.heditor-stage');
-        const g = e.geometry();
+        const g = await e.geometry();
         const cs = [...e.element.querySelectorAll('.heditor-pages canvas')];
         const last = cs.filter((c) => c.dataset.page === String(g.pages - 1))[0] || null;
         const pr = pages.getBoundingClientRect();
@@ -211,14 +211,14 @@ test.describe('示例页的公开面', () => {
       await e.configure({ pageMode: 'continuous' });
       await e.setText('短');
       await e.flush();
-      const short = box();
+      const short = await box();
       const line = '连页末尾的高度跟着内容走，不再总是整数页。';
       await e.setText(Array.from({ length: 60 }, () => line).join('\\n'));
       await e.flush();
-      const long = box();
+      const long = await box();
       await e.configure({ pageMode: 'paged' });
       await e.flush();
-      const paged = box();
+      const paged = await box();
       return { short, long, paged };`);
 
     const near = (a: number, b: number): boolean => Math.abs(a - b) <= 2;
@@ -287,14 +287,14 @@ test.describe('示例页的公开面', () => {
     await test.step('公开方法', async () => {
       const r = await p.ev<PublicApi>(`
         const e = window.__demo;
-        const before = e.paragraphs().length;
+        const before = (await e.paragraphs()).length;
         await e.setCaret(1);
         const typed = await e.type('AB');
-        const text = e.text();
+        const text = await e.text();
         const saved = await e.save();
         await e.undo();
         return { before, typed, hasAB: text.includes('AB'), savedLen: saved.length,
-                 afterUndo: e.text() };`);
+                 afterUndo: await e.text() };`);
       check('存在多段', r.before > 0, String(r.before));
       check('type 返回 true', r.typed === true);
       check('文本里出现了刚敲的字', r.hasAB === true);

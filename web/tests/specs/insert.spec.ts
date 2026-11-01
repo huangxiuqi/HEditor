@@ -21,11 +21,11 @@ test.describe('插入控件', () => {
                     { value: 'c', label: '选项丙' }];
       const ok = await H.insertControl({ type: 'radioGroup', key: 'rg', options: opts });
       await H.flush();
-      const form = H.form();
+      const form = await H.form();
       // 引擎侧的切换（不走鼠标）：单选组切到第二项。
       const toggled = await H.toggleControl(0, 1);
       await H.flush();
-      const afterToggle = H.form()[0];
+      const afterToggle = (await H.form())[0];
       // 之后再点画布上的第三项：走的是命中 → 前置回调 → 切换这条路。
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
@@ -35,7 +35,7 @@ test.describe('插入控件', () => {
         type: afterToggle.type, sel: afterToggle.value.text, text: afterToggle.text,
         left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height, zoom: ZOOM(),
         qx: q.x, qy: q.y, qw: q.w, qh: q.h,
-        caret0: H.caret().flow,
+        caret0: (await H.caret()).flow,
       };`);
 
     check('insertControl 返回 true', prep.ok === true, String(prep.ok));
@@ -58,7 +58,7 @@ test.describe('插入控件', () => {
     await p.page.waitForTimeout(400);
     // 先全选：接下来那一下点在控件里，"点哪儿就选哪儿"要求旧选区先塌掉。
     await p.read<any>(`await H.selectAll(); await H.flush(); return null;`);
-    const selectedBefore = await p.read<any>(`return H.selection();`);
+    const selectedBefore = await p.read<any>(`return await H.selection();`);
     check('前置：全选之后确实有选区', selectedBefore.empty === false,
           JSON.stringify({ empty: selectedBefore.empty, rects: selectedBefore.rects?.length }));
 
@@ -73,7 +73,7 @@ test.describe('插入控件', () => {
     const third = at(0.8);
     await click(third.x, third.y);
     const denied = await p.read<any>(`
-      return { form: H.form()[0], sel: H.selection(), caret: H.caret().flow };`);
+      return { form: (await H.form())[0], sel: await H.selection(), caret: (await H.caret()).flow };`);
     check('★ 异步拒绝：切换没有生效', denied.form.value.text === 'b', denied.form.value.text);
     check('★ 点控件内部清掉已有选区（落点照摆，只是光标进不去）', denied.sel.empty === true,
           JSON.stringify({ empty: denied.sel.empty, rects: denied.sel.rects?.length }));
@@ -86,7 +86,7 @@ test.describe('插入控件', () => {
       };
     });
     await click(third.x, third.y);
-    const allowed = await p.read<any>(`return H.form()[0];`);
+    const allowed = await p.read<any>(`return (await H.form())[0];`);
     check('★ 放行之后第三项选中', allowed.value.text === 'c', String(allowed.value.text));
   });
 
@@ -99,13 +99,13 @@ test.describe('插入控件', () => {
       await H.insertControl({ type: 'checkBox', key: 'cb', label: '同意' });
       await H.flush();
       await D.stopBlink();
-      const it = H.form()[0];
+      const it = (await H.form())[0];
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       const q = D.controls().items[0].rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), start: it.start, end: it.end, qx: q.x, qy: q.y, qw: q.w, qh: q.h,
-               caret: H.caret().flow };
+               caret: (await H.caret()).flow };
     `);
     check('前置：控件有矩形', geo.qw > 0, JSON.stringify(geo));
 
@@ -126,8 +126,8 @@ test.describe('插入控件', () => {
     await p.page.waitForTimeout(150);
 
     const dragged = await p.read<any>(`
-      return { sel: H.selection(), caret: H.caret().flow,
-               visible: H.caret().visible, form: H.form()[0] };`);
+      return { sel: await H.selection(), caret: (await H.caret()).flow,
+               visible: (await H.caret()).visible, form: (await H.form())[0] };`);
     check('★ 从控件内部起手拖出了选区', dragged.sel.empty === false,
           JSON.stringify({ empty: dragged.sel.empty, rects: dragged.sel.rects?.length }));
     // 起点必须真正落在"按下的那一点"上：夹到控件边界（= start）也算错，
@@ -157,7 +157,7 @@ test.describe('插入控件', () => {
       x: geo.left + (geo.qx + geo.qw * fx) * geo.zoom * geo.sx,
       y: geo.top + (geo.qy + geo.qh / 2) * geo.zoom * geo.sy,
     });
-    const pos = () => p.read<string>(`return H.caret().flow;`);
+    const pos = () => p.read<string>(`return (await H.caret()).flow;`);
     const click = async (x: number, y: number) => {
       await p.page.mouse.click(x, y);
       await p.page.waitForTimeout(80);
@@ -190,22 +190,22 @@ test.describe('改控件定义', () => {
       await e.flush();
       await e.toggleControl(0, 1);
       await e.flush();
-      const picked = e.form()[0];
+      const picked = (await e.form())[0];
       const digest0 = await PIXH();
 
       // 换标签 + 删掉正选中的第二项：内容按新表重建，值跟着清空。
       const ok = await e.updateControl(0, { options: [{ value: 'a', label: '甲（改）' }] });
       await e.flush();
-      const after = e.form()[0];
+      const after = (await e.form())[0];
       const digest1 = await PIXH();
 
       // 类型不可改：换类型是"删掉重插"，这里要显式拒掉。
       const bad = await e.updateControl(0, { type: 'checkBoxGroup' });
-      const stillSame = e.form()[0];
+      const stillSame = (await e.form())[0];
 
       await e.undo();
       await e.flush();
-      const undone = e.form()[0];
+      const undone = (await e.form())[0];
       return { picked, ok, after, digest0, digest1, bad, stillSame, undone };`);
 
     check('★ 改定义成功', r.ok === true, String(r.ok));
@@ -239,13 +239,13 @@ test.describe('插入表格', () => {
       const ok = await e.insertTable({ rows: 2, cols: 3, header: true });
       await e.flush();
 
-      const paras = e.paragraphs();
-      const caret = e.caret();
+      const paras = await e.paragraphs();
+      const caret = await e.caret();
       const json = await e.save();
       // 光标已经在第一格里：接着打字就该进那一段。
       const typed = await e.type('甲');
       await e.flush();
-      const firstCell = e.paragraph(1);
+      const firstCell = await e.paragraph(1);
       const layoutDiff = (await e.diag.auditLayout()).diff;
       const compileDiff = (await e.diag.auditCompile()).diff;
 
@@ -253,7 +253,7 @@ test.describe('插入表格', () => {
       await e.undo();
       await e.undo();
       await e.flush();
-      const afterUndo = e.paragraphs();
+      const afterUndo = await e.paragraphs();
       const undoneJson = await e.save();
       return { ok, paras, caret, json, typed, firstCell, layoutDiff, compileDiff, afterUndo,
                undoneJson };`);
@@ -339,13 +339,13 @@ test.describe('插入表格', () => {
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
       // 光标在第一格：先记第一行的高度与光标的位置，再敲够多的字把它顶成两行以上。
-      const one = e.caret().rect.h;
-      const y0 = e.caret().rect.y;
+      const one = (await e.caret()).rect.h;
+      const y0 = (await e.caret()).rect.y;
       await e.type('很长的一句话要在格子里折行很长的一句话要在格子里折行很长的一句话要在格子里折行');
       await e.flush();
-      const caret = e.caret();
-      const rects = e.selection().rects;
-      const paragraphs = e.paragraphs();
+      const caret = await e.caret();
+      const rects = (await e.selection()).rects;
+      const paragraphs = await e.paragraphs();
       // 三次自审：屏幕上的帧、拼起来的底图、以及这一页的位图。
       const frame = (await e.diag.auditFrame()).diff;
       const base = (await e.diag.auditBase()).diff;
@@ -371,12 +371,12 @@ test.describe('插入表格', () => {
       await new Promise((r) => setTimeout(r, 30));
       const panel = document.querySelector('.heditor-popover:not([hidden])');
       const cells = panel ? panel.querySelectorAll('.heditor-picker__cell').length : 0;
-      const before = e.paragraphs().length;
+      const before = (await e.paragraphs()).length;
       // 挑 2 行 4 列：面板上的格按 data-row / data-col 标着位置。
       const pick = panel && panel.querySelector('.heditor-picker__cell[data-row="2"][data-col="4"]');
       if (pick) pick.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       await e.flush();
-      const after = e.paragraphs();
+      const after = await e.paragraphs();
       const closed = !document.querySelector('.heditor-popover:not([hidden])');
       const json = await e.save();
       return { cells, before, after, closed, cells2: (json.match(/"TableCell"/g) || []).length };`);
@@ -396,18 +396,18 @@ test.describe('插入表格', () => {
       const e = ${D};
       await e.setText('甲乙丙丁');
       await e.flush();
-      const before = e.text();
+      const before = await e.text();
       const zeroRows = await e.insertTable({ rows: 0, cols: 3 });
       const zeroCols = await e.insertTable({ rows: 3, cols: 0 });
       await e.flush();
-      const untouched = e.text();
+      const untouched = await e.text();
       // 表单模式是填值态：不该长出新的表。
       await e.configure({ mode: 'form' });
       await e.flush();
       const inForm = await e.insertTable({ rows: 2, cols: 2 });
       await e.configure({ mode: 'document' });
       await e.flush();
-      return { before, zeroRows, zeroCols, untouched, inForm, paras: e.paragraphs().length };`);
+      return { before, zeroRows, zeroCols, untouched, inForm, paras: (await e.paragraphs()).length };`);
 
     check('rows = 0 返回 false', r.zeroRows === false, String(r.zeroRows));
     check('cols = 0 返回 false', r.zeroCols === false, String(r.zeroCols));
@@ -425,27 +425,27 @@ test.describe('插入表格', () => {
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
-      const n = e.paragraphs().length;
+      const n = (await e.paragraphs()).length;
       // 末尾那一段在表外：光标停得进去，敲的字落在表后面。
       await e.setCaret(16);
       await e.flush();
       const tailInTable = (await e.tableState()).inTable;
       const typed = await e.type('表后');
       await e.flush();
-      const tailText = e.paragraph(n - 1);
+      const tailText = await e.paragraph(n - 1);
 
       // 光标回到表里：这时整表该删得动。
       await e.setCaret(9);
       await e.flush();
       const before = { inTable: (await e.tableState()).inTable, can: (await e.tableState()).canRemoveTable,
-                       n: e.paragraphs().length };
+                       n: (await e.paragraphs()).length };
       const ok = await e.tableOp('removeTable');
       await e.flush();
-      const after = { inTable: (await e.tableState()).inTable, n: e.paragraphs().length,
-                      text: e.text() };
+      const after = { inTable: (await e.tableState()).inTable, n: (await e.paragraphs()).length,
+                      text: await e.text() };
       await e.undo();
       await e.flush();
-      const back = { inTable: (await e.tableState()).inTable, n: e.paragraphs().length };
+      const back = { inTable: (await e.tableState()).inTable, n: (await e.paragraphs()).length };
       return { n, tailInTable, typed, tailText, before, ok, after, back };`);
 
     check('★ 表后补了一段（1 + 2 格 + 1）', r.n === 4, String(r.n));
@@ -547,14 +547,14 @@ test.describe('插入控件', () => {
       await H.flush();
       const out = [];
       for (const t of ['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']) {
-        const before = H.form().length;
+        const before = (await H.form()).length;
         await H.insertControl(t === 'radioGroup' || t === 'checkBoxGroup'
           ? { type: t, options: [{ value: 'a', label: '选项甲' }] }
           : { type: t, label: '选项甲' });
         await H.flush();
-        const list = H.form();
+        const list = await H.form();
         const mine = list[list.length - 1];
-        const caret = H.caret().flow;
+        const caret = (await H.caret()).flow;
         // 光标在不在这一块里面：把它的区间 [start, end] 与光标位置比一下。
         const inside = caret >= mine.start && caret <= mine.end;
         out.push({ type: t, added: list.length - before, inside,
@@ -567,7 +567,7 @@ test.describe('插入控件', () => {
       await H.insertControl({ type: 'radioButton', label: '甲' });
       await H.insertControl({ type: 'radioButton', label: '乙' });
       await H.flush();
-      const list = H.form();
+      const list = await H.form();
       const a = list[list.length - 2];
       const b = list[list.length - 1];
       const nested = a.start <= b.start && b.end <= a.end;
@@ -593,10 +593,10 @@ test.describe('插入控件', () => {
       await H.toggleControl(0, -1);
       await H.toggleControl(1, -1);
       await H.flush();
-      const both = H.form().map((c) => c.value.flag);
+      const both = (await H.form()).map((c) => c.value.flag);
       await H.toggleControl(0, -1);
       await H.flush();
-      return { both, after: H.form().map((c) => c.value.flag) };`);
+      return { both, after: (await H.form()).map((c) => c.value.flag) };`);
     check('两个未配组的单选都能选中', r.both[0] === true && r.both[1] === true,
           JSON.stringify(r.both));
     check('再点第一个只取消自己', r.after[0] === false && r.after[1] === true,
@@ -612,8 +612,8 @@ test.describe('插入控件', () => {
       await H.insertControl({ type: 'checkBoxGroup',
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
       await H.flush();
-      const c = H.form()[0];
-      return { n: H.form().length, text: c.text, end: c.end.offset };`);
+      const c = (await H.form())[0];
+      return { n: (await H.form()).length, text: c.text, end: c.end.offset };`);
 
     check('插入之后有一个复选组', prep.n === 1, String(prep.n));
     check('内容是两项的投影', String(prep.text).includes('选项乙'), String(prep.text));
@@ -624,7 +624,7 @@ test.describe('插入控件', () => {
       const e = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
       IME().dispatchEvent(e);
       await H.flush();
-      return { n: H.form().length, caret: H.caret().flow };`);
+      return { n: (await H.form()).length, caret: (await H.caret()).flow };`);
     check('★ 一次退格删掉整个控件', after.n === 0, JSON.stringify(after));
 
     // 再插一次，然后点控件内部再按退格：同样整块走，不进去删字。
@@ -635,7 +635,7 @@ test.describe('插入控件', () => {
       await H.insertControl({ type: 'radioGroup',
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
       await H.flush();
-      return { n: H.form().length, text: H.form()[0].text };`);
+      return { n: (await H.form()).length, text: (await H.form())[0].text };`);
     check('再插一个单选组', again.n === 1, JSON.stringify(again));
   });
 
@@ -649,20 +649,20 @@ test.describe('插入控件', () => {
       const ok = await e.insertControl({ type: 'text', key: 'patient', label: '张三' });
       await e.flush();
 
-      const text = e.text();
-      const caret = e.caret();
-      const form = e.form();
+      const text = await e.text();
+      const caret = await e.caret();
+      const form = await e.form();
       // 光标在控件内容末尾：接着打字就是填这个字段。
       const typed = await e.type('丰');
       await e.flush();
-      const filled = e.text();
-      const focused = e.form()[0] ? e.form()[0].focused : null;
+      const filled = await e.text();
+      const focused = (await e.form())[0] ? (await e.form())[0].focused : null;
 
       await e.undo();
       await e.undo();
       await e.flush();
-      const afterUndo = e.text();
-      const formAfter = e.form();
+      const afterUndo = await e.text();
+      const formAfter = await e.form();
       return { ok, text, caret, form, typed, filled, focused, afterUndo, formAfter };`);
 
     check('insertControl 返回 true', r.ok === true, String(r.ok));
@@ -689,7 +689,7 @@ test.describe('插入控件', () => {
 
     const clip = await p.ev<any>(`
       const e = ${D};
-      const r = e.caret().rect;
+      const r = (await e.caret()).rect;
       const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
       return { x: pg.left + r.x / d - 6, y: pg.top + r.y / d - 8, width: 360, height: 120 };`);
@@ -730,7 +730,7 @@ test.describe('插入控件', () => {
       await e.flush();
 
       // 归属按控件下标（文档顺序 = 外层先）；-1 = 光标不在任何控件里。
-      const focusedIndex = () => e.form().findIndex((x) => x.focused);
+      const focusedIndex = async () => (await e.form()).findIndex((x) => x.focused);
       /**
        * 派一次真实方向键。
        * @param k key 字段
@@ -742,10 +742,10 @@ test.describe('插入控件', () => {
         await e.flush();
         return focusedIndex();
       };
-      const seen = { start: focusedIndex(), right: [], left: [] };
+      const seen = { start: await focusedIndex(), right: [], left: [] };
       for (let i = 0; i < 4; ++i) seen.right.push(await press('ArrowRight'));
       for (let i = 0; i < 5; ++i) seen.left.push(await press('ArrowLeft'));
-      return { seen, controls: e.form().length, text: e.text() };`);
+      return { seen, controls: (await e.form()).length, text: await e.text() };`);
 
     check('三个控件都在（嵌套，不是并排）', r.controls === 3, String(r.controls));
     check('文字没被控件切断', r.text === 'ABC', JSON.stringify(r.text));
@@ -766,7 +766,7 @@ test.describe('插入控件', () => {
       const refused = await e.insertControl({ type: 'text', label: '不该出现' });
       await e.configure({ mode: 'document' });
       await e.flush();
-      return { refused, text: e.text(), form: e.form() };`);
+      return { refused, text: await e.text(), form: await e.form() };`);
 
     check('★ 只读模式下插入控件被拒', r.refused === false, String(r.refused));
     check('文档没变', r.text === '甲乙丙丁', r.text);

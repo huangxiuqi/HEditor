@@ -44,7 +44,7 @@ test.describe('诊断面', () => {
         // 落点只有一种坐标：流位置。夹具里"第 0 段第 2 个字之前"换出来就是这个数。
         const want = 3;  // 夹具第 0 段第 2 个字之前：单段纯文本，流位置 = 1 + 2
         await window.__demo.setCaret(want);
-        const at = window.__demo.caret().flow;
+        const at = (await window.__demo.caret()).flow;
         // 再摆一次，读引擎里的真源（caretLive 直读），不读 editStats（上一拍的账）。
         const liveWant = 6;  // 同上：1 + 5
         await window.__demo.setCaret(liveWant);
@@ -61,11 +61,11 @@ test.describe('诊断面', () => {
         d.showCaret(false);
         await d.present();
         await new Promise((r) => setTimeout(r, 60));
-        const off = window.__demo.caret().visible;
+        const off = (await window.__demo.caret()).visible;
         d.showCaret(true);
         await d.present();
         await new Promise((r) => setTimeout(r, 60));
-        const on = window.__demo.caret().visible;
+        const on = (await window.__demo.caret()).visible;
         d.startBlink();
         d.stopBlink();
         return { off, on };`);
@@ -127,7 +127,7 @@ test.describe('诊断面', () => {
         // 回到首页：前面几节可能把视口滚走过，而"画布在屏幕上可见"要以首页居中为前提。
         await window.__demo.scrollTo({ page: 0 });
         await window.__demo.flush();
-        const g = window.__demo.geometry();
+        const g = await window.__demo.geometry();
         // Worker 传输按槽复用（槽数固定，窗口之外的槽挂 display:none），所以这里只看
         //   此刻真的在显示画布 —— 槽数是实现细节，页号才算数。
         const els = d.pageCanvasList().filter((el) => el.style.display !== 'none');
@@ -219,7 +219,7 @@ test.describe('诊断面', () => {
           await H.flush();
           await new Promise((res) => setTimeout(res, 140));
           await H.flush();
-          const c = H.caret();
+          const c = await H.caret();
           // 落点与点击点的差：光标矩形是行盒顶，只要求落在点上面那一行以内。
           const z = H.config().zoom * (4 / 3) * dpr;
           rows.push({ page, caretPage: c.page, before, after: stage.scrollTop,
@@ -246,7 +246,8 @@ test.describe('诊断面', () => {
         const seen = [];
         for (let i = 0; i < 20; ++i) {
           await new Promise((res) => setTimeout(res, 120));
-          seen.push(H.caret() && H.caret().visible ? 1 : 0);
+          const c = await H.caret();
+          seen.push(c && c.visible ? 1 : 0);
         }
         const text = seen.join('');
         return { text, flips: text.replace(/(.)\\1*/g, (m) => m[0]).length,

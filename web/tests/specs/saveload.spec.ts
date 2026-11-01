@@ -23,8 +23,8 @@ const SNAP = `
   await window.__demo.flush();
   return {
     digest: String(await PIXH()),
-    text: window.__demo.text(),
-    pages: window.__demo.geometry().pages,
+    text: await window.__demo.text(),
+    pages: (await window.__demo.geometry()).pages,
   };`;
 
 test.describe('保存与打开', () => {
@@ -81,11 +81,11 @@ test.describe('保存与打开', () => {
     await test.step('打开之后编辑器仍然可用', async () => {
       const r = await p.ev<Usable>(`
         const e = window.__demo;
-        const before = e.text().length;
+        const before = (await e.text()).length;
         const ok = await e.type('继续');
-        const typed = e.text().length;
+        const typed = (await e.text()).length;
         await e.undo();
-        return { before, typed, ok, undone: e.text().length };`);
+        return { before, typed, ok, undone: (await e.text()).length };`);
       check('打开之后还能打字', r.ok === true && r.typed === r.before + 2,
             r.before + ' 字变 ' + r.typed + ' 字');
       check('打开之后的编辑可以撤销', r.undone === r.before, r.typed + ' 字变 ' + r.undone + ' 字');
@@ -94,10 +94,10 @@ test.describe('保存与打开', () => {
     await test.step('坏文件：拒绝并且不动当前文档', async () => {
       const r = await p.ev<Rejection>(`
         const e = window.__demo;
-        const before = e.text();
+        const before = await e.text();
         let threw = false;
         try { await e.open('{"v":1,"blocks":[{"nope":true}]}'); } catch (err) { threw = true; }
-        return { threw, same: e.text() === before };`);
+        return { threw, same: await e.text() === before };`);
       check('坏 JSON 打开失败并抛错', r.threw === true);
       check('坏文件没有污染当前文档（失败即不生效）', r.same === true);
     });

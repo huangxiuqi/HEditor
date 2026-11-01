@@ -20,7 +20,7 @@ test.describe('右键菜单', () => {
       await H.setCaret(7);
       await H.flush();
       await D.stopBlink();
-      const c = H.caret();
+      const c = await H.caret();
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
@@ -115,7 +115,7 @@ test.describe('右键菜单', () => {
       await H.setCaret(2);
       await H.flush();
       await D.stopBlink();
-      const c = H.caret();
+      const c = await H.caret();
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,

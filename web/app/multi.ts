@@ -52,15 +52,17 @@ async function boot(): Promise<void> {
 
   // 事件处理器要容得下"另一个实例已经被销毁"：这一页支持逐个拆，拆除之后它照样会
   //   收到另一个实例的 change（监听器挂在各自实例上，不共享）。
-  const describe = (e: Editor): string => {
+  const describe = async (e: Editor): Promise<string> => {
     try {
-      const g = e.geometry();
-      return `${e.paragraphs().length} 段 / ${g.pages} 页`;
+      const [g, paras] = await Promise.all([e.geometry(), e.paragraphs()]);
+      return `${paras.length} 段 / ${g.pages} 页`;
     } catch {
       return '已销毁';
     }
   };
-  const report = (): void => chrome.say(`A ${describe(a)} · B ${describe(b)}`);
+  const report = (): void => {
+    void (async () => chrome.say(`A ${await describe(a)} · B ${await describe(b)}`))();
+  };
   a.on('change', report);
   b.on('change', report);
   report();

@@ -267,13 +267,13 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read('return await LOAD.short(1.0);');
     await probe.read('return await D.stopBlink();');
     const before = await probe.read('return D.editStats();');
-    const textBefore = await probe.read('return H.text();');
+    const textBefore = await probe.read('return await H.text();');
     await probe.read('return await H.setCaret(6);');
     await probe.read(key('Enter'));
 
     const after = await probe.read('return D.editStats();');
-    const afterFlow = await probe.read<number>('return H.caret().flow;');
-    const textAfter = await probe.read('return H.text();');
+    const afterFlow = await probe.read<number>('return (await H.caret()).flow;');
+    const textAfter = await probe.read('return await H.text();');
     state.splits = { parasBefore: before.totalParagraphs, parasAfter: after.totalParagraphs };
     check('★ 真实回车让段数 +1', after.totalParagraphs === before.totalParagraphs + 1,
               `${before.totalParagraphs} → ${after.totalParagraphs} 段`);
@@ -302,7 +302,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     await probe.read('return await H.setCaret(7);');
     await probe.read(key('Backspace'));
     const merged = await probe.read('return D.editStats();');
-    const mergedFlow = await probe.read<number>('return H.caret().flow;');
+    const mergedFlow = await probe.read<number>('return (await H.caret()).flow;');
     check('★ 段首退格把两段并回去（段数 -1）',
               merged.totalParagraphs === after.totalParagraphs - 1,
               `${after.totalParagraphs} → ${merged.totalParagraphs} 段`);
@@ -311,7 +311,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     check('★★ 合并之后增量排版 == 全量重排（逐字段）', !!auMerge && auMerge.diff === 0,
               auMerge ? `diff ${auMerge.diff}` : 'null');
     check('合并之后文档回到分段之前的字符数',
-              (await probe.read('return H.text();')).length === textBefore.length,
+              (await probe.read('return await H.text();')).length === textBefore.length,
               `回到 ${textBefore.length} 字符`);
 
     // 把缩放还回去：[9] 与本节的 run(7/6, 1.0) 只是为了让长文档的窗口页数可控，
@@ -338,7 +338,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
       for (let i = 0; i < 220; ++i) lines.push('第' + i + '行');
       await H.setText(lines.join('\\n'));
       await H.flush();
-      const g = H.geometry();
+      const g = await H.geometry();
       const st = await D.editStats();
       return { pages: st.totalPages, step: g.page.h + g.gap,
                paras: (await H.paragraphs()).length };`);

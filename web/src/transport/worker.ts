@@ -215,6 +215,30 @@ export function createWorker(opts: WorkerOptions): {
     });
   }
 
+  /**
+   * 引擎那份几何快照 → 宿主视图。
+   *
+   * 镜像与往返两条入口共用这一份映射：各写一份的话，漏一个字段就是 NaN，
+   *   而 NaN 会一路流进滚动高度与页位置，看起来像"页没了"。
+   * @param g 引擎报的几何
+   * @param stats 这一拍的账（总页数只在它里面）
+   * @returns 宿主视图
+   */
+  function toHostView(g: any, stats?: any): HostView {
+    return {
+      pw: g?.pageW ?? 0,
+      ph: g?.pageH ?? 0,
+      gap: g?.gap ?? 0,
+      dpr: g?.dpr ?? dpr(),
+      totalPages: Math.max(1, Number(g?.totalPages ?? stats?.totalPages ?? 1)),
+      first: g?.first ?? 0,
+      count: Math.max(1, g?.count ?? 1),
+      // 连页的滚动高度按内容底边算（见 pages.sync）；分页下这两个字段都不作数。
+      continuous: !!g?.continuous,
+      contentPx: Number(g?.contentPx ?? 0),
+    };
+  }
+
   const link: EngineLink = {
     read(name: string, args?: Args): any {
       switch (name) {
@@ -277,6 +301,12 @@ export function createWorker(opts: WorkerOptions): {
           return ask(name, args);
       }
     },
+    fresh(name: string, args?: Args): Promise<any> {
+      const p = ask(name, args);
+      // 几何要过同一份映射：引擎报的是 pageW/pageH，宿主视图是 pw/ph，字段名漏一个
+      //   得到的是 NaN 而不是报错。
+      return name === 'viewGeometry' ? p.then((g) => toHostView(g)) : p;
+    },
     write(name: string, args?: Args) {
       return waitOp(name, { t: 'do', name, args: args ?? {} }).then((m) => !!m?.changed);
     },
@@ -297,19 +327,7 @@ export function createWorker(opts: WorkerOptions): {
       }));
     },
     geom(): HostView {
-      const g = mirror.geom;
-      return {
-        pw: g?.pageW ?? 0,
-        ph: g?.pageH ?? 0,
-        gap: g?.gap ?? 0,
-        dpr: g?.dpr ?? dpr(),
-        totalPages: Math.max(1, Number(mirror.stats?.totalPages ?? 1)),
-        first: g?.first ?? 0,
-        count: Math.max(1, g?.count ?? 1),
-        // 连页的滚动高度按内容底边算（见 pages.sync）；分页下这两个字段都不作数。
-        continuous: !!g?.continuous,
-        contentPx: Number(g?.contentPx ?? 0),
-      };
+      return toHostView(mirror.geom, mirror.stats);
     },
     setViewMode(gap: number, continuous: boolean) {
       return waitOp('viewMode', { t: 'viewMode', gap, continuous }).then(() => true);

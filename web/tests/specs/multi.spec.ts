@@ -51,7 +51,7 @@ test.describe('多实例', () => {
         return {
           both: !!a && !!b,
           diff: a !== b,
-          ta: a.text(), tb: b.text(),
+          ta: await a.text(), tb: await b.text(),
           stages: document.querySelectorAll('.heditor-stage').length,
           canvases: document.querySelectorAll('.heditor-pages canvas').length,
           // 骨架按类名认、按容器作用域找：同页两个实例各有一份，id 在这里只会撞。
@@ -75,11 +75,11 @@ test.describe('多实例', () => {
     await test.step('独立：往 A 敲字不动 B', async () => {
       const r = await p.ev<Pair>(`
         const a = window.__demoA, b = window.__demoB;
-        const before = { a: a.text(), b: b.text() };
+        const before = { a: await a.text(), b: await b.text() };
         await a.setCaret(7);
         await a.type('X');
         await a.flush();
-        return { before, after: { a: a.text(), b: b.text() } };`);
+        return { before, after: { a: await a.text(), b: await b.text() } };`);
       check('A 的文本变了',
             r.after.a === r.before.a.slice(0, 6) + 'X' + r.before.a.slice(6),
             r.before.a.length + ' 字变 ' + r.after.a.length + ' 字');
@@ -89,14 +89,14 @@ test.describe('多实例', () => {
     await test.step('隔离：A 只读不影响 B', async () => {
       const r = await p.ev<Isolation>(`
         const a = window.__demoA, b = window.__demoB;
-        const before = { a: a.text(), b: b.text() };
+        const before = { a: await a.text(), b: await b.text() };
         await a.configure({ mode: 'readOnly' });
         const cfg = { a: a.config().mode, b: b.config().mode };
         const typedA = await a.type('Z');
         const typedB = await b.type('W');
         await b.flush();
         return { cfg, typedA, typedB,
-                 grew: { a: a.text().length - before.a.length, b: b.text().length - before.b.length } };`);
+                 grew: { a: (await a.text()).length - before.a.length, b: (await b.text()).length - before.b.length } };`);
       check('A 切到只读，B 仍是文档模式',
             r.cfg.a === 'readOnly' && r.cfg.b === 'document',
             r.cfg.a + ' / ' + r.cfg.b);
@@ -108,15 +108,15 @@ test.describe('多实例', () => {
     await test.step('可拆：destroy(A) 之后 B 照常', async () => {
       const r = await p.ev<TearDown>(`
         const a = window.__demoA, b = window.__demoB;
-        const bBefore = b.text();
+        const bBefore = await b.text();
         await a.destroy();
         let rejected = false;
-        try { a.text(); } catch (e) { rejected = true; }
+        try { await a.text(); } catch (e) { rejected = true; }
         // B 在 A 被拆掉之后仍然能编辑：两个实例共享的只有字体字节与 wasm 内存那一层。
         await b.setCaret(7);
         const ok = await b.type('Y');
         await b.flush();
-        return { rejected, ok, grew: b.text().length === bBefore.length + 1,
+        return { rejected, ok, grew: (await b.text()).length === bBefore.length + 1,
                  emptied: document.getElementById('ed-a').childElementCount === 0 };`);
       check('A 被拆之后调用一律抛', r.rejected === true);
       check('A 的容器被清空', r.emptied === true);

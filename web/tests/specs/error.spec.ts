@@ -68,7 +68,7 @@ test.describe('错误降级', () => {
     });
 
     await test.step('第二档：单次失败', async () => {
-      const before = await p.ev<number>('return window.__demo.text().length;');
+      const before = await p.ev<number>('return (await window.__demo.text()).length;');
       await p.ev(`setTimeout(() => { throw new Error('error.spec 故意抛的一次失败'); }, 0);
         return true;`);
       await page.waitForTimeout(200);
@@ -90,7 +90,7 @@ test.describe('错误降级', () => {
       const alive = await p.ev<{ pages: number; len: number }>(`
         const h = window.__demo;
         await h.type('活');
-        return { pages: h.geometry().pages, len: h.text().length };`);
+        return { pages: (await h.geometry()).pages, len: (await h.text()).length };`);
       check('失败之后编辑器仍然可用', alive.pages >= 1 && alive.len === before + 1,
             '页 ' + alive.pages + '，字数 ' + before + ' 变 ' + alive.len);
     });

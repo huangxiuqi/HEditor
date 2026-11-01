@@ -42,7 +42,7 @@ test.describe('编辑面：基准与键盘', () => {
     check('整页重画写入 ≥ 半窗（窗口内几页，不是整个帧）',
               st.repaintedPixels > winPx / 2,
               `${st.repaintedPixels} / ${winPx}`);
-    check('初始文档与预期一致', (await probe.read(CP_LEN + 'return cplen(H.paragraph(0));'))
+    check('初始文档与预期一致', (await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));'))
               === Array.from(S6).length);
   }
 
@@ -50,13 +50,13 @@ test.describe('编辑面：基准与键盘', () => {
   const full = state.baseline.repaintedPixels;
   log.section('[2] 键盘路径：派真实 keydown，文档要变、光标要走（单段文档全量重排、只重画一行带）');
   {
-    const b = await probe.read(CP_LEN + 'return { n: cplen(H.paragraph(0)), o: CARET().flow };');
+    const b = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), o: CARET().flow };');
     await probe.read(key('心'));
-    const a = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)), o: CARET().flow,
+    const a = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)), o: CARET().flow,
                                               st: D.editStats() };`);
     check('文档码点数 +1', a.n === b.n + 1, `${b.n} → ${a.n}`);
     check('光标停在新字之后（不是字前、也不是跳段首）', a.o === b.o + 1, `${b.o} → ${a.o}`);
-    check('插入的就是那个字', (await probe.read('return H.paragraph(0).includes("心");')) === true);
+    check('插入的就是那个字', (await probe.read('return (await H.paragraph(0)).includes("心");')) === true);
     check(' 单段文档：敲字仍是全量重排（脏段就是第一段）',
               a.st.layoutRan === true && a.st.layoutWasFull === true);
     // 重排是全量，重画不是：行带只覆盖这一行的墨迹（页顶那段空白不属于任何行）。
@@ -77,7 +77,7 @@ test.describe('编辑面：基准与键盘', () => {
     // 顺序也要小心：下面"该吞的吞"那一条会真的敲进一个 z。
     //   探针自己制造的状态变化必须显式收掉，否则后面每一条断言都被带偏
     //   （否则多出来的 z 会让"退格恢复原样"跟着失败）。
-    const beforeMod = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const beforeMod = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
 
     let modSwallowed = 0;
     for (const m of ['ctrlKey', 'altKey', 'metaKey']) {
@@ -89,7 +89,7 @@ test.describe('编辑面：基准与键盘', () => {
     }
     check('Ctrl/Alt/Meta 组合不被吞（否则 Ctrl+C 之类会被吃掉）', modSwallowed === 0,
               `被吞 ${modSwallowed} / 3`);
-    const afterMod = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const afterMod = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     check('带 Ctrl/Alt/Meta 的按键不落字', afterMod === beforeMod,
               `${beforeMod} → ${afterMod}`);
 
@@ -98,14 +98,14 @@ test.describe('编辑面：基准与键盘', () => {
       return IME().dispatchEvent(e);   // false = 被 preventDefault
     `);
     check('普通可打印字符的 keydown 被宿主吞掉（不落进 textarea）', swallow === false);
-    const afterSwallow = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const afterSwallow = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     check(' 但字确实进了文档一次（"吞掉 keydown" 和 "不落字" 是两回事）',
               afterSwallow === beforeMod + 1, `${beforeMod} → ${afterSwallow}`);
 
     // 收尾：退格两次，把 z 和前面那个 心 都收掉
     await probe.read(key('Backspace'));
     await probe.read(key('Backspace'));
-    const back = await probe.read(CP_LEN + 'return { n: cplen(H.paragraph(0)), o: CARET().flow };');
+    const back = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), o: CARET().flow };');
     check('两次退格把文档恢复原样', back.n === b.n && back.o === b.o,
               `${back.n} / flow ${back.o}（期望 ${b.n} / ${b.o}）`);
   }
@@ -143,7 +143,7 @@ test.describe('编辑面：基准与键盘', () => {
     // Home / End
     await probe.read(key('End'));
     const atEnd = await probe.read('return CARET().flow;');
-    const len = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const len = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     //  纯文本单段：流位置 1 是段首，段末是 1 + 段长。
     check('End 走到段末', atEnd === len + 1, `${atEnd} / 段末 ${len + 1}`);
     await probe.read(key('Home'));
@@ -152,7 +152,7 @@ test.describe('编辑面：基准与键盘', () => {
 
   log.section('[4] 画布点选 = 命中测试往返：正查找出的光标 x，反查必须回到同一个偏移');
   {
-    const len = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const len = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     await probe.read('await H.setCaret(1); return true;');
     const g0 = await probe.read('return CARET();');
     const z = await probe.read('return ZOOM();');
@@ -266,7 +266,7 @@ test.describe('编辑面：基准与键盘', () => {
     await probe.read('await H.setCaret(1); return true;');
     await probe.read('return await TYPE("e");');
     await probe.read('return await TYPE("\\u0301");');   // 组合重音 U+0301
-    const st = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
+    const st = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
                                                o: CARET().flow };`);
     check('e 类序列：插入 2 个码点，光标停在第三个码点之前（位置 +2）', st.o === 3, `flow=${st.o}`);
 
@@ -281,10 +281,10 @@ test.describe('编辑面：基准与键盘', () => {
               Math.abs(p1 - p0) < 1e-6, `pos(0)=${p0} pos(1)=${p1}`);
     check('偏移 2 已经是下一个簇 → 位置前进', p2 > p0, `pos(2)=${p2}`);
 
-    const cps = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const cps = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     await probe.read('await H.setCaret(3); return true;');
     await probe.read('return await H.deleteBackward();');
-    const after = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
+    const after = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
                                                  o: CARET().flow };`);
     check(' 一次退格删掉 2 个码点（删的是簇，不是码点；否则会留下孤立的组合重音）',
               after.n === cps - 2 && after.o === 1, `${cps} → ${after.n}，flow=${after.o}`);
@@ -304,11 +304,11 @@ test.describe('编辑面：基准与键盘', () => {
     await probe.read(`await LOAD.short(); await D.stopBlink(); return true;`);
     await probe.read('await H.setCaret(1); return true;');
 
-    const b = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const b = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     await probe.read(key('f'));
     await probe.read(key('f'));
-    const a = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
-                                               t: H.paragraph(0),
+    const a = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
+                                               t: await H.paragraph(0),
                                                o: CARET().flow };`);
     check('两次按 f → 文档 +2 个码点', a.n === b + 2, `${b} → ${a.n}`);
     check('两个 f 都真的写进了文本', Array.from(a.t).slice(0, 2).join('') === 'ff',
@@ -330,7 +330,7 @@ test.describe('编辑面：基准与键盘', () => {
 
     await probe.read('await H.setCaret(3); return true;');
     await probe.read(key('Backspace'));
-    const d = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
+    const d = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
                                                o: CARET().flow };`);
     check(' 一次退格只删掉一个 f（连字一合并这里会一下少两个）',
               d.n === a.n - 1 && d.o === 2, `${a.n} → ${d.n}，flow=${d.o}`);
@@ -340,14 +340,14 @@ test.describe('编辑面：基准与键盘', () => {
     //   在那儿按 Delete 删掉的是"患"而不是剩余的那个 f —— 那测的就不是连字了。
     await probe.read('await H.setCaret(1); return true;');
     await probe.read(key('Delete'));
-    const fwd = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
+    const fwd = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
                                                  o: CARET().flow };`);
     check(' Delete 也只删掉了那一个 f', fwd.n === d.n - 1 && fwd.o === 1,
               `${d.n} → ${fwd.n}，flow=${fwd.o}`);
 
     // 收尾：把文档恢复成 reset 后的原样，后面几节才不会被这一节带偏
     await probe.read(`await LOAD.short(); await D.stopBlink(); return true;`);
-    const restored = await probe.read(CP_LEN + 'return cplen(H.paragraph(0));');
+    const restored = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
     check('收尾：文档已恢复（后续小节的起点干净）', restored === Array.from(S6).length,
               `${restored} / ${Array.from(S6).length}`);
   }
@@ -355,7 +355,7 @@ test.describe('编辑面：基准与键盘', () => {
   log.section('[6] IME：组合期间一次都不碰引擎，只有 commit 才落文档');
   {
     await probe.read('await H.setCaret(1); return true;');
-    const before = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)), t: H.paragraph(0) };`);
+    const before = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)), t: await H.paragraph(0) };`);
 
     await probe.read(`
       IME().dispatchEvent(
@@ -368,7 +368,7 @@ test.describe('编辑面：基准与键盘', () => {
           new CompositionEvent('compositionupdate', { bubbles: true, data: ${JSON.stringify(d)} }));
         return true;`);
     }
-    const mid = await probe.read(CP_LEN + 'return { n: cplen(H.paragraph(0)), t: H.paragraph(0) };');
+    const mid = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), t: await H.paragraph(0) };');
     check(' 组合期间（3 次 compositionupdate）文档一个字都没变',
               mid.n === before.n && mid.t === before.t, `${before.n} → ${mid.n}`);
 
@@ -376,8 +376,8 @@ test.describe('编辑面：基准与键盘', () => {
       IME().dispatchEvent(
         new CompositionEvent('compositionend', { bubbles: true, data: '\\u4f60' }));
       return true;`);
-    const after = await probe.read(CP_LEN + `return { n: cplen(H.paragraph(0)),
-                                                  t: H.paragraph(0),
+    const after = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
+                                                  t: await H.paragraph(0),
                                                   o: CARET().flow };`);
     check('commit 后文档 +1 码点', after.n === before.n + 1, `${before.n} → ${after.n}`);
     check('commit 落下的就是那个字（你）', after.t.startsWith('你') && after.t.length > 0);
@@ -435,7 +435,7 @@ test.describe('编辑面：基准与键盘', () => {
     }
     const worstDrift = drift.reduce((m, d) => Math.max(m, d.diff), 0);
     const worstBox = drift.find((d) => d.diff === worstDrift) || {};
-    const textA = await probe.read('return H.paragraph(0);');
+    const textA = await probe.read('return await H.paragraph(0);');
     // 定格成确定的相位再取 A 帧，否则和 B 帧的差异里混着闪烁
     await probe.read(`await D.stopBlink(); await D.present(); return true;`);
     await probe.read('window.__frameA = (await PIX()).data; return true;');
@@ -444,7 +444,7 @@ test.describe('编辑面：基准与键盘', () => {
     // B：同样的文档，一次性插入，同样定格
     await resetTo();
     await probe.read(`return await TYPE(${JSON.stringify(RUN)});`);
-    const textB = await probe.read('return H.paragraph(0);');
+    const textB = await probe.read('return await H.paragraph(0);');
     await probe.read(`await D.stopBlink(); await D.present(); return true;`);
 
     const d = await probe.read(`

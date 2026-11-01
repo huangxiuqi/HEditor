@@ -147,3 +147,20 @@
   —— `insert.spec` 的「不抛错」与 `props.spec` 的「只读返回 false」是写在判据里的契约）。
   `@throws` 只写系统失败；`check_docs.mjs` 对 `web/src/types.ts` 的 `Promise<boolean>` 强制它。
 - wasm 审计面只有一条 `auditCall(name, arg)`；`engine.h` 里它自成一个 public 段。
+
+## 2026-11-01 读方法异步化（S2）
+
+- 公开面 9 个读方法是 Promise：text / paragraph / paragraphs / counts / fonts / caret /
+  selection / geometry。实现走 `link.fresh(name)`（一次 ask 往返，postMessage 保序 ⇒ 排在
+  之前的写之后）。`link.read` 仍读镜像，只给内部同步通道（diag、事件推送）。
+- `geometry()` 走新读命令 `viewGeometry`（`geom()` 少 totalPages，这条一并带回）；
+  Worker 侧 `toHostView(g, stats)` 是"引擎形状 → 宿主视图"的唯一映射，镜像与往返共用。
+- `describeTable` / `describeControl` / `describePageSetup` 保持同步：纯数据、不读引擎，
+  改成 Promise 只会逼三个同步 UI 工厂一起变 async。
+- 判据前言（`web/tests/support/readings.ts`）不碰公开面：CARET / VIEWPORT / ZOOM / CSSPT /
+  FRAME / PIX 全部走 `D.editStats()` / `D.pagePx()` / `D.env().dpr`。判据里 `CARET()` 91 处、
+  `ZOOM()` 59 处，前言一旦异步就是"字段 undefined 而断言照过"。
+- 判据里调公开面读方法的三种别名都要扫：`H.`、`window.__demo.`、`e./a./b.`。后缀是 `.` 或
+  `[` 时必须写 `(await x.m())`；箭头函数体里带 await 的把箭头改 async（`until(() => ...)`）。
+- 判据等"某个值变了"不够：`configure` 的尾巴是 `config.page = await syncPageSetup(...)`，
+  引擎先变、影子后同步。等条件要同时看影子，否则紧接着按差集算的 configure 是空操作。

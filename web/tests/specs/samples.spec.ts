@@ -29,9 +29,9 @@ test.describe('样例', () => {
         await S.run(id);
         await e.flush();
         built[id] = {
-          paragraphs: e.paragraphs().length,
-          pages: e.geometry().pages,
-          controls: e.form().length,
+          paragraphs: (await e.paragraphs()).length,
+          pages: (await e.geometry()).pages,
+          controls: (await e.form()).length,
         };
         // 表格状态只在"刚装完这份"时读得到：下一份样例会换掉文档。
         if (id === 'table') {
@@ -66,12 +66,12 @@ test.describe('样例', () => {
       const S = window.__samples, e = window.__demo;
       await S.run('form');
       await e.flush();
-      const first = e.form().length;
-      const pages = e.geometry().pages;
+      const first = (await e.form()).length;
+      const pages = (await e.geometry()).pages;
       await S.run('prose');
       await S.run('form');
       await e.flush();
-      return { first, second: e.form().length, pages };`);
+      return { first, second: (await e.form()).length, pages };`);
     check('同一份样例搭两次，控件数相同', r.first === r.second,
           r.first + ' 对 ' + r.second);
     check('表单样例是单页', r.pages === 1, r.pages + ' 页');

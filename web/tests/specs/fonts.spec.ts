@@ -13,7 +13,7 @@ test.describe('字体注册', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.ev<any>(`
       const e = ${D};
-      return { list: e.fonts() };`);
+      return { list: await e.fonts() };`);
 
     const list = r.list as Array<any>;
     check('★ 不配置时有三份内置字体', list.length === 3, String(list.length));
@@ -44,20 +44,20 @@ test.describe('字体注册', () => {
       await e.setText('甲乙丙');
       await e.select(1, 3);
       await e.flush();
-      const before = e.fonts();
+      const before = await e.fonts();
       const digest0 = await PIXH();
 
       // 同一份地址再注册一次：不该多出一张脸。地址取清单报的那一个 —— 两个口径下
       //   （源码直连 / 构建产物）字体所在的位置不同，测试不该各写一遍。
       const again = await e.addFont(before[2].url);
       await e.flush();
-      const afterDup = e.fonts().length;
+      const afterDup = (await e.fonts()).length;
 
       // 同一份字节换个文件名：那是一次新的注册（身份的最后一级是文件名）。
       const bytes = await (await fetch(before[2].url)).arrayBuffer();
       const added = await e.addFont(new File([bytes], 'copy.ttf'));
       await e.flush();
-      const afterAdd = e.fonts();
+      const afterAdd = await e.fonts();
       const digest1 = await PIXH();
 
       // 三种名字各选一次，读回生效的下标。
@@ -106,7 +106,7 @@ test.describe('字体注册', () => {
       await e.setText('甲乙丙');
       await e.select(1, 3);
       await e.flush();
-      const text0 = e.text();
+      const text0 = await e.text();
       const mark0 = (await e.formatAt()).font;
       let why = '';
       try {
@@ -122,7 +122,7 @@ test.describe('字体注册', () => {
         paraWhy = String((err && err.message) || err);
       }
       await e.flush();
-      return { text0, after: e.text(), mark0, mark1: (await e.formatAt()).font, why, paraWhy };`);
+      return { text0, after: await e.text(), mark0, mark1: (await e.formatAt()).font, why, paraWhy };`);
 
     check('★ 字符格式：报"没有注册这个字体"', /没有注册这个字体/.test(r.why), r.why);
     check('★ 段落格式：同一条拒绝', /没有注册这个字体/.test(r.paraWhy), r.paraWhy);

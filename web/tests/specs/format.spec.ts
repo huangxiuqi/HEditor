@@ -39,7 +39,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(2);
       const after = await e.formatAt();
-      const text = e.text();
+      const text = await e.text();
       await e.undo();
       await e.flush();
       await e.setCaret(2);
@@ -102,11 +102,11 @@ test.describe('格式', () => {
       for (let i = 0; i < 120; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
       await e.setText(lines.join('\\n'));
       await e.flush();
-      const before = e.geometry().pages;
+      const before = (await e.geometry()).pages;
       await e.selectAll();
       const ok = await e.format({ size: 24 });
       await e.flush();
-      const after = e.geometry().pages;
+      const after = (await e.geometry()).pages;
       await e.setCaret(2);
       const mark = await e.formatAt();
       return { before, after, ok, mark };`);
@@ -123,11 +123,11 @@ test.describe('格式', () => {
       for (let i = 0; i < 120; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
       await e.setText(lines.join('\\n'));
       await e.flush();
-      const before = e.geometry().pages;
+      const before = (await e.geometry()).pages;
       await e.selectAll();
       const ok = await e.paragraphFormat({ lineSpacing: { rule: 'auto', factor: 2 } });
       await e.flush();
-      const after = e.geometry().pages;
+      const after = (await e.geometry()).pages;
       await e.setCaret(2);
       const para = await e.paragraphFormatAt();
       return { before, after, ok, para };`);
@@ -204,11 +204,11 @@ test.describe('格式', () => {
       for (let i = 0; i < 200; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
       await H.setText(lines.join('\\n'));
       await H.flush();
-      const pages1 = H.geometry().pages;
+      const pages1 = (await H.geometry()).pages;
       await H.selectAll();
       await H.paragraphFormat({ lineSpacing: { rule: 'auto', factor: 0.8 } });
       await H.flush();
-      const pages08 = H.geometry().pages;
+      const pages08 = (await H.geometry()).pages;
       // 行高改用反白矩形的行距来量：那是磅值，没有设备像素的取整误差。
       await H.setText('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'.repeat(6));
       await H.flush();
@@ -420,7 +420,7 @@ test.describe('格式', () => {
         await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
-      return { ok, text: e.text(), head: await at(0), in: await at(3), tail: await at(7) };`);
+      return { ok, text: await e.text(), head: await at(0), in: await at(3), tail: await at(7) };`);
     check('命令返回 true', r.ok === true, String(r.ok));
     check('文本一个字没变', r.text === '甲乙丙丁戊己庚辛', r.text);
     check('★ 选区之后的那一段之前是普通字', r.head === false, String(r.head));
@@ -482,7 +482,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(4);
       const mark = await e.formatAt();
-      return { text: e.text(), mark };`);
+      return { text: await e.text(), mark };`);
     check('文本还是那八个字', r.text === '甲乙丙丁戊己庚辛', r.text);
     check('★ 一次撤销就把加粗退掉', r.mark.bold !== true, JSON.stringify(r.mark));
   });
@@ -537,7 +537,7 @@ test.describe('格式', () => {
 
     const clip = await p.ev<any>(`
       const e = ${D};
-      const r = e.caret().rect;
+      const r = (await e.caret()).rect;
       const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
       return { x: pg.left + r.x / d - 8, y: pg.top + r.y / d - 10, width: 160, height: 120 };`);
@@ -600,7 +600,7 @@ test.describe('格式', () => {
       await e.setCaret(5);
       await e.insertText(5, '戊己');
       await e.flush();
-      const tail = { text: e.text(), 0: await read(0), 3: await read(3),
+      const tail = { text: await e.text(), 0: await read(0), 3: await read(3),
                      4: await read(4), 5: await read(5) };
 
       // 段落开头敲字：左边没有字，沿用右边那一段（Word 同一条规则）。
@@ -609,7 +609,7 @@ test.describe('格式', () => {
       await e.setCaret(1);
       await e.insertText(1, '丙');
       await e.flush();
-      const head = { text: e.text(), 0: await read(0), 2: await read(2) };
+      const head = { text: await e.text(), 0: await read(0), 2: await read(2) };
       return { tail, head };`);
     check('正文没丢没乱', r.tail.text === '甲乙丙丁戊己', r.tail.text);
     check('原来的字还是粗的', r.tail[0] === true && r.tail[3] === true,
@@ -649,7 +649,7 @@ test.describe('格式', () => {
         return (await e.formatAt()).bold === true;
       };
       const caret = { afterLeft: await show(2), afterBold: await show(3) };
-      return { text: e.text(), chars, caret };`);
+      return { text: await e.text(), chars, caret };`);
     check('文本接在两侧', r.text === '甲X乙Y丙丁', r.text);
     check('原来的字没被带跑', r.chars[0] === false && r.chars[2] === true && r.chars[4] === false,
           JSON.stringify(r.chars));

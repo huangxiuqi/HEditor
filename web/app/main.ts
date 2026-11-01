@@ -52,6 +52,12 @@ let chrome: Chrome;
 // 右键菜单：实例建好之后才有；库的回调是延迟触发的，所以先声明后装配。
 let menus: Menus | undefined;
 
+/**
+ * 字体下拉的候选。读方法统一是 Promise，而工具条的候选回调是同步的，所以在实例就绪时
+ *   取一次；示例宿主不在运行期注册字体，取一次就够。
+ */
+let fontChoices: Array<{ value: string; text: string }> = [{ value: '', text: '—' }];
+
 // 字号候选；"增大/减小"就在这一列上走，界面上只给固定档位。
 const SIZES = [9, 10, 10.5, 12, 14, 16, 18, 22, 24, 36, 48];
 
@@ -196,8 +202,8 @@ async function saveNow(): Promise<void> {
   // 同一拍收回会让下载拿到空内容，等浏览器读走再释放
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   dirty = false;
-  const g = editor.geometry();
-  chrome.say(`${editor.paragraphs().length} 段 · 已保存 ${name}（${json.length} 字节，${g.pages} 页）`);
+  const [g, paras] = await Promise.all([editor.geometry(), editor.paragraphs()]);
+  chrome.say(`${paras.length} 段 · 已保存 ${name}（${json.length} 字节，${g.pages} 页）`);
 }
 
 /**
@@ -234,13 +240,13 @@ function makeControlColorPicker(): () => void {
   input.style.display = 'none';
   document.body.appendChild(input);
   const choiceTypes = new Set(['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']);
-  input.addEventListener('change', () => {
+  input.addEventListener('change', async () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
-    const caret = editor.caret().flow;
+    const caret = (await editor.caret()).flow;
     // 选择类的光标停不进去（屏障三档都生效），所以不能只看 focused：插完或点完之后
     //   光标在整块之后，要按区间找"光标贴着的那个控件"。区间两端与光标同一把尺子 ——
     //   直接比大小即可。
-    const target = editor.form().find((c) => {
+    const target = (await editor.form()).find((c) => {
       if (!choiceTypes.has(c.type)) return false;
       return (caret >= c.start && caret <= c.end) || c.focused;
     });
@@ -325,10 +331,7 @@ function makeTabs(): Tab[] {
         //   写死"下标 → 名字"的话，注册顺序一变，下拉框显示的名字就与实际字体错开。
         //   显示用 label（注册时给的中文名），没给时它等于字体自己的族名。
         //   挂工具条发生在 createEditor 之前，那一拍还没有实例，先给空表。
-        options: () =>
-          [{ value: '', text: '—' }].concat(
-            (editor?.fonts() ?? []).map((f) => ({ value: String(f.index), text: f.label })),
-          ),
+        options: () => fontChoices,
         value: () => (mark.font === undefined ? '' : String(mark.font)),
         run: (v) => {
           if (!v) return;
@@ -703,12 +706,12 @@ function insertControl(type: string, opts: Record<string, unknown>): void {
  * @param rect 控件在页面坐标下的第一块矩形（磅）
  * @param readonly 业务只读：只提示一句，不弹
  */
-function openControlPanel(
+async function openControlPanel(
   index: number,
   rect: { page: number; x: number; y: number; w: number; h: number } | null,
   readonly: boolean,
-): void {
-  const c = editor.form()[index];
+): Promise<void> {
+  const c = (await editor.form())[index];
   const pages = document.querySelector('.heditor-pages');
   if (!c || !rect || !(pages instanceof HTMLElement)) return;
   if (readonly) {
@@ -717,7 +720,7 @@ function openControlPanel(
     return;
   }
 
-  const g = editor.geometry();
+  const g = await editor.geometry();
   const box = pages.getBoundingClientRect();
   // 磅 -> CSS 像素：缩放倍数乘 4/3（96 dpi / 72 磅），与画布摆放同一套换算。
   const scale = editor.config().zoom * (4 / 3);
@@ -793,7 +796,7 @@ async function insertImageFile(file: File): Promise<void> {
   });
 
   // 版心宽度（磅）= 页宽 - 左右页边距；100 DPI 的图按 96 折算，留一点余量。
-  const g = editor.geometry();
+  const g = await editor.geometry();
   const page = editor.config().page;
   const textWidthPt = g.page.w * 0.75 - page.margins.left - page.margins.right;
   const naturalPt = (canvas.width * 72) / 96;
@@ -826,11 +829,15 @@ function pickImage(): void {
  * 重算页数与字数，并把状态行换成这一句。
  * @param tail 状态行要说的那句话
  */
-function refreshCounts(tail: string): void {
-  const g = editor.geometry();
-  // 字数由引擎数（counts）：同一份文档换个宿主也是同一个数，页面不必搬全文回来扫。
-  chrome.setCounts(g.pages, editor.counts().words);
-  chrome.say(`${editor.paragraphs().length} 段 · ${tail}`);
+async function refreshCounts(tail: string): Promise<void> {
+  const [g, counts, paras] = await Promise.all([
+    editor.geometry(),
+    // 字数由引擎数（counts）：同一份文档换个宿主也是同一个数，页面不必搬全文回来扫。
+    editor.counts(),
+    editor.paragraphs(),
+  ]);
+  chrome.setCounts(g.pages, counts.words);
+  chrome.say(`${paras.length} 段 · ${tail}`);
 }
 
 /**
@@ -851,7 +858,7 @@ function loadSample(id: string, opts?: { repeat?: number }): Promise<void> {
   sampleTask = (async () => {
     await runSample(editor, id, opts);
     const hit = SAMPLES.find((s) => s.id === id);
-    refreshCounts(`示例「${hit ? hit.label : id}」`);
+    await refreshCounts(`示例「${hit ? hit.label : id}」`);
   })();
   return sampleTask;
 }
@@ -893,6 +900,9 @@ async function boot(): Promise<void> {
   //   它同时是测试的唯一入口（web/tests/support/readings.ts 的前言里读一次），改名字要同步。
   window.__demo = editor;
   window.__demoState = { changes: 0, unsavedPrompt };
+  fontChoices = [{ value: '', text: '—' }].concat(
+    (await editor.fonts()).map((f) => ({ value: String(f.index), text: f.label })),
+  );
   // 样例也交出去：判据要的那份文档与用户在菜单里点出来的是同一段代码。
   window.__samples = {
     list: SAMPLES.map((s) => s.id),
@@ -923,13 +933,13 @@ async function boot(): Promise<void> {
   editor.on('change', () => {
     const n = ++window.__demoState!.changes;
     dirty = true;
-    refreshCounts(`变更 ${n} 次`);
+    void refreshCounts(`变更 ${n} 次`);
     // 内容变了，光标处能继承的格式也可能变了（撤销、粘贴、格式命令都走这条路）。
     void syncFormat();
   });
 
   await syncFormat();
-  refreshCounts('就绪');
+  await refreshCounts('就绪');
 
   // 探针的排空点：所有 fire-and-forget 的调用之后读这个。
   window.__demoReady = true;

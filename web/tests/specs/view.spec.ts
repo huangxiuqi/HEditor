@@ -27,11 +27,11 @@ test.describe('缩放与滚动', () => {
       await H.flush();
       await new Promise((r) => setTimeout(r, 320));
       const zoomIn = { top: sc.scrollTop, off: EL('.heditor-pages').offsetTop,
-                       h: EL('.heditor-pages').clientHeight, win: H.geometry().window };
+                       h: EL('.heditor-pages').clientHeight, win: (await H.geometry()).window };
       await H.configure({ zoom: 0.5 });
       await H.flush();
       await new Promise((r) => setTimeout(r, 320));
-      const zoomOut = { top: sc.scrollTop, win: H.geometry().window };
+      const zoomOut = { top: sc.scrollTop, win: (await H.geometry()).window };
       return { before, zoomIn, zoomOut };`);
     // 折算的是"页顶之上那一段边距之下"的部分：上边距是固定 CSS 值，不随缩放变。
     const want = (r.before.top - r.before.off) * 1.25 + r.before.off;
@@ -71,7 +71,7 @@ test.describe('缩放与滚动', () => {
       await H.setCaret(1);
       await H.flush();
       const afterCaret = sc.scrollTop;
-      return { start, afterAll, afterFmt, afterCaret, pages: H.geometry().pages };`);
+      return { start, afterAll, afterFmt, afterCaret, pages: (await H.geometry()).pages };`);
     check('文档够长（多页，才谈得上"跳"）', r.pages > 3, r.pages + ' 页');
     check('全选本身不搬视口', Math.abs(r.afterAll - r.start) <= 1, `${r.start} → ${r.afterAll}`);
     check('★ 全选之后改段落格式，视口不动（不看那条旧位移）',

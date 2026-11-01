@@ -287,7 +287,7 @@ test.describe('编辑面：表单控件', () => {
             if (x < cx - 3 && x > cx - ${Math.ceil(slotPx + 4)}) ++left;
             if (x > cx + 3 && x < cx + ${Math.ceil(slotPx + 4)}) ++right;
           }
-          return { caretX: cx, flow: H.caret().flow, left, right };
+          return { caretX: cx, flow: (await H.caret()).flow, left, right };
         `);
         // 空字段的内容起点是 7（段首 1，前面四个字与一枚开括号各占一格）。
         check(' 前置：光标停在空字段里（内容起点那一格）',
@@ -494,7 +494,7 @@ test.describe('编辑面：表单控件', () => {
         await probe.read('return await H.setCaret(20);');      // 换字段
         const cst = await probe.read('return D.editStats();');
         // 整帧的尺寸：页宽就是帧宽，帧高 = 窗口页数 x 步距（与引擎的 frameHeight 同口径）。
-        const fr = await probe.read(`const g = H.geometry(); const p = D.pagePx();
+        const fr = await probe.read(`const g = await H.geometry(); const p = D.pagePx();
           return { w: p.w, h: Math.max(1, g.window.count) * (p.h + p.gap) };`);
         const fw = fr.w;
         const fh = fr.h;
@@ -539,7 +539,7 @@ test.describe('编辑面：表单控件', () => {
             if (x > bracketX) bracketX = x;
           }
           return { caretX: st.caretX, caretW: st.caretW, bracketX,
-                   flow: H.caret().flow };
+                   flow: (await H.caret()).flow };
         `);
         check(' 光标确实停在字段末尾（就是放进去的那一格，没有被夹走）',
                   cmp.flow === 22, `flow=${cmp.flow}`);
@@ -605,10 +605,10 @@ test.describe('编辑面：表单控件', () => {
     // 只读模式：这是"策略生效"最干净的可观测形式
     //   （表单模式下光标被 clamp 在可编辑字段内，反而没法用普通按键走到"区间外"）
     await probe.read('return await SET_MODE(2);');
-    const txt0 = await probe.read('return H.paragraph(0);');
+    const txt0 = await probe.read('return await H.paragraph(0);');
     const blk0 = await probe.read('return D.blockedEdits();');
     for (const ch of 'abc') await probe.read(key(ch));
-    const txt1 = await probe.read('return H.paragraph(0);');
+    const txt1 = await probe.read('return await H.paragraph(0);');
     const blk1 = await probe.read('return D.blockedEdits();');
     check(' 只读模式：按键全被拒、文本一字不变、被拒次数 +3',
               txt1 === txt0 && blk1 === blk0 + 3,
@@ -617,10 +617,10 @@ test.describe('编辑面：表单控件', () => {
     // 表单模式：可编辑字段内能打进去，且区间跟着变长
     await probe.read('return await LOAD.form(0);');
     await probe.read('return await H.setCaret(8);');
-    const len0 = await probe.read('return Array.from(H.paragraph(0)).length;');
+    const len0 = await probe.read('return Array.from(await H.paragraph(0)).length;');
     const e0 = await probe.read('return D.controls().items[0].e;');
     await probe.read(key('测'));
-    const len1 = await probe.read('return Array.from(H.paragraph(0)).length;');
+    const len1 = await probe.read('return Array.from(await H.paragraph(0)).length;');
     const ct2 = await probe.read('return D.controls();');
     check(' 表单模式：字段内按键成功，且字段区间跟着变长（终点后移一格）',
               len1 === len0 + 1 && ct2.items[0].e === e0 + 1,
@@ -661,7 +661,7 @@ test.describe('编辑面：表单控件', () => {
       const near = ${MARK};
       // 走遍这一段的每一格：从段首 1 走到最后一个字段的内容末尾之后再两格
       //   （闭括号与段落标记各一枚）。
-      const end = Math.max(0, ...H.form().map((c) => c.end)) + 2;
+      const end = Math.max(0, ...(await H.form()).map((c) => c.end)) + 2;
       let checked = 0, bad = 0, firstBad = '';
       // 每字段的 min/max 存成对象（{ci: [lo, hi]}），不能存数组：
       //   只读字段会被跳过 → 稀疏数组在跨进程回传时被序列化成 null
@@ -731,16 +731,16 @@ test.describe('编辑面：表单控件', () => {
       check('前置：按 Tab 之前屏幕与引擎帧一致（否则下面的判据没意义）',
                 beforeTab.screenVsEngineDiffPx === 0, `差 ${beforeTab.screenVsEngineDiffPx} px`);
 
-      const nBefore = await probe.read('return Array.from(H.paragraph(0)).length;');
+      const nBefore = await probe.read('return Array.from(await H.paragraph(0)).length;');
       await probe.read(key('Tab'));                              //  真实键盘路径
-      const nAfter = await probe.read('return Array.from(H.paragraph(0)).length;');
+      const nAfter = await probe.read('return Array.from(await H.paragraph(0)).length;');
       const postTab = await probe.read('return await D.selfCheck();');
       const liveOff = await probe.read('return D.caretLive();');
       const auditTab = await probe.read('return await D.auditFrame();');
 
       check(' 真实 Tab 键 = 缩进：文档 +4 个码点，且是 4 个空格',
                 nAfter === nBefore + 4 &&
-                  (await probe.read('return H.paragraph(0).slice(6, 10) === "    ";')),
+                  (await probe.read('return (await H.paragraph(0)).slice(6, 10) === "    ";')),
                 `码点 ${nBefore} → ${nAfter}`);
       // 放进第 8 格，插四个空格，光标就落到第 12 格。
       check(' Tab 之后光标停在新插入的空格之后（第 12 格）',
@@ -762,7 +762,7 @@ test.describe('编辑面：表单控件', () => {
 
       // Shift+Tab 反缩进
       await probe.read(key('Tab', ', shiftKey: true'));
-      const nBack = await probe.read('return Array.from(H.paragraph(0)).length;');
+      const nBack = await probe.read('return Array.from(await H.paragraph(0)).length;');
       check(' Shift+Tab = 反缩进：把 4 个空格删回来',
                 nBack === nBefore, `码点 ${nAfter} → ${nBack}`);
     }
