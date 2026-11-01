@@ -235,17 +235,6 @@ const std::vector<NodeId>& EditorEngine::imageNodeIds() const {
     return image_ids_;
 }
 
-bool EditorEngine::imageBox(int index, EditorEngine::ImageBox* out) const {
-    if (out == nullptr) return false;
-    const std::vector<ImageBox> all = images();
-    for (const ImageBox& b : all) {
-        if (b.index != index) continue;
-        *out = b;
-        return true;
-    }
-    return false;
-}
-
 std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     std::vector<ImageBox> out;
     if (!loaded_) return out;

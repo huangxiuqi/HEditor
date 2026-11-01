@@ -196,12 +196,6 @@ export class SlotCanvases implements CanvasStore {
   }
 
   /**
-   * 内容整体作废。槽里的像素属于哪一页没有变，变的是那一页现在该是什么，所以这一侧
-   *   不作废任何东西 —— 重贴由 Worker 侧做。
-   */
-  invalidate(): void {}
-
-  /**
    * 让槽与当前窗口对齐（第 p 页永远用第 p 模槽数 个槽）。
    *
    * 连页时最后一页只露到内容底边：画布仍是整页（CSS 尺寸就是整页，改小会把位图压扁），

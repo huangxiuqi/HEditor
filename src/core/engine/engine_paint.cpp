@@ -99,8 +99,6 @@ int EditorEngine::pageGapPx() const {
     return std::max(0, static_cast<int>(std::lround(cfg_.page_gap_pt * cfg_.density)));
 }
 
-void EditorEngine::paintPageRange(int first_page, int count) { presentInternal(first_page, count); }
-
 /**
  * 预热带的像素高度。两行多一点：字形画进去不会被上下裁掉，缓存才存得住。
  */

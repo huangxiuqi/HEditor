@@ -402,14 +402,6 @@ public:
     void repaint();
 
     /**
-     * 只渲染 [first_page, first_page+count) 这几页（连续视图）。
-     *
-     * @param first_page 窗口首页
-     * @param count 要画的页数
-     */
-    void paintPageRange(int first_page, int count);
-
-    /**
      * 视口锚点：这一拍只保证 [first_page, first_page+page_count) 这几页是新鲜的。
      *
      * 页位图按页缓存，窗口外只留两条 —— 所以不设锚点时（整篇），缓存与光栅量都按
@@ -1929,14 +1921,6 @@ public:
     std::vector<ImageBox> images() const;
 
     /**
-     * 按文档顺序取一张图的几何。
-     * @param index 下标
-     * @param out 写回几何
-     * @return true = 下标有效
-     */
-    bool imageBox(int index, ImageBox* out) const;
-
-    /**
      * 命中：文档坐标（磅）落在哪一张图的哪一部分上。
      *
      * 把手优先于图身：把手有一半长在图外，点在图外那一半上时若判成"没点到"，
@@ -2687,20 +2671,6 @@ public:
     std::string fontsJson() const;
 
     /**
-     * 诊断用：把一串文本的整形结果摊成可读文本（字形 id / 推进 / cluster），
-     * 让"整形到底有没有发生"这件事可被断言，而不是只看能不能编译。
-     *
-     * @param font_index 字体索引
-     * @param size_pt 字号（磅）
-     * @param text 要整形的文本
-     * @param wm 书写模式
-     * @param language 语言标签（HarfBuzz 的 language）
-     * @return 可读文本（字形 id / 推进 / cluster）
-     */
-    std::string describeShaping(int font_index, float size_pt, const std::string& text,
-                                const WritingMode& wm, const char* language);
-
-    /**
      * 诊断用：把当前光标的行盒几何、簇表、命中结果摊成可读文本。
      *
      * @return 可读文本
@@ -2924,11 +2894,6 @@ private:
      *   引擎不再产生任何"窗口内偏移"（那种数一旦跨层就会与窗口首页的取值挂钩）。
      */
     std::vector<PageRect> selectionRectsPxIn(int first_page, int count) const;
-
-    /**
-     * 整篇的选区矩形（页内像素坐标）。判据/取证用它，呈现不要用 —— 用 selectionRectsPxIn。
-     */
-    std::vector<PageRect> selectionRectsPx() const;
 
     /**
      * 光标矩形（页内像素坐标，出参 @p page 给它是哪一页）。caret_visible 为 false
@@ -3167,12 +3132,6 @@ private:
      * 本拍画字形花掉的毫秒。
      */
     double raster_glyph_ms_ = 0.0;
-
-    /**
-     * 第 p 段的第一行落在哪一页；这一段没有行盒时返回 -1。
-     * 截断之前读一次、重排之后再读一次，就能框出"这一轮可能动到的最靠前那一页"。
-     */
-    int firstPageOfParagraph(int p) const;
 
     /**
      * 把排版结果里的规模数搬进 stats_（页数、行数、字形数、段数）。

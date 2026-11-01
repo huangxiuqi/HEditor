@@ -148,11 +148,6 @@ std::vector<Rect> PageCache::takeDirty(int page) {
     return out;
 }
 
-bool PageCache::hasDirty(int page) const {
-    const auto it = dirty_.find(page);
-    return it != dirty_.end() && !it->second.empty();
-}
-
 std::vector<int> PageCache::pagesWrittenThisFrame() const {
     std::vector<int> pages;
     pages.reserve(dirty_.size());

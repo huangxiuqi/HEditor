@@ -262,42 +262,6 @@ int expectedOwnerAt(EditorEngine& eng, float x, float y) {
 }
 
 /**
- * 括号的颜色判据：可编辑的括号亮蓝、只读的灰。
- * 判据用颜色而不是"猜字形"，是因为"谁在左"于是像素上直接可读，
- * 不会因为换字体或换实现而失效。亮蓝那条与 [11] 的 (f) 同源：光标色 r=31 被排除。
- */
-bool isBracketBlue(uint8_t r, uint8_t g, uint8_t b) {
-    (void)g;
-    return r > 45 && (static_cast<int>(b) - static_cast<int>(r)) > 60 && b > 140;
-}
-
-/**
- * 灰（只读括号，标记灰 = 168）：三通道接近且在 [140,195]。
- * 上限 195 排掉页边框（206,212,218）与抗锯齿混白，下限 140 排掉正文黑字的抗锯齿尾巴。
- */
-bool isBracketGray(uint8_t r, uint8_t g, uint8_t b) {
-    const int drg = std::abs(static_cast<int>(r) - static_cast<int>(g));
-    const int dgb = std::abs(static_cast<int>(g) - static_cast<int>(b));
-    return r >= 140 && r <= 195 && drg <= 8 && dgb <= 8;
-}
-
-/**
- * 在像素窗口 [x0, x1]（列）内找某类颜色的列范围；一个都没有则 lo = -1。
- */
-void scanColumns(const std::vector<uint8_t>& f, int frame_w, int x0, int x1,
-                 bool (*pred)(uint8_t, uint8_t, uint8_t), int* lo, int* hi) {
-    *lo = -1;
-    *hi = -1;
-    for (size_t i = 0; i + 3 < f.size(); i += 4) {
-        const int x = static_cast<int>(i >> 2) % frame_w;
-        if (x < x0 || x > x1) continue;
-        if (!pred(f[i], f[i + 1], f[i + 2])) continue;
-        if (*lo < 0) *lo = x;
-        *hi = x;
-    }
-}
-
-/**
  * 装一份文档并挂上字段（树里控件是节点，必须与内容一起建）。
  * 定义在本文件末尾，声明提到这里是因为上面就要用。
  */

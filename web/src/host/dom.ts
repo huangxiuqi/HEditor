@@ -248,11 +248,6 @@ export interface DomHost {
   syncPages(): void;
 
   /**
-   * 内容整体作废（换缩放 / 换页度量 / 换文档）：所有页下次整页贴。
-   */
-  invalidatePages(): void;
-
-  /**
    * 缩放前后停在同一个文档位置（按密度折算 scrollTop）。
    *
    * 换缩放时页的 CSS 尺寸整体乘一个倍率，而滚动位置记的是 CSS 像素 —— 不折算的话
@@ -1690,7 +1685,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const density = zoom.ofFactor(factor);
     zoom.set(density);
     writeOp('density', { density, dpr: next });
-    pages.invalidate();
     then1(link.settle('density'), () => finish());
   });
 
@@ -1720,7 +1714,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
       const g = view();
       pages.sync(g.first, g.count, g.totalPages, g);
     },
-    invalidatePages: () => pages.invalidate(),
     keepScrollAcrossZoom: (before: number, after: number) => {
       if (!(before > 0) || !(after > 0) || before === after) return false;
       // 折算的是"页顶之上那一段边距之下"的部分：上边距是骨架给的固定 CSS 值，

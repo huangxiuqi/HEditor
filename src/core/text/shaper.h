@@ -119,8 +119,8 @@ ShapedText shapeTextRange(hb_font_t* font, const uint32_t* all, size_t begin, si
                           const WritingMode& wm, const char* language = nullptr);
 
 /**
- * 便捷重载：UTF-8 进、内部转码点再整形。仅供"一次性看一眼"的诊断路径使用
- * （describeShaping / 单测），主链路一律走码点版，避免来回转码。
+ * 便捷重载：UTF-8 进、内部转码点再整形。仅供单测使用，主链路一律走码点版，
+ * 避免来回转码。
  * @param font 字体实例
  * @param wm 书写模式
  * @param language 语言标签（可为 nullptr）

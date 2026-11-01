@@ -154,22 +154,4 @@ int ControlSet::innermostAt(FlowPos pos, bool include_end) const {
     return best;
 }
 
-std::vector<int> ControlSet::overlapping(const ControlRange& r) const {
-    std::vector<int> out;
-    // [a,b) 与 [start,end) 有交集 ⟺ start < b 且 a < end。
-    // 按起点序扫到 r.end 就停：后面的控件起点更晚，不可能再有交集。
-    for (int idx : order_) {
-        const ControlRange& c = items_[static_cast<size_t>(idx)].range;
-        if (!(c.start < r.end)) break;
-        if (r.start < c.end) out.push_back(idx);
-    }
-    std::sort(out.begin(), out.end(), [this](int a, int b) {
-        const int da = items_[static_cast<size_t>(a)].depth;
-        const int db = items_[static_cast<size_t>(b)].depth;
-        if (da != db) return da > db;
-        return a < b;
-    });
-    return out;
-}
-
 }  // namespace heditor

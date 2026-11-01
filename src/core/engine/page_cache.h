@@ -198,13 +198,6 @@ public:
     std::vector<Rect> takeDirty(int page);
 
     /**
-     * 这一页有没有攒着的脏矩形（读后不清）。
-     * @param page 页号
-     * @returns 有没有
-     */
-    bool hasDirty(int page) const;
-
-    /**
      * 有脏矩形的页号（升序）。
      * @returns 页号表
      */

@@ -1101,8 +1101,6 @@ std::vector<PageRect> EditorEngine::selectionRectsIn(int first_page, int count) 
  * （空行的那个插入点）在这里丢掉 —— 画不出来。页号随矩形一起给出，落点由读的一方
  * 按 (页号 x 步距) 加。
  */
-std::vector<PageRect> EditorEngine::selectionRectsPx() const { return selectionRectsPxIn(0, 0); }
-
 std::vector<PageRect> EditorEngine::selectionRectsPxIn(int first_page, int count) const {
     std::vector<PageRect> out;
     const std::vector<PageRect> prs = selectionRectsIn(first_page, count);

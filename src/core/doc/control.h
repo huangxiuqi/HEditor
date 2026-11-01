@@ -223,13 +223,6 @@ public:
      */
     int innermostInsertAt(FlowPos pos) const;
 
-    /**
-     * 与 [a, b) 有交集的控件（按 depth 降序 = 由内到外）。
-     * @param r 区间（半开）
-     * @return 有交集的控件下标，按深度降序（由内到外）
-     */
-    std::vector<int> overlapping(const ControlRange& r) const;
-
 private:
 
     /**

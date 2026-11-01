@@ -58,9 +58,9 @@ bool sameGlyph(const PlacedGlyph& a, const PlacedGlyph& b) {
 /**
  * 两个行盒是否逐字段相同。
  *
- * 行槽（`advance_pt` / `lead_top_pt`）与裁剪标记（`clip_text`）必须比：它们只影响
- *   绘制与光标，不进字形坐标 —— 漏掉的话"改了行距、画面不动"这一类差异在自审里
- *   是隐形的，而它正是增量复用最容易漏掉的一项。
+ * 行槽（advance_pt / lead_top_pt）与裁剪标记（clip_text）必须比：它们只影响绘制与
+ *   光标，不进字形坐标 —— 漏掉的话"改了行距、画面不动"这一类差异在自审里是隐形的，
+ *   而它正是增量复用最容易漏掉的一项。
  */
 bool sameLine(const LineBox& a, const LineBox& b) {
     if (a.paragraph != b.paragraph || a.line != b.line || a.page != b.page ||
