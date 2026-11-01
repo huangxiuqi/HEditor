@@ -20,15 +20,15 @@
 #include "core/text/api/fallback.h"
 #include "core/text/api/font_source.h"
 #include "core/text/api/shaper.h"
-#include "core/text/detail.h"
 #include "core/utils/api/hash.h"
 #include "core/utils/api/units.h"
 #include "core/utils/api/utf8.h"
 #include "fixtures/doc_fixtures.h"
 #include "support/expect.h"
+#include "support/doc_build.h"
+#include "support/open_doc.h"
 
 #include <hb.h>
-#include "core/doc/document.h"
 
 #ifndef HEDITOR_NATIVE_ASSET_DIR
 #define HEDITOR_NATIVE_ASSET_DIR "."
@@ -39,6 +39,7 @@ using testutil::expectNear;
 using testutil::expectTrue;
 using testutil::g_checks;
 using testutil::g_failures;
+using testbuild::docFromBlocks;
 using testutil::openDoc;
 
 namespace {
@@ -65,93 +66,6 @@ void loadFonts(EditorEngine& e, std::initializer_list<std::string> paths) {
     expectTrue(ok, "装字体（宿主路径：fonts().addFaceLazy）");
 }
 
-/**
- * 把 BlockSpec 的段落格式折成 doc 的段落覆盖。
- * @param b 块
- * @returns 段落覆盖
- */
-ParaFormatPatch paraPatchOf(const BlockSpec& b) {
-    ParaFormatPatch p;
-    p.font_index = b.font_index;
-    p.size = Length::abs(ptToEmu(b.size_pt));
-    p.wm = b.wm;
-    p.line_rule = b.line_spacing.rule;
-    p.line_240 = static_cast<int>(b.line_spacing.factor * kLineFactorUnits + 0.5f);
-    if (b.line_spacing.exact_pt > 0.0f)
-        p.line_exact = Length::abs(ptToEmu(b.line_spacing.exact_pt));
-    p.space_before = Length::abs(ptToEmu(b.space_before_pt));
-    p.space_after = Length::abs(ptToEmu(b.space_after_pt));
-    p.page_break_before = b.page_break_before;
-    p.language = b.language;
-    p.color = b.color;
-    if (!b.fallback_font_indices.empty()) p.fallback_font_indices = b.fallback_font_indices;
-    return p;
-}
-
-/**
- * 把 BlockSpec 的默认字符格式折成 doc 的字符标记。
- * @param b 块
- * @returns 字符标记
- */
-CharFormat marksOf(const BlockSpec& b) {
-    CharFormat m;
-    m.font_index = b.font_index;
-    m.size = Length::abs(ptToEmu(b.size_pt));
-    m.color = b.color;
-    m.bold = b.weight >= 700.0f;
-    m.italic = b.italic;
-    m.underline = b.underline;
-    return m;
-}
-
-/**
- * 用 BlockSpec 造修订：文本按 FormatRun 切，段落格式与字符格式来自块。
- * @param blocks 块流
- * @returns 修订
- */
-doc::Doc docFromBlocks(const std::vector<BlockSpec>& blocks) {
-    NodeId next = 1;
-    std::vector<doc::Ref> section_kids;
-    for (const BlockSpec& b : blocks) {
-        const CharFormat base = marksOf(b);
-        if (b.runs.empty()) {
-            if (!b.cp_text.empty()) {
-                doc::RunPayload run;
-                run.text = b.cp_text;
-                run.marks = base;
-                section_kids.push_back(
-                    doc::makeNode(next++, NodeKind::TextRun, std::move(run), {}));
-            }
-        } else {
-            for (const FormatRun& fr : b.runs) {
-                const size_t lo = std::min<size_t>(fr.cp_begin, b.cp_text.size());
-                const size_t hi = std::min<size_t>(fr.cp_end, b.cp_text.size());
-                if (hi <= lo) continue;
-                CharFormat m;
-                m.font_index = fr.font_index;
-                m.size = Length::abs(ptToEmu(fr.size_pt));
-                m.color = fr.color;
-                m.bold = fr.weight >= 700.0f;
-                m.italic = fr.italic;
-                m.underline = fr.underline;
-                doc::RunPayload run;
-                run.text.assign(b.cp_text.begin() + static_cast<long>(lo),
-                                b.cp_text.begin() + static_cast<long>(hi));
-                run.marks = m;
-                section_kids.push_back(
-                    doc::makeNode(next++, NodeKind::TextRun, std::move(run), {}));
-            }
-        }
-        doc::MarkPayload mark;
-        mark.para = paraPatchOf(b);
-        mark.marks = base;
-        section_kids.push_back(doc::makeNode(next++, NodeKind::ParagraphMark, std::move(mark), {}));
-    }
-    doc::Ref section =
-        doc::makeNode(next++, NodeKind::Section, SectionSpec{}, std::move(section_kids));
-    doc::Ref root = doc::makeNode(next++, NodeKind::Document, {}, {std::move(section)});
-    return doc::adopt(std::move(root), next);
-}
 
 /**
  * 浮动图场景的排版指纹：行盒、字形与浮动几何逐项混入。
@@ -273,8 +187,10 @@ int main() {
         cjk, lib.face(cjk)->glyphCount(), mn, lib.face(mn)->glyphCount(), latin,
         lib.face(latin)->glyphCount());
 
-    std::printf("[0] 字体身份：三种名字查到同一张脸\n");
-    {
+    const float kSize = 12.0f;
+
+    testutil::runCase("[0] 字体身份：三种名字查到同一张脸", [&] {
+        {
         const std::string cjkFamily = lib.face(cjk)->familyName();
         const std::string cjkPs = lib.face(cjk)->postScriptName();
         std::printf("     族名 \"%s\"，PostScript 名 \"%s\"\n", cjkFamily.c_str(), cjkPs.c_str());
@@ -301,10 +217,10 @@ int main() {
         expectTrue(twins.faceCount() == 2, "装失败的脸不进清单");
     }
 
-    const float kSize = 12.0f;
+    });
 
-    std::printf("[1] 中文横排整形\n");
-    {
+    testutil::runCase("[1] 中文横排整形", [&] {
+        {
         FontInstance* f = lib.instance(cjk, kSize);
         const ShapedText st = shapeText(f->hb(), kCJK_bingli, WritingMode::HorizontalTB(), "zh");
         std::printf("      glyphs=%zu inline_advance=%.3f pt\n", st.glyphs.size(),
@@ -320,10 +236,11 @@ int main() {
         // CJK 是等宽全角：两个汉字的推进量应当≈ 2 个字身 = 2 × 字号
         const double totalPt = st.inline_advance / kFontScalePerPt;
         expectNear(totalPt, 2.0 * kSize, 0.6, "两个汉字的推进量 ≈ 2 × 字号（全角等宽）");
-    }
+        }
+    });
 
-    std::printf("\n[2] 竖排两条路线：TTB 竖排变体 vs 侧倒（蒙文）\n");
-    {
+    testutil::runCase("[2] 竖排两条路线：TTB 竖排变体 vs 侧倒（蒙文）", [&] {
+        {
         FontInstance* f = lib.instance(mn, 16.0f);
 
         // (a) vertical-rl（orientation=Upright，中日那一套）→ 走 TTB，真取 vmtx
@@ -391,18 +308,20 @@ int main() {
         std::printf("\n     Sideways glyph ids: ");
         for (const auto& g : s.glyphs) std::printf("%u ", g.glyph_id);
         std::printf("\n");
-    }
+        }
+    });
 
-    std::printf("\n[3] 蒙文 FVS（自由变体选择符 U+180B）\n");
-    {
+    testutil::runCase("[3] 蒙文 FVS（自由变体选择符 U+180B）", [&] {
+        {
         FontInstance* f = lib.instance(mn, 16.0f);
         const ShapedText st = shapeText(f->hb(), kMongol_fvs, WritingMode::VerticalLR(), "mn");
         std::printf("     glyphs=%zu\n", st.glyphs.size());
         expectTrue(!st.glyphs.empty(), "带 FVS 的序列能整形出字形（不会崩）");
-    }
+        }
+    });
 
-    std::printf("\n[4] layoutDocument：三种书写模式混合分页\n");
-    {
+    testutil::runCase("[4] layoutDocument：三种书写模式混合分页", [&] {
+        {
         EditorEngine engine;
         loadFonts(engine, {cjkPath, mnPath, latinPath});
         openDoc(engine, docFromBlocks(fixtures::sampleDocument(0, 1, 2)));
@@ -453,10 +372,11 @@ int main() {
         xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
         std::printf("     vertical-lr 出现的列中线 x 值个数（含字形偏移）: %zu\n", xs.size());
         expectTrue(!xs.empty(), "竖排字形有 x 坐标");
-    }
+        }
+    });
 
-    std::printf("\n[5] 字体回退：同一份文本，只换回退链 → 缺字数从 >0 变 0\n");
-    {
+    testutil::runCase("[5] 字体回退：同一份文本，只换回退链 → 缺字数从 >0 变 0", [&] {
+        {
         // (a) 先证明"缺口真实存在"，否则下面所有断言都可能是测试写错
         const float sz = 12.5f;
         hb_font_t* fCjk = lib.instance(cjk, sz)->hb();
@@ -468,12 +388,6 @@ int main() {
                     g1, latinHasSup9 ? "有" : "无", g2);
         expectTrue(!cjkHasSup9, "前提：中文主字体确实没有 U+2079（缺口是真的）");
         expectTrue(latinHasSup9, "前提：拉丁回退字体有 U+2079（能兜住）");
-
-        // (b) 哪些码点"必须跟随基字"、不参与缺字判定
-        expectTrue(needsOwnGlyph(kSup9Cp), "U+2079 需要自己的字形");
-        expectTrue(!needsOwnGlyph(kMongolFvs1), "蒙文 FVS U+180B 不需要独立字形（跟随基字）");
-        expectTrue(!needsOwnGlyph(kCombiningAcute), "组合重音 U+0301 不需要独立字形（跟随基字）");
-        expectTrue(!needsOwnGlyph(kZwj), "ZWJ U+200D 不需要独立字形（跟随基字）");
 
         // (c) 切段：chain = {CJK, 拉丁}
         const std::vector<int> chain{cjk, latin};
@@ -571,10 +485,11 @@ int main() {
                     clusterBad, cps.size());
         expectTrue(clusterBad == 0, "回退合并后的 cluster 是段内码点下标，逐字形都落在范围内");
         expectTrue(clusterOk > 0, "确有字形被计入");
-    }
+        }
+    });
 
-    std::printf("\n[6] 侧倒端到端：蒙文竖排的旋转与阅读顺序\n");
-    {
+    testutil::runCase("[6] 侧倒端到端：蒙文竖排的旋转与阅读顺序", [&] {
+        {
         EditorEngine e;
         loadFonts(e, {cjkPath, mnPath, latinPath});
 
@@ -638,10 +553,11 @@ int main() {
         std::printf("     列内跨度=%.3f pt，横排推进=%.3f pt\n", actualH, expectH);
         expectTrue(actualH > 0.0 && actualH < expectH + 1.0,
                    "列内跨度与横排推进量一致（竖排高度 = 横排宽度）");
-    }
+        }
+    });
 
-    std::printf("\n[7] 竖排列宽逐列算：混排字号时小字列不占大字列的宽度\n");
-    {
+    testutil::runCase("[7] 竖排列宽逐列算：混排字号时小字列不占大字列的宽度", [&] {
+        {
         // 列宽 = 这一列自己的最大字号 × 行距，不是整段最大字号 —— 与 CSS 竖排同一条
         //   （列宽就是该列的行高）。判据必须两半都有：一半钉"每列宽 = 该列字号 × 行距"，
         //   一半钉"同一段里大字列真的比小字列宽"。少了后一半，列宽取整段最大照样全绿。
@@ -767,9 +683,11 @@ int main() {
                    "蒙文竖排的第一列贴着内容区左边（列自左向右）");
         expectTrue(rl_first_hi > cx + cw - big_pt * factor - 0.05f,
                    "中日竖排的第一列贴着内容区右边（列自右向左）");
-    }
-    std::printf("\n[8] 行内原子：不可断的盒子参与断行\n");
-    {
+        }
+    });
+
+    testutil::runCase("[8] 行内原子：不可断的盒子参与断行", [&] {
+        {
         // 原子是"有宽高、不可断"的行内盒子（迁移路线阶段 4）。三条判据各有反向一半：
         //   宽度真的进了行宽（不只看对象表里有没有这一项）、高度真的进了行盒（不是跟着
         //   字号走）、超宽时整枚换行而不是被拆开。少了反向那一半，判据会在"原子被完全
@@ -929,9 +847,11 @@ int main() {
                            "原子盒顶不越出它自己那一行的行顶");
             }
         }
-    }
-    std::printf("\n[按需] 数据源：目录、骨架、按需读\n");
-    {
+        }
+    });
+
+    testutil::runCase("[按需] 数据源：目录、骨架、按需读", [&] {
+        {
         FontSource src;
         expectTrue(src.open(cjkPath), "数据源能打开文件并解析表目录");
         expectTrue(src.dir().count() > 10,
@@ -1142,10 +1062,11 @@ int main() {
         expectTrue(
             c.residentBytes() <= c.capacityBytes(),
             "常驻不超过块数乘块大小（上限 " + std::to_string(c.capacityBytes() / 1024) + " KB）");
-    }
+        }
+    });
 
-    std::printf("\n[按需] 按需脸与全量脸的整形结果逐字段相同\n");
-    {
+    testutil::runCase("[按需] 按需脸与全量脸的整形结果逐字段相同", [&] {
+        {
         FontLibrary lazy;
         const int lazy_cjk = lazy.addFaceLazy(cjkPath);
         const int lazy_latin = lazy.addFace(latinPath);
@@ -1192,10 +1113,11 @@ int main() {
             std::printf("     回退段 %zu vs %zu\n", rf.size(), rl.size());
             expectTrue(runs_same, "字体回退的切段与命中字体也一致（cmap 覆盖没变）");
         }
-    }
+        }
+    });
 
-    std::printf("\n[9] 表格排版：格内断行、列宽、行高与整行换页\n");
-    {
+    testutil::runCase("[9] 表格排版：格内断行、列宽、行高与整行换页", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 300.0f;
@@ -1472,10 +1394,11 @@ int main() {
                            "第二行表格行至少让开两行的高度");
             }
         }
-    }
+        }
+    });
 
-    std::printf("\n[10] 块局部排版：与整篇排版的块行几何一致\n");
-    {
+    testutil::runCase("[10] 块局部排版：与整篇排版的块行几何一致", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 400.0f;
@@ -1866,10 +1789,11 @@ int main() {
             expectTrue(r.status == BlockLayoutStatus::InvalidConstraints && r.lines.empty(),
                        "宽度不为正时明确报告约束无效");
         }
-    }
+        }
+    });
 
-    std::printf("\n[11] 简单块分页：页号与行槽顶只由行片段与页度量给出\n");
-    {
+    testutil::runCase("[11] 简单块分页：页号与行槽顶只由行片段与页度量给出", [&] {
+        {
         // 分页只读行高；begin/end 只为让片段看起来完整。
         auto mkLines = [](const std::vector<float>& heights) {
             std::vector<BrokenLine> lines;
@@ -2051,10 +1975,11 @@ int main() {
                                    long_block.space_after_pt;
             expectNear(plan.cursor_y_pt, want_end, 1e-3, "结束游标与整篇的块尾位置一致");
         }
-    }
+        }
+    });
 
-    std::printf("\n[12] 简单竖排块：列分页与断列\n");
-    {
+    testutil::runCase("[12] 简单竖排块：列分页与断列", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 300.0f;
@@ -2704,10 +2629,11 @@ int main() {
                 r.status == BlockLayoutStatus::Ok && r.fragments.empty() && r.columns.empty(),
                 "空块在断行层没有片段与列（空行与空列由 layoutBlock 给）");
         }
-    }
+        }
+    });
 
-    std::printf("\n[13] 浮动图排除：块局部绕排与页流\n");
-    {
+    testutil::runCase("[13] 浮动图排除：块局部绕排与页流", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 300.0f;
@@ -2965,10 +2891,11 @@ int main() {
                            std::fabs(floatFlowLocal(300.0f, 2, 610.0f) - 10.0f) < 1e-4f,
                        "块轴换算：页号与页内 y 能往返");
         }
-    }
+        }
+    });
 
-    std::printf("\n[14] 竖排块与文档级浮动图排除：块局部分页接管后逐位不变\n");
-    {
+    testutil::runCase("[14] 竖排块与文档级浮动图排除：块局部分页接管后逐位不变", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 300.0f;
@@ -3114,10 +3041,11 @@ int main() {
             expectTrue(r.status == BlockLayoutStatus::UnsupportedFloat && r.columns.empty(),
                        "竖排块自身带浮动原子时块局部仍报告不支持（整篇留在旧路径）");
         }
-    }
+        }
+    });
 
-    std::printf("\n[15] 表格格内块：断行与落位由块局部排版给出，几何与整篇逐字段相同\n");
-    {
+    testutil::runCase("[15] 表格格内块：断行与落位由块局部排版给出，几何与整篇逐字段相同", [&] {
+        {
         PageMetrics page;
         page.width_pt = 300.0f;
         page.height_pt = 240.0f;
@@ -3619,10 +3547,11 @@ int main() {
                 expectTrue(same_page, "格内绕排不翻页：所有行都在表格当前页");
             }
         }
-    }
+        }
+    });
 
-    std::printf("\n[16] 后缀重新分页：FragmentIndex 的块行切片与续排逐字段相同\n");
-    {
+    testutil::runCase("[16] 后缀重新分页：FragmentIndex 的块行切片与续排逐字段相同", [&] {
+        {
         PageMetrics suffix_page;
         suffix_page.width_pt = 300.0f;
         suffix_page.height_pt = 190.0f;
@@ -3745,6 +3674,8 @@ int main() {
                            vertical_full.para_index[static_cast<size_t>(from)].state_at_start,
                    "拒绝竖排后缀时行盒、字形与段状态都未改动");
     }
+
+    });
 
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);

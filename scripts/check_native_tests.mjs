@@ -7,7 +7,7 @@
 //
 // 用法（不需要构建）：
 //   node scripts/check_native_tests.mjs
-// 退出码 0 = 没有新增越界，1 = 有。存量按节号豁免，清一节从 BASELINE 删一个号。
+// 退出码 0 = 没有越界，1 = 有。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,63 +28,36 @@ const BANNED = [
     why: '交互模拟' },
 ];
 
-// 存量的豁免：按节号。现在清空了 —— 一条都不许再加。
-//   加豁免要改这个常量，评审时看得见；这正是"存量只能减不能增"的机械保证。
-const BASELINE = new Set([]);
+// 递归列出 tests 下的判据源文件：单元判据按层分目录，不能只看根目录。
+const files = [];
+(function walk(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (e.name.endsWith('.cpp')) files.push(p);
+  }
+})(DIR);
+files.sort();
 
-const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.cpp')).sort();
 const problems = [];
-const waived = new Map();
-
-for (const name of files) {
-  const text = fs.readFileSync(path.join(DIR, name), 'utf8');
-  const lines = text.split('\n');
-  // 节边界：if (runSection(N))。没有分节的 TU（doc/shaping）整份算一节 0。
-  const marks = [];
-  lines.forEach((l, i) => {
-    const m = l.match(/if \(runSection\((\d+)\)\)/);
-    if (m) marks.push({ line: i, id: Number(m[1]) });
-  });
-  const sectionOf = (line) => {
-    let id = 0;
-    for (const mk of marks) {
-      if (mk.line <= line) id = mk.id;
-      else break;
-    }
-    return id;
-  };
-
+for (const file of files) {
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
   lines.forEach((l, i) => {
     // 注释里提到这些名字是解释，不是调用。
     const code = l.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
     for (const b of BANNED) {
       if (!b.re.test(code)) continue;
-      const sec = sectionOf(i);
-      const where = path.relative(ROOT, path.join(DIR, name)) + ':' + (i + 1);
-      const msg = `${where} 第 ${sec} 节 ${b.why}`;
-      const key = name + ':' + sec;
-      if (BASELINE.has(key)) waived.set(key, (waived.get(key) || 0) + 1);
-      else problems.push(msg);
+      problems.push(`${path.relative(ROOT, file)}:${i + 1} ${b.why}`);
       break;
     }
   });
 }
 
-// 已经清干净但仍挂在豁免表里：一并查出来，避免这份表只增不减。
-const stale = [...BASELINE].filter((k) => !waived.has(k));
-const total = [...waived.values()].reduce((a, b) => a + b, 0);
-
 if (problems.length === 0) {
-  const tail = total ? `；存量待清 ${total} 处 / ${waived.size} 节` : '';
-  console.log(`native 判据边界：只算不呈现、不模拟交互${tail}`);
-  if (stale.length) {
-    console.error('这些豁免已经清干净了，从 BASELINE 删掉：' + stale.join('、'));
-    process.exit(1);
-  }
+  console.log('native 判据边界：只算不呈现、不模拟交互');
   process.exit(0);
 }
 
 console.error(`native 判据越界 ${problems.length} 处（读帧像素只能在 web 侧）：`);
 for (const p of problems) console.error('  ' + p);
-if (total) console.error(`另有存量豁免 ${total} 处 / ${waived.size} 节，见 BASELINE。`);
 process.exit(1);

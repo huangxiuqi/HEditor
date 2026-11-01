@@ -67,7 +67,7 @@
     {
       "name": "native",
       "configurePreset": "native",
-      "displayName": "单元判据：模型层与排版层并行",
+      "displayName": "单元判据：文本 / 模型 / 排版三层并行",
       "output": { "verbosity": "verbose", "outputOnFailure": true },
       "execution": { "jobs": 4, "noTestsAction": "error" },
       "filter": { "include": { "label": "functional" } }
@@ -75,7 +75,7 @@
     {
       "name": "native-debug",
       "configurePreset": "native-debug",
-      "displayName": "单元判据：模型层与排版层并行",
+      "displayName": "单元判据：文本 / 模型 / 排版三层并行",
       "output": { "verbosity": "verbose", "outputOnFailure": true },
       "execution": { "jobs": 4, "noTestsAction": "error" },
       "filter": { "include": { "label": "functional" } }
@@ -84,7 +84,7 @@
   "workflowPresets": [
     {
       "name": "native",
-      "displayName": "配置 + 构建 + 跑单元判据（模型层与排版层）",
+      "displayName": "配置 + 构建 + 跑单元判据（文本 / 模型 / 排版）",
       "steps": [
         { "type": "configure", "name": "native" },
         { "type": "build", "name": "native" },

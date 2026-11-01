@@ -45,7 +45,7 @@ import glob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-CPP = ['src/**/*.h', 'src/**/*.hpp', 'src/**/*.cpp', 'tests/*.cpp']
+CPP = ['src/**/*.h', 'src/**/*.hpp', 'src/**/*.cpp', 'tests/**/*.cpp']
 JS = ['scripts/*.mjs', 'scripts/*.js', 'web/*.js', 'web/*.ts', 'web/src/**/*.ts',
       'web/app/**/*.ts', 'web/tests/**/*.ts', 'web/tests/**/*.js']
 

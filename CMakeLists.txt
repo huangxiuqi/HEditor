@@ -465,7 +465,7 @@ else()
     #   "引擎自己算得对不对"，但用户走的是 wasm → Worker → canvas 那条路：clientX 到磅、
     #   DPR 换算、贴图合成、键盘与输入法都不在 native 里。那条路上的判据只能写在
     #   web/tests/specs/，native 绿不能替它作证。
-    add_executable(heditor_tests tests/shaping_test.cpp)
+    add_executable(heditor_tests tests/unit/layout/shaping_test.cpp)
     target_link_libraries(heditor_tests PRIVATE heditor_core)
     target_include_directories(heditor_tests PRIVATE ${HEDITOR_ROOT}/tests)
     target_compile_definitions(heditor_tests PRIVATE HEDITOR_NATIVE_ASSET_DIR="${HEDITOR_ASSET_DIR}")
@@ -473,9 +473,18 @@ else()
     add_test(NAME shaping_and_layout COMMAND heditor_tests)
     set_tests_properties(shaping_and_layout PROPERTIES LABELS functional)
 
+    # 字体回退的码点判定：组合标记与变体选择符必须跟随基字的字体。
+    add_executable(heditor_text_tests tests/unit/text/fallback_test.cpp)
+    target_link_libraries(heditor_text_tests PRIVATE heditor_core)
+    target_include_directories(heditor_text_tests PRIVATE ${HEDITOR_ROOT}/tests)
+    heditor_target_flags(heditor_text_tests)
+    add_test(NAME text_and_fallback COMMAND heditor_text_tests)
+    set_tests_properties(text_and_fallback PROPERTIES LABELS functional)
+
     # 不可变文档层：路径复制、结构共享、内容哈希（重构方案 D1 的第一层）。
-    add_executable(heditor_doc_tests tests/doc_test.cpp)
+    add_executable(heditor_doc_tests tests/unit/doc/doc_test.cpp)
     target_link_libraries(heditor_doc_tests PRIVATE heditor_core)
+    target_include_directories(heditor_doc_tests PRIVATE ${HEDITOR_ROOT}/tests)
     heditor_target_flags(heditor_doc_tests)
     add_test(NAME doc_layer COMMAND heditor_doc_tests)
     set_tests_properties(doc_layer PROPERTIES LABELS functional)

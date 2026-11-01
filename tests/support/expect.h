@@ -1,18 +1,15 @@
 /**
- * 判据的公共断言口与文档装载口。
+ * 判据的公共断言口。
  *
  * 两份判据 TU 各自写过一份 expectTrue / expectNear 与计数，一份东西两处维护 —— 改一处忘一处。
- * 这里收成一份。openDoc 也放这里：它把"装文档"固定成产品的那条路（序列化 → loadDocument），
- * 判据没有第二个办法把一棵树塞进引擎。
+ * 这里收成一份。它只依赖标准库：模型层单测不该为了拿一条断言就把引擎头拉进来
+ * （装文档那一条在 support/open_doc.h，那里才需要引擎）。
  */
 #pragma once
 
 #include <cmath>
 #include <cstdio>
 #include <string>
-
-#include "core/doc/api/serialize.h"
-#include "core/engine/api/engine.h"
 
 namespace testutil {
 
@@ -59,20 +56,24 @@ void expectNear(A a, B b, double tol, const std::string& what) {
 }
 
 /**
- * 装一份修订：按产品的存盘格式写出来，再走打开的那条入口。
+ * 跑一个具名用例，并把失败归到用例名下。
  *
- * 宿主手里只有 JSON 与命令两条路，判据不能把树直接塞进引擎。序列化顺带当一道闸：
- *   树里有写不出来的形状（节点号重复、结构坏了）在这里当场红，而不是等排版给出怪结果。
- * @param e 引擎
- * @param doc 修订
- * @param sheet 样式表
+ * 没有这一层时整个二进制只有一个总数：一条断言红了，日志里只有它的说明，没有"这是哪一
+ * 组行为"。包成用例之后，失败至少能缩到"建文档与读出"这一组，不必从头读一遍输出。
+ * @param name 用例名（打印用）
+ * @param fn 用例体
  */
-inline void openDoc(heditor::EditorEngine& e, heditor::doc::Doc doc,
-                    const heditor::StyleSheet& sheet = {}) {
-    const heditor::doc::SerializeResult written = heditor::doc::serialize(doc, sheet);
-    expectTrue(written.ok, "夹具文档能按产品格式写出来：" + written.error);
-    const heditor::doc::DeserializeResult opened = e.loadDocument(written.text);
-    expectTrue(opened.ok, "夹具文档能按产品入口打开：" + opened.error);
+template <typename F>
+void runCase(const char* name, F fn) {
+    const int before = g_failures;
+    std::printf("\n%s\n", name);
+    fn();
+    const int failed = g_failures - before;
+    if (failed == 0) {
+        std::printf("  [CASE PASS] %s\n", name);
+        return;
+    }
+    std::printf("  [CASE FAIL] %s（%d 项）\n", name, failed);
 }
 
 }  // namespace testutil

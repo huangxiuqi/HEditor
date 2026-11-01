@@ -27,7 +27,8 @@
 #include "core/doc/textbuf.h"
 #include "core/layout/api/cell_index.h"
 
-#include "block_compare.h"
+#include "support/block_compare.h"
+#include "support/expect.h"
 #include "core/doc/document.h"
 
 using namespace heditor;
@@ -36,26 +37,16 @@ using testcmp::blockDiff;
 using testcmp::sameBlock;
 using testcmp::sameObjects;
 using testcmp::sameTableShape;
+using testutil::expectTrue;
+using testutil::g_checks;
+using testutil::g_failures;
 
 namespace {
-
-int g_checks = 0;
-int g_failures = 0;
 
 std::vector<uint32_t> cpsOf(const std::u32string& s) {
     std::vector<uint32_t> out;
     for (char32_t c : s) out.push_back(static_cast<uint32_t>(c));
     return out;
-}
-
-void expectTrue(bool cond, const std::string& what) {
-    ++g_checks;
-    if (cond) {
-        std::printf("  [PASS] %s\n", what.c_str());
-    } else {
-        ++g_failures;
-        std::printf("  [FAIL] %s\n", what.c_str());
-    }
 }
 
 bool sameText(const std::vector<std::u32string>& a, const std::vector<std::u32string>& b) {
@@ -621,18 +612,19 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("=== 不可变修订层：路径复制、结构共享、内容哈希 ===\n");
 
-    std::printf("\n[1] 建文档与读出\n");
-    {
+    testutil::runCase("[1] 建文档与读出", [&] {
+        {
         const Doc d = doc::makeTextDoc({U"甲乙", U"", U"丙"});
         expectTrue(doc::paraCount(d) == 3, "三段（含一个空段）");
         expectTrue(sameText(doc::paraTexts(d), {U"甲乙", U"", U"丙"}), "逐段文本与输入一致");
         const Doc empty = doc::makeTextDoc({});
         expectTrue(doc::paraCount(empty) == 0, "空文档：零段");
         expectTrue(doc::paraTexts(empty).empty(), "空文档：读不出段落");
-    }
+        }
+    });
 
-    std::printf("\n[2] 随机编辑序列与朴素模型逐步比对\n");
-    {
+    testutil::runCase("[2] 随机编辑序列与朴素模型逐步比对", [&] {
+        {
         std::mt19937 rng(20261019u);
         Doc doc = doc::makeTextDoc({U"abc", U"", U"de"});
         Naive naive{{U"abc", U"", U"de"}};
@@ -651,10 +643,11 @@ int main() {
         expectTrue(mismatches == 0, "连续 400 步编辑，每一步的逐段文本都与朴素模型一致");
         expectTrue(skipped < kSteps, "随机序列真的执行了编辑（不是全被拒绝）");
         std::printf("      最终 %d 段：%s\n", doc::paraCount(doc), dump(naive.paras).c_str());
-    }
+        }
+    });
 
-    std::printf("\n[3] 旧值不被改动\n");
-    {
+    testutil::runCase("[3] 旧值不被改动", [&] {
+        {
         Doc doc = doc::makeTextDoc({U"hello", U"world"});
         std::vector<Doc> history;
         std::vector<std::vector<std::u32string>> expected;
@@ -671,10 +664,11 @@ int main() {
         }
         expectTrue(bad == 0, "十次编辑之后，之前每一份修订读出来的文本都没变");
         expectTrue(history.size() >= 5, "确实积累了多份修订");
-    }
+        }
+    });
 
-    std::printf("\n[4] 结构共享\n");
-    {
+    testutil::runCase("[4] 结构共享", [&] {
+        {
         Doc doc = doc::makeTextDoc({U"aaa", U"bbb", U"ccc"});
         const doc::Ref before_root = doc.root;
         const doc::Ref before_sec = doc.root->children.front();
@@ -689,10 +683,11 @@ int main() {
             if (before_sec->children[i].get() != after_sec->children[i].get()) shared = false;
         }
         expectTrue(shared, "没被改到的段落节点仍是同一批对象（不是整篇重建）");
-    }
+        }
+    });
 
-    std::printf("\n[5] 内容哈希\n");
-    {
+    testutil::runCase("[5] 内容哈希", [&] {
+        {
         const Doc a = doc::makeTextDoc({U"abc"});
         Doc b = doc::makeTextDoc({U"ab"});
         const auto r = doc::insertText(b, 0, 2, U"c");
@@ -715,10 +710,11 @@ int main() {
         const Doc one = doc::makeTextDoc({U"ab"});
         expectTrue(two.lo != one.lo || two.hi != one.hi,
                    "多一个空段，哈希不同（哈希表达结构，不只是拼起来的文本）");
-    }
+        }
+    });
 
-    std::printf("\n[6] 非法操作被拒绝，且不给一个看起来没变的文档\n");
-    {
+    testutil::runCase("[6] 非法操作被拒绝，且不给一个看起来没变的文档", [&] {
+        {
         const Doc d = doc::makeTextDoc({U"ab", U"cd"});
         expectTrue(!doc::insertText(d, 2, 0, U"x").ok, "段落越界被拒");
         expectTrue(!doc::insertText(d, 0, 3, U"x").ok, "码点越界被拒");
@@ -727,10 +723,11 @@ int main() {
         expectTrue(!doc::splitPara(d, 0, 9).ok, "分段位置越界被拒");
         const auto r = doc::eraseText(d, 0, 0, 0);
         expectTrue(r.ok && r.doc.lo == d.lo, "删 0 个码点是合法的空操作，哈希不变");
-    }
+        }
+    });
 
-    std::printf("\n[7] 控件：插入、读出、隐藏\n");
-    {
+    testutil::runCase("[7] 控件：插入、读出、隐藏", [&] {
+        {
         ControlSpec spec;
         spec.key = "patient_name";
         spec.controlType = "text";
@@ -775,10 +772,11 @@ int main() {
         const auto rsame = doc::setHidden(rh.doc, cc, true);
         expectTrue(rsame.ok && rsame.doc.lo == rh.doc.lo && rsame.doc.hi == rh.doc.hi,
                    "重复设置同一个隐藏值是空操作，哈希不变");
-    }
+        }
+    });
 
-    std::printf("\n[8] 控件投影：边界、来源身份与呈现态\n");
-    {
+    testutil::runCase("[8] 控件投影：边界、来源身份与呈现态", [&] {
+        {
         ControlSpec spec;
         spec.key = "patient_name";
         spec.controlType = "text";
@@ -811,10 +809,11 @@ int main() {
             doc::project(rh.doc, sheet, doc::ViewParams{FlowVisibility::Display});
         expectTrue(pd.blocks.size() == 3 && pd.controls.empty(),
                    "呈现态：隐藏控件之后两段，控件表为空");
-    }
+        }
+    });
 
-    std::printf("\n[9] 块哈希：改一段只动那一段，损伤区间精确\n");
-    {
+    testutil::runCase("[9] 块哈希：改一段只动那一段，损伤区间精确", [&] {
+        {
         Doc d = doc::makeTextDoc({U"aa", U"bb", U"cc", U"dd", U"ee"});
         const auto h0 = doc::blockHashes(d, FlowVisibility::Design);
         expectTrue(h0.size() == 5, "五段五块");
@@ -851,10 +850,11 @@ int main() {
         const auto back = doc::eraseText(r.doc, 2, 1, 1);
         expectTrue(doc::diffBlocks(h0, doc::blockHashes(back.doc, FlowVisibility::Design)).empty(),
                    "改动撤回之后，损伤回到空（哈希是内容判据，不是版本号）");
-    }
+        }
+    });
 
-    std::printf("\n[10] 控件的每一个字段都进内容哈希\n");
-    {
+    testutil::runCase("[10] 控件的每一个字段都进内容哈希", [&] {
+        {
         auto hashOf = [](const ControlSpec& s) {
             const auto r = doc::insertControl(doc::makeTextDoc({U"x"}), 0, 0, s, U"v");
             return doc::blockHashes(r.doc, FlowVisibility::Design).at(0);
@@ -871,10 +871,11 @@ int main() {
         }
         expectTrue(missed == 0, "控件的每个字段都进哈希（" + std::to_string(variants.size() - 1) +
                                     " 个字段逐个试过）");
-    }
+        }
+    });
 
-    std::printf("\n[11] 损伤定位：哈希下降必须与块哈希比对一致\n");
-    {
+    testutil::runCase("[11] 损伤定位：哈希下降必须与块哈希比对一致", [&] {
+        {
         const std::vector<std::u32string> base = {U"aa", U"bb", U"cc", U"dd", U"ee"};
 
         // 同一份修订：根一个节点就判完。
@@ -1022,10 +1023,11 @@ int main() {
                 ms_damage, ms_hash, ms_damage > 0 ? ms_hash / ms_damage : 0.0);
             expectTrue(sink > 0, "两条路算出的结果都被用掉（对照没有被优化掉）");
         }
-    }
+        }
+    });
 
-    std::printf("\n[12] 控件内部的编辑：与顶层走同一条路\n");
-    {
+    testutil::runCase("[12] 控件内部的编辑：与顶层走同一条路", [&] {
+        {
         ControlSpec spec;
         spec.key = "patient_name";
         spec.controlType = "text";
@@ -1078,10 +1080,11 @@ int main() {
         expectTrue(!bad.ok && !bad.error.empty(), "控件内部码点越界仍然被拒，且带原因");
         const auto bad2 = doc::insertText(crossed, 5, 0, U"Z");
         expectTrue(!bad2.ok, "段落越界仍然被拒");
-    }
+        }
+    });
 
-    std::printf("\n[13] 往返：写完再读回来，身份、哈希与记录字段一个不少\n");
-    {
+    testutil::runCase("[13] 往返：写完再读回来，身份、哈希与记录字段一个不少", [&] {
+        {
         const Doc plain = doc::makeTextDoc({U"第一段", U"", U"abc"});
         const auto typed = doc::insertText(plain, 2, 1, U"中");
         expectTrue(typed.ok, "准备：段内插字");
@@ -1382,10 +1385,11 @@ int main() {
         const auto lone_ser = doc::serialize(doc::adopt(lone, 9));
         expectTrue(!lone_ser.ok && lone_ser.error.find("非法码点") != std::string::npos,
                    "文本里有孤立代理时写不出去（不悄悄换成 U+FFFD）");
-    }
+        }
+    });
 
-    std::printf("\n[14] 表格：投影与编译逐字段相同，容器几何进块哈希\n");
-    {
+    testutil::runCase("[14] 表格：投影与编译逐字段相同，容器几何进块哈希", [&] {
+        {
         const Length col0 = Length::abs(ptToEmu(30.0));
         const Length row_h = Length::abs(ptToEmu(20.0));
         const doc::Doc doc = makeTableDoc(col0, row_h);
@@ -1479,10 +1483,11 @@ int main() {
                        std::get<CellSpec>(a->children[0]->children[0]->payload) ==
                            std::get<CellSpec>(b->children[0]->children[0]->payload),
                    "单元格记录逐字段相同（两个跨度、垂直对齐）");
-    }
+        }
+    });
 
-    std::printf("\n[15] 原子与域：一条盒子算法、两条路同样的产物\n");
-    {
+    testutil::runCase("[15] 原子与域：一条盒子算法、两条路同样的产物", [&] {
+        {
         const StyleSheet sheet;
         const Doc doc = makeAtomDoc("张三");
         const doc::Projection pr = doc::project(doc, sheet);
@@ -1572,10 +1577,11 @@ int main() {
         expectTrue(doc::paraCount(two) == 2 &&
                        (doc::paraTexts(two) == std::vector<std::u32string>{U"a", U"b"}),
                    "两节的段落都在（不是只搬第一节）");
-    }
+        }
+    });
 
-    std::printf("\n[16] 嵌套表格：格路径是序列，容器几何各管各的一段\n");
-    {
+    testutil::runCase("[16] 嵌套表格：格路径是序列，容器几何各管各的一段", [&] {
+        {
         const StyleSheet sheet;
         const Length inner_col = Length::abs(ptToEmu(18.0));
         const Doc doc = makeNestedTableDoc(inner_col);
@@ -1646,10 +1652,11 @@ int main() {
         expectTrue(pr2.blocks.size() == pr.blocks.size() && !pr2.tables.empty() &&
                        sameTableShape(pr2.tables[0], pr.tables[0]),
                    "读回来再投影：块数与外表格结构不变");
-    }
+        }
+    });
 
-    std::printf("\n[17] 跨段控件：一对边界落在两块上\n");
-    {
+    testutil::runCase("[17] 跨段控件：一对边界落在两块上", [&] {
+        {
         const StyleSheet sheet;
         const Doc doc = makeSpanningControlDoc();
         expectTrue((doc::paraTexts(doc) == std::vector<std::u32string>{U"甲乙", U"丙", U"丁"}),
@@ -1684,10 +1691,11 @@ int main() {
             doc::project(hid.doc, sheet, doc::ViewParams{FlowVisibility::Display});
         expectTrue(disp.blocks.size() == 2 && disp.controls.empty(),
                    "呈现态：隐藏之后两段，控件表为空");
-    }
+        }
+    });
 
-    std::printf("\n[18] 会话层：撤销栈是一串旧修订，不是一串逆操作\n");
-    {
+    testutil::runCase("[18] 会话层：撤销栈是一串旧修订，不是一串逆操作", [&] {
+        {
         const Doc initial = doc::makeTextDoc({U"第一段", U"第二段"});
         doc::Session s(initial, 6);
         Doc direct = initial;
@@ -1845,10 +1853,11 @@ int main() {
         one.text = U"x";
         expectTrue(none.apply(one).ok && !none.canUndo(), "上限 0：编辑成功但没有历史");
         expectTrue(!none.undo(), "上限 0：撤销返回 false");
-    }
+        }
+    });
 
-    std::printf("\n[19] 多节：分节分页、跨节编辑、页面设置往返\n");
-    {
+    testutil::runCase("[19] 多节：分节分页、跨节编辑、页面设置往返", [&] {
+        {
         const StyleSheet sheet;
         // 两节：第一节一段，第二节从新页开始。
         auto buildDoc = [](SectionBreak kind, const Length& left_margin) {
@@ -1918,10 +1927,11 @@ int main() {
         expectTrue(a != nullptr && b != nullptr && a->kind == NodeKind::Section &&
                        std::get<SectionSpec>(b->payload).sameAs(std::get<SectionSpec>(a->payload)),
                    "第二节的页面设置逐字段读回来（分页行为、页边距）");
-    }
+        }
+    });
 
-    std::printf("\n[22] 增量投影：没改到的块整块搬，产物与全量逐字段相同\n");
-    {
+    testutil::runCase("[22] 增量投影：没改到的块整块搬，产物与全量逐字段相同", [&] {
+        {
         const StyleSheet sheet;
         const Doc base = doc::makeTextDoc({U"甲甲", U"乙乙", U"丙丙", U"丁丁"});
         // 块流由调用方持有：project 就地更新它，所以每次比较都拿"块流 + 身份账"两样。
@@ -2135,10 +2145,11 @@ int main() {
                 checkShape(tbl_doc, "表格文书");
             }
         }
-    }
+        }
+    });
 
-    std::printf("\n[23] 可见性：步骤坐标与损伤块数按同一个口径\n");
-    {
+    testutil::runCase("[23] 可见性：步骤坐标与损伤块数按同一个口径", [&] {
+        {
         // 隐藏控件把呈现态的流位整体前移。下面这串文书两种口径分别是：
         //   呈现态 0 节首 | 1 A | 2 A | 3 B | 4 B | 5 段落标记
         //   设计态 0 节首 | 1 A | 2 A | 3 控件起 | 4 X | 5 X | 6 控件止 | 7 B | 8 B | 9 标记
@@ -2240,10 +2251,11 @@ int main() {
         expectTrue(to_show.range.after_blocks == static_cast<int>(b_shown.size()),
                    "显示：after_blocks 跟着呈现态多一块（实测 " +
                        std::to_string(to_show.range.after_blocks) + "）");
-    }
+        }
+    });
 
-    std::printf("\n[24] 流索引的占用只随活节点数走，不随节点号水位走\n");
-    {
+    testutil::runCase("[24] 流索引的占用只随活节点数走，不随节点号水位走", [&] {
+        {
         // 节点号是递增水位：新建节点才分配新号，旧号不回收。按节点号开数组的索引会让
         //   占用随会话长度增长，而活节点数并不增长 —— 长会话里它是一条只变差的曲线。
         //   分段再合并：每轮都新建一个段落标记节点，水位只涨不落，段数回到原样。
@@ -2292,10 +2304,11 @@ int main() {
         expectTrue(big_bytes > base.allocatedBytes() * 4,
                    "反向：四百段文档的索引明显更大（" +
                        std::to_string(static_cast<unsigned long long>(big_bytes)) + " 字节）");
-    }
+        }
+    });
 
-    std::printf("\n[25] 剪贴板片段：取、写、读、插回\n");
-    {
+    testutil::runCase("[25] 剪贴板片段：取、写、读、插回", [&] {
+        {
         // 取整篇：控件不能被摊平成文字，否则"复制一段带控件的文字"粘回来控件就没了。
         const Doc a = makeSpanningControlDoc();
         const doc::FlowIndex idx(a, FlowVisibility::Design);
@@ -2394,10 +2407,11 @@ int main() {
         }
         expectTrue(has_table, "扩出来的片段里有整张表");
         expectTrue(!half.text.empty(), "表格的纯文本投影非空（有字）");
-    }
+        }
+    });
 
-    std::printf("\n[26] 排版支持边界：按节页度量与页眉页脚显式拒绝\n");
-    {
+    testutil::runCase("[26] 排版支持边界：按节页度量与页眉页脚显式拒绝", [&] {
+        {
         std::string why;
         expectTrue(doc::checkSupportedLayout(doc::makeTextDoc({U"甲乙"}), &why),
                    "纯正文文档可排版");
@@ -2494,10 +2508,11 @@ int main() {
         why.clear();
         expectTrue(!doc::checkSupportedLayout(makeAtomDoc(""), &why) && !why.empty(),
                    "域元素尚未进入排版时拒绝（" + why + "）");
-    }
+        }
+    });
 
-    std::printf("\n[27] 样式表随文档往返\n");
-    {
+    testutil::runCase("[27] 样式表随文档往返", [&] {
+        {
         StyleSheet sheet;
         ParaFormatPatch defaults_para;
         defaults_para.space_after = Length::abs(ptToEmu(6.0));
@@ -2537,10 +2552,11 @@ int main() {
         expectTrue(got_emphasis != nullptr && got_emphasis->based_on == "正文" &&
                        got_emphasis->run.italic == std::optional<bool>(true),
                    "字符样式的继承与格式读回");
-    }
+        }
+    });
 
-    std::printf("\n[28] 分块孩子表：只有改动所在的那个块被换掉\n");
-    {
+    testutil::runCase("[28] 分块孩子表：只有改动所在的那个块被换掉", [&] {
+        {
         std::vector<std::u32string> paras;
         paras.reserve(80);
         for (int i = 0; i < 80; ++i)
@@ -2553,9 +2569,11 @@ int main() {
         expectTrue(before_kids.size() == after_kids.size(), "孩子数不变");
         expectTrue(!before_kids.sharesChunkWith(after_kids, 0), "改动所在块被换掉");
         expectTrue(before_kids.sharesChunkWith(after_kids, 100), "未改动块仍然共享");
-    }
-    std::printf("\n[29] 投影文本切片：不复制整段\n");
-    {
+        }
+    });
+
+    testutil::runCase("[29] 投影文本切片：不复制整段", [&] {
+        {
         const Doc doc = doc::makeTextDoc({U"甲乙丙"});
         std::vector<BlockSpec> blocks;
         const doc::Projection pr = doc::project(doc, StyleSheet{}, {}, &blocks);
@@ -2574,7 +2592,9 @@ int main() {
                        "投影块的文本共享修订里的缓冲区");
             expectTrue(blocks[0].cp_text.data() == source.data(), "码点指针直接指向共享缓冲区");
         }
-    }
+        }
+    });
+
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
