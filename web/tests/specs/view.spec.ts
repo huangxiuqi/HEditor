@@ -165,3 +165,30 @@ test.describe('连页接缝', () => {
           r.seamWide >= r.plainWide - 1, r.seamWide + ' vs ' + r.plainWide);
   });
 });
+
+test.describe('页度量', () => {
+  test('改纸张只画一拍：整篇重画的账没被第二次 present 冲掉', async ({ open }) => {
+    // 换纸张改的是排版输入，整篇断行都变 —— 命令重排、调用方补一次 present。
+    //   命令自己再画一遍的话，第二次画的时候页缓存已经新鲜，只会重画覆盖层，
+    //   于是这一拍的账被冲成"只画了一个光标"，而探针拿这笔账当分母。
+    const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1400, height: 900 } });
+    const r = await p.read<any>(`
+      const lines = [];
+      for (let i = 0; i < 120; i++) lines.push('第' + i + '段内容一二三四五六七八九十');
+      await H.setText(lines.join(String.fromCharCode(10)));
+      await H.flush();
+      const p0 = (await H.geometry()).pages;
+      await H.configure({ page: { paper: 'A5' } });
+      await H.flush();
+      const g1 = await H.geometry();
+      const st = D.editStats();
+      return { p0, p1: g1.pages, win: g1.window,
+               repainted: st.repaintedPages, px: st.repaintedPixels };`);
+    check('换小纸之后页数确实变多（否则这条判据量不到重排）',
+          r.p1 > r.p0, r.p0 + ' → ' + r.p1 + ' 页');
+    check('★ 这一拍画满了窗口内的每一页（重画的账没被第二次 present 冲掉）',
+          r.repainted === r.win.count, `repaintedPages=${r.repainted} 窗口=${JSON.stringify(r.win)}`);
+    check('重画的像素覆盖整页而非一条光标带',
+          r.px > 0 && r.repainted > 0, 'repaintedPixels=' + r.px);
+  });
+});

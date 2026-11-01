@@ -120,11 +120,17 @@ void setZoom(float z) {
  * 装载了文档就写文档第一节：它才是纸张的真源，"改纸张、保存、再打开"要回到同一张纸
  *   （装载时按文档里这一份决定页度量，见 EditorEngine::adoptPageFromDocument）。
  * 没有文档时才改配置 —— 那是"还没有文档时的初始值"。
+ * 呈现归调用方：命令表这一条标 host，render() 会补一次 present。这里只重排 ——
+ *   换纸张改的是排版输入，重排是命令的责任；自己再画一遍就是两次全页重绘，
+ *   而且后一次会把这一拍的重画账冲成"只画了一个光标"。
  */
 void setPageMetrics(float w_pt, float h_pt, float top_pt, float right_pt, float bottom_pt,
                     float left_pt) {
     const PageMargins margins{top_pt, right_pt, bottom_pt, left_pt};
-    if (g_engine.rememberPageMetricsAndRender(w_pt, h_pt, margins)) return;
+    if (g_engine.rememberPageMetrics(w_pt, h_pt, margins)) {
+        g_engine.relayout();
+        return;
+    }
     updateConfig([&](EngineConfig& c) {
         c.page.width_pt = w_pt;
         c.page.height_pt = h_pt;

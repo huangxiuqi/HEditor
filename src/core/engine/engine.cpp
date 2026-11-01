@@ -511,14 +511,6 @@ bool EditorEngine::rememberPageMetrics(float w_pt, float h_pt, const PageMargins
     return edit_session_.edit.setSectionPaper(paper, sm);
 }
 
-bool EditorEngine::rememberPageMetricsAndRender(float w_pt, float h_pt,
-                                                const PageMargins& margins) {
-    if (!rememberPageMetrics(w_pt, h_pt, margins)) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
-
 std::string EditorEngine::pasteFragmentAndRender(const std::string& text) {
     const std::string err = pasteFragment(text);
     if (!err.empty()) return err;

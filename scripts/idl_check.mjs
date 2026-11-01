@@ -160,6 +160,18 @@ if (!/const PRESENT_ALWAYS = IDL\.presentAlways\(\);/.test(apiCode)) {
   note(API_TS, 'PRESENT_ALWAYS 不再是派生的了 —— 不要把手抄名单加回来');
 }
 
+// 呈现归属不能自相矛盾：标 host 是"引擎只改状态、宿主补一次 present"，
+//   那就不能去调一个自带收尾的 *AndRender —— 引擎已经排完画完，宿主再画就是两次
+//   全页重绘，而且后一次会把这一拍的重画账冲成"只画了一个光标"（探针拿它当分母）。
+for (const [name, , calls, render] of IDL.commands) {
+  if (render !== 'host') continue;
+  for (const e of calls) {
+    if (/(AndRender|AndRepaint)$/.test(e)) {
+      note('协议表', `${name}：标 host 却调 ${e} —— 引擎已自绘，宿主再 present 就是两次`);
+    }
+  }
+}
+
 
 const MODULE_PROPS = new Set(['FS', 'HEAPU8', 'HEAPF32', 'HEAP32']);  // 模块属性，不是导出
 const known = new Set([...calledBy.keys(), ...outside.keys(), ...MODULE_PROPS]);

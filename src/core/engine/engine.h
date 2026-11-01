@@ -1556,18 +1556,6 @@ public:
     bool rememberPageMetrics(float w_pt, float h_pt, const PageMargins& margins);
 
     /**
-     * 记页度量并当场收尾（重排 + 重绘）。
-     *
-     * 页宽变了整篇的断行都会变，没有可定位的影响面；宿主一次调用就拿到新的一屏。
-     *
-     * @param w_pt 页宽（磅）
-     * @param h_pt 页高（磅）
-     * @param margins 四边页边距（磅）
-     * @return true = 记下了（没装载文档、或值没变时为假）
-     */
-    bool rememberPageMetricsAndRender(float w_pt, float h_pt, const PageMargins& margins);
-
-    /**
      * 光标所在表格的现状（表格 / 行 / 格三层记录 + 整格选区的范围）。
      *
      * 属性面板一次读全：分三次问会拿到三个不同时刻的状态，而"表宽 + 行高 + 格对齐"
