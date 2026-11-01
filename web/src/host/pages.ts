@@ -125,11 +125,6 @@ export interface CanvasStore {
   sync(first: number, count: number, total: number, geom: ScrollGeometry): void;
 
   /**
-   * 内容整体作废：所有页下次整页贴。
-   */
-  invalidate(): void;
-
-  /**
    * 丢掉全部画布并清空容器。
    */
   destroy(): void;
