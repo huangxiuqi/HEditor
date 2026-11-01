@@ -55,19 +55,34 @@ bool sameGlyph(const PlacedGlyph& a, const PlacedGlyph& b) {
            a.color.g == b.color.g && a.color.b == b.color.b && a.color.a == b.color.a;
 }
 
+/**
+ * 两个行盒是否逐字段相同。
+ *
+ * 行槽（`advance_pt` / `lead_top_pt`）与裁剪标记（`clip_text`）必须比：它们只影响
+ *   绘制与光标，不进字形坐标 —— 漏掉的话"改了行距、画面不动"这一类差异在自审里
+ *   是隐形的，而它正是增量复用最容易漏掉的一项。
+ */
 bool sameLine(const LineBox& a, const LineBox& b) {
     if (a.paragraph != b.paragraph || a.line != b.line || a.page != b.page ||
         a.vertical != b.vertical || a.sideways != b.sideways || !samePos(a.size_pt, b.size_pt) ||
-        !samePos(a.block_lo_pt, b.block_lo_pt) || !samePos(a.block_hi_pt, b.block_hi_pt) ||
-        !samePos(a.inline_origin_pt, b.inline_origin_pt) ||
+        !samePos(a.block_lo_pt, b.block_lo_pt) || !samePos(a.lead_top_pt, b.lead_top_pt) ||
+        !samePos(a.block_hi_pt, b.block_hi_pt) || !samePos(a.advance_pt, b.advance_pt) ||
+        a.clip_text != b.clip_text || !samePos(a.inline_origin_pt, b.inline_origin_pt) ||
         !samePos(a.inline_end_pt, b.inline_end_pt) || a.first_cp != b.first_cp ||
         a.last_cp != b.last_cp || a.bracket_font != b.bracket_font ||
-        !samePos(a.bracket_axis_pt, b.bracket_axis_pt) || a.clusters.size() != b.clusters.size() ||
+        !samePos(a.bracket_axis_pt, b.bracket_axis_pt) || a.spans.size() != b.spans.size() ||
+        a.clusters.size() != b.clusters.size() ||
         !samePos(a.cell_lo_pt, b.cell_lo_pt) || !samePos(a.cell_hi_pt, b.cell_hi_pt) ||
         !samePos(a.cell_box_lo_pt, b.cell_box_lo_pt) ||
         !samePos(a.cell_box_hi_pt, b.cell_box_hi_pt) || !samePos(a.cell_top_pt, b.cell_top_pt) ||
         !samePos(a.cell_bottom_pt, b.cell_bottom_pt)) {
         return false;
+    }
+    for (size_t i = 0; i < a.spans.size(); ++i) {
+        if (!samePos(a.spans[i].lo_pt, b.spans[i].lo_pt) ||
+            !samePos(a.spans[i].hi_pt, b.spans[i].hi_pt)) {
+            return false;
+        }
     }
     for (size_t i = 0; i < a.clusters.size(); ++i) {
         const LineCluster& x = a.clusters[i];

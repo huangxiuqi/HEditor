@@ -13379,6 +13379,10 @@ int main() {
         expectTrue(!lineOf(0, 0).clip_text, "反向：别的段不受影响，仍不裁");
         expectNear(lineOf(1, 1).block_lo_pt - lineOf(1, 0).block_lo_pt, 8.0, 0.01,
                    "要裁的时候行距照样是 8 磅（裁的是绘制，不是排版）");
+        // 行槽、前导空白、裁剪标记不进字形坐标 —— 自审漏掉它们的话，"改了行距、画面不动"
+        //   这一类差异在增量复用的比对里是隐形的。这里把"压到要裁"这一档钉在自审上。
+        expectTrue(e.auditLayout() == 0,
+                   "★ 压到要裁之后自审仍逐字段一致（行槽 / 前导空白 / 裁剪标记都在比对里）");
 
         expectTrue(setSpacing(LineSpacingRule::AtLeast, 30.0f), "改成最小值 30 磅");
         expectNear(lineOf(1, 0).advance_pt, 30.0, 0.01, "★ 最小值 30：内容更矮，按 30 排");
