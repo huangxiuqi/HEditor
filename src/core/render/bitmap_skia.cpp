@@ -791,7 +791,8 @@ void Bitmap::blitFrom(const Bitmap& src, const Rect& r, int dst_x, int dst_y) {
  */
 void Bitmap::drawGlyph(hb_font_t* font, uint32_t glyph_id, float pen_x, float pen_y,
                        float units_to_px, Color color, float rotate_deg) {
-    drawGlyphs(font, &glyph_id, &pen_x, &pen_y, 1, units_to_px, color, rotate_deg);
+    drawGlyphs(GlyphBatch{&glyph_id, &pen_x, &pen_y, 1},
+               GlyphPaint{font, units_to_px, color, rotate_deg});
 }
 
 /**
@@ -806,8 +807,16 @@ void Bitmap::drawGlyph(hb_font_t* font, uint32_t glyph_id, float pen_x, float pe
  *   "没有写整页"，包围盒是上界，上界都小两个数量级，结论依然硬）。
  *   侧倒时包围盒按旋转后的朝向算，所以宽高对调。
  */
-void Bitmap::drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs, const float* ys,
-                        int count, float units_to_px, Color color, float rotate_deg, bool italic) {
+void Bitmap::drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint) {
+    hb_font_t* font = paint.font;
+    const uint32_t* ids = batch.ids;
+    const float* xs = batch.xs;
+    const float* ys = batch.ys;
+    const int count = batch.count;
+    const float units_to_px = paint.units_to_px;
+    const Color color = paint.color;
+    const float rotate_deg = paint.rotate_deg;
+    const bool italic = paint.italic;
     if (!font || !ids || !xs || !ys || count <= 0 || w_ <= 0 || h_ <= 0 || !sk_ || !sk_->canvas)
         return;
     const SkFont* base = sk_->fontFor(font, units_to_px);

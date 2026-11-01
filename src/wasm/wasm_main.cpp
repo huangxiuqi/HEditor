@@ -126,7 +126,7 @@ void setZoom(float z) {
 void setPageMetrics(float w_pt, float h_pt, float top_pt, float right_pt, float bottom_pt,
                     float left_pt) {
     const PageMargins margins{top_pt, right_pt, bottom_pt, left_pt};
-    if (g_engine.rememberPageMetrics(w_pt, h_pt, margins)) {
+    if (g_engine.rememberPageMetrics(Size{w_pt, h_pt}, margins)) {
         g_engine.relayout();
         return;
     }

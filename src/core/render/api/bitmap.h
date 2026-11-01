@@ -18,6 +18,76 @@
 
 namespace heditor {
 
+/**
+ * 一批字形：三条平行数组加个数（SoA 不变，只是有了名字）。
+ *
+ * 四样必须同来同往：分开传时"给了 ids 忘了给 xs"是合法签名，跑起来读的是空指针。
+ * 构造函数要求四样一起给；默认构造出来的是空批次，画不出任何东西。
+ */
+struct GlyphBatch {
+    /**
+     * 字形下标数组。
+     */
+    const uint32_t* ids = nullptr;
+
+    /**
+     * 原点 x 数组（设备像素）。
+     */
+    const float* xs = nullptr;
+
+    /**
+     * 原点 y 数组（设备像素）。
+     */
+    const float* ys = nullptr;
+
+    /**
+     * 个数：三条数组都至少这么长。
+     */
+    int count = 0;
+
+    /**
+     * @param i 字形下标数组
+     * @param x 原点 x 数组
+     * @param y 原点 y 数组
+     * @param n 个数
+     */
+    GlyphBatch(const uint32_t* i, const float* x, const float* y, int n)
+        : ids(i), xs(x), ys(y), count(n) {}
+};
+
+/**
+ * 这一批字形怎么画：字体、换算、颜色、旋转、斜体。
+ *
+ * 五个参数里没有一个是"这一批"的属性，全是画笔的属性 —— 所以它们和 GlyphBatch 分开，
+ *   同一批字形换一种画法不必重建数据。
+ */
+struct GlyphPaint {
+    /**
+     * 字体实例。
+     */
+    hb_font_t* font = nullptr;
+
+    /**
+     * 字体单位到像素的换算系数。
+     */
+    float units_to_px = 1.0f;
+
+    /**
+     * 颜色。
+     */
+    Color color;
+
+    /**
+     * 绕原点顺时针旋转的角度（非 0 时退化成逐字形）。
+     */
+    float rotate_deg = 0.0f;
+
+    /**
+     * 合成倾斜（字体没有斜体面时的通用做法）。
+     */
+    bool italic = false;
+};
+
 class Bitmap {
 public:
 
@@ -316,19 +386,10 @@ public:
      * 数组里的次序就是绘制次序，重叠的字形（组合符、括号贴内容）靠它决定压盖。
      * rotate_deg != 0（侧倒竖排）时本实现退化成逐字形 —— 旋转是每个字形各绕自己的
      * 原点转，一次调用表达不了，而那条路很少见。
-     * @param font 字体实例
-     * @param ids 字形下标数组
-     * @param xs 原点 x 数组
-     * @param ys 原点 y 数组
-     * @param count 字形个数
-     * @param units_to_px 换算系数
-     * @param color 颜色
-     * @param rotate_deg 旋转角度（非 0 时退化成逐字形）
-     * @param italic 斜体：对这批字形做合成倾斜（字体没有斜体面时的通用做法）
+     * @param batch 这一批字形（三条数组与个数）
+     * @param paint 怎么画（字体、换算、颜色、旋转、斜体）
      */
-    void drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs, const float* ys,
-                    int count, float units_to_px, Color color, float rotate_deg = 0.0f,
-                    bool italic = false);
+    void drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint);
 
     /**
      * 与另一块 Bitmap 共用字体表（Skia 侧的 SkTypeface / SkFont）。

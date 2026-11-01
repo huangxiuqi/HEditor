@@ -497,11 +497,11 @@ bool EditorEngine::setWatermarkAndRender(const WatermarkSpec& w) {
     return true;
 }
 
-bool EditorEngine::rememberPageMetrics(float w_pt, float h_pt, const PageMargins& margins) {
+bool EditorEngine::rememberPageMetrics(Size size, const PageMargins& margins) {
     if (!impl_->loaded_ || !impl_->session_) return false;
     Paper paper;
-    paper.width = Length::abs(ptToEmu(w_pt));
-    paper.height = Length::abs(ptToEmu(h_pt));
+    paper.width = Length::abs(ptToEmu(size.w));
+    paper.height = Length::abs(ptToEmu(size.h));
     // 字段顺序是 top / bottom / left / right（见 SectionMargins），不是顺时针。
     const SectionMargins sm{Length::abs(ptToEmu(margins.top)), Length::abs(ptToEmu(margins.bottom)),
                             Length::abs(ptToEmu(margins.left)),

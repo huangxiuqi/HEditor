@@ -61,23 +61,20 @@ void RecordingSink::drawGlyph(hb_font_t* font, uint32_t glyph_id, float pen_x, f
         draw_->drawGlyph(font, glyph_id, pen_x, pen_y, units_to_px, color, rotate_deg);
 }
 
-void RecordingSink::drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs,
-                               const float* ys, int count, float units_to_px, Color color,
-                               float rotate_deg, bool italic) {
+void RecordingSink::drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint) {
     DrawGlyphsOp op;
-    op.font = font;
-    op.units_to_px = units_to_px;
-    op.color = color;
-    op.rotate_deg = rotate_deg;
-    op.italic = italic;
-    if (ids != nullptr && xs != nullptr && ys != nullptr && count > 0) {
-        op.ids.assign(ids, ids + count);
-        op.xs.assign(xs, xs + count);
-        op.ys.assign(ys, ys + count);
+    op.font = paint.font;
+    op.units_to_px = paint.units_to_px;
+    op.color = paint.color;
+    op.rotate_deg = paint.rotate_deg;
+    op.italic = paint.italic;
+    if (batch.ids != nullptr && batch.xs != nullptr && batch.ys != nullptr && batch.count > 0) {
+        op.ids.assign(batch.ids, batch.ids + batch.count);
+        op.xs.assign(batch.xs, batch.xs + batch.count);
+        op.ys.assign(batch.ys, batch.ys + batch.count);
     }
     scene_->ops.emplace_back(std::move(op));
-    if (draw_ != nullptr)
-        draw_->drawGlyphs(font, ids, xs, ys, count, units_to_px, color, rotate_deg, italic);
+    if (draw_ != nullptr) draw_->drawGlyphs(batch, paint);
 }
 
 void RecordingSink::drawImage(uint64_t key, uint32_t version, const uint8_t* rgba, int src_w,

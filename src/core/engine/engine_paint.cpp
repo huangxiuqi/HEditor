@@ -146,8 +146,9 @@ int EditorEngine::prewarmPageGlyphs(int page) {
     float run_rot = 0.0f;
     auto flush = [&]() {
         if (ids.empty()) return;
-        impl_->prewarm_.drawGlyphs(run_font, ids.data(), xs.data(), ys.data(),
-                            static_cast<int>(ids.size()), units_to_px, run_color, run_rot);
+        impl_->prewarm_.drawGlyphs(
+            GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
+            GlyphPaint{run_font, units_to_px, run_color, run_rot});
         ids.clear();
         xs.clear();
         ys.clear();

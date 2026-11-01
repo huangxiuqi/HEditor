@@ -699,8 +699,8 @@ bool EditCommand::insertImage(const ImageSpec& spec) {
     return commitInsert(at, node, at + 1);
 }
 
-bool EditCommand::resizeImage(NodeId id, float w_pt, float h_pt, bool continue_run) {
-    if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return false;
+bool EditCommand::resizeImage(NodeId id, Size size, bool continue_run) {
+    if (!(size.w > 0.0f) || !(size.h > 0.0f)) return false;
     // 改图片尺寸是设计动作：表单模式在填值、只读模式不许改，两者都不该动版式。
     if (mode() != EditMode::Document) {
         noteModeBlocked();
@@ -716,14 +716,15 @@ bool EditCommand::resizeImage(NodeId id, float w_pt, float h_pt, bool continue_r
     auto ptOf = [](const Length& len) {
         return len.kind == LengthKind::Abs ? emuToPt(len.abs_emu) : -1.0;
     };
-    if (std::fabs(ptOf(im->width) - w_pt) < 0.01 && std::fabs(ptOf(im->height) - h_pt) < 0.01) {
+    if (std::fabs(ptOf(im->width) - size.w) < 0.01 &&
+        std::fabs(ptOf(im->height) - size.h) < 0.01) {
         return true;
     }
 
     SetImageSize s;
     s.id = id;
-    s.width = Length::abs(ptToEmu(w_pt));
-    s.height = Length::abs(ptToEmu(h_pt));
+    s.width = Length::abs(ptToEmu(size.w));
+    s.height = Length::abs(ptToEmu(size.h));
     s.beforeWidth = im->width;
     s.beforeHeight = im->height;
 

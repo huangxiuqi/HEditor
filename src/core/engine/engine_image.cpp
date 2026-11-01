@@ -490,40 +490,40 @@ bool EditorEngine::clearImageSelectionAndRender() {
     return true;
 }
 
-bool EditorEngine::resizeImage(int index, float w_pt, float h_pt, bool continue_run) {
+bool EditorEngine::resizeImage(int index, Size size, bool continue_run) {
     if (!impl_->loaded_) return false;
-    if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return false;
+    if (!(size.w > 0.0f) || !(size.h > 0.0f)) return false;
     const std::vector<ImageBox> all = images();
     for (const ImageBox& b : all) {
         if (b.index != index) continue;
         // 尺寸真的落地了：预览的使命结束（松手那一下正是"预览尺寸 = 真尺寸"）。
         clearImageResizePreview();
-        return impl_->edit_session_.edit.resizeImage(b.id, w_pt, h_pt, continue_run);
+        return impl_->edit_session_.edit.resizeImage(b.id, size, continue_run);
     }
     return false;
 }
 
 bool EditorEngine::resizeImageAndRender(int index, float w_pt, float h_pt, bool continue_run) {
-    if (!resizeImage(index, w_pt, h_pt, continue_run)) return false;
+    if (!resizeImage(index, Size{w_pt, h_pt}, continue_run)) return false;
     relayout();
     repaintAfterEdit();
     return true;
 }
 
-bool EditorEngine::previewImageResize(int index, float w_pt, float h_pt, int handle) {
-    if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return false;
+bool EditorEngine::previewImageResize(int index, Size size, int handle) {
+    if (!(size.w > 0.0f) || !(size.h > 0.0f)) return false;
     const std::vector<ImageBox> all = images();
     for (const ImageBox& b : all) {
         if (b.index != index) continue;
         // 幂等按磅比：拖动每帧都会调用一次，没变就不重贴（省下一整页 blit）。
         if (impl_->image_preview_.id == b.id && impl_->image_preview_.handle == handle &&
-            std::fabs(impl_->image_preview_.w_pt - w_pt) < 0.01f &&
-            std::fabs(impl_->image_preview_.h_pt - h_pt) < 0.01f) {
+            std::fabs(impl_->image_preview_.w_pt - size.w) < 0.01f &&
+            std::fabs(impl_->image_preview_.h_pt - size.h) < 0.01f) {
             return false;
         }
         impl_->image_preview_.id = b.id;
-        impl_->image_preview_.w_pt = w_pt;
-        impl_->image_preview_.h_pt = h_pt;
+        impl_->image_preview_.w_pt = size.w;
+        impl_->image_preview_.h_pt = size.h;
         impl_->image_preview_.handle = handle;
         return true;
     }
@@ -537,7 +537,7 @@ bool EditorEngine::clearImageResizePreview() {
 }
 
 bool EditorEngine::previewImageResizeAndRender(int index, float w_pt, float h_pt, int handle) {
-    if (!previewImageResize(index, w_pt, h_pt, handle)) return false;
+    if (!previewImageResize(index, Size{w_pt, h_pt}, handle)) return false;
     // 只呈现：预览框在瞬态层上，页位图按缓存命中，不进重排。
     repaint();
     return true;

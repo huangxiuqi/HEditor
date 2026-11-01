@@ -199,9 +199,10 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         bool run_italic = false;
         auto flush_run = [&]() {
             if (run_ids.empty()) return;
-            target.drawGlyphs(run_font, run_ids.data(), run_x.data(), run_y.data(),
-                              static_cast<int>(run_ids.size()), units_to_px, run_color, run_rot,
-                              run_italic);
+            target.drawGlyphs(
+                GlyphBatch{run_ids.data(), run_x.data(), run_y.data(),
+                           static_cast<int>(run_ids.size())},
+                GlyphPaint{run_font, units_to_px, run_color, run_rot, run_italic});
             run_ids.clear();
             run_x.clear();
             run_y.clear();

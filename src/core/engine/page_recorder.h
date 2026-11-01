@@ -108,19 +108,10 @@ public:
 
     /**
      * 记录一批字形。
-     * @param font 字体
-     * @param ids 字形下标
-     * @param xs 原点 x
-     * @param ys 原点 y
-     * @param count 个数
-     * @param units_to_px 单位换算
-     * @param color 颜色
-     * @param rotate_deg 旋转角度
-     * @param italic 是否倾斜
+     * @param batch 这一批字形
+     * @param paint 怎么画
      */
-    void drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs, const float* ys,
-                    int count, float units_to_px, Color color, float rotate_deg,
-                    bool italic) override;
+    void drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint) override;
 
     /**
      * 记录图片。

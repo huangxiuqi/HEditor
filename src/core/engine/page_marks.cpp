@@ -107,8 +107,9 @@ void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, con
         pen += adv;
     }
     if (!ids.empty()) {
-        target.drawGlyphs(hbf, ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size()),
-                          units_to_px, in.cfg->atom_text, rot);
+        target.drawGlyphs(
+            GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
+            GlyphPaint{hbf, units_to_px, in.cfg->atom_text, rot});
     }
 }
 
@@ -344,7 +345,8 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index,
         const uint32_t one = gids[i];
         const float x = px * density;
         const float y = py * density;
-        target.drawGlyphs(hb, &one, &x, &y, 1, units_to_px, w.color, w.angle_deg);
+        target.drawGlyphs(GlyphBatch{&one, &x, &y, 1},
+                          GlyphPaint{hb, units_to_px, w.color, w.angle_deg});
     }
 }
 
@@ -578,8 +580,10 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
                 pen += adv;
             }
             if (ids.empty()) continue;
-            target.drawGlyphs(hbf, ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size()),
-                              units_to_px, in.cfg->control_hint, lb.vertical ? 90.0f : 0.0f);
+            target.drawGlyphs(
+                GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
+                GlyphPaint{hbf, units_to_px, in.cfg->control_hint,
+                           lb.vertical ? 90.0f : 0.0f});
         }
     }
 

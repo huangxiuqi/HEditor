@@ -106,19 +106,10 @@ public:
 
     /**
      * 一批同字体/同色/同朝向的字形。
-     * @param font 字体
-     * @param ids 字形下标
-     * @param xs 原点 x
-     * @param ys 原点 y
-     * @param count 个数
-     * @param units_to_px 单位换算
-     * @param color 颜色
-     * @param rotate_deg 旋转角度
-     * @param italic 是否合成倾斜
+     * @param batch 这一批字形
+     * @param paint 怎么画
      */
-    virtual void drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs, const float* ys,
-                            int count, float units_to_px, Color color, float rotate_deg = 0.0f,
-                            bool italic = false) = 0;
+    virtual void drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint) = 0;
 
     /**
      * 一张图片。
@@ -259,19 +250,11 @@ public:
     /**
      * 转发一批字形。
      * @param font 字体
-     * @param ids 字形下标
-     * @param xs 原点 x
-     * @param ys 原点 y
-     * @param count 个数
-     * @param units_to_px 单位换算
-     * @param color 颜色
-     * @param rotate_deg 旋转角度
-     * @param italic 是否倾斜
+     * @param batch 这一批字形
+     * @param paint 怎么画
      */
-    void drawGlyphs(hb_font_t* font, const uint32_t* ids, const float* xs, const float* ys,
-                    int count, float units_to_px, Color color, float rotate_deg,
-                    bool italic) override {
-        b_.drawGlyphs(font, ids, xs, ys, count, units_to_px, color, rotate_deg, italic);
+    void drawGlyphs(const GlyphBatch& batch, const GlyphPaint& paint) override {
+        b_.drawGlyphs(batch, paint);
     }
 
     /**

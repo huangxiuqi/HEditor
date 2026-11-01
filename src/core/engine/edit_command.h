@@ -607,12 +607,11 @@ public:
      * 拖拽过程中每移动一像素都提交一次的话，撤销栈会被一步一像素填满。
      *
      * @param id 图片节点
-     * @param w_pt 新宽度（磅，必须为正）
-     * @param h_pt 新高度（磅，必须为正）
+     * @param size 新宽高（磅，都必须为正）
      * @param continue_run 拖拽的后续每一帧传 true（并进上一步撤销）；第一帧传 false
      * @return true = 改成了（或者本来就是这个尺寸）
      */
-    bool resizeImage(NodeId id, float w_pt, float h_pt, bool continue_run);
+    bool resizeImage(NodeId id, Size size, bool continue_run);
 
     /**
      * 改控件的一个运行时属性。幂等：值没变就不提交 —— 撤销栈里多一条什么都没做的记录

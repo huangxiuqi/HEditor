@@ -1077,12 +1077,11 @@ public:
      * 只改引擎配置不记进文档的话，"改纸张、保存、再打开"会回到默认那张纸 —— 这是这份
      * 记录唯一的用途。值没变时不产生修订。
      *
-     * @param w_pt 页宽（磅）
-     * @param h_pt 页高（磅）
+     * @param size 页宽高（磅）
      * @param margins 四边页边距（磅）
      * @return true = 记下了（没装载文档时为假）
      */
-    bool rememberPageMetrics(float w_pt, float h_pt, const PageMargins& margins);
+    bool rememberPageMetrics(Size size, const PageMargins& margins);
 
     /**
      * 光标所在表格的现状（表格 / 行 / 格三层记录 + 整格选区的范围）。
@@ -2433,12 +2432,11 @@ private:
      * 拖过把手之后那张图的显示尺寸不再随 DPI 变动，这是"我把它拖成这么大"的字面意思。
      *
      * @param index 图片下标
-     * @param w_pt 新宽度（磅，必须为正）
-     * @param h_pt 新高度（磅，必须为正）
+     * @param size 新宽高（磅，都必须为正）
      * @param continue_run 拖拽的后续每一帧传 true（并进上一步撤销）；第一帧传 false
      * @return true = 改成了（或者本来就是这个尺寸）
      */
-    bool resizeImage(int index, float w_pt, float h_pt, bool continue_run = false);
+    bool resizeImage(int index, Size size, bool continue_run = false);
 
     /**
      * 拖拽改尺寸时的预览：只记"松手会变成多大"，不动文档、不重排。
@@ -2448,12 +2446,11 @@ private:
      * 这里只更新瞬态层上的那个框（与选中框同一层），松手时宿主再发一次 resizeImage。
      *
      * @param index 图片下标
-     * @param w_pt 预览宽度（磅，必须为正）
-     * @param h_pt 预览高度（磅，必须为正）
+     * @param size 预览宽高（磅，都必须为正）
      * @param handle 正在拖的把手（0 左上顺时针）：决定框往哪个方向长
      * @return true = 预览变了（需要重贴一格）
      */
-    bool previewImageResize(int index, float w_pt, float h_pt, int handle);
+    bool previewImageResize(int index, Size size, int handle);
 
     /**
      * 收起尺寸预览（松手、换选区、文档提交时都要收）。

@@ -621,9 +621,9 @@ void rasterPageScene(Bitmap& target, const PageScene& scene, PageRasterCost* cos
 
         void operator()(const DrawGlyphsOp& o) const {
             if (o.ids.empty()) return;
-            b.drawGlyphs(o.font, o.ids.data(), o.xs.data(), o.ys.data(),
-                         static_cast<int>(o.ids.size()), o.units_to_px, o.color, o.rotate_deg,
-                         o.italic);
+            b.drawGlyphs(GlyphBatch{o.ids.data(), o.xs.data(), o.ys.data(),
+                                    static_cast<int>(o.ids.size())},
+                         GlyphPaint{o.font, o.units_to_px, o.color, o.rotate_deg, o.italic});
         }
 
         void operator()(const DrawImageOp& o) const {
