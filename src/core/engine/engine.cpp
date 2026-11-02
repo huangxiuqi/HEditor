@@ -494,15 +494,10 @@ WatermarkSpec EditorEngine::watermark() const {
     return s != nullptr ? s->watermark : WatermarkSpec{};
 }
 
-bool EditorEngine::setWatermark(const WatermarkSpec& w) {
-    return impl_->edit_session_.edit.setWatermark(w);
-}
-
-bool EditorEngine::setWatermarkAndRender(const WatermarkSpec& w) {
-    if (!impl_->edit_session_.edit.setWatermark(w)) return false;
-    // 水印不进断行，所以不重排：光栅签名里含它的摘要，下一次 present 会把所有页重光栅。
-    repaint();
-    return true;
+EditOutcome EditorEngine::setWatermark(const WatermarkSpec& w) {
+    if (!impl_->edit_session_.edit.setWatermark(w)) return {};
+    // 水印不进断行，所以不重排：光栅签名里含它的摘要，下一次呈现会把所有页重光栅。
+    return {true, Present::Repaint, {}};
 }
 
 bool EditorEngine::rememberPageMetrics(Size size, const PageMargins& margins) {
@@ -1198,9 +1193,11 @@ EditOutcome EditorEngine::setSelection(Range r) {
     return {true, Present::Repaint, {}};
 }
 
-void EditorEngine::clearSelection() {
+EditOutcome EditorEngine::clearSelection() {
     impl_->image_sel_ = kInvalidNodeId;
     impl_->edit_session_.caret.clearSelection();
+    // 取消选区不改排版，只把反白擦掉。
+    return {true, Present::Repaint, {}};
 }
 
 EditOutcome EditorEngine::selectAll() {
@@ -1585,46 +1582,33 @@ int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
     return impl_->controls_.innermostContentAt(hit.pos);
 }
 
-bool EditorEngine::removeControl(int index, bool keep_content, FlowPos caret_before) {
+EditOutcome EditorEngine::removeControl(int index, bool keep_content) {
     // "有没有可编辑的东西"是引擎的装载状态，命令层只管"编辑怎么做" —— 这一条留在门面。
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.removeControl(index, keep_content, caret_before);
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.removeControl(index, keep_content)) return {};
+    // 删完段数可能变，走的是全量重编译：整篇可能换页，重排之后再画。
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setControlProp(int index, ControlProp prop, bool value) {
-    if (!impl_->loaded_) return false;  // 没装载过文档：没有控件可改
+EditOutcome EditorEngine::setControlProp(int index, ControlProp prop, bool value) {
+    if (!impl_->loaded_) return {};  // 没装载过文档：没有控件可改
     const EditCommand::PropResult r = impl_->edit_session_.edit.setControlProp(index, prop, value);
-    if (r == EditCommand::PropResult::Failed) return false;
+    if (r == EditCommand::PropResult::Failed) return {};
     // hidden 改的是呈现态的流结构（整棵摘除），影响面不可定位 —— 整篇排版作废。
     if (r == EditCommand::PropResult::Structural) markAllLayoutDirty();
-    return true;
-}
-
-bool EditorEngine::removeControlAndRender(int index, bool keep_content) {
-    if (!removeControl(index, keep_content)) return false;
+    // 幂等（值没变）时状态与呈现一个字都没动 —— 跟着白跑一次重排重绘会把探针的
+    //   "一次操作重画了多少"记账弄脏。
+    if (r == EditCommand::PropResult::Unchanged) return {true, Present::None, {}};
     relayout();
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::setControlPropAndRender(int index, ControlProp prop, bool value) {
-    if (!impl_->loaded_) return false;
-    const EditCommand::PropResult r = impl_->edit_session_.edit.setControlProp(index, prop, value);
-    if (r == EditCommand::PropResult::Failed) return false;
-    if (r == EditCommand::PropResult::Structural) markAllLayoutDirty();
-    // 幂等（值没变）时状态与呈现一个字都没动 —— 跟着白跑一次重排重绘没有意义，
-    //   也会把探针的"一次操作重画了多少"记账弄脏。
-    if (r == EditCommand::PropResult::Unchanged) return true;
-    relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 std::vector<EditorEngine::ControlRect> EditorEngine::controlRects(int index) const {
     return impl_->control_geometry_.rects(index);
 }
 
-bool EditorEngine::focusControl(bool forward) {
+EditOutcome EditorEngine::focusControl(bool forward) {
     // 起点一律按流位置收集与比较：相邻两个字段的内容起点是同一个 (段, 偏移)，
     //   拿地址排序与判等会把"进到下一个字段"当成"没动"（空字段紧挨着时必定发生）。
     std::vector<FlowPos> starts;
@@ -1634,7 +1618,7 @@ bool EditorEngine::focusControl(bool forward) {
         if (c.read_only || !controlContentEditable(i)) continue;
         if (c.range.start >= 0) starts.push_back(c.range.start);
     }
-    if (starts.empty()) return false;
+    if (starts.empty()) return {};
     std::sort(starts.begin(), starts.end());
 
     const FlowPos now = caretFlowPos();
@@ -1659,8 +1643,10 @@ bool EditorEngine::focusControl(bool forward) {
         }
         if (!found) target = starts.back();
     }
-    if (target == now) return false;
-    return placeCaretAtFlow(target);
+    if (target == now) return {};
+    if (!placeCaretAtFlow(target)) return {};
+    // 跨字段移动会让占位变化，括号计划变了就在 placeCaretAtFlow 里重排过；画面归调用方。
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 EditOutcome EditorEngine::indent() {
@@ -1675,50 +1661,28 @@ EditOutcome EditorEngine::outdent() {
     return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::focusControlAndRender(bool forward) {
-    if (!focusControl(forward)) return false;
-    // 必须收尾重绘，不能只改状态。
-    //
-    //   focusControl 会跨字段移动光标，导致占位变化与整行重排。若只改状态，
-    //   JS 侧紧接着读 editStatsJson() 拿到的是上一次呈现留下的账（脏矩形属于上一次
-    //   事件），用它贴只会覆盖画布的一小块，形成"引擎里的页是新的、画布是新旧混合"。
-    //
-    //   规矩（整个 wasm 接口面都遵守）：凡是会改引擎状态的入口，返回宿主前必须把
-    //   画面收尾。typeText / backspace / moveCaret 都是 *AndRender，focusControl
-    //   也必须补这一下 —— 漏掉的症状是"控件成了焦点，画面却停在上一拍"。
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::tabCaret(bool backward) {
-    if (blocks().empty()) return false;
+EditOutcome EditorEngine::tabCaret(bool backward) {
+    if (blocks().empty()) return {};
     // 文档模式与只读模式都不消费 Tab：后者要放行给宿主（吞掉会把键盘用户困在编辑器里），
     //   前者的 Tab 该是制表符 —— 但那一步还没落地（排版层没有制表位），所以文档模式现在
     //   由宿主当缩进处理，见 EngineConfig::tab_spaces。
-    if (impl_->mode_ != EditMode::Form) return false;
+    if (impl_->mode_ != EditMode::Form) return {};
 
-    if (!impl_->flow_.has_value()) return false;
+    if (!impl_->flow_.has_value()) return {};
     const FlowPos before = caretFlowPos();
     const doc::TabStop stop = doc::tabFrom(document(), impl_->mode_, before, backward);
     // handled 为假 = 已经没有下一个（上一个）可编辑控件了：放行给宿主，不绕回第一个。
-    if (!stop.handled) return false;
+    if (!stop.handled) return {};
     // 目标落在控件的内容起点上，共享边界上"前一个控件的末尾"与"这个控件的开头"是
     //   同一个偏移 —— 位置与侧别都由目标流位置一次算准（重推会推成前一个控件，
     //   Tab 跳过去就打不进字）。
     placeCaretAtFlow(stop.target);
     // 判等按流位置：相邻两个字段的内容起点是同一个 (段, 偏移)，按地址比会把
     //   "从甲的末尾跳到乙的开头"判成没动，宿主于是跳过重绘并把 Tab 让给浏览器。
-    if (caretFlowPos() == before) return false;
-    return true;
-}
-
-bool EditorEngine::tabCaretAndRender(bool backward) {
-    if (!tabCaret(backward)) return false;
-    // 与 focusControlAndRender 同一条纪律：跨字段移动会让占位变化、整行重排，
-    //   只改状态会让宿主拿上一次的脏矩形去上屏，画布成新旧混合体。
+    if (caretFlowPos() == before) return {};
+    // 跨字段移动会让占位变化、整行重排。
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 
@@ -2181,16 +2145,11 @@ EditOutcome EditorEngine::insertTable(int rows, int cols, bool header) {
     return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::insertControl(const ControlSpec& spec, const std::string& label) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.insertControl(spec, label);
-}
-
-bool EditorEngine::insertControlAndRender(const ControlSpec& spec, const std::string& label) {
-    if (!insertControl(spec, label)) return false;
+EditOutcome EditorEngine::insertControl(const ControlSpec& spec, const std::string& label) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.insertControl(spec, label)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 

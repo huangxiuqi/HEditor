@@ -134,39 +134,27 @@ float docToFlowY(const EngineConfig& cfg, int page_px_h, int gap_px, float y_doc
 
 }  // namespace
 
-bool EditorEngine::registerImage(const std::string& id, int width, int height, const uint8_t* rgba,
-                                 size_t bytes, std::string* error) {
-    if (!impl_->images_.put(id, width, height, rgba, bytes, error)) return false;
+EditOutcome EditorEngine::registerImage(const std::string& id, int width, int height,
+                                         const uint8_t* rgba, size_t bytes, std::string* error) {
+    if (!impl_->images_.put(id, width, height, rgba, bytes, error)) return {};
     // 资源变了但文档没变：页场景看不出来，只有光栅签名里的资源变更计数能让页位图作废。
     //   不重光栅的话，画面上一直是上一张图（或者占位框）。
     impl_->render_.pages.setSignature(rasterSignatureNow());
     // 注册与删除都可能让"待上屏的矩形"指向旧像素：签名没变时也要清一次。
     impl_->render_.pages.clearDirty();
-    return true;
+    // 只重光栅，不重排：资源换了不影响断行。
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::registerImageAndRepaint(const std::string& id, int width, int height,
-                                           const uint8_t* rgba, size_t bytes, std::string* error) {
-    if (!registerImage(id, width, height, rgba, bytes, error)) return false;
-    repaint();
-    return true;
-}
-
-bool EditorEngine::dropImage(const std::string& id) {
-    if (!impl_->images_.erase(id)) return false;
+EditOutcome EditorEngine::dropImage(const std::string& id) {
+    if (!impl_->images_.erase(id)) return {};
     // 后端按资源身份缓存了解码结果，表里删了它也不会自己消失 —— 那份缓存按 key 存，
     //   键是资源 id 的哈希，删掉资源之后就再没人能找回它。
     Bitmap::forgetImage(imageResourceKey(id));
     impl_->render_.pages.setSignature(rasterSignatureNow());
     // 注册与删除都可能让"待上屏的矩形"指向旧像素：签名没变时也要清一次。
     impl_->render_.pages.clearDirty();
-    return true;
-}
-
-bool EditorEngine::dropImageAndRepaint(const std::string& id) {
-    if (!dropImage(id)) return false;
-    repaint();
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
 EditOutcome EditorEngine::insertImage(const ImageSpec& spec) {

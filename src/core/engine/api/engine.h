@@ -481,8 +481,10 @@ public:
 
     /**
      * 取消选区：anchor 收到 focus，焦点端不动 —— 光标留在原地。
+     *
+     * @return true = 画面上有反白要擦
      */
-    void clearSelection();
+    EditOutcome clearSelection();
 
     /**
      * 全选：文档首到文档末。
@@ -993,16 +995,7 @@ public:
      * @param w 新的水印记录
      * @return true = 改成了（幂等时也成立）
      */
-    bool setWatermark(const WatermarkSpec& w);
-
-    /**
-     * 改水印 + 呈现。水印只画进页位图、不参与断行，所以只重光栅不重排 ——
-     * 光栅签名里含水印摘要，改完所有页自动作废（见 rasterSignature）。
-     *
-     * @param w 新的水印记录
-     * @return true = 改成了
-     */
-    bool setWatermarkAndRender(const WatermarkSpec& w);
+    EditOutcome setWatermark(const WatermarkSpec& w);
 
     /**
      * 把页度量记进文档（第一节的纸张与页边距），一步撤销。
@@ -1127,36 +1120,35 @@ public:
     std::string contextTargetJson(float x_pt_doc, float y_pt_doc) const;
 
     /**
-     * 插入控件 + 重排 + 呈现。
+     * 插入控件。
      *
      * @param spec 控件记录
      * @param label 控件内容
      * @return true = 插进去了
      */
-    bool insertControlAndRender(const ControlSpec& spec, const std::string& label);
+    EditOutcome insertControl(const ControlSpec& spec, const std::string& label);
 
     /**
-     * 删除控件 + 重排 + 呈现的组合入口（理由同上面那组 AndRender）。
-     * 宿主侧一次调用就收尾，不必自己记得再排一次 —— 漏掉那一步的症状是
-     * "控件没了但括号还在画布上"。
+     * 删除控件：拆壳（保留内容）或连内容一起删。漏掉重排的症状是"控件没了，
+     * 括号还画在画布上"。
      *
      * @param index 控件下标
      * @param keep_content true = 拆壳留内容
      * @return true = 删掉了
      */
-    bool removeControlAndRender(int index, bool keep_content);
+    EditOutcome removeControl(int index, bool keep_content);
 
     /**
-     * 改控件属性 + 重排 + 呈现的组合入口。hidden 会改呈现态的流结构（整棵摘除），
-     * 所以这一次重排不能省。幂等（值没变）时它和 setControlProp 一样返回 true，
-     * 但不会白跑一次重排与重绘。
+     * 改控件属性。hidden 会改呈现态的流结构（整棵摘除），所以这一次重排不能省。
+     * 幂等（值没变）时返回成功但呈现一档为 None —— 白跑一次重排重绘会把探针
+     * "一次操作重画了多少"的账弄脏。
      *
      * @param index 控件下标
      * @param prop 要改的运行时属性
      * @param value 新值
      * @return true = 改成了
      */
-    bool setControlPropAndRender(int index, ControlProp prop, bool value);
+    EditOutcome setControlProp(int index, ControlProp prop, bool value);
 
     /**
      * Tab / Shift+Tab：把光标移到下一个（上一个）可编辑控件的起点。
@@ -1165,11 +1157,11 @@ public:
      * @param forward true = 下一个控件，false = 上一个
      * @return true = 落到了一个控件上
      */
-    bool focusControl(bool forward);
+    EditOutcome focusControl(bool forward);
 
     /**
      * Tab / Shift+Tab 的策略版：走模型层的能力表（edit_capability 的 tabFrom），
-     * 到最后一个可编辑控件就放行（返回 false，不消费该 Tab），不绕回第一个。
+     * 到最后一个可编辑控件就放行（不消费该 Tab），不绕回第一个。
      *
      * 与 focusControl 的差别不只是循环与否：focusControl 认的是控件集合的区间起点，
      * 而 tabFrom 认的是"内容起点落在可编辑集合内"这个谓词 —— 于是"只读控件里嵌的
@@ -1178,25 +1170,7 @@ public:
      * @param backward true = 反向（Shift+Tab）
      * @return true = 光标动了（到头时为 false，不消费这个 Tab）
      */
-    bool tabCaret(bool backward);
-
-    /**
-     * 同上，带收尾重绘。
-     *
-     * @param backward true = 反向（Shift+Tab）
-     * @return true = 光标动了
-     */
-    bool tabCaretAndRender(bool backward);
-
-    /**
-     * 跨字段移动光标必须用这一个（Tab / Shift+Tab 走的就是它）。
-     * focusControl 只改状态、不重绘，而宿主随后会拿上一次呈现的脏矩形去上屏，
-     * 画布于是成了新旧混合体；收尾重绘不可省，理由见 engine.cpp 的实现。
-     *
-     * @param forward true = 下一个控件，false = 上一个
-     * @return true = 落到了一个控件上
-     */
-    bool focusControlAndRender(bool forward);
+    EditOutcome tabCaret(bool backward);
 
     /**
      * 文档里一张图片的几何与状态：宿主定位选中框、算拖拽落点、读尺寸都用它。
@@ -1273,36 +1247,15 @@ public:
      * @param error 写回失败原因（尺寸非法、字节数不符、超出上限）
      * @return true = 收下了
      */
-    bool registerImage(const std::string& id, int width, int height, const uint8_t* rgba,
-                       size_t bytes, std::string* error);
-
-    /**
-     * 注册像素 + 立刻重光栅呈现（宿主上传完图片就要看得见）。
-     *
-     * @param id 资源 id
-     * @param width 像素宽
-     * @param height 像素高
-     * @param rgba 未预乘的 RGBA（行优先）
-     * @param bytes 字节数
-     * @param error 写回失败原因
-     * @return true = 收下了
-     */
-    bool registerImageAndRepaint(const std::string& id, int width, int height, const uint8_t* rgba,
-                                 size_t bytes, std::string* error);
+    EditOutcome registerImage(const std::string& id, int width, int height, const uint8_t* rgba,
+                              size_t bytes, std::string* error);
 
     /**
      * 删掉一张图片的像素。文档里对它的引用不变，画面上退回占位框。
      * @param id 资源 id
      * @return true = 真的删掉了一张
      */
-    bool dropImage(const std::string& id);
-
-    /**
-     * 删掉像素 + 重光栅呈现。
-     * @param id 资源 id
-     * @return true = 真的删掉了一张
-     */
-    bool dropImageAndRepaint(const std::string& id);
+    EditOutcome dropImage(const std::string& id);
 
     /**
      * 资源表里的张数与字节数（诊断与容量核算用）。
@@ -1519,28 +1472,28 @@ public:
     std::vector<ControlView> controlViews() const;
 
     /**
-     * 改定义 + 重排 + 呈现。选项表变短会让内容变短，整段与后续内容都要跟着动。
+     * 改定义。选项表变短会让内容变短，整段与后续内容都要跟着动。
      * @param index 控件下标
      * @param patch 要改的项
      * @return true = 改了
      */
-    bool setControlSpecAndRender(int index, const ControlPatch& patch);
+    EditOutcome setControlSpec(int index, const ControlPatch& patch);
 
     /**
-     * 改值 + 重排 + 呈现。
+     * 改值，并按新值重建显示内容。
      * @param index 控件下标
      * @param value 新值
      * @return true = 改了
      */
-    bool setControlValueAndRender(int index, const ControlValue& value);
+    EditOutcome setControlValue(int index, const ControlValue& value);
 
     /**
-     * 切换 + 重排 + 呈现。
+     * 切换第 option 个选项（单控件传 -1）。互斥与多选规则在命令层落地。
      * @param index 控件下标
      * @param option 选项下标；单控件传 -1
      * @return true = 改了
      */
-    bool toggleControlAndRender(int index, int option);
+    EditOutcome toggleControl(int index, int option);
 
     /**
      * 文档坐标（磅）落在某个组控件的第几个选项上。
@@ -2088,20 +2041,6 @@ private:
     std::vector<PageRect> selectionRects() const;
 
     /**
-     * 删除一个控件。keep_content 为真时拆壳留内容（那段字符变成普通正文），假时连内容一起删。
-     *
-     * 策略走 canDoStructureOp（structureLock 默认锁住）：表单模式默认拒绝、文档模式放行 ——
-     * 增删字段是设计期的事。删完段数可能变，所以走全量重编译，不进增量那条路。
-     *
-     * @param index        控件下标（对外一律用下标，节点 id 不外露）
-     * @param keep_content 真 = 保留内容，假 = 连内容一起删
-     * @param caret_before 删除之前光标在哪（流位置），撤销恢复的就是它。键盘那一路必须传；不传
-     *                     （-1）时按"选中整个控件"记，撤销会把控件重新选中、光标落到闭括号之后。
-     * @return 是否真的改了文档
-     */
-    bool removeControl(int index, bool keep_content, FlowPos caret_before = -1);
-
-    /**
      * 这条表格结构命令现在做不做得成。
      *
      * 与 tableOp 同一条判定：模式、光标在不在表里、结构上的前置条件都算。宿主据此置灰，
@@ -2110,26 +2049,6 @@ private:
      * @return true = 现在执行会成功
      */
     bool canTableOp(TableOp op) const;
-
-    /**
-     * 在光标处插一个内容控件（表单字段），光标落进它的内容末尾。
-     *
-     * @param spec 控件记录
-     * @param label 控件内容
-     * @return true = 插进去了
-     */
-    bool insertControl(const ControlSpec& spec, const std::string& label);
-
-    /**
-     * 改控件的一个运行时属性（hidden / readonly / required / structureLock）。
-     * 与 removeControl 同一套策略门；设计期属性（类型、格式、选项）不走这里。
-     *
-     * @param index 控件下标
-     * @param prop 要改的运行时属性
-     * @param value 新值
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setControlProp(int index, ControlProp prop, bool value);
 
     /**
      * 把显示尺寸按落点所在的单元格限宽。
@@ -2164,35 +2083,6 @@ private:
      * @return 预览位移
      */
     FloatPreview floatPreview() const;
-
-    /**
-     * 改一个控件的定义（选项表、标签、互斥组、自由输入、日期格式与单位、业务编码）。
-     *
-     * 只改 patch 里给出的项；改完按新定义重建内容，并把指向已删选项的值一起清掉。
-     * 只在文档模式放行 —— 改定义是设计动作。
-     *
-     * @param index 控件下标
-     * @param patch 要改的项
-     * @return true = 改了（幂等时也成立）
-     */
-    bool setControlSpec(int index, const ControlPatch& patch);
-
-    /**
-     * 改一个控件的值，并重建它的显示内容。
-     *
-     * @param index 控件下标
-     * @param value 新值
-     * @return true = 改了（幂等时也成立）
-     */
-    bool setControlValue(int index, const ControlValue& value);
-
-    /**
-     * 切换一个控件的第 option 个选项（单控件传 -1）。互斥与多选规则在命令层落地。
-     * @param index 控件下标
-     * @param option 选项下标；单控件传 -1
-     * @return true = 改了
-     */
-    bool toggleControl(int index, int option);
 
     /**
      * 结构索引自检：表/格/槽/控件跨度的下标都在范围内。

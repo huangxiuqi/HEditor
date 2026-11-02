@@ -73,40 +73,27 @@ std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
     return out;
 }
 
-bool EditorEngine::setControlSpec(int index, const ControlPatch& patch) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.setControlSpec(index, patch);
-}
-
-bool EditorEngine::setControlSpecAndRender(int index, const ControlPatch& patch) {
-    if (!setControlSpec(index, patch)) return false;
+EditOutcome EditorEngine::setControlSpec(int index, const ControlPatch& patch) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.setControlSpec(index, patch)) return {};
+    // 选项表变短会让内容变短，整段与后续内容都要跟着动。
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setControlValue(int index, const ControlValue& value) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.setControlValue(index, value);
-}
-
-bool EditorEngine::setControlValueAndRender(int index, const ControlValue& value) {
-    if (!setControlValue(index, value)) return false;
+EditOutcome EditorEngine::setControlValue(int index, const ControlValue& value) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.setControlValue(index, value)) return {};
+    // 值与显示内容同一次提交：内容长度可能变，重排之后再画。
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::toggleControl(int index, int option) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.toggleControl(index, option);
-}
-
-bool EditorEngine::toggleControlAndRender(int index, int option) {
-    if (!toggleControl(index, option)) return false;
+EditOutcome EditorEngine::toggleControl(int index, int option) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.toggleControl(index, option)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {

@@ -552,11 +552,7 @@ bool select(int anchor, int focus, int affinity) {
     s.focus.affinity = affinity;
     return finish(g_engine.setSelectionPositions(s));
 }
-bool clearSelection() {
-    g_engine.clearSelection();
-    g_engine.repaint();
-    return true;
-}
+bool clearSelection() { return finish(g_engine.clearSelection()); }
 void showCaret(bool on) { g_engine.showCaret(on); }
 void present() { g_engine.repaint(); }
 
@@ -819,12 +815,11 @@ void setShowMarginMarks(bool on) {
 bool showMarginMarks() { return g_engine.config().show_margin_marks; }
 
 /**
- * 删控件：拆壳（保留内容）或连内容一起删。走 AndRender 版 —— 宿主一次调用就收尾，
- * 不必自己记得再排一次（漏掉那步的症状是"控件没了但画布上括号还在"）。
- * 表单模式默认被 structureLock 拒（返回 false），探针要删就得先切文档模式。
+ * 删控件：拆壳（保留内容）或连内容一起删。表单模式默认被 structureLock 拒
+ * （返回 false），探针要删就得先切文档模式。
  */
 bool removeControlAt(int index, bool keep_content) {
-    return g_engine.removeControlAndRender(index, keep_content);
+    return finish(g_engine.removeControl(index, keep_content));
 }
 
 /**
@@ -833,7 +828,7 @@ bool removeControlAt(int index, bool keep_content) {
  */
 bool setControlPropAt(int index, int prop, bool value) {
     if (prop < 0 || prop >= codes::kControlPropCount) return false;
-    return g_engine.setControlPropAndRender(index, static_cast<ControlProp>(prop), value);
+    return finish(g_engine.setControlProp(index, static_cast<ControlProp>(prop), value));
 }
 
 /**
@@ -1031,7 +1026,7 @@ bool insertControlAt(val opts) {
         o["type"].isUndefined() ? std::string("text") : o["type"].as<std::string>();
     ControlSpec spec = makeControlSpec(type);
     ControlPatch patch = controlPatchFrom(o);
-    // 插入时的 label 是"内容初值"，走 insertControlAndRender 的第二个参数；记录上的标签
+    // 插入时的 label 是"内容初值"，走 insertControl 的第二个参数；记录上的标签
     //   由那一路按类型决定写到哪儿。这里摘掉，免得同一句话写进两个地方。
     patch.label.reset();
     // 类型已经由 makeControlSpec 定了，patch 里那一项只剩"要对齐"的意思。
@@ -1045,7 +1040,7 @@ bool insertControlAt(val opts) {
     }
     const std::string label =
         o["label"].isUndefined() ? std::string() : o["label"].as<std::string>();
-    return g_engine.insertControlAndRender(spec, label);
+    return finish(g_engine.insertControl(spec, label));
 }
 
 /**
@@ -1056,7 +1051,7 @@ bool insertControlAt(val opts) {
  */
 bool setControlSpecAt(int index, val opts) {
     const val o = (opts.isUndefined() || opts.isNull()) ? val::object() : opts;
-    return g_engine.setControlSpecAndRender(index, controlPatchFrom(o));
+    return finish(g_engine.setControlSpec(index, controlPatchFrom(o)));
 }
 
 /**
@@ -1072,14 +1067,14 @@ bool setControlValueAt(int index, bool flag, const std::string& text, val items)
         const int n = items["length"].as<int>();
         for (int i = 0; i < n; ++i) v.items.push_back(items[i].as<std::string>());
     }
-    return g_engine.setControlValueAndRender(index, v);
+    return finish(g_engine.setControlValue(index, v));
 }
 
 /**
  * 切换一个控件的第 option 个选项（单控件传 -1）。互斥与多选规则在命令层落地。
  */
 bool toggleControlAt(int index, int option) {
-    return g_engine.toggleControlAndRender(index, option);
+    return finish(g_engine.toggleControl(index, option));
 }
 
 /**
@@ -1095,16 +1090,17 @@ int controlOptionAt(float x_pt, float y_pt) { return g_engine.controlOptionAtPt(
  */
 std::string registerImage(const std::string& id, int w, int h, uintptr_t ptr, size_t len) {
     std::string error;
-    const bool ok = g_engine.registerImageAndRepaint(
-        id, w, h, reinterpret_cast<const uint8_t*>(ptr), len, &error);
-    if (ok) return std::string();
+    const EditOutcome oc =
+        g_engine.registerImage(id, w, h, reinterpret_cast<const uint8_t*>(ptr), len, &error);
+    g_engine.applyPresent(oc.present);
+    if (oc.changed) return std::string();
     return error.empty() ? std::string("图片注册失败") : error;
 }
 
 /**
  * 删掉一张图片的像素。文档里对它的引用保留，画面上退回占位框。
  */
-bool dropImage(const std::string& id) { return g_engine.dropImageAndRepaint(id); }
+bool dropImage(const std::string& id) { return finish(g_engine.dropImage(id)); }
 
 /**
  * 文档里全部图片的清单：下标、资源 id、显示尺寸、落页矩形、像素在不在。
@@ -1203,10 +1199,9 @@ bool insertImageAt(val opts) {
 }
 
 /**
- * 必须走 AndRender 版：Tab 会让占位跟着换字段、整行重排，
- * 不重绘的话宿主会拿上一次的脏矩形上屏（见 engine.cpp 里那段说明）。
+ * 跳字段。跨字段移动会让占位跟着换、整行重排，收尾呈现不能省。
  */
-bool focusControl(bool forward) { return g_engine.focusControlAndRender(forward); }
+bool focusControl(bool forward) { return finish(g_engine.focusControl(forward)); }
 
 /**
  * Tab / Shift+Tab 的策略版：表单模式在可编辑控件之间前进 / 后退，到最后一个可编辑控件
@@ -1217,7 +1212,7 @@ bool focusControl(bool forward) { return g_engine.focusControlAndRender(forward)
  * 落点，反之亦然，与编辑判定共用同一套口径（见 engine.h）。
  * 默认键位不绑它：web 演示页把裸 Tab 留给了缩进，绑什么由宿主决定（模型文档第七节）。
  */
-bool tabCaret(bool backward) { return g_engine.tabCaretAndRender(backward); }
+bool tabCaret(bool backward) { return finish(g_engine.tabCaret(backward)); }
 
 /**
  * 诊断面的唯一入口：按名字取一份自审结果。
@@ -1277,7 +1272,7 @@ bool setWatermark(bool enabled, const std::string& text, float size_pt, int r, i
     const auto clamp255 = [](int v) { return static_cast<uint8_t>(std::max(0, std::min(255, v))); };
     w.color = Color{clamp255(r), clamp255(g), clamp255(b), clamp255(a)};
     w.angle_deg = angle_deg;
-    return g_engine.setWatermarkAndRender(w);
+    return finish(g_engine.setWatermark(w));
 }
 
 /**
