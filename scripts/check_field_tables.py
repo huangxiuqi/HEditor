@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLES = [
     ('src/core/layout/api/layout.h', 'LineCluster', 'kLineClusterFields', 'LineCluster'),
     ('src/core/layout/api/layout.h', 'Span', 'kSpanFields', 'LineBox::Span'),
+    ('src/core/layout/api/layout.h', 'CellBox', 'kCellBoxFields', 'CellBox'),
     ('src/core/layout/api/layout.h', 'LineBox', 'kLineBoxFields', 'LineBox'),
     ('src/core/doc/api/char_format.h', 'CharFormat', 'kCharFormatFields', 'CharFormat'),
     ('src/core/doc/api/para_format.h', 'ParaFormatPatch', 'kParaFormatPatchFields',

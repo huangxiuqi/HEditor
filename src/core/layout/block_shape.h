@@ -294,33 +294,6 @@ void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluste
                    const LineSpacing& spacing, std::vector<LinePart>* parts, float* line_h_pt);
 
 /**
- * 行所属格的行内范围（页内坐标）。
- *
- * 四个值都为 0 表示不在表格里，与 LineBox 的四个 cell 字段同一个约定。
- */
-struct LineCellRange {
-    /**
-     * 格内容区在行内轴上的左沿（磅）。
-     */
-    float cell_lo_pt = 0.0f;
-
-    /**
-     * 格内容区在行内轴上的右沿（磅）。
-     */
-    float cell_hi_pt = 0.0f;
-
-    /**
-     * 格外框在行内轴上的左沿（磅）。
-     */
-    float box_lo_pt = 0.0f;
-
-    /**
-     * 格外框在行内轴上的右沿（磅）。
-     */
-    float box_hi_pt = 0.0f;
-};
-
-/**
  * 一次块整形的账：簇数、缺字数、字体 run 数与真正花掉的整形时间。
  */
 struct BlockShapeStats {
@@ -500,14 +473,14 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
  * @param page_y_offset 块轴 y 到页内 y 的位移（磅）
  * @param para_index 行盒与字形里记的块下标
  * @param line_no 行盒与字形里记的行号
- * @param cell 行所属格的行内范围；不在表格里时四个值都为 0
+ * @param cell 行所属的格；不在表格里时为空
  * @param lines 出参：追加行盒
  * @param glyphs 出参：追加字形
  */
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, int page, float page_y_offset, int para_index, int line_no,
-                         const LineCellRange& cell, std::vector<LineBox>* lines,
+                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
                          std::vector<PlacedGlyph>* glyphs);
 
 /**
@@ -528,15 +501,16 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
  * @param slab_pt 连页条带高（磅）；continuous 为 true 时必须为正
  * @param para_index 列盒与字形里记的块下标
  * @param line_no 列盒与字形里记的行号
- * @param cell 列所属格的行内范围；不在表格里时四个值都为 0
+ * @param cell 列所属的格；不在表格里时为空
  * @param lines 出参：追加列盒
  * @param glyphs 出参：追加字形
  */
 void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const BrokenLine& col_line,
                          float col_center, float col_w, float pen_y, int page, bool continuous,
-                         float slab_pt, int para_index, int line_no, const LineCellRange& cell,
-                         std::vector<LineBox>* lines, std::vector<PlacedGlyph>* glyphs);
+                         float slab_pt, int para_index, int line_no,
+                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
+                         std::vector<PlacedGlyph>* glyphs);
 
 /**
  * 整形结果的簇搬成行盒的簇：只搬内容字段，行内位置由调用方给。

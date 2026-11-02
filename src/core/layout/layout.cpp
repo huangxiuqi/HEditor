@@ -990,9 +990,11 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 // 把这一片段的块轴范围回填给落在该页的行盒：选区高亮要铺满整格
                 //   （含 AtLeast 行高多出来的那两截空白），而行盒本身只有文字那一带。
                 for (size_t j = f.line_begin; j < res.lines.size(); ++j) {
-                    if (res.lines[j].page != pr.page) continue;
-                    res.lines[j].cell_top_pt = pr.y;
-                    res.lines[j].cell_bottom_pt = pr.y + pr.h;
+                    LineBox& placed = res.lines[j];
+                    // 只有格里的行有格范围：同一页上的正文行不带格，写了也没人读。
+                    if (placed.page != pr.page || !placed.cell) continue;
+                    placed.cell->top_pt = pr.y;
+                    placed.cell->bottom_pt = pr.y + pr.h;
                 }
                 pt.placed.push_back(pr);
             }
@@ -1234,10 +1236,11 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     LineBox lb = std::move(local.lines.front());
                     lb.paragraph = static_cast<int>(para_index);
                     lb.line = line_total;
-                    lb.cell_lo_pt = cur_cx;
-                    lb.cell_hi_pt = cur_cx + cur_cw;
-                    lb.cell_box_lo_pt = tstack.back().cell_box_lo;
-                    lb.cell_box_hi_pt = tstack.back().cell_box_hi;
+                    lb.cell = CellBox{};
+                    lb.cell->lo_pt = cur_cx;
+                    lb.cell->hi_pt = cur_cx + cur_cw;
+                    lb.cell->box_lo_pt = tstack.back().cell_box_lo;
+                    lb.cell->box_hi_pt = tstack.back().cell_box_hi;
                     if (!vertical) {
                         lb.page = slabOfY(cursor_y);
                         lb.block_lo_pt = locY(lb.page, cursor_y + lb.lead_top_pt);
@@ -1317,13 +1320,13 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             lb.paragraph = static_cast<int>(para_index);
             lb.line = line_total;
             lb.page = slabOfY(cursor_y);
-            // 格范围（命中用）：在格内时是这一格的内容区左右边界；正文里保持 0，表示没有格。
-            //   外框另记一份（选区反白铺满整格要用它，见 LineBox 的两个 box 字段）。
+            // 格范围（命中用）：在格内时记这一格的内容区与外框；正文里留空。
             if (!tstack.empty()) {
-                lb.cell_lo_pt = cur_cx;
-                lb.cell_hi_pt = cur_cx + cur_cw;
-                lb.cell_box_lo_pt = tstack.back().cell_box_lo;
-                lb.cell_box_hi_pt = tstack.back().cell_box_hi;
+                lb.cell = CellBox{};
+                lb.cell->lo_pt = cur_cx;
+                lb.cell->hi_pt = cur_cx + cur_cw;
+                lb.cell->box_lo_pt = tstack.back().cell_box_lo;
+                lb.cell->box_hi_pt = tstack.back().cell_box_hi;
             }
             lb.vertical = b.wm.isVertical();
             lb.sideways = b.wm.isSideways();
@@ -1472,12 +1475,13 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             auto placeLine = [&](const std::vector<LinePart>& parts, float top, int page,
                                  int line_no) {
                 if (parts.empty()) return;
-                LineCellRange cell;
+                std::optional<CellBox> cell;
                 if (!tstack.empty()) {
-                    cell.cell_lo_pt = cur_cx;
-                    cell.cell_hi_pt = cur_cx + cur_cw;
-                    cell.box_lo_pt = tstack.back().cell_box_lo;
-                    cell.box_hi_pt = tstack.back().cell_box_hi;
+                    cell = CellBox{};
+                    cell->lo_pt = cur_cx;
+                    cell->hi_pt = cur_cx + cur_cw;
+                    cell->box_lo_pt = tstack.back().cell_box_lo;
+                    cell->box_hi_pt = tstack.back().cell_box_hi;
                 }
                 // 连页下块轴 y 要减掉条带偏移；分页下这个位移是 0。
                 const float page_y_offset = cont ? -static_cast<float>(page) * slab : 0.0f;
@@ -1553,12 +1557,13 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             //   几何 —— 换带在块局部排版里。列宽就是片段的 line_h（见 BlockColumn），
             //   所以不再单独传：传进来就能和片段对不上。
             auto placeColumn = [&](const LinePart& part, float pen_y, int page, int line_no) {
-                LineCellRange cell;
+                std::optional<CellBox> cell;
                 if (!tstack.empty()) {
-                    cell.cell_lo_pt = cur_cx;
-                    cell.cell_hi_pt = cur_cx + cur_cw;
-                    cell.box_lo_pt = tstack.back().cell_box_lo;
-                    cell.box_hi_pt = tstack.back().cell_box_hi;
+                    cell = CellBox{};
+                    cell->lo_pt = cur_cx;
+                    cell->hi_pt = cur_cx + cur_cw;
+                    cell->box_lo_pt = tstack.back().cell_box_lo;
+                    cell->box_hi_pt = tstack.back().cell_box_hi;
                 }
                 placeVerticalColumn(b, bs, fruns, part.line, part.x, part.line.line_h, pen_y, page,
                                     cont, slab, static_cast<int>(para_index), line_no, cell,

@@ -3294,12 +3294,15 @@ int main() {
                            "空格的行槽顶就是格内容区上沿");
                 expectNear(a.block_hi_pt - a.block_lo_pt, a.ascent_pt + a.descent_pt, 1e-3,
                            "空格的行盒高仍是墨迹高");
-                expectNear(a.cell_lo_pt, page.margins.left + kTableCellPadXPt, 1e-3,
-                           "空格的行盒带格内容区左沿");
-                expectNear(a.cell_hi_pt, page.margins.left + col_w - kTableCellPadXPt, 1e-3,
-                           "空格的行盒带格内容区右沿");
-                expectNear(a.cell_box_hi_pt, page.margins.left + col_w, 1e-3,
-                           "空格的外框右沿是格线");
+                expectTrue(a.cell.has_value(), "空格的行盒带格范围");
+                if (a.cell) {
+                    expectNear(a.cell->lo_pt, page.margins.left + kTableCellPadXPt, 1e-3,
+                               "空格的行盒带格内容区左沿");
+                    expectNear(a.cell->hi_pt, page.margins.left + col_w - kTableCellPadXPt, 1e-3,
+                               "空格的行盒带格内容区右沿");
+                    expectNear(a.cell->box_hi_pt, page.margins.left + col_w, 1e-3,
+                               "空格的外框右沿是格线");
+                }
                 if (!full.placed_tables.empty() && !full.placed_tables[0].placed.empty()) {
                     expectNear(full.placed_tables[0].placed[0].h,
                                a.advance_pt + 2.0f * kTableCellPadYPt, 1e-3,
@@ -3440,8 +3443,11 @@ int main() {
                            1e-3, "空列的列心与块局部相同（中日竖排贴右边缘）");
                 expectNear(lb.inline_origin_pt, page.margins.top + kTableCellPadYPt, 1e-3,
                            "空列的列顶是格内容区上沿");
-                expectNear(lb.cell_lo_pt, page.margins.left + kTableCellPadXPt, 1e-3,
-                           "空格列带格内容区左沿");
+                expectTrue(lb.cell.has_value(), "空格列带格范围");
+                if (lb.cell) {
+                    expectNear(lb.cell->lo_pt, page.margins.left + kTableCellPadXPt, 1e-3,
+                               "空格列带格内容区左沿");
+                }
             }
         }
         // 带浮动图的格内块：排除带由 FloatFlow 提供，断行逐行取宽；格内不翻页。

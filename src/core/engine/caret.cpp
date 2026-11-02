@@ -803,7 +803,7 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
 
         // 表格里的行归上面那一趟管（整格按表的几何铺）。这一趟只剩正文的行：
         //   Ctrl+A 时正文照样要按流区间高亮，不能因为粒度是"整格"就整篇不画。
-        if (cell_sel && lb.cell_box_hi_pt > lb.cell_box_lo_pt) continue;
+        if (cell_sel && lb.cell) continue;
 
         // 文字选区：本段落在选区里的那一段（整段被选中时就是 [0, 本段占的位数]）。
         const FlowPos base = (*view_.block_flow)[static_cast<size_t>(para)];

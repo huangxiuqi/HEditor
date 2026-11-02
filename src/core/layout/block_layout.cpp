@@ -1,6 +1,7 @@
 #include "core/layout/block_layout.h"
 
 #include <algorithm>
+#include <optional>
 
 #include "core/layout/block_shape.h"
 
@@ -241,7 +242,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
             placeVerticalColumn(block, *slotted, std::vector<FormatRun>{}, column.line,
                                 column.center_pt, column.width_pt, column.top_pt, column.band,
                                 band.continuous, band.slab_pt, /*para_index=*/0, /*line_no=*/0,
-                                LineCellRange{}, &out.lines, &out.glyphs);
+                                std::nullopt, &out.lines, &out.glyphs);
             return out;
         }
 
@@ -305,7 +306,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
             placeVerticalColumn(block, bs, fruns, column.line, column.center_pt, column.width_pt,
                                 column.top_pt, column.band, constraints.column.continuous,
                                 constraints.column.slab_pt, /*para_index=*/0, static_cast<int>(i),
-                                LineCellRange{}, &out.lines, &out.glyphs);
+                                std::nullopt, &out.lines, &out.glyphs);
         }
         return out;
     }
@@ -321,7 +322,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         // 块局部排版不认识浮动图，所以一行恒为一个片段。
         const std::vector<LinePart> parts{part};
         placeHorizontalLine(block, bs, fruns, parts, top, /*page=*/0, /*page_y_offset=*/0.0f,
-                            /*para_index=*/0, static_cast<int>(i), LineCellRange{}, &out.lines,
+                            /*para_index=*/0, static_cast<int>(i), std::nullopt, &out.lines,
                             &out.glyphs);
         top += out.fragments[i].line_h;
     }

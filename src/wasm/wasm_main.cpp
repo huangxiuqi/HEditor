@@ -1404,14 +1404,16 @@ std::string linesJson(int from_para, int to_para) {
         o << "{\"para\":" << lb.paragraph << ",\"line\":" << lb.line << ",\"page\":" << lb.page
           << ",\"v\":" << (lb.vertical ? 1 : 0) << ",\"cp\":[" << lb.first_cp << "," << lb.last_cp
           << "],\"blo\":" << lb.block_lo_pt << ",\"bhi\":" << lb.block_hi_pt
-          << ",\"iorg\":" << lb.inline_origin_pt << ",\"iend\":"
-          << lb.inline_end_pt
-          // 格范围（页内磅）：判据要拿它比"选区是不是整格"。不在表格里时两组都是 0。
-          //   clo/chi 是内容区（命中用），cxlo/cxhi 是格外框（反白用它，含两侧内边距）。
-          << ",\"clo\":" << lb.cell_lo_pt << ",\"chi\":" << lb.cell_hi_pt
-          << ",\"cxlo\":" << lb.cell_box_lo_pt << ",\"cxhi\":" << lb.cell_box_hi_pt
-          << ",\"ctop\":" << lb.cell_top_pt << ",\"cbot\":" << lb.cell_bottom_pt
-          << ",\"ncl\":" << lb.clusters.size() << "}";
+          << ",\"iorg\":" << lb.inline_origin_pt << ",\"iend\":" << lb.inline_end_pt;
+        // 格范围（页内磅）：判据要拿它比"选区是不是整格"。六个键只在格里有 —— 不在表格里
+        //   时整组不出现，读端按"有没有这个键"判断，不再拿 0 当哨兵。
+        //   clo/chi 是内容区（命中用），cxlo/cxhi 是格外框（反白用它，含两侧内边距）。
+        if (lb.cell) {
+            o << ",\"clo\":" << lb.cell->lo_pt << ",\"chi\":" << lb.cell->hi_pt
+              << ",\"cxlo\":" << lb.cell->box_lo_pt << ",\"cxhi\":" << lb.cell->box_hi_pt
+              << ",\"ctop\":" << lb.cell->top_pt << ",\"cbot\":" << lb.cell->bottom_pt;
+        }
+        o << ",\"ncl\":" << lb.clusters.size() << "}";
     }
     o << "],\"glyphs\":[";
     first = true;

@@ -403,7 +403,7 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, int page, float page_y_offset, int para_index, int line_no,
-                         const LineCellRange& cell, std::vector<LineBox>* lines,
+                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
                          std::vector<PlacedGlyph>* glyphs) {
     if (parts.empty()) return;
     const float usToPt = 1.0f / kFontScalePerPt;
@@ -431,10 +431,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     lb.paragraph = para_index;
     lb.line = line_no;
     lb.page = page;
-    lb.cell_lo_pt = cell.cell_lo_pt;
-    lb.cell_hi_pt = cell.cell_hi_pt;
-    lb.cell_box_lo_pt = cell.box_lo_pt;
-    lb.cell_box_hi_pt = cell.box_hi_pt;
+    lb.cell = cell;
     lb.vertical = false;
     lb.sideways = false;
     lb.size_pt = (size_pt > 0.0f) ? size_pt : b.size_pt;
@@ -517,8 +514,9 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
 void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const BrokenLine& col_line,
                          float col_center, float col_w, float pen_y, int page, bool continuous,
-                         float slab_pt, int para_index, int line_no, const LineCellRange& cell,
-                         std::vector<LineBox>* lines, std::vector<PlacedGlyph>* glyphs) {
+                         float slab_pt, int para_index, int line_no,
+                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
+                         std::vector<PlacedGlyph>* glyphs) {
     const float usToPt = 1.0f / kFontScalePerPt;
     const uint32_t n_cp = static_cast<uint32_t>(b.cp_text.size());
     auto lastCpOf = [&](size_t slice_end) -> uint32_t {
@@ -549,10 +547,7 @@ void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
     lb.paragraph = para_index;
     lb.line = line_no;
     lb.page = pageOf(pen_y);
-    lb.cell_lo_pt = cell.cell_lo_pt;
-    lb.cell_hi_pt = cell.cell_hi_pt;
-    lb.cell_box_lo_pt = cell.box_lo_pt;
-    lb.cell_box_hi_pt = cell.box_hi_pt;
+    lb.cell = cell;
     lb.vertical = true;
     lb.sideways = sideways;
     lb.size_pt = col_line.size_pt;

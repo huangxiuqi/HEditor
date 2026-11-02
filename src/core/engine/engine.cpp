@@ -2042,19 +2042,17 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
             //   （一行的几个格在同一个 y 上），只按块轴比会一律选中先出现的那一格 ——
             //   表象是"点第二格的字，光标跳到第一格"。正文里同一 y 不会有两条行盒，
             //   所以这一条在无表格时不会改变任何选择。
-            const float a0 = (lb.cell_hi_pt > lb.cell_lo_pt) ? lb.cell_lo_pt : lb.inline_origin_pt;
-            const float a1 = (lb.cell_hi_pt > lb.cell_lo_pt)
-                                 ? lb.cell_hi_pt
-                                 : (lb.inline_origin_pt + lb.inline_end_pt);
+            // 不在格里的行按行内范围算；格里的行按整格宽度算（与文字多长无关）。
+            const float a0 = lb.cell ? lb.cell->lo_pt : lb.inline_origin_pt;
+            const float a1 = lb.cell ? lb.cell->hi_pt : (lb.inline_origin_pt + lb.inline_end_pt);
             const float ipos = lb.vertical ? y_pt_doc : x_pt_doc;
             const float dx = (ipos < a0) ? (a0 - ipos) : (ipos > a1 ? ipos - a1 : 0.0f);
             // 落在某个格的框内时，别的格的行盒一概不参选。格的纵向范围是整格（含行高
             //   撑出来的空白），所以"点空格子的下半部分"仍归这一格，而不是跳到同一行里
             //   行盒更多的那一格上 —— 按块轴距离比，多行格的低位行盒永远更近。
             int rank = 1;
-            if (lb.cell_box_hi_pt > lb.cell_box_lo_pt && lb.cell_bottom_pt > lb.cell_top_pt &&
-                ipos >= lb.cell_box_lo_pt && ipos <= lb.cell_box_hi_pt &&
-                local_bp >= lb.cell_top_pt && local_bp <= lb.cell_bottom_pt) {
+            if (lb.cell && ipos >= lb.cell->box_lo_pt && ipos <= lb.cell->box_hi_pt &&
+                local_bp >= lb.cell->top_pt && local_bp <= lb.cell->bottom_pt) {
                 rank = 0;
             }
             if (rank < best_rank ||
@@ -2123,7 +2121,7 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
     //   贴着格线的那一窄条点不出整格。
     //   空格也只给左边这一窄条：整格都算边距带的话，点空格就成了"选整格"，
     //   连光标都放不进去（用户要的是"点一下落光标，拖或三击才选格"）。
-    if (best->cell_box_hi_pt > best->cell_box_lo_pt && best->cell_bottom_pt > best->cell_top_pt) {
+    if (best->cell) {
         float text_start = best->inline_origin_pt;
         for (const LineCluster& lc : best->clusters) {
             // 提示文字算"有字"：它替内容占位，点在它上面要落光标，不是选整格。
@@ -2132,7 +2130,7 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
                 break;
             }
         }
-        if (ip >= best->cell_box_lo_pt && ip < text_start) r.cell_para = best->paragraph;
+        if (ip >= best->cell->box_lo_pt && ip < text_start) r.cell_para = best->paragraph;
     }
     r.ok = true;
     return r;

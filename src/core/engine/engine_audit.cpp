@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <tuple>
 #include <unordered_map>
@@ -78,6 +79,19 @@ bool sameField(const LineBox::Span& a, const LineBox::Span& b) {
 bool sameField(const LineCluster& a, const LineCluster& b) {
     return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); },
                       kLineClusterFields);
+}
+
+bool sameField(const CellBox& a, const CellBox& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kCellBoxFields);
+}
+
+/**
+ * 可选字段：一边有值一边没有就是不同，两边都没有就是相同。
+ */
+template <class T>
+bool sameField(const std::optional<T>& a, const std::optional<T>& b) {
+    if (a.has_value() != b.has_value()) return false;
+    return !a || sameField(*a, *b);
 }
 
 template <class T>

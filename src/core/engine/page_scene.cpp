@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -145,6 +146,23 @@ uint64_t mixField(uint64_t h, const LineBox::Span& s) {
 uint64_t mixField(uint64_t h, const LineCluster& c) {
     std::apply([&](auto... m) { ((h = mixField(h, c.*m)), ...); }, kLineClusterFields);
     return h;
+}
+
+uint64_t mixField(uint64_t h, const CellBox& c) {
+    std::apply([&](auto... m) { ((h = mixField(h, c.*m)), ...); }, kCellBoxFields);
+    return h;
+}
+
+/**
+ * 可选字段：先混"有没有值"，再混值本身。
+ *
+ * 空值也要混一个字节：只混值的话，"整字段从有到无"在累加值上可能与其他字段的变化撞在
+ * 一起，而这一行的绘制版本会因此不变。
+ */
+template <class T>
+uint64_t mixField(uint64_t h, const std::optional<T>& v) {
+    h = fnvMix(h, v.has_value() ? 1ull : 0ull);
+    return v ? mixField(h, *v) : h;
 }
 
 /**

@@ -1460,6 +1460,61 @@ inline constexpr auto kLineClusterFields = std::tuple{
 };
 
 /**
+ * 这一行落在哪个格：行内轴两对（内容区与外框）、块轴一对（整格上下沿），都是页内坐标。
+ *
+ * 内容区与外框差两层内边距：命中测试用内容区（它要的正是"文字左沿之前那一条"），选区
+ * 高亮用外框 —— 反白要铺满整格，留一条内边距的空隙就是"选区左右还有缝"。块轴那一对由
+ * 表格切行之后回填（见 layout.cpp 的 placed 循环）：显式行高（AtLeast）比内容高时，上下
+ * 那两截空白也得算进反白。
+ */
+struct CellBox {
+    /**
+     * 格内容区在行内轴上的下沿。
+     */
+    float lo_pt = 0.0f;
+
+    /**
+     * 格内容区在行内轴上的上沿。
+     */
+    float hi_pt = 0.0f;
+
+    /**
+     * 格外框在行内轴上的下沿。
+     */
+    float box_lo_pt = 0.0f;
+
+    /**
+     * 格外框在行内轴上的上沿。
+     */
+    float box_hi_pt = 0.0f;
+
+    /**
+     * 整格在块轴上的上沿。
+     */
+    float top_pt = 0.0f;
+
+    /**
+     * 整格在块轴上的下沿。
+     */
+    float bottom_pt = 0.0f;
+
+    /**
+     * 逐字段相等（判据与调试断言用；自审比对走 kCellBoxFields 那张表）。
+     * @param o 另一个格
+     * @returns 六个值都相同
+     */
+    bool operator==(const CellBox& o) const = default;
+};
+
+/**
+ * 格范围的字段表：比较与绘制版本都从这一份走，理由与 kLineClusterFields 相同。
+ */
+inline constexpr auto kCellBoxFields = std::tuple{
+    &CellBox::lo_pt,     &CellBox::hi_pt,  &CellBox::box_lo_pt,
+    &CellBox::box_hi_pt, &CellBox::top_pt, &CellBox::bottom_pt,
+};
+
+/**
  * 一个行盒（竖排时是"列盒"）。
  * 为什么必须有这一层：
  * "画光标"需要 (段, 码点偏移) → 像素矩形；
@@ -1571,44 +1626,15 @@ struct LineBox {
     uint32_t last_cp = 0;
 
     /**
-     * 这一行所属格在行内轴上的范围（页内坐标）。两者相等表示不在表格里。
+     * 这一行所属的格。不在表格里时为空。
      *
      * 命中测试靠它：格里的文字只占开头一小段，按"行内范围"判势力范围，点格子的后半段
      * 就会跳到下一格。格范围是这一格的宽度，与文字多长无关。
-     */
-    float cell_lo_pt = 0.0f;
-
-    /**
-     * 格内容区在行内轴上的上界（页内坐标）。
-     */
-    float cell_hi_pt = 0.0f;
-
-    /**
-     * 这一行所属格的外框在行内轴上的范围（页内坐标）。两者相等表示不在表格里。
      *
-     * 与 cell_lo_pt / cell_hi_pt 差两层内边距：那一对是内容区，这一对是格子的边框。
-     * 命中测试用内容区（它要的正是"文字左沿之前那一条"），选区高亮用外框 —— 反白要铺满
-     * 整格，留一条内边距的空隙就是"选区的左右还有缝"。
+     * 空值就是"不在表格里"，判据只有这一条：六个值成组出现，不存在"某一对相等就表示
+     * 没有格"这种半个状态。
      */
-    float cell_box_lo_pt = 0.0f;
-
-    /**
-     * 格外框在行内轴上的上界（页内坐标）。
-     */
-    float cell_box_hi_pt = 0.0f;
-
-    /**
-     * 这一行所属格的块轴范围（页内坐标）。两者相等表示不在表格里。
-     *
-     * 选区高亮靠它：一格被整段选中时要整格反白，而行盒只盖住文字那一带 —— 显式行高
-     * （AtLeast）比内容高时，上下那两截空白也得算进高亮。排版在行高结算之后回填。
-     */
-    float cell_top_pt = 0.0f;
-
-    /**
-     * 格的块轴下界（页内坐标）。
-     */
-    float cell_bottom_pt = 0.0f;
+    std::optional<CellBox> cell;
 
     /**
      * 一行可用的横向区间（相对 inline_origin_pt，磅）。
@@ -1775,38 +1801,22 @@ inline constexpr auto kSpanFields = std::tuple{&LineBox::Span::lo_pt, &LineBox::
  * 与 kLineClusterFields 同一个理由。行盒里最容易漏在比对之外的是 ascent_pt /
  * descent_pt：它们是增量平移重算行高的依据，却只出现在结构声明里。
  *
- * 行版本按表全认，不只认"影响这一行字形像素"的那一半。page / line / cell_* / spans /
+ * 行版本按表全认，不只认"影响这一行字形像素"的那一半。page / line / cell / spans /
  * bracket_font 变化时会让这一行重画一次，而它多半本来就要重画；反过来漏一项的代价是
  * 画面上留旧墨 —— 只在这一侧留余量。
  */
 inline constexpr auto kLineBoxFields = std::tuple{
-    &LineBox::paragraph,
-    &LineBox::line,
-    &LineBox::page,
-    &LineBox::vertical,
-    &LineBox::sideways,
-    &LineBox::size_pt,
-    &LineBox::block_lo_pt,
-    &LineBox::lead_top_pt,
-    &LineBox::block_hi_pt,
-    &LineBox::ascent_pt,
-    &LineBox::descent_pt,
-    &LineBox::advance_pt,
-    &LineBox::clip_text,
-    &LineBox::inline_origin_pt,
-    &LineBox::inline_end_pt,
-    &LineBox::first_cp,
-    &LineBox::last_cp,
-    &LineBox::cell_lo_pt,
-    &LineBox::cell_hi_pt,
-    &LineBox::cell_box_lo_pt,
-    &LineBox::cell_box_hi_pt,
-    &LineBox::cell_top_pt,
-    &LineBox::cell_bottom_pt,
-    &LineBox::spans,
-    &LineBox::clusters,
-    &LineBox::bracket_font,
-    &LineBox::bracket_axis_pt,
+    &LineBox::paragraph,     &LineBox::line,
+    &LineBox::page,          &LineBox::vertical,
+    &LineBox::sideways,      &LineBox::size_pt,
+    &LineBox::block_lo_pt,   &LineBox::lead_top_pt,
+    &LineBox::block_hi_pt,   &LineBox::ascent_pt,
+    &LineBox::descent_pt,    &LineBox::advance_pt,
+    &LineBox::clip_text,     &LineBox::inline_origin_pt,
+    &LineBox::inline_end_pt, &LineBox::first_cp,
+    &LineBox::last_cp,       &LineBox::cell,
+    &LineBox::spans,         &LineBox::clusters,
+    &LineBox::bracket_font,  &LineBox::bracket_axis_pt,
 };
 
 // 增量排版（档 2）：续排状态 / 段切片 / 段级整形缓存
