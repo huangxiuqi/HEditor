@@ -613,7 +613,6 @@ function installFonts(mode: string): Promise<number> {
 
 function geom(st?: any) {
   const ph = mod.pagePxHeight();
-  const step = ph + mod.pageGapPx();
   const first = mod.windowFirstPage();
   return {
     pageW: mod.pagePxWidth(),
@@ -621,8 +620,6 @@ function geom(st?: any) {
     gap: mod.pageGapPx(),
     first,
     count: mod.windowPageCount(),
-    // 页画布在文档里的落点（设备像素）：纵向 = 页号 × 步距，横向由宿主居中。
-    pageStep: step,
     dpr, viewW, viewH, scrollY,
     // 内容底边（设备像素）。连页下宿主拿它当滚动高度 —— 没有页可数，只有内容。
     contentPx: mod.contentPx ? mod.contentPx() : 0,

@@ -4,6 +4,8 @@
 //   重合成那一页。整篇一张时哪怕只改一个字，浏览器也要把整张 18 Mpx 的图层重新合成一遍。
 // 为什么只保留窗口内那几页：画布是主线程唯一持有像素的地方，留几张就等于留多少内存。
 
+import { pageStep } from './geometry';
+
 /**
  * 页画布的类名（BEM：heditor-pages 这个块的元素）。
  */
@@ -89,7 +91,7 @@ export interface ScrollGeometry extends PageGeometry {
  */
 export function scrollHeightPx(total: number, geom: ScrollGeometry): number {
   const n = Math.max(1, total);
-  const step = geom.ph + geom.gap;
+  const step = pageStep(geom);
   if (!geom.continuous || !(geom.contentPx > 0)) return n * step - geom.gap;
   const want = Math.max(geom.ph, geom.contentPx);
   // 最后一页能露出来的高度：内容底边减去它之前的那些条带。多出来时（内容离页底不足
@@ -201,8 +203,8 @@ export class SlotCanvases implements CanvasStore {
    * @param geom 页度量与内容底边（后者只在连页下作数）
    */
   sync(first: number, count: number, total: number, geom: ScrollGeometry): void {
-    const { pw, ph, gap, dpr } = geom;
-    const step = ph + gap;
+    const { pw, ph, dpr } = geom;
+    const step = pageStep(geom);
     // 槽数要装得下当前窗口：窗口页数本来由上限截出来，但外部可以把窗口指到上限之外。
     const n = Math.max(1, this.nSlots, count);
     const firstNew = this.slots.length;

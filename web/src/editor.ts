@@ -71,11 +71,10 @@ import {
   ZOOM_BASE,
   cleanMarkdownLines,
   createZoom,
-  then1,
   type Args,
-  type Maybe,
   type ZoomControl,
 } from './input/keymap';
+import { then1, type Maybe } from './input/chain';
 import { assertSimd, simdProbeBytes, simdSupported } from './engine/simd';
 import { resolveFonts, type AssetPaths } from './transport/assets';
 import { createWorker } from './transport/worker';

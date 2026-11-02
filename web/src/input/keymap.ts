@@ -2,13 +2,8 @@
 // 这些函数决定的是"这一下算哪条命令"，与"谁持有画布、结果何时到"无关 ——
 //   后者从环境对象进来（见 ./input.ts）。两条纪律：这里不出现引擎句柄，也不出现
 //   具体画布元素 —— 一旦出现，两个宿主又各有一套；写入一律按"同步值或 Promise"
-//   处理（then1），不把同步宿主逼成微任务，因为单线程宿主靠"调用即生效"当对照物，
-//   那条性质不能为了统一形状而丢掉。
-
-/**
- * 同步值或 Promise。两套传输共用一套判定，差别只在返回的是哪一种。
- */
-export type Maybe<T> = T | Promise<T>;
+//   处理（./chain.ts 的 then1），不把同步宿主逼成微任务，因为单线程宿主靠
+//   "调用即生效"当对照物，那条性质不能为了统一形状而丢掉。
 
 /**
  * 命令参数：键名由命令表那一列与调用方约定，这里不逐个建模。
@@ -119,22 +114,6 @@ export interface ClickState {
   time: number;
   x: number;
   y: number;
-}
-
-/**
- * 把同步值与 Promise 折成一条链。
- *
- * 不用 Promise.resolve 包一层：那会把同步宿主也推进微任务，于是"输入事件处理完
- *   就已生效"这条性质消失，探针的同步假设连带失效（一轮下来耗时数倍、增量断言变红）。
- *   同步值当场回调，Promise 才等 —— 两个宿主的执行时序各自保持原样。
-   * @param v 同步值或 Promise
-   * @param fn 拿到值之后做什么
-   * @returns 同步值或 Promise（与输入同形）
- */
-export function then1<V, R>(v: Maybe<V>, fn: (v: V) => Maybe<R>): Maybe<R> {
-  return v && typeof (v as Promise<V>).then === 'function'
-    ? (v as Promise<V>).then(fn)
-    : fn(v as V);
 }
 
 /**

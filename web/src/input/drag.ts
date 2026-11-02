@@ -8,6 +8,7 @@
 //   extendTo(hit)     移动时的焦点端搬运（只动 focus）
 // 另加一个滚动容器（container），边缘自动滚动用它。
 import type { Hit } from './keymap';
+import { latestOnly } from './chain';
 
 /**
  * 起始阈值（CSS 像素）：超过它才算真的在拖。没有它，手抖一像素就多出一格选区。
@@ -140,13 +141,10 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
 
   let st: Live | null = null; // 活动状态；null = 没在拖
   let raf = 0; // 边缘自动滚动的帧句柄
-  let pending: DragPoint | null = null; // 最近一个待处理的文档坐标（合并用）
-  let inFlight = false; // 有一次命中还没回来
   let waiters: Array<() => void> = []; // settled() 的等待者
   // 抬手之后还要把已经排队的那个点落地，所以"收尾"分两步：先摘监听（不再接受新点），
-  //   等队列空了再清状态。closing 标记这两步之间；gen 让旧的一次按下作废在途的回包。
+  //   等队列空了再清状态。closing 标记这两步之间。
   let closing = false;
-  let gen = 0;
 
   function flushSettled(): void {
     const w = waiters;
@@ -154,8 +152,34 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
     for (let i = 0; i < w.length; ++i) w[i]();
   }
 
+  /**
+   * 命中测试：同一时刻只允许一次在飞，期间到达的点只留最后一个。
+   *
+   * 边缘自动滚动每帧都会发起一次，不合并的话异步宿主上会排起长队，选区看起来追着
+   *   鼠标跑却总是慢几拍。新手势接管时 reset —— 旧手势在飞的那一份回来属于过去。
+   */
+  const hits = latestOnly<DragPoint, Hit | null>(
+    // 统一走一条 Promise 链：命中失败（手势已经作废、通道已拆）当一个空点落地，
+    //   队列因此不会卡在"在飞"上。
+    (pt) => Promise.resolve(opts.hitAt(pt.x, pt.y)).catch(() => null),
+    (hit) => {
+      if (st && hit) {
+        opts.extendTo(hit);
+        st.extends++;
+      }
+    },
+    () => {
+      if (raf) return;
+      if (closing) {
+        closing = false;
+        st = null;
+      }
+      flushSettled();
+    },
+  );
+
   function idle(): boolean {
-    return !st && !inFlight && !pending && !raf;
+    return !st && !hits.busy() && !raf;
   }
 
   // 诊断读数：探针与状态栏用它看"现在到底在拖什么"。
@@ -195,51 +219,12 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
 
   /**
    * 把一个点交给命中测试，回来就搬焦点端。
-   *
-   * 同一时刻只允许一次在飞：边缘自动滚动每帧都会发起一次，不合并的话异步宿主上
-   *   会排起长队，选区看起来追着鼠标跑却总是慢几拍。
    */
-  function pump(): void {
-    if (!st || inFlight || !pending) return;
-    const pt = pending;
-    pending = null;
-    inFlight = true;
-    const g = gen;
-    const done = (hit: Hit | null): void => {
-      // 这一次按下已经作废（又按了一次、或者换了文档）：回包不能再落到新的选区上。
-      if (g !== gen) return;
-      inFlight = false;
-      if (st && hit) {
-        opts.extendTo(hit);
-        st.extends++;
-      }
-      if (pending) {
-        pump();
-        return;
-      }
-      if (raf) return;
-      if (closing) {
-        closing = false;
-        st = null;
-      }
-      flushSettled();
-    };
-    let r: Hit | null | Promise<Hit | null>;
-    try {
-      r = opts.hitAt(pt.x, pt.y);
-    } catch (e) {
-      inFlight = false;
-      throw e;
-    }
-    Promise.resolve(r).then(done, () => done(null));
-  }
-
   function queueAt(cx: number, cy: number): void {
     if (!st) return;
     const pt = opts.pointAt(cx, cy);
     if (!pt) return;
-    pending = pt;
-    pump();
+    hits.push(pt);
   }
 
   // 容器内容框（已内缩），一次取好省得同一帧里反复触发布局。
@@ -410,7 +395,7 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
     if (!st) return;
     detach();
     closing = true;
-    if (force || (!inFlight && !pending)) {
+    if (force || !hits.busy()) {
       closing = false;
       st = null;
       flushSettled();
@@ -430,9 +415,7 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
   function begin(ev: { clientX: number; clientY: number }, armed?: boolean): void {
     // 上一次按下直接作废（含它还在飞的那个点）：新手势从这一下重新算。
     end(true);
-    ++gen;
-    pending = null;
-    inFlight = false;
+    hits.reset();
     st = {
       armed: !!armed,
       moved: false,

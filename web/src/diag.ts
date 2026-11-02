@@ -1,6 +1,7 @@
 import { simdProbeBytes, simdSupported } from './engine/simd';
 import type { EngineLink, DomHost } from './host/dom';
-import { then1, type Args, type Maybe } from './input/keymap';
+import { isThenable, then1, type Maybe } from './input/chain';
+import type { Args } from './input/keymap';
 import type { Diag, Direct, PageMetricsPt } from './types';
 
 /**
@@ -85,9 +86,7 @@ export function makeDiag(
       // 预热是"捎带的一件事"，不是命令：Worker 传输下它是一次异步往返，没人等它，
       //   拒掉的话会变成未处理的 Promise（页面级错误面会红）。这里只收掉拒绝。
       const p = read('prewarmPage', { page });
-      if (p && typeof (p as Promise<unknown>).catch === 'function') {
-        (p as Promise<unknown>).catch(() => undefined);
-      }
+      if (isThenable(p)) p.catch(() => undefined);
     },
     bench: () => read('bench'),
     caretReport: () => String(read('caretReport') ?? ''),

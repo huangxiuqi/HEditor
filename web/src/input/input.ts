@@ -11,15 +11,14 @@ import {
   clickCountOf,
   hitToAction,
   keyToOp,
-  then1,
   type Args,
   type CaretAction,
   type ClickState,
   type Hit,
   type HitAction,
   type HotState,
-  type Maybe,
 } from './keymap';
+import { isThenable, latestOnly, then1, type Maybe } from './chain';
 import type { ImageBox } from '../types';
 
 export interface InputEnv {
@@ -373,11 +372,6 @@ export function createInput(env: InputEnv): InputLayer {
   let composing = false;
   // 正在拖图片把手：这期间悬停命中不参与，光标由把手方向定。
   let resizing = false;
-  // 悬停命中只允许一条在途：鼠标每秒能发上百次移动，逐次下发会把通道堵住。
-  let hover_busy = false;
-  let hover_next: { x: number; y: number } | null = null;
-  // 悬停结果的代际：指针离开画布之后，在途的那一条回来也不改光标。
-  let hover_seq = 0;
   const isBusy = (): boolean => (typeof env.isBusy === 'function' ? env.isBusy() : false);
   /**
    * 把一串异步动作登记给宿主（测试可以等它），并保证拒绝不会变成未处理的 Promise。
@@ -387,13 +381,12 @@ export function createInput(env: InputEnv): InputLayer {
    *   用户看不见，而探针会把整份判据判红。这里统一降级成状态栏与 error 事件。
    */
   const keep = (p: Maybe<any>): Maybe<any> => {
-    const guarded =
-      p && typeof (p as Promise<any>).then === 'function'
-        ? (p as Promise<any>).catch((e) => {
-            const msg = String((e && (e as Error).message) || e);
-            env.status('输入处理失败：' + msg, true);
-          })
-        : p;
+    const guarded = isThenable(p)
+      ? p.catch((e) => {
+          const msg = String((e && (e as Error).message) || e);
+          env.status('输入处理失败：' + msg, true);
+        })
+      : p;
     if (typeof env.onChain === 'function') env.onChain(guarded);
     return guarded;
   };
@@ -415,28 +408,15 @@ export function createInput(env: InputEnv): InputLayer {
   }
 
   /**
-   * 发一次悬停命中（只保留最新坐标，最多一条在途）。
+   * 悬停命中：只保留最新坐标，最多一条在途。
+   *
+   * 鼠标每秒能发上百次移动，逐次下发会把通道堵住。指针离开画布时 reset ——
+   *   在途的那一条属于离开之前的位置，回来也不该再改光标。
    */
-  function pumpHover(): void {
-    if (hover_busy || hover_next === null) return;
-    const p = hover_next;
-    hover_next = null;
-    hover_busy = true;
-    const seq = ++hover_seq;
-    const done = (hit: Hit | null | undefined): void => {
-      hover_busy = false;
-      if (seq === hover_seq) applyHoverCursor(hit);
-      pumpHover();
-    };
-    const r = env.hit(p.x, p.y);
-    if (r && typeof (r as Promise<any>).then === 'function') {
-      (r as Promise<any>).then(done, () => {
-        hover_busy = false;
-      });
-    } else {
-      done(r as Hit | null);
-    }
-  }
+  const hoverHit = latestOnly<{ x: number; y: number }, Hit | null>(
+    (p) => env.hit(p.x, p.y),
+    (hit) => applyHoverCursor(hit),
+  );
 
   /**
    * 鼠标悬停：图片把手上换成缩放光标，离开把手换回正文光标。
@@ -448,21 +428,18 @@ export function createInput(env: InputEnv): InputLayer {
     if (!env.isReady() || isBusy() || resizing) return;
     const p = env.pointOf(ev);
     if (!p) {
-      hover_next = null;
-      ++hover_seq;
+      hoverHit.reset();
       if (typeof env.setCursor === 'function') env.setCursor('');
       return;
     }
-    hover_next = p;
-    pumpHover();
+    hoverHit.push(p);
   }
 
   /**
    * 指针离开画布：光标回到正文的默认样式。
    */
   function onPointerLeave(): void {
-    hover_next = null;
-    ++hover_seq;
+    hoverHit.reset();
     if (typeof env.setCursor === 'function') env.setCursor('');
   }
 
@@ -851,22 +828,11 @@ export function createInput(env: InputEnv): InputLayer {
     //   回传位图）。指针 125 Hz、一帧十几毫秒，逐个发就会在 Worker 前面排成长队 ——
     //   图落后指针好几秒才跟上是队列长度的问题，不是单帧慢。所以只留最新坐标：
     //   上一个回来再发下一个，中间那些只记最后一个（拖动只关心当前位置）。
-    let previewing = false;
-    let preview_next: { dx: number; dy: number } | null = null;
     let preview_idx = -1;
-    const pushPreview = (): void => {
-      if (previewing || preview_next === null || preview_idx < 0) return;
-      if (typeof env.previewImageMove !== 'function') return;
-      const cur = preview_next;
-      preview_next = null;
-      previewing = true;
-      keep(
-        then1(env.previewImageMove(preview_idx, cur.dx, cur.dy), () => {
-          previewing = false;
-          pushPreview();
-        }),
-      );
-    };
+    const previewLatest = latestOnly<{ dx: number; dy: number }>((cur) => {
+      if (preview_idx < 0 || typeof env.previewImageMove !== 'function') return undefined;
+      return keep(env.previewImageMove(preview_idx, cur.dx, cur.dy));
+    });
     const detach = (): void => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
@@ -874,7 +840,7 @@ export function createInput(env: InputEnv): InputLayer {
       // 落点竖条是"松手会插在这儿"的提示，手势一结束就收起；藏起来的那颗光标放回去。
       if (typeof env.dropMark === 'function') env.dropMark(null);
       // 还在排队的预览一律作废：手势已经结束了，再补发只会让图在松手之后再跳一下。
-      preview_next = null;
+      previewLatest.reset();
       preview_idx = -1;
       if (previewed && typeof env.clearImagePreview === 'function') {
         previewed = false;
@@ -952,8 +918,7 @@ export function createInput(env: InputEnv): InputLayer {
         const cur = env.docPt(p);
         previewed = true;
         preview_idx = hit.dragImage;
-        preview_next = { dx: cur.x - from.x, dy: cur.y - from.y };
-        pushPreview();
+        previewLatest.push({ dx: cur.x - from.x, dy: cur.y - from.y });
         return;
       }
       // 被搬的选区还留在原处（选区不塌），指针下面单独画一条竖线说明落点 ——

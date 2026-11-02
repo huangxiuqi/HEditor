@@ -4,7 +4,8 @@
 // 一条纪律：宿主不持有文档，也不做任何字符索引。偏移的单位在引擎里是码点，
 //   而 JS 字符串是 UTF-16 码元，JS 侧只要碰过 offset 算术，错就只在中文/上标/emoji
 //   上出现，而英文测试全过。
-import { armDprWatch, createZoom, then1, type Args, type Maybe, type ZoomControl } from '../input/keymap';
+import { armDprWatch, createZoom, type Args, type ZoomControl } from '../input/keymap';
+import { isThenable, then1, type Maybe } from '../input/chain';
 import { createDragSelect, type DragSelect } from '../input/drag';
 import { createInput, type InputLayer } from '../input/input';
 import {
@@ -18,6 +19,7 @@ import {
   writeToSystemClipboard,
 } from './clipboard';
 import type { ContextTarget, RejectedEdit } from '../types';
+import { caretBoxInPage, caretInWindow, pageStep, pageTopPx, type CaretBox } from './geometry';
 import { type CanvasStore, type ScrollGeometry } from './pages';
 import {
   imeOf,
@@ -563,6 +565,35 @@ export function createDomHost(o: DomHostOptions): DomHost {
   const pxToCss = (px: number): number => px / dpr();
 
   /**
+   * 页容器在舞台坐标系里的原点（已含滚动偏移）。
+   *
+   * 覆盖物都绝对定位在舞台上，而光标读数是页内坐标：两者之间差的正是这一段。
+   * @returns 舞台坐标里的页容器左上角
+   */
+  function pageOrigin(): { left: number; top: number } {
+    const sr = stageEl.getBoundingClientRect();
+    const pr = pagesEl.getBoundingClientRect();
+    return {
+      left: pr.left - sr.left + scroller.scrollLeft,
+      top: pr.top - sr.top + scroller.scrollTop,
+    };
+  }
+
+  /**
+   * 覆盖物（IME 承接层、组合串）的盒子：舞台坐标系、CSS 像素。
+   *
+   * 两处必须摆在同一位置 —— 一个偏了，组合串就会与承接层错开半行，看起来是
+   *   "输入法框在跳"。
+   * @param st 光标读数（设备像素）
+   * @returns 盒子的舞台坐标与行高、字号
+   */
+  function caretBoxOf(st: any): CaretBox & { stageLeft: number; stageTop: number } {
+    const o = pageOrigin();
+    const b = caretBoxInPage(st, view(), dpr());
+    return { ...b, stageLeft: o.left + b.left, stageTop: o.top + b.top };
+  }
+
+  /**
    * 这个实例的身份。剪贴板缓存靠它判断"是不是我自己刚写出去的那一份" ——
    *   文本相等不等于同源（别处复制来同样的字，格式可能完全不同）。
    */
@@ -629,28 +660,18 @@ export function createDomHost(o: DomHostOptions): DomHost {
    *   去摆会把输入框（以及它带出来的候选框）摆到屏幕某个莫名其妙的角落。
    */
   function positionIme(st: any): void {
-    const inWindow =
-      st && st.caretPage >= st.windowFirstPage && st.caretPage < st.windowFirstPage + st.windowPages;
-    if (!st || !st.caretW || !inWindow) {
+    if (!st || !st.caretW || !caretInWindow(st)) {
       ta.style.width = '1px';
       ta.style.height = '1px';
       return;
     }
-    const g = view();
-    const sr = stageEl.getBoundingClientRect();
-    const pr = pagesEl.getBoundingClientRect();
-    const step = g.ph + g.gap;
-    const left = pr.left - sr.left + scroller.scrollLeft + pxToCss(st.caretX);
-    // 页内 y + 页号 x 步距 = 文档坐标（与光标滚入视野同一口径）。
-    const top =
-      pr.top - sr.top + scroller.scrollTop + pxToCss(st.caretPage * step + st.caretY);
-    const lineH = Math.max(12, Math.round(pxToCss(st.caretH)));
-    ta.style.left = Math.round(left) + 'px';
-    ta.style.top = Math.round(top) + 'px';
-    ta.style.width = Math.max(24, Math.round(pagesEl.clientWidth - pxToCss(st.caretX))) + 'px';
-    ta.style.height = lineH + 'px';
-    ta.style.lineHeight = lineH + 'px';
-    ta.style.fontSize = Math.max(10, Math.round(lineH * 0.62)) + 'px';
+    const box = caretBoxOf(st);
+    ta.style.left = Math.round(box.stageLeft) + 'px';
+    ta.style.top = Math.round(box.stageTop) + 'px';
+    ta.style.width = Math.max(24, Math.round(pagesEl.clientWidth - box.left)) + 'px';
+    ta.style.height = box.lineH + 'px';
+    ta.style.lineHeight = box.lineH + 'px';
+    ta.style.fontSize = box.fontSize + 'px';
   }
 
   /**
@@ -687,12 +708,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
     //   表单"都不挪光标 —— 按旧光标回拽一下，看起来就是"松手之后页面自己跳了"。
     //   窗口与状态上面已经同步过，这里只省掉改滚动那一步。
     if (!reveal) return false;
-    const step = g.ph + g.gap;
-    const inWindow =
-      s.caretPage >= s.windowFirstPage && s.caretPage < s.windowFirstPage + s.windowPages;
-    const top = inWindow
-      ? pxToCss(s.caretPage * step + s.caretY)
-      : pxToCss(s.caretPage * step);
+    // 页内 y + 页号 x 步距 = 文档坐标（与 IME 摆位同一口径）。光标不在窗口里时只按
+    //   页顶算 —— 那一页的内容还没排，caretY 说的是别的页。
+    const top = pxToCss(pageTopPx(s.caretPage, g) + (caretInWindow(s) ? s.caretY : 0));
     const bot = top + Math.max(12, pxToCss(s.caretH));
     const pad = 18;
     const before = scroller.scrollTop;
@@ -734,11 +752,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
    */
   function healWindow(g: HostView): void {
     if (own.healing || own.disposed || g.count <= 0) return;
-    const step = g.ph + g.gap;
+    const step = pageStep(g);
     if (step <= 0) return;
     const top = Math.round(docScrollTop());
     if (top === own.healedFor) return;
     const d = dpr();
+    // 取整：首页往下取（只滚进了半页，那一页也算看得见），末页用 -1 让"刚好碰到
+    //   一个像素"也算看得见。同一个步距在 pages.sync 里用的是 round —— 那里是给画布
+    //   定位，差半像素会让页在滚动中抖；两处算的不是一回事，所以没并成一个取整规则。
     const visFirst = Math.floor((top * d) / step);
     const visLast = Math.floor((top * d + scroller.clientHeight * d - 1) / step);
     if (g.first <= visFirst && visLast <= g.first + g.count - 1) return;
@@ -794,8 +815,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
   //   还在途的视口消息 —— 它注定被拒，而浏览器只会把它记成一条 uncaught（用户看不见，
   //   探针的"无 console 错误"却会红）。非销毁态的失败照样报到错误面，那是用户该看见的。
   function fireAndForget(p: Maybe<any>): void {
-    if (!p || typeof (p as Promise<any>).then !== 'function') return;
-    (p as Promise<any>).catch((e) => {
+    if (!isThenable(p)) return;
+    p.catch((e) => {
       if (own.disposed) return;
       o.onPageError?.('异步收尾失败：' + String((e as Error)?.message ?? e));
     });
@@ -870,8 +891,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
     };
     try {
       const r = writeOp(name, args);
-      if (r && typeof (r as Promise<boolean>).then === 'function') {
-        return (r as Promise<boolean>)
+      if (isThenable<boolean>(r)) {
+        return r
           .then((changed) => {
             if (!changed) reportRejection();
             return changed;
@@ -898,7 +919,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const raw = link.copy();
     // 载荷是同步回来的（同线程传输）才能写进事件的 DataTransfer —— 那个对象只在事件
     //   处理器的这一次调用里可写，异步回来之后再 setData 不会报错，但剪贴板是空的。
-    const sync = !(raw && typeof (raw as Promise<string>).then === 'function');
+    const sync = !isThenable<string>(raw);
     return then1(raw, (v: string) => {
       const parsed = parseClipPayload(v, instanceId);
       if (!parsed.payload) {
@@ -1030,22 +1051,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
     // 组合事件不带坐标：按这一拍的光标摆。读快照而不是自己留一份 —— 留下来的那一份
     //   停在上一次编辑收尾的时刻，与页面的现状可能已经差了两拍。
     const st = link.read('editStats');
-    const inWindow =
-      st && st.caretPage >= st.windowFirstPage && st.caretPage < st.windowFirstPage + st.windowPages;
-    if (!st || !inWindow) return;
-    const g = view();
-    const sr = stageEl.getBoundingClientRect();
-    const pr = pagesEl.getBoundingClientRect();
-    const step = g.ph + g.gap;
-    const left = pr.left - sr.left + scroller.scrollLeft + pxToCss(st.caretX);
-    const top = pr.top - sr.top + scroller.scrollTop + pxToCss(st.caretPage * step + st.caretY);
-    const lineH = Math.max(12, Math.round(pxToCss(st.caretH)));
+    if (!st || !caretInWindow(st)) return;
+    const box = caretBoxOf(st);
     preeditEl.textContent = text;
-    preeditEl.style.left = Math.round(left) + 'px';
-    preeditEl.style.top = Math.round(top) + 'px';
-    preeditEl.style.height = lineH + 'px';
-    preeditEl.style.lineHeight = lineH + 'px';
-    preeditEl.style.fontSize = Math.max(10, Math.round(lineH * 0.62)) + 'px';
+    preeditEl.style.left = Math.round(box.stageLeft) + 'px';
+    preeditEl.style.top = Math.round(box.stageTop) + 'px';
+    preeditEl.style.height = box.lineH + 'px';
+    preeditEl.style.lineHeight = box.lineH + 'px';
+    preeditEl.style.fontSize = box.fontSize + 'px';
     if (preeditEl.style.display !== 'block') preeditEl.style.display = 'block';
   }
 
@@ -1238,8 +1251,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
         }
         const gv = view();
         // 页在文档里按"页高 + 页间隙"的像素步距摆，折回磅要除密度 —— 与命中测试同一个口径。
-        const stepPt = pxToPt(gv.ph + gv.gap);
-        pageTopPt = (g.page | 0) * stepPt;
+        pageTopPt = pxToPt(pageTopPx(g.page | 0, gv));
         cols = (g.cols as any[]).map((v) => Number(v));
         tableLeft = Number(g.x);
         tableRight = tableLeft + Number(g.w);
@@ -1351,12 +1363,11 @@ export function createDomHost(o: DomHostOptions): DomHost {
             return;
           }
           const g = view();
-          const step = g.ph + g.gap;
           // 宽度取光标自己的（磅 x 密度 = 设备像素，与 caretRectPx 同一个式子）：
           //   写死一个 2px 比正文光标粗一档，看起来像另一个东西。
           const wPt = typeof r.w === 'number' && r.w > 0 ? r.w : 1.5;
           // 页步距是设备像素、r.y 是磅：先折回磅再一起走 cssOf，否则密度会乘两次。
-          const pageTopPt = r.page * pxToPt(step);
+          const pageTopPt = pxToPt(pageTopPx(r.page, g));
           const a = cssOf(r.x, pageTopPt + r.y);
           const b = cssOf(r.x + wPt, pageTopPt + r.y + r.h);
           el.style.left = Math.round(a.x) + 'px';
