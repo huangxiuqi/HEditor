@@ -287,17 +287,56 @@ def ts_type(kind):
     }[kind]
 
 
+# 嵌套对象里的缩写键：不值得为可读性改名（那是对外协议），但得有据可查。
+#   值写"它指的是哪个字段或哪个数"，不是一个新的协议名。生成时逐条回源码核对短键
+#   仍在写出，改掉了就红 —— 这张表不能停在"曾经是对的"。
+ABBREVIATIONS = {
+    'lines': {
+        'v': 'vertical（这一行是不是竖排）',
+        'cp': 'first_cp .. last_cp（这一行的码点区间）',
+        'blo': 'block_lo_pt（行盒上边界）',
+        'bhi': 'block_hi_pt（行盒下边界）',
+        'iorg': 'inline_origin_pt（行内起点）',
+        'iend': 'inline_end_pt（行内终点）',
+        'clo': 'cell_lo_pt（格内容区左界）',
+        'chi': 'cell_hi_pt（格内容区右界）',
+        'cxlo': 'cell_box_lo_pt（格外框左界）',
+        'cxhi': 'cell_box_hi_pt（格外框右界）',
+        'ctop': 'cell_top_pt（格上界）',
+        'cbot': 'cell_bottom_pt（格下界）',
+        'ncl': 'clusters.size()（这一行几枚字形簇）',
+        'cl': 'cluster（第几枚字形簇）',
+    },
+}
+
+
+def check_abbreviations(payloads):
+    """缩写表的每条短键都要还能在该载荷的写出文件里找到。"""
+    for name, table in ABBREVIATIONS.items():
+        info = payloads.get(name)
+        if info is None:
+            raise SystemExit('缩写表里的载荷 %s 已经不存在' % name)
+        src = io.open(os.path.join(ROOT, info['file']), encoding='utf-8').read()
+        for short in table:
+            if ('\\"%s\\":' % short) not in src:
+                raise SystemExit('%s 的缩写键 %s 在 %s 里已不再写出' %
+                                 (name, short, info['file']))
+
+
 def schema_text(payloads):
+    check_abbreviations(payloads)
     doc = {
         '_note': '由 scripts/gen_payloads.py 从 C++ 写出代码抽出，勿手改。',
         '_rule': 'keys 的顺序 = 写出顺序；kind 只有 num/str/bool/arr/obj 五类，'
-                 '不区分 int 与小数位；optional 表示该键写在 if 里、可能不出现。',
+                 '不区分 int 与小数位；optional 表示该键写在 if 里、可能不出现。'
+                 'abbreviations 是嵌套对象里的缩写键对照，值写它指的是哪个字段或数量。',
         'payloads': {name: {
             'cxx': info['cxx'], 'file': info['file'],
             **({'partial': True} if info.get('partial') else {}),
             'keys': [{k2: v for k2, v in k.items() if not (k2 == 'optional' and not v)}
                      for k in info['keys']],
         } for name, info in payloads.items()},
+        'abbreviations': ABBREVIATIONS,
     }
     return json.dumps(doc, ensure_ascii=False, indent=2) + '\n'
 

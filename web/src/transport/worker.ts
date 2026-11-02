@@ -180,8 +180,8 @@ export function createWorker(opts: WorkerOptions): {
    */
   function toHostView(g: any, stats?: any): HostView {
     return {
-      pw: g?.pageW ?? 0,
-      ph: g?.pageH ?? 0,
+      pageW: g?.pageW ?? 0,
+      pageH: g?.pageH ?? 0,
       gap: g?.gap ?? 0,
       dpr: g?.dpr ?? dpr(),
       totalPages: Math.max(1, Number(g?.totalPages ?? stats?.totalPages ?? 1)),

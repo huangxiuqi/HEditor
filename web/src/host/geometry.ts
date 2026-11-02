@@ -17,7 +17,7 @@ import type { PageGeometry } from './pages';
  * @returns 相邻两页顶边的距离（设备像素）
  */
 export function pageStep(g: PageGeometry): number {
-  return g.ph + g.gap;
+  return g.pageH + g.gap;
 }
 
 /**

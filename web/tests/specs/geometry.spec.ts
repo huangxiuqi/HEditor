@@ -23,7 +23,7 @@ test.describe('宿主几何', () => {
         const ph = Math.round(1123 * zoom);
         for (const continuous of CONTINUOUS) {
           const gap = continuous ? 0 : Math.round(24 * zoom);
-          const g = { pw: Math.round(794 * zoom), ph, gap, dpr };
+          const g = { pageW: Math.round(794 * zoom), pageH: ph, gap, dpr };
           check(
             `pageStep dpr${dpr} zoom${zoom} ${continuous ? '连页' : '分页'}`,
             pageStep(g) === ph + gap,
@@ -50,8 +50,8 @@ test.describe('宿主几何', () => {
       for (const zoom of ZOOMS) {
         for (const continuous of CONTINUOUS) {
           const g = {
-            pw: Math.round(794 * zoom),
-            ph: Math.round(1123 * zoom),
+            pageW: Math.round(794 * zoom),
+            pageH: Math.round(1123 * zoom),
             gap: continuous ? 0 : Math.round(24 * zoom),
             dpr,
           };
@@ -94,7 +94,7 @@ test.describe('宿主几何', () => {
   });
 
   test('光标盒的两个下限：行高 12、字号 10', () => {
-    const g = { pw: 794, ph: 1123, gap: 24, dpr: 1 };
+    const g = { pageW: 794, pageH: 1123, gap: 24, dpr: 1 };
     // 6 磅的小字：框太小就打不进字，也看不见组合串。
     const tiny = caretBoxInPage({ caretPage: 0, caretX: 0, caretY: 0, caretH: 6 }, g, 1);
     check('行高下限 12', tiny.lineH === 12, `得到 ${tiny.lineH}`);

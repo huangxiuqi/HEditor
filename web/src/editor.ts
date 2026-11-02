@@ -1455,7 +1455,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       const dpr = g.dpr || 1;
       const pages = Math.max(1, Math.round(g.totalPages));
       return {
-        page: { w: g.pw / dpr, h: g.ph / dpr },
+        page: { w: g.pageW / dpr, h: g.pageH / dpr },
         gap: g.gap / dpr,
         pages,
         // 与页容器实际设的那个高度同一条公式：连页下它跟着内容走，不是整数页。

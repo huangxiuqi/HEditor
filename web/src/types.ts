@@ -1538,15 +1538,6 @@ export interface RejectedEdit {
 }
 
 /**
- * 页度量（磅）：纸宽高与四边页边距。
- */
-export interface PageMetricsPt {
-  widthPt: number;
-  heightPt: number;
-  margins: { top: number; right: number; bottom: number; left: number };
-}
-
-/**
  * 诊断面：给无头探针与审计用。不承诺跨版本稳定，产品代码不该依赖它。
  *
  * 参数与返回暂为 unknown：它们对应引擎内部的账本载荷（19 份 / 245 个键），
@@ -1629,7 +1620,7 @@ export interface Diag {
    * 判据拿它把"磅"换成设备像素：页画布的宽 / widthPt 就是当前那一拍的密度，
    *   缩放与 dpr 都在里面，不需要另行推导。
    */
-  pageMetrics(): Direct<PageMetricsPt>;
+  pageMetrics(): Direct<PageMetricsReport>;
 
   /**
    * 命中测试：文档坐标（磅）折成段内位置与控件归属。

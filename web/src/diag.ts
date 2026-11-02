@@ -1,7 +1,7 @@
 import { simdProbeBytes, simdSupported } from './engine/simd';
 import type { EngineLink, DomHost } from './host/dom';
 import type { Args } from './input/keymap';
-import type { Diag, Direct, PageMetricsPt } from './types';
+import type { Diag, Direct, PageMetricsReport } from './types';
 
 /**
  * diag 是"debug 开关下的公开面"：成员不承诺稳定，所以参数与返回暂时是 unknown。
@@ -64,7 +64,7 @@ export function makeDiag(
     auditGlyphPages: () => link.fresh('auditGlyphPages'),
     selfCheck: () => link.fresh('selfCheck'),
     markCheck: () => link.fresh('markCheck'),
-    pageMetrics: () => link.fresh('pageMetrics') as Direct<PageMetricsPt>,
+    pageMetrics: () => link.fresh('pageMetrics') as Direct<PageMetricsReport>,
     present: () => void dom.repaint(),
     controls: () => link.snapshot('controls'),
     bracketSlots: () => link.fresh('bracketSlots'),
@@ -76,7 +76,7 @@ export function makeDiag(
     pagesWrittenThisFrame: () => link.snapshot('pagesWrittenThisFrame'),
     pagePx: () => {
       const g = link.geom();
-      return { w: g.pw, h: g.ph, gap: g.gap };
+      return { w: g.pageW, h: g.pageH, gap: g.gap };
     },
     pageCanvases: () => dom.pagesEl.querySelectorAll('canvas').length,
     pageCanvasList: () => [...dom.pagesEl.querySelectorAll('canvas')],
