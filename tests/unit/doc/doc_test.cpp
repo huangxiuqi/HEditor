@@ -32,6 +32,7 @@
 #include "core/layout/api/cell_index.h"
 
 #include "core/doc/document.h"
+#include "core/doc/record_json.h"
 #include "support/block_compare.h"
 #include "support/doc_edit.h"
 #include "support/expect.h"
@@ -666,6 +667,117 @@ doc::Doc makeSpanningControlDoc() {
     const NodeId root_id = id++;
     const doc::Ref root = doc::makeNode(root_id, NodeKind::Document, {}, {section});
     return doc::adopt(root, id);
+}
+
+/**
+ * 记录级 JSON 的读端环境：字符串按下标取，错误只记第一条。
+ *
+ * 这里的载荷都不往池里放字符串（外观与控件那两类由控件变体表覆盖），所以池留空也读得下去。
+ */
+class RecordContext : public recjson::Context {
+public:
+
+    /**
+     * 绑到写端那份池上。写完再读，读的时候它已经填好了。
+     * @param pool 字符串池
+     */
+    explicit RecordContext(const recjson::StringPool& pool) : pool_(pool) {}
+
+    /**
+     * 按下标取字符串。
+     * @param index 下标
+     * @param out 写回内容
+     * @returns false = 下标越界
+     */
+    bool stringAt(int index, std::string* out) const override {
+        const std::vector<std::string>& list = pool_.list();
+        if (index < 0 || index >= static_cast<int>(list.size())) return false;
+        *out = list[static_cast<std::size_t>(index)];
+        return true;
+    }
+
+    /**
+     * 记下第一条错误。
+     * @param what 错误原文
+     * @returns 恒为 false（便于写成 return ctx.fail(...)）
+     */
+    bool fail(const std::string& what) const override {
+        if (error.empty()) error = what;
+        return false;
+    }
+
+    /**
+     * 读失败时的第一条原因。
+     */
+    mutable std::string error;
+
+private:
+
+    /**
+     * 写端那份池。
+     */
+    const recjson::StringPool& pool_;
+};
+
+/**
+ * 把带键的读端绑到键 v 上：每条判据都把一个值放在同一个键下。
+ * @param read 读端
+ * @returns 收 (树, 出参) 的读端
+ */
+template <class T>
+auto recordReadAtV(bool (*read)(const recjson::ordered_json&, const char*, T*)) {
+    return [read](const recjson::ordered_json& j, T* out) { return read(j, "v", out); };
+}
+
+/**
+ * 同上，给还要读端环境的那两个（段落覆盖与字符属性）。
+ * @param ctx 读端环境
+ * @param read 读端
+ * @returns 收 (树, 出参) 的读端
+ */
+template <class T>
+auto recordReadAtV(const recjson::Context& ctx,
+                   bool (*read)(const recjson::Context&, const recjson::ordered_json&, const char*,
+                                T*)) {
+    return [&ctx, read](const recjson::ordered_json& j, T* out) { return read(ctx, j, "v", out); };
+}
+
+/**
+ * 一条记录的往返：写 → 读 → 再写，两棵树必须逐键相同。
+ *
+ * 抓的是"写出去的键读不回来"：读端少读一个键，第二棵树里就没有它。键在、值落到别的字段上
+ * 同样会让第二棵树变样。类型自带逐字段相等的，调用方再比一次原型。
+ * @param what 这条判据叫什么
+ * @param proto 原型（每个字段都设成非默认值）
+ * @param write 写端
+ * @param read 读端
+ * @returns 读回来的对象；读失败或判据空转时为空
+ */
+template <class T, class WriteFn, class ReadFn>
+std::optional<T> recordRoundTrip(const char* what, const T& proto, WriteFn write, ReadFn read) {
+    recjson::ordered_json first = recjson::ordered_json::object();
+    first["v"] = write(proto);
+    // 全默认的原型写出来是空对象（"缺"那一档），本来就该原样往返；
+    //   非空却与默认值写出来的一样，说明原型没改任何字段，这条判据是空转。
+    if (!first["v"].empty() && first["v"] == write(T{})) {
+        expectTrue(false, std::string(what) + "：原型与默认值写出来相同，判据是空转");
+        return std::nullopt;
+    }
+    T back{};
+    if (!read(first, &back)) {
+        expectTrue(false, std::string(what) + "：读失败");
+        return std::nullopt;
+    }
+    recjson::ordered_json second = recjson::ordered_json::object();
+    second["v"] = write(back);
+    if (!(first == second)) {
+        std::printf("      原型 %s\n      读回 %s\n", first["v"].dump().c_str(),
+                    second["v"].dump().c_str());
+        expectTrue(false, std::string(what) + "：写出来的键没有全部读回来");
+        return std::nullopt;
+    }
+    expectTrue(true, what);
+    return back;
 }
 
 }  // namespace
@@ -2662,6 +2774,201 @@ int main() {
                 expectTrue(blocks[0].cp_text.sharesBufferWith(source),
                            "投影块的文本共享修订里的缓冲区");
                 expectTrue(blocks[0].cp_text.data() == source.data(), "码点指针直接指向共享缓冲区");
+            }
+        }
+    });
+
+    testutil::runCase("[30] 记录级 JSON：每个载荷写出去都读得回来", [&] {
+        {
+            recjson::StringPool pool;
+            const RecordContext ctx(pool);
+
+            // 表格四类记录：列定义、网格、表宽与对齐、行开关与行高、格的跨度。
+            {
+                TableSpec proto;
+                proto.columns.resize(2);
+                proto.columns[0].field_ref = "patient.name";
+                proto.columns[0].title = "姓名";
+                proto.columns[0].data_type = "string";
+                proto.columns[0].editor_style = "text";
+                proto.columns[0].width = Length::abs(ptToEmu(42.0));
+                proto.columns[0].align = Align::Center;
+                proto.columns[1].title = "备注";
+                proto.columns[1].align = Align::End;
+                proto.grid_cols = {Length::abs(ptToEmu(60.0)), Length::abs(ptToEmu(90.0))};
+                proto.width = Length::abs(ptToEmu(150.0));
+                proto.align = Align::End;
+                const auto back = recordRoundTrip("表格记录", proto, recjson::tableJson,
+                                                  recordReadAtV(recjson::readTable));
+                if (back)
+                    expectTrue(*back == proto, "表格记录逐字段读回来（列、网格、表宽、对齐）");
+
+                RowSpec row;
+                row.can_split_by_page = false;
+                row.is_header = true;
+                row.page_break_before = true;
+                row.height = Length::abs(ptToEmu(28.0));
+                row.height_rule = HeightRule::AtLeast;
+                const auto row_back = recordRoundTrip("行记录", row, recjson::rowJson,
+                                                      recordReadAtV(recjson::readRow));
+                if (row_back)
+                    expectTrue(*row_back == row, "行记录逐字段读回来（三个开关、行高、规则）");
+
+                CellSpec cell;
+                cell.row_span = 2;
+                cell.col_span = 3;
+                cell.v_align = CellVAlign::Center;
+                const auto cell_back = recordRoundTrip("格记录", cell, recjson::cellJson,
+                                                       recordReadAtV(recjson::readCell));
+                if (cell_back)
+                    expectTrue(*cell_back == cell, "格记录逐字段读回来（跨度与垂直对齐）");
+            }
+
+            // 原子三类：图片、公式、域。
+            {
+                ImageSpec img;
+                img.resource_id = "img-1";
+                img.px_w = 320;
+                img.px_h = 200;
+                img.dpi = 144;
+                img.width = Length::abs(ptToEmu(120.0));
+                img.height = Length::abs(ptToEmu(75.0));
+                img.anchor = ImageAnchor::Float;
+                img.wrap = ImageWrap::Square;
+                img.dx_pt = 5.5f;
+                img.dy_pt = -3.25f;
+                const auto back = recordRoundTrip("图片记录", img, recjson::imageJson,
+                                                  recordReadAtV(recjson::readImage));
+                if (back) expectTrue(*back == img, "图片记录逐字段读回来（含浮点位移）");
+
+                FormulaSpec formula;
+                formula.expr = "\\frac{a}{b}";
+                formula.width = Length::abs(ptToEmu(64.0));
+                formula.height = Length::abs(ptToEmu(24.0));
+                const auto f_back = recordRoundTrip("公式记录", formula, recjson::formulaJson,
+                                                    recordReadAtV(recjson::readFormula));
+                if (f_back) expectTrue(*f_back == formula, "公式记录逐字段读回来");
+
+                FieldSpec field;
+                field.kind = FieldKind::DocProperty;
+                field.name = "标题";
+                field.cache = "内部资料";
+                const auto field_back = recordRoundTrip("域记录", field, recjson::fieldJson,
+                                                        recordReadAtV(recjson::readField));
+                if (field_back) expectTrue(*field_back == field, "域记录逐字段读回来（含缓存值）");
+            }
+
+            // 段落覆盖与字符属性的三态：未设置 / 全非默认 / 设成与默认相同的具体值。
+            {
+                const ParaFormatPatch unset;
+                recordRoundTrip("段落覆盖（未设置）", unset, recjson::paraJson,
+                                recordReadAtV(ctx, recjson::readPara));
+
+                ParaFormatPatch full;
+                full.font_index = 7;
+                full.size = Length::abs(ptToEmu(10.5));
+                full.wm = WritingMode{InlineAxis::Vertical, BlockFlow::RightToLeft,
+                                      TextOrientation::Upright};
+                full.line_rule = LineSpacingRule::Exact;
+                full.line_240 = 312;
+                full.line_exact = Length::abs(ptToEmu(18.0));
+                full.space_before = Length::abs(ptToEmu(3.0));
+                full.space_after = Length::abs(ptToEmu(6.0));
+                full.page_break_before = true;
+                full.language = internLanguage("zh-CN");
+                full.color = Color{9, 8, 7, 6};
+                full.fallback_font_indices = {2, 5};
+                const auto back = recordRoundTrip("段落覆盖（全非默认）", full, recjson::paraJson,
+                                                  recordReadAtV(ctx, recjson::readPara));
+                if (back) {
+                    expectTrue(*back == full,
+                               "段落覆盖逐字段读回来（书写模式、行距、语言、回退链）");
+                }
+
+                ParaFormatPatch as_default;
+                as_default.font_index = 0;
+                as_default.line_rule = LineSpacingRule::Auto;
+                as_default.line_240 = 240;
+                as_default.space_before = Length::abs(0);
+                as_default.page_break_before = false;
+                as_default.language = internLanguage("");
+                as_default.color = Color{0, 0, 0, 0};
+                const auto same =
+                    recordRoundTrip("段落覆盖（设成默认值）", as_default, recjson::paraJson,
+                                    recordReadAtV(ctx, recjson::readPara));
+                if (same) {
+                    expectTrue(*same == as_default, "设成默认值也算设置过，读回来这一层还在");
+                }
+
+                const CharFormat marks_unset;
+                recordRoundTrip("字符属性（未设置）", marks_unset, recjson::marksJson,
+                                recordReadAtV(ctx, recjson::readMarks));
+
+                CharFormat marks;
+                marks.bold = true;
+                marks.italic = false;
+                marks.underline = true;
+                marks.font_index = 3;
+                marks.size = Length::abs(ptToEmu(12.5));
+                marks.color = Color{1, 2, 3, 4};
+                const auto m_back =
+                    recordRoundTrip("字符属性（全非默认）", marks, recjson::marksJson,
+                                    recordReadAtV(ctx, recjson::readMarks));
+                if (m_back) expectTrue(*m_back == marks, "字符属性逐字段读回来");
+
+                CharFormat marks_default;
+                marks_default.bold = false;
+                marks_default.italic = false;
+                marks_default.underline = false;
+                marks_default.font_index = 0;
+                marks_default.size = Length::abs(0);
+                marks_default.color = Color{0, 0, 0, 255};
+                const auto md_back =
+                    recordRoundTrip("字符属性（设成默认值）", marks_default, recjson::marksJson,
+                                    recordReadAtV(ctx, recjson::readMarks));
+                if (md_back) {
+                    expectTrue(*md_back == marks_default, "三个 false 与假字体号都读得回来");
+                }
+            }
+
+            // 节记录：纸张、页边距、装订线、分页行为、页码、三组页眉页脚、属性袋与水印。
+            {
+                SectionSpec sec;
+                sec.paper.orient = Orientation::Landscape;
+                sec.paper.width = Length::abs(ptToEmu(842.0));
+                sec.paper.height = Length::abs(ptToEmu(595.0));
+                sec.margins.top = Length::abs(ptToEmu(20.0));
+                sec.margins.bottom = Length::abs(ptToEmu(21.0));
+                sec.margins.left = Length::abs(ptToEmu(22.0));
+                sec.margins.right = Length::abs(ptToEmu(23.0));
+                sec.gutter.size = Length::abs(ptToEmu(10.0));
+                sec.gutter.side = Gutter::Side::Top;
+                sec.mirror_margins = true;
+                sec.break_kind = SectionBreak::OddPage;
+                sec.valign = VerticalAlign::Center;
+                sec.writing_mode = WritingMode{InlineAxis::Vertical, BlockFlow::LeftToRight,
+                                               TextOrientation::SidewaysRight};
+                sec.numbering.format = PageNumberFormat::RomanUpper;
+                sec.numbering.start = 5;
+                sec.numbering.restart = true;
+                sec.headers[0].root = 11;
+                sec.headers[0].distance = Length::abs(ptToEmu(15.0));
+                sec.headers[0].linked_to_previous = false;
+                sec.headers[2].root = 12;
+                sec.footers[1].root = 13;
+                sec.footers[1].distance = Length::abs(ptToEmu(18.0));
+                sec.extra["w:gutter"] = "对称";
+                sec.watermark.enabled = true;
+                sec.watermark.text = "内部资料";
+                sec.watermark.size_pt = 36.0f;
+                sec.watermark.color = Color{1, 2, 3, 4};
+                sec.watermark.angle_deg = -30.0f;
+                const auto back = recordRoundTrip("节记录", sec, recjson::sectionJson,
+                                                  recordReadAtV(recjson::readSection));
+                if (back) {
+                    expectTrue(back->sameAs(sec),
+                               "节记录逐字段读回来（三组页眉页脚、属性袋、水印）");
+                }
             }
         }
     });

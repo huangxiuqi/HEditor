@@ -485,7 +485,9 @@ else()
     # 不可变文档层：路径复制、结构共享、内容哈希（重构方案 D1 的第一层）。
     add_executable(heditor_doc_tests tests/unit/doc/doc_test.cpp)
     target_link_libraries(heditor_doc_tests PRIVATE heditor_core)
-    target_include_directories(heditor_doc_tests PRIVATE ${HEDITOR_ROOT}/tests)
+    # 记录级 JSON 的往返判据直接调 recjson 的读写对，那个头把 nlohmann 放进了声明里。
+    target_include_directories(heditor_doc_tests PRIVATE ${HEDITOR_ROOT}/tests
+                                                         ${HEDITOR_JSON_INCLUDE})
     heditor_target_flags(heditor_doc_tests)
     add_test(NAME doc_layer COMMAND heditor_doc_tests)
     set_tests_properties(doc_layer PROPERTIES LABELS functional)
