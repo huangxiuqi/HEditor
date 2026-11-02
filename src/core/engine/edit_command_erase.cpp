@@ -20,7 +20,7 @@ namespace heditor {
 
 using namespace detail;
 
-bool EditCommand::eraseOnTree(FlowPos from, FlowPos to, const char* label, bool caret_at_end) {
+bool EditCommand::eraseOnTree(FlowPos from, FlowPos to, bool caret_at_end) {
     if (from < 0 || to <= from) return false;
     // 落笔这一段所在的块：事务只按它标脏。
     const int dirty = pos().blockForFlow(from);
@@ -596,7 +596,7 @@ std::vector<Step> EditCommand::eraseTablesCoveredByCells(FlowPos* anchor) const 
     return steps;
 }
 
-bool EditCommand::commitErase(const SelectionErase& plan, const char* label) {
+bool EditCommand::commitErase(const SelectionErase& plan) {
     if (plan.steps.empty()) return false;
     std::vector<Step> steps;
     pending_before_ = Range{};

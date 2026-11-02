@@ -176,7 +176,18 @@ struct EditView {
  */
 class EditCommand {
 public:
+    /**
+     * 删除的方向。左 = 退格，右 = 前删。
+     *
+     * 一条删除命令的全部方向差异都在这个值上：簇边界、块边、并入哪一段、贴哪一侧的括号、
+     *   撤销落点、被拒时的提示文案。分成两个函数写，就是同一套判断抄两遍。
+     */
+    enum class Direction { Left, Right };
 
+    /**
+     * 装上一次编辑的视图：文档、流索引、光标与宿主回调。
+     * @param v 视图
+     */
     void setView(const EditView& v) { view_ = v; }
 
     /**
@@ -961,9 +972,11 @@ private:
      * 判定走 canEditRange 而不是 canDoStructureOp：原子是内容，与一个字符同类，表单模式里
      * 该按"这一格在不在可编辑集合内"判，而不是按结构锁判。
      *
+     * @param cur 光标流位置
+     * @param dir 方向（见 Direction）
      * @return 真 = 已经删掉（整个按键做完了）；假 = 这一侧不是原子，调用方照原路走
      */
-    bool eraseAtomBeside(FlowPos cur, bool left);
+    bool eraseAtomBeside(FlowPos cur, Direction dir);
 
     /**
      * 这个控件在编辑上是不是"一整块"：内容不是作者打的字，而是值投影出来的
@@ -980,10 +993,10 @@ private:
      * 排在括号那四条规则之前：那四条里有"光标进到内容末尾再删左边那一项"，
      * 对屏障控件就是"进去删字"，正是要避免的那件事。
      * @param cur 光标流位置
-     * @param left true = 退格，false = 前删
+     * @param dir 方向（见 Direction）
      * @return true = 这一下已经处理掉（删了，或者被策略拒了但不该落回删字那条路）
      */
-    bool eraseWholeUnitBeside(FlowPos cur, bool left);
+    bool eraseWholeUnitBeside(FlowPos cur, Direction dir);
 
     /**
      * 整块删除之前的"先清值"：下拉与日期有值时清成未填，返回真表示这一下用掉了。
@@ -1014,7 +1027,7 @@ private:
     void expandWholeUnits(FlowPos* from, FlowPos* to) const;
 
     /**
-     * 控件边界上的一次删除落到哪一类（四条规则见 bracketBackspace 的实现处）。
+     * 控件边界上的一次删除落到哪一类（四条规则见 bracketErase 的实现处）。
      */
     enum class BracketHit {
         None,           // 不贴任何括号：调用方走普通删除
@@ -1059,10 +1072,22 @@ private:
      * 与文档模式那套括号规则的分工是模式级的：文档模式要能删空字段、能按括号一层层进出，
      * 填表时这两件事都是事故（删掉控件、把光标带出字段）。
      *
-     * @param left true = 退格（删左边），false = 前删（删右边）
+     * @param dir 方向（见 Direction）
      * @return true = 删了
      */
-    bool eraseInControl(bool left);
+    bool eraseInControl(Direction dir);
+
+    /**
+     * 删除的一般形式：退格与前删只差一个方向。
+     *
+     * 方向相关的六件事都从 dir 推出来：簇边界、块边判据、并入哪一段、贴哪一侧的括号、
+     *   撤销落点、被拒时的提示。分成两个函数写时，这六件事各自要抄一遍，而抄漏一处
+     *   的症状是"退格对、前删错"这种只在一侧出现的行为差。
+     *
+     * @param dir 方向
+     * @return true = 删了（或者光标被括号规则搬过，也算变了）
+     */
+    bool erase(Direction dir);
 
     /**
      * 表单模式：删除区间 [from, to) 必须落在光标所在的那个控件里。
@@ -1114,29 +1139,34 @@ private:
     int controlStartingAt(FlowPos p) const;
 
     /**
-     * 退格贴着控件括号时的四种情形（从左到右的书写方向）。只用于文档模式。
+     * 光标贴着控件括号时的四种情形，两个方向共用一份骨架。只用于文档模式。
      *
-     * 光标在闭括号右面：控件有内容 ⇒ 光标进控件（落到内容末尾），再删掉左边那一项；空 ⇒ 删控件。
-     * 光标在开括号右面：控件有内容 ⇒ 光标退到开括号左面，一个字都不删；空 ⇒ 删控件
-     *   （空控件的内部就这一格，两条规则落在同一个位置上）。
+     * 退格：内容末尾之后 ⇒ 进控件删左边那一项；内容起点 ⇒ 退到开括号左面，一个字不删。
+     * 前删：内容起点之前 ⇒ 进控件删右边那一项；内容末尾 ⇒ 跳出控件接着删右边那一项。
+     * 空控件两条路都整枚删掉；有内容的就按同一套规则再往里进一层 —— 嵌套不是特例。
      *
-     * "删掉左边那一项"只有两种东西：一个字符，或者一个空控件。左边是个有内容的控件时，就按
-     * 同一套规则再往里进一层 —— 嵌套不是特例，是这个循环自然走出来的（参考实现 DCWriterLite
-     * 的 DocumentControler.Backspace 也是拿 while 一路进入）。选"进入"而不是"直接删掉整个
-     * 内层控件"，是因为后者会把用户没打算删的内容一起带走。
+     * 退格停在内容起点只退出不删（左面就是开括号），前删停在内容末尾跳出去还要接着删
+     * （右面还有字）：这处不对称是两种按键该有的手感，不是抄漏。
+     *
+     * @param dir 方向
+     * @param at 写回：光标该先落到哪一格（Handled 时不动）
+     * @return 这一次按键落在哪一类
      */
-    BracketHit bracketBackspace(FlowPos* at);
+    BracketHit bracketErase(Direction dir, FlowPos* at);
 
     /**
-     * 前删贴着控件括号时的四种情形，与退格左右对称。
+     * 光标贴着一枚空控件的边界：整枚删掉。结构锁挡住删除时退到它的开括号左面 ——
+     * 至少让光标退出控件，别把这一下吞在里面。
      *
-     * 光标在开括号左面：有内容 ⇒ 光标进到开括号右面，删掉右边那一项；空 ⇒ 删掉控件。
-     * 光标在闭括号左面：有内容 ⇒ 光标跳到闭括号右面（跳出控件），删掉右边那一项；空 ⇒ 删掉控件。
+     * 只在控件的两枚括号之间什么都没有时调用：有内容时按键删的永远是内容里的一项，
+     * 控件本身要等它被删空。
      *
-     * 跳出之后右边可能又是一枚闭括号（内层控件正好是外层的最后一项），那就继续往外跳 ——
-     * 括号本身没有"删掉它"这个动作，能删的永远是内容。
+     * @param index 控件下标
+     * @param cur 按键之前的光标位置（撤销恢复的落点）
+     * @param at 写回：删不掉时该退到哪一格
+     * @return Handled = 删掉了；MoveOnly = 没删，光标该退；None = 取不到区间
      */
-    BracketHit bracketDeleteForward(FlowPos* at);
+    BracketHit dismissControl(int index, FlowPos cur, FlowPos* at);
 
     /**
      * 合并的一般形式：把 head + 1 段并进 head 段。三种入口（段首退格 / 段末 Delete /
@@ -1155,7 +1185,7 @@ private:
      * 退格与反缩进的光标在右端（删完留下的字在光标左边），前删在左端。记成左端的话，
      * 退格一次再撤销，光标会落到被恢复那个字的前面 —— 而它删除前明明在后面。
      */
-    bool eraseOnTree(FlowPos from, FlowPos to, const char* label, bool caret_at_end = false);
+    bool eraseOnTree(FlowPos from, FlowPos to, bool caret_at_end = false);
 
     /**
      * 流区间 [from, to) 上的删除步骤（不提交）：区间覆盖到的文本按文本节点切
@@ -1252,7 +1282,7 @@ private:
     /**
      * 把删除计划提交成一次事务，并把光标摆到删除区间的起点。
      */
-    bool commitErase(const SelectionErase& plan, const char* label);
+    bool commitErase(const SelectionErase& plan);
 
     /**
      * 用一段文本替换当前选区 —— 打字与缩进的共同落点。

@@ -299,7 +299,7 @@ bool EditCommand::outdent() {
     //   东西无关，退掉它等于多删了用户没选的内容。
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
-    if (!plan.steps.empty()) return commitErase(plan, "反缩进");
+    if (!plan.steps.empty()) return commitErase(plan);
     const int block = pos().caretBlock();
     if (block < 0 || block >= static_cast<int>(blocks().size())) return false;
     const FlowPos cur = pos().caret();
@@ -325,7 +325,7 @@ bool EditCommand::outdent() {
         return false;
     }
     // 与退格同一档：光标在右端，撤销要回到被删掉的空格后面。
-    return eraseOnTree(from, cur, "反缩进", /*caret_at_end=*/true);
+    return eraseOnTree(from, cur, /*caret_at_end=*/true);
 }
 
 bool EditCommand::hasBlockLevel(const std::vector<NodeSpec>& nodes) {
@@ -368,7 +368,7 @@ bool EditCommand::deleteSelection() {
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
     if (plan.steps.empty()) return false;
-    return commitErase(plan, "删除选区");
+    return commitErase(plan);
 }
 
 bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {

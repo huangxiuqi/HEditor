@@ -161,22 +161,9 @@ int EditCommand::controlStartingAt(FlowPos p) const {
     return idx != nullptr ? idx->startingAt(p) : -1;
 }
 
-/**
- * 退格贴着控件括号时的四种情形（从左到右的书写方向）。只用于文档模式 —— 表单模式走
- * eraseInControl，那里一条都不许越过控件边界。
- *
- * 光标在闭括号右面：控件有内容 ⇒ 光标进控件（落到内容末尾），再删掉左边那一项；空 ⇒ 删控件。
- * 光标在开括号右面：控件有内容 ⇒ 光标退到开括号左面，一个字都不删；空 ⇒ 删控件
- *   （空控件的内部就这一格，两条规则落在同一个位置上）。
- *
- * "删掉左边那一项"只有两种东西：一个字符，或者一个空控件。左边是个有内容的控件时，就按
- * 同一套规则再往里进一层 —— 嵌套不是特例，是这个循环自然走出来的（参考实现 DCWriterLite
- * 的 DocumentControler.Backspace 也是拿 while 一路进入）。选"进入"而不是"直接删掉整个
- * 内层控件"，是因为后者会把用户没打算删的内容一起带走。
- */
-bool EditCommand::eraseAtomBeside(FlowPos cur, bool left) {
+bool EditCommand::eraseAtomBeside(FlowPos cur, Direction dir) {
     if (!hasFlow() || cur < 0) return false;
-    const FlowPos f = left ? (cur - 1) : cur;
+    const FlowPos f = dir == Direction::Left ? (cur - 1) : cur;
     if (f < 0 || f >= flowIndex().size()) return false;
     const Pos p = flowIndex().posAt(f);
     const doc::Node* n = doc::findNode(doc(), p.container);
@@ -248,8 +235,9 @@ bool EditCommand::eraseAtom(NodeId id) {
     return true;
 }
 
-bool EditCommand::eraseWholeUnitBeside(FlowPos cur, bool left) {
+bool EditCommand::eraseWholeUnitBeside(FlowPos cur, Direction dir) {
     if (!hasFlow() || cur < 0) return false;
+    const bool left = dir == Direction::Left;
     // 三种相邻：左边那一块的右端就是我、右边那一块的左端就是我、光标本来就在某一块里
     //   （只剩程序化摆位能造出第三种，照样按整块处理，不给"进去删字"留门）。
     int ci = left ? controlEndingAt(cur) : controlStartingAt(cur);
@@ -313,89 +301,82 @@ void EditCommand::expandWholeUnits(FlowPos* from, FlowPos* to) const {
     }
 }
 
-EditCommand::BracketHit EditCommand::bracketBackspace(FlowPos* at) {
-    if (at == nullptr || !hasFlow() || controls().empty()) return BracketHit::None;
-    *at = -1;
-    const FlowPos cur = pos().position().flow;
-
-    const int open_before = controlStartingAt(cur - 1);
-    if (open_before >= 0) {
-        const std::optional<FlowSpan> span = controlFlowSpan(open_before);
-        if (!span.has_value()) return BracketHit::None;
-        if (controlIsEmpty(open_before) &&
-            removeControl(open_before, /*keep_content=*/false, cur)) {
-            return BracketHit::Handled;
-        }
-        // 有内容，或者空控件被结构锁挡住：两种都退到开括号左面，不删任何东西。
-        *at = span->lo;
-        return BracketHit::MoveOnly;
-    }
-
-    FlowPos p = cur;
-    for (int depth = 0; depth < 64; ++depth) {
-        const int ci = controlEndingAt(p);
-        if (ci < 0) break;
-        if (controlIsEmpty(ci)) {
-            if (removeControl(ci, /*keep_content=*/false, cur)) return BracketHit::Handled;
-            const std::optional<FlowSpan> span = controlFlowSpan(ci);
-            if (!span.has_value()) return BracketHit::None;
-            *at = span->lo;  // 删不掉（结构锁）：至少让光标退出控件，别吞掉这一下
-            return BracketHit::MoveOnly;
-        }
-        p -= 1;  // 进入控件：光标落到闭括号左面，也就是内容末尾
-    }
-    if (p == cur) return BracketHit::None;
-    *at = p;
-    return BracketHit::MoveThenErase;
+/**
+ * 光标贴着一枚空的控件边界：整枚删掉，删不掉就退到它的开括号左面。
+ *
+ * 只对空控件调用 —— 有内容时按键删的永远是内容里的一项（见 bracketErase）。
+ *   "删不掉"是结构锁（canDoStructureOp 拒绝）那一支：这一下不该落回逐字删除，否则
+ *   等于把字从一块不可编辑的内容里抠出来，光标留在原地也像"按键没反应"。
+ */
+EditCommand::BracketHit EditCommand::dismissControl(int index, FlowPos cur, FlowPos* at) {
+    const std::optional<FlowSpan> span = controlFlowSpan(index);
+    if (!span.has_value()) return BracketHit::None;
+    if (controlIsEmpty(index) && removeControl(index, /*keep_content=*/false, cur))
+        return BracketHit::Handled;
+    *at = span->lo;
+    return BracketHit::MoveOnly;
 }
 
 /**
- * 前删贴着控件括号时的四种情形，与退格左右对称。
+ * 光标贴着控件括号时的四种情形，两个方向共用一份骨架（规则见 .h）。
  *
- * 光标在开括号左面：有内容 ⇒ 光标进到开括号右面，删掉右边那一项；空 ⇒ 删掉控件。
- * 光标在闭括号左面：有内容 ⇒ 光标跳到闭括号右面（跳出控件），删掉右边那一项；空 ⇒ 删掉控件。
+ * 骨架是"先看贴着的那一格，再沿方向跨过一串括号"：退格往外走、前删往里走，走的是同一个
+ *   循环的两个方向。嵌套不是特例 —— 有内容的控件按同一套规则再进一层，这个循环自然就
+ *   走到了（参考实现 DCWriterLite 的 DocumentControler.Backspace 也是拿 while 一路进入）。
+ *   选"进入"而不是"直接删掉整个内层控件"，是因为后者会把用户没打算删的内容一起带走。
  *
- * 跳出之后右边可能又是一枚闭括号（内层控件正好是外层的最后一项），那就继续往外跳 ——
- * 括号本身没有"删掉它"这个动作，能删的永远是内容。
+ * 方向差异只有三处，都在下面显式写着：看哪一侧的边界、往哪边跨、以及退格在内容起点
+ *   只退出不删（左面就是开括号）而前删在内容末尾跳出去还要接着删（右面还有字）。
  */
-EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
+EditCommand::BracketHit EditCommand::bracketErase(Direction dir, FlowPos* at) {
     if (at == nullptr || !hasFlow() || controls().empty()) return BracketHit::None;
     *at = -1;
+    const bool left = dir == Direction::Left;
     const FlowPos cur = pos().position().flow;
 
-    // 闭括号左面：闭括号占 cur 那一格，于是这个控件的区间终点是 cur + 1。
-    int ci = controlEndingAt(cur + 1);
-    if (ci < 0) ci = controlStartingAt(cur);  // 开括号左面
-    if (ci < 0) return BracketHit::None;
-    if (controlIsEmpty(ci)) {
-        if (removeControl(ci, /*keep_content=*/false, cur)) return BracketHit::Handled;
-        const std::optional<FlowSpan> span = controlFlowSpan(ci);
-        if (!span.has_value()) return BracketHit::None;
-        *at = span->lo;
-        return BracketHit::MoveOnly;
+    // 一、光标正贴着控件边界那一格：退格看左面是不是开括号（= 内容起点），
+    //   前删先看右面是不是闭括号（= 内容末尾），退一步再看这一格是不是开括号。
+    int edge = left ? controlStartingAt(cur - 1) : controlEndingAt(cur + 1);
+    if (edge < 0 && !left) edge = controlStartingAt(cur);
+    FlowPos p = cur;
+    if (edge >= 0) {
+        const BracketHit hit = dismissControl(edge, cur, at);
+        if (hit == BracketHit::None) return BracketHit::None;
+        // 退格停在内容起点：左边就是开括号，没有字可删，只把光标退出去。
+        // 前删停在内容末尾：跳出去之后右面还有字，接着往下删。
+        if (left || hit == BracketHit::Handled) return hit;
+        p = cur + 1;
     }
 
-    FlowPos p = cur + 1;
+    // 二、沿方向跨过一串括号，找光标真正能落到的那一格。
     for (int depth = 0; depth < 64; ++depth) {
-        const int inner = controlStartingAt(p);
-        if (inner >= 0) {
-            if (controlIsEmpty(inner)) {
-                // 右边紧挨着一个空控件：删掉它（"删一个字符或空控件"里的后半句）。
-                if (removeControl(inner, /*keep_content=*/false, cur)) return BracketHit::Handled;
-                const std::optional<FlowSpan> span = controlFlowSpan(inner);
-                if (!span.has_value()) return BracketHit::None;
-                *at = span->lo;
-                return BracketHit::MoveOnly;
+        if (left) {
+            // p 是闭括号右面（= 这个控件刚结束）：有内容就进到内容末尾，空控件就删掉。
+            const int ci = controlEndingAt(p);
+            if (ci < 0) break;
+            if (controlIsEmpty(ci)) {
+                const BracketHit hit = dismissControl(ci, cur, at);
+                if (hit != BracketHit::None) return hit;
             }
-            p += 1;  // 进入右边那个控件，删它的第一个字
+            p -= 1;
             continue;
         }
-        if (controlEndingAt(p + 1) >= 0) {
-            p += 1;  // 右边是一枚闭括号：跳出去，接着往外找
+        // p 是开括号左面（= 这个控件还没开始）：有内容就进到内容起点，空控件就删掉。
+        const int ci = controlStartingAt(p);
+        if (ci >= 0) {
+            if (controlIsEmpty(ci)) {
+                const BracketHit hit = dismissControl(ci, cur, at);
+                if (hit != BracketHit::None) return hit;
+            }
+            p += 1;
             continue;
         }
-        break;
+        // p 落在一枚闭括号上：内层控件正好是外层的最后一项，跳出去接着往外找。
+        if (controlEndingAt(p + 1) < 0) break;
+        p += 1;
     }
+
+    if (p == cur) return BracketHit::None;
     *at = p;
     return BracketHit::MoveThenErase;
 }
@@ -411,14 +392,15 @@ EditCommand::BracketHit EditCommand::bracketDeleteForward(FlowPos* at) {
  * @param left true = 退格（删左边），false = 前删（删右边）
  * @return true = 删了
  */
-bool EditCommand::eraseInControl(bool left) {
+bool EditCommand::eraseInControl(Direction dir) {
+    const bool left = dir == Direction::Left;
     const FlowPos cur = pos().position().flow;
     if (const doc::EditCheck chk = doc::canEditAt(doc(), mode(), cur); !chk.allowed) {
         noteBlocked(chk);
         return false;
     }
     // 紧邻的是一枚原子就整枚删掉：原子是内容，与一个字符同类。
-    if (eraseAtomBeside(cur, left)) return true;
+    if (eraseAtomBeside(cur, dir)) return true;
 
     // 块首 / 块末：退化成合并（控件跨段时那枚段落标记落在内容里，删它是内容删除；
     //   控件之外的那一枚自然被能力表挡掉）。
@@ -440,7 +422,7 @@ bool EditCommand::eraseInControl(bool left) {
         noteBlocked(doc::BlockReason::CrossesControl);
         return false;
     }
-    return eraseOnTree(from, to, left ? "退格" : "前删", /*caret_at_end=*/left);
+    return eraseOnTree(from, to, /*caret_at_end=*/left);
 }
 
 /**
@@ -488,34 +470,35 @@ bool EditCommand::rangeWithinOneControl(FlowPos from, FlowPos to) const {
     return true;
 }
 
-bool EditCommand::backspace() {
+bool EditCommand::erase(Direction dir) {
     if (blocks().empty()) return false;
-    // 选区非空时退格是"删掉选区"，不再往前多删一个字 —— 这是最容易抄错的一条：
-    //   抄成"先折叠选区再退格"的症状是用户删掉三个字，却连带把选区前面那个字也吃了。
+    const bool left = dir == Direction::Left;
+
+    // 选区非空时只删选区，不再往同侧多删一个字 —— 这是最容易抄错的一条：抄成
+    //   "先折叠选区再删一个字"的症状是用户删掉三个字，却连带把选区前面那个字也吃了。
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
     if (plan.handled) return true;
-    if (!plan.steps.empty()) return commitErase(plan, "退格");
+    if (!plan.steps.empty()) return commitErase(plan);
     const FlowPos caret_before = pos().position().flow;
 
     // 表单模式：一次删除只能发生在光标所在控件的内容里（见 eraseInControl）。
-    //   它必须排在括号那四条规则之前 —— 那四条规则的"退到开括号左面""删掉空控件"在
-    //   文档模式里成立，在填表时却是把用户带出字段。
-    if (mode() == EditMode::Form) return eraseInControl(/*left=*/true);
+    //   它必须排在括号规则之前 —— 那四条规则的"退到开括号左面""删掉空控件"在文档模式里
+    //   成立，在填表时却是把用户带出字段。
+    if (mode() == EditMode::Form) return eraseInControl(dir);
 
     // 紧邻的是一枚原子就整枚删掉（见 eraseAtomBeside）。它排在括号规则之前：两者不会同时
-    //   成立，而"左边那一格是原子"比"光标贴在一枚括号上"更贴近屏幕上看到的那个东西。
-    if (eraseAtomBeside(caret_before, /*left=*/true)) return true;
+    //   成立，而"那一格是原子"比"光标贴在一枚括号上"更贴近屏幕上看到的那个东西。
+    if (eraseAtomBeside(caret_before, dir)) return true;
 
     // 紧邻的是一整块屏障控件就整块删（见 eraseWholeUnitBeside）。它必须排在括号规则之前：
-    //   那四条里有"光标进到内容末尾再删左边那一项"，对选择类就是"进去删字"。
-    if (eraseWholeUnitBeside(caret_before, /*left=*/true)) return true;
+    //   那四条里有"光标进到内容末尾再删那一项"，对选择类就是"进去删字"。
+    if (eraseWholeUnitBeside(caret_before, dir)) return true;
 
-    // 控件边界上的退格（四条规则见 bracketBackspace）。这一段必须排在"段首退格 = 并入
-    //   上一段"之前：控件跨段时它的闭括号落在下一段的段首，从段首那条路走会并段，
-    //   而不是按括号规则处理。
+    // 控件边界上的四条规则（见 bracketErase）。这一段必须排在"段边并段"之前：控件跨段时
+    //   它的闭括号落在下一段的段首，从段首那条路走会并段，而不是按括号规则处理。
     FlowPos at = -1;
-    const BracketHit hit = bracketBackspace(&at);
+    const BracketHit hit = bracketErase(dir, &at);
     if (hit == BracketHit::Handled) return true;
     if (hit == BracketHit::MoveOnly) {
         if (at >= 0) pos().setCaretAtFlow(at);
@@ -525,67 +508,29 @@ bool EditCommand::backspace() {
 
     const FlowPos cur = pos().position().flow;
 
-    // 块首退格 = 并入上一块（跨段编辑）。策略拒绝时返回 false，与其它被拒编辑同一口径：
-    //   宿主据此判断"没变"，光标也不会动。按括号规则搬过光标的那一下同样算变过。
-    if (pos().atBlockEdge(cur, /*at_end=*/false))
-        return mergeWithPreviousParagraph() || caret_before != pos().position().flow;
+    // 块边：退格并进上一段，前删把下一段并进来。策略拒绝时返回 false，与其它被拒编辑
+    //   同一口径：宿主据此判断"没变"，光标也不会动；按括号规则搬过光标的那一下同样算变过。
+    if (pos().atBlockEdge(cur, /*at_end=*/!left))
+        return (left ? mergeWithPreviousParagraph() : mergeWithNextParagraph()) ||
+               caret_before != pos().position().flow;
 
-    // 往回删一个簇，不是删一个码点。
-    //   e + U+0301 会被一次删掉；只删 U+0301 会留下一个孤立的组合重音。
-    const FlowPos from = pos().clusterPrevFlow(cur);
-    // 策略：整个删除区间必须落在同一个可编辑控件内。
-    // 这一条同时挡掉两个方向 —— 从控件外往里删、从控件里往外删。
-    if (const doc::EditCheck chk = policyErase(from, cur); !chk.allowed) {
+    // 一个簇，不是一个码点：e + U+0301 要一起删（只删 U+0301 会留下孤立的组合重音）。
+    const FlowPos from = left ? pos().clusterPrevFlow(cur) : cur;
+    const FlowPos to = left ? cur : pos().clusterCeilFlow(cur);
+    // 策略：整个删除区间必须落在同一个可编辑控件内 —— 这一条同时挡掉两个方向（从控件外
+    //   往里删、从控件里往外删）。
+    if (const doc::EditCheck chk = policyErase(from, to); !chk.allowed) {
         noteBlocked(chk);
         // 光标已经搬过了（例如刚按括号规则进入控件）：搬了就是变了，别让宿主跳过重绘。
         return caret_before != pos().position().flow;
     }
-    // 光标在右端：撤销时它要回到被删的那个字后面。
-    return eraseOnTree(from, cur, "退格", /*caret_at_end=*/true);
+    // 退格把光标留在右端（撤销回到被删的那个字后面），前删留在左端。
+    return eraseOnTree(from, to, /*caret_at_end=*/left);
 }
 
-bool EditCommand::deleteForward() {
-    if (blocks().empty()) return false;
-    // 与退格同一条：选区非空时只删选区，不再往后多删一个字。
-    const SelectionErase plan = planEraseSelection();
-    if (plan.blocked) return false;
-    if (plan.handled) return true;
-    if (!plan.steps.empty()) return commitErase(plan, "前删");
-    const FlowPos caret_before = pos().position().flow;
+bool EditCommand::backspace() { return erase(Direction::Left); }
 
-    // 与退格同一条：表单模式的删除不越过控件边界。
-    if (mode() == EditMode::Form) return eraseInControl(/*left=*/false);
-
-    // 与退格左右对称：右边那一格是原子就整枚删掉。
-    if (eraseAtomBeside(caret_before, /*left=*/false)) return true;
-
-    // 与退格左右对称：右边是一整块屏障控件就整块删。
-    if (eraseWholeUnitBeside(caret_before, /*left=*/false)) return true;
-
-    FlowPos at = -1;
-    const BracketHit hit = bracketDeleteForward(&at);
-    if (hit == BracketHit::Handled) return true;
-    if (hit == BracketHit::MoveOnly) {
-        if (at >= 0) pos().setCaretAtFlow(at);
-        return true;
-    }
-    if (hit == BracketHit::MoveThenErase && at >= 0) pos().setCaretAtFlow(at);
-
-    const FlowPos cur = pos().position().flow;
-
-    // 块末 Delete = 把下一块并进来（与"块首退格并入上一块"对称）。
-    if (pos().atBlockEdge(cur, /*at_end=*/true))
-        return mergeWithNextParagraph() || caret_before != pos().position().flow;
-
-    // 一个簇，不是一个码点：e + U+0301 要一起删。
-    const FlowPos to = pos().clusterCeilFlow(cur);
-    if (const doc::EditCheck chk = policyErase(cur, to); !chk.allowed) {
-        noteBlocked(chk);
-        return caret_before != pos().position().flow;
-    }
-
-    return eraseOnTree(cur, to, "前删");
-}
+bool EditCommand::deleteForward() { return erase(Direction::Right); }
 
 /**
  * 回车：在光标处把这一段拆成两段（跨段编辑）。
@@ -603,7 +548,7 @@ bool EditCommand::splitParagraph() {
     // 已经删过之后，下面任何一步被拒都得报"变过"（consumed）—— 报假会让宿主跳过
     //   重绘，症状是"选中的内容已经没了，屏幕上还留着"。
     const bool consumed = !plan.steps.empty();
-    if (consumed && !commitErase(plan, "分段")) return false;
+    if (consumed && !commitErase(plan)) return false;
     const FlowPos at_flow = pos().snapFlowToCluster(pos().position().flow);
     if (at_flow < 0) {
         noteBlocked(doc::BlockReason::OutOfRange);
@@ -754,7 +699,7 @@ bool EditCommand::mergeWithPreviousParagraph() {
     //   而退格在选区非空时只删选区（见 backspace），这条必须跟着一致。
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
-    if (!plan.steps.empty()) return commitErase(plan, "合并");
+    if (!plan.steps.empty()) return commitErase(plan);
     const int block = pos().caretBlock();
     if (block <= 0 || block >= static_cast<int>(blocks().size())) return false;
     // 只有光标确实在块首才合并（否则退格该删的是前一个簇）。
@@ -767,7 +712,7 @@ bool EditCommand::mergeWithNextParagraph() {
     // 同上：选区非空时只删选区。
     const SelectionErase plan = planEraseSelection();
     if (plan.blocked) return false;
-    if (!plan.steps.empty()) return commitErase(plan, "合并");
+    if (!plan.steps.empty()) return commitErase(plan);
     const int block = pos().caretBlock();
     if (block < 0 || block + 1 >= static_cast<int>(blocks().size())) return false;
     if (!pos().atBlockEdge(pos().position().flow, /*at_end=*/true)) return false;
