@@ -660,25 +660,21 @@ int EditorEngine::dragKindAt(FlowPos p, int side, const ImageHit& ih) const {
 /**
  * 把当前文字选区搬到点上。目标位置按命中折出来的流位置算 —— 与落光标同一把尺子。
  */
-bool EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
-    if (!impl_->session_.has_value()) return false;
-    if (!impl_->edit_session_.caret.hasSelection()) return false;
+EditOutcome EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
+    if (!impl_->session_.has_value()) return {};
+    if (!impl_->edit_session_.caret.hasSelection()) return {};
     // clamp：拖到页外也要能落，否则"拖着往外一推就取消"。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
-    if (!hit.ok) return false;
+    if (!hit.ok) return {};
     const FlowPos dest = hit.pos;
     const Range sel = impl_->edit_session_.caret.selection();
     const doc::ClipCapture cap =
         doc::captureRange(impl_->session_->doc(), flowVisibility(), sel.begin(), sel.end());
-    if (!cap.ok || cap.nodes.empty()) return false;
-    return impl_->edit_session_.edit.moveRange(cap.lo, cap.hi, dest, cap.nodes);
-}
-
-bool EditorEngine::moveSelectionToPtAndRender(float x_pt_doc, float y_pt_doc) {
-    if (!moveSelectionToPt(x_pt_doc, y_pt_doc)) return false;
+    if (!cap.ok || cap.nodes.empty()) return {};
+    if (!impl_->edit_session_.edit.moveRange(cap.lo, cap.hi, dest, cap.nodes)) return {};
+    // 搬动的是内容，不是位置：整篇可能换页，重排之后再画。
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 /**

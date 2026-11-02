@@ -492,7 +492,7 @@ public:
      *
      * @return true = 选好了
      */
-    bool selectAll();
+    EditOutcome selectAll();
 
     /**
      * 整格选区：按"段号"选它所在的那一格（渲染整格铺满，删除逐格清空）。
@@ -505,33 +505,55 @@ public:
      * @param flow 这一格里的任一个位置
      * @return true = 选好了
      */
-    bool selectCellAtFlow(FlowPos flow);
+    EditOutcome selectCellAtFlow(FlowPos flow);
 
     /**
-     * 双击选词并重画。
+     * 程序化设选区（宿主恢复、探针摆位）。两端各自夹到文档流的合法范围内。
+     * 传空区间就等于定位。
+     *
+     * 这里不做端点规范化（外扩到控件边界）：那是"要取出片段"时才需要的性质
+     * （见 range.h 的 normalizeRange），而拖选出来的端点本来就该停在用户指的地方。
+     *
+     * @param r 选区（一对流位置）
+     * @return true = 摆好了
+     */
+    EditOutcome setSelection(Range r);
+
+    /**
+     * 按一对 Position 设选区。
+     *
+     * 与收 Range 的那条只差坐标类型：Range 里没有行别，折行处的焦点端会被画成上一行。
+     *
+     * @param s 选区
+     * @return true = 摆好了
+     */
+    EditOutcome setSelectionPositions(const TextSelection& s);
+
+    /**
+     * 双击选词。
      *
      * @param x_pt_doc 文档横坐标（磅）
      * @param y_pt_doc 文档纵坐标（磅）
      * @return true = 选中了一个非空区间
      */
-    bool selectWordAtPtAndRender(float x_pt_doc, float y_pt_doc);
+    EditOutcome selectWordAtPt(float x_pt_doc, float y_pt_doc);
 
     /**
-     * 三击选段并重画。
+     * 三击选段。
      *
      * @param x_pt_doc 文档横坐标（磅）
      * @param y_pt_doc 文档纵坐标（磅）
      * @return true = 选中了
      */
-    bool selectParaAtPtAndRender(float x_pt_doc, float y_pt_doc);
+    EditOutcome selectParaAtPt(float x_pt_doc, float y_pt_doc);
 
     /**
-     * 搬选区 + 重排 + 呈现。
+     * 把文字选区搬到点上。
      * @param x_pt_doc 文档横坐标（磅）
      * @param y_pt_doc 文档纵坐标（磅）
      * @return true = 搬了
      */
-    bool moveSelectionToPtAndRender(float x_pt_doc, float y_pt_doc);
+    EditOutcome moveSelectionToPt(float x_pt_doc, float y_pt_doc);
 
     /**
      * 把一张图片搬到落点上（同样一次事务）。
@@ -676,7 +698,7 @@ public:
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretVertical(int dir, bool extend = false);
+    EditOutcome moveCaretVertical(int dir, bool extend = false);
 
     /**
      * 光标闪不闪的开关。关掉之后导出图里没有光标，页像素本身不受影响。
@@ -722,13 +744,13 @@ public:
     EditOutcome mergeWithNextParagraph();
 
     /**
-     * 按簇移动 + 收尾重绘。
+     * 按簇移动。
      *
      * @param dcp 走几个字（负 = 向前）
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretAndRender(int dcp, bool extend = false);
+    EditOutcome moveCaretBy(int dcp, bool extend = false);
 
     /**
      * Home / End：到行首 / 行尾。
@@ -738,73 +760,31 @@ public:
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretToLineStartAndRender(bool extend = false);
+    EditOutcome moveCaretToLineStart(bool extend = false);
 
     /**
-     * 到行尾 + 收尾重绘。
+     * 到行尾。
      *
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretToLineEndAndRender(bool extend = false);
+    EditOutcome moveCaretToLineEnd(bool extend = false);
 
     /**
-     * 到文档首 + 收尾重绘。
+     * 到文档首。
      *
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretToDocStartAndRender(bool extend = false);
+    EditOutcome moveCaretToDocStart(bool extend = false);
 
     /**
-     * 到文档末 + 收尾重绘。
+     * 到文档末。
      *
      * @param extend true = 扩展选区（锚点不动）
      * @return true = 位置变了
      */
-    bool moveCaretToDocEndAndRender(bool extend = false);
-
-    /**
-     * 上下移动 + 收尾重绘。
-     *
-     * @param dir 方向（负 = 向上 / 向左）
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretVerticalAndRender(int dir, bool extend = false);
-
-    /**
-     * 全选 + 收尾重绘。
-     *
-     * @return true = 选好了
-     */
-    bool selectAllAndRender();
-
-    /**
-     * 设选区 + 收尾重绘。
-     *
-     * @param r 选区（一对流位置）
-     * @return true = 摆好了
-     */
-    bool setSelectionAndRender(Range r);
-
-    /**
-     * 按一对 Position 设选区 + 收尾重绘。
-     *
-     * 与收 Range 的那条只差坐标类型：Range 里没有行别，折行处的焦点端会被画成上一行。
-     *
-     * @param s 选区
-     * @return true = 摆好了
-     */
-    bool setSelectionAndRender(const TextSelection& s);
-
-    /**
-     * 选整格 + 收尾重绘。
-     *
-     * @param flow 格内任意一个流位置（落在哪一格就选哪一格）
-     * @return true = 选好了
-     */
-    bool selectCellAtFlowAndRender(FlowPos flow);
+    EditOutcome moveCaretToDocEnd(bool extend = false);
 
     /**
      * 控件集合（只读）。表单控件是文档流里的区间标注，不是矩形（模型见 core/doc/control.h）。
@@ -1803,7 +1783,7 @@ public:
      * @param y_pt_doc 文档坐标 y（磅）
      * @return true = 选好了（点不在表格里为 false）
      */
-    bool selectCellAtPt(float x_pt_doc, float y_pt_doc);
+    EditOutcome selectCellAtPt(float x_pt_doc, float y_pt_doc);
 
     /**
      * 窗口的横向像素：与页同宽（页在窗口里只纵向排列）。
@@ -1993,56 +1973,9 @@ private:
      */
     TextSelection selectionPositions() const;
 
-    /**
-     * 按一对 Position 摆选区。
-     * @param s 选区
-     * @returns true = 摆位成功
-     */
-    bool setSelectionPositions(const TextSelection& s);
 
-    /**
-     * 程序化设选区（宿主恢复、探针摆位）。两端各自夹到文档流的合法范围内。
-     * 传空区间就等于定位。
-     *
-     * 这里不做端点规范化（外扩到控件边界）：那是"要取出片段"时才需要的性质
-     * （见 range.h 的 normalizeRange），而拖选出来的端点本来就该停在用户指的地方。
-     *
-     * @param r 选区（一对流位置）
-     * @return true = 摆好了
-     */
-    bool setSelection(Range r);
 
-    /**
-     * 双击选词：按落点所在字符的类别向两侧扩边（空白、字母数字、汉字、标点各成一类）。
-     *
-     * 没有分词器，连续汉字整串选中 —— 这是对"词"最接近的近似，也符合病历里
-     * "双击挑一个术语"的实际用法；英文按字母数字串，标点按连续同类。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 选中了一个非空区间
-     */
-    bool selectWordAtPt(float x_pt_doc, float y_pt_doc);
 
-    /**
-     * 三击选段：表格外选整段内容，表格内退化成选整格（与 Word 的三击一致）。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 选中了；空段落返回假（没有可选内容，宿主按落光标处理）
-     */
-    bool selectParaAtPt(float x_pt_doc, float y_pt_doc);
-
-    /**
-     * 把当前文字选区搬到这个点上（一次事务：删除 + 插入，撤销只一步）。
-     *
-     * 目标落在选区内部、或选区含块级元素（表格）时拒绝 —— 整表插进段落中间没有语义。
-     *
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @return true = 搬了
-     */
-    bool moveSelectionToPt(float x_pt_doc, float y_pt_doc);
 
     /**
      * 反算一张图相对锚段第一行行顶与内容区左边的偏移（行内 -> 浮动时用）。
@@ -2163,53 +2096,10 @@ private:
      */
     int caretSide() const;
 
-    /**
-     * 按"用户感知字符"（簇）移动。dcp > 0 向后、< 0 向前。
-     * 返回 true 表示光标真的动了（没动就别重绘）。
-     *
-     * extend 为真时锚点不动：Shift+方向 是从锚点那一端继续扩展，而不是每次重新起头。
-     * 锚点不需要"进入扩展态"这样一个额外状态 —— 第一次按 Shift 时它自然就是那时的
-     * 光标位置（此前所有非扩展移动都把两端收到一起）。
-     *
-     * @param dcp 走几个字（负 = 向前）
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretBy(int dcp, bool extend = false);
 
-    /**
-     * 到行首/行尾，不是段首/段尾 —— 这才是 Home/End 该有的语义。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToLineStart(bool extend = false);
 
-    /**
-     * 到所在行的行尾（End 的语义，不是段尾）。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToLineEnd(bool extend = false);
 
-    /**
-     * 到文档首 / 文档末（Ctrl+Home / Ctrl+End）。
-     *
-     * 与行首行尾分开：段与行是两个概念，而"整篇的开头"还要再退过节点边界。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToDocStart(bool extend = false);
 
-    /**
-     * 到文档末（Ctrl+End）。落点用流位置给，段末那个位置不会翻到下一段去。
-     *
-     * @param extend true = 扩展选区（锚点不动）
-     * @return true = 位置变了
-     */
-    bool moveCaretToDocEnd(bool extend = false);
 
     /**
      * 撤销栈里还有几步。宿主用它做禁用态，判据用它验"一次拖拽只留一步"。

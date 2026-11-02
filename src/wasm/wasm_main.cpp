@@ -469,58 +469,54 @@ bool deleteForwardText() { return finish(g_engine.deleteForward()); }
 bool splitParagraph() { return finish(g_engine.splitParagraph()); }
 bool mergeWithPreviousParagraph() { return finish(g_engine.mergeWithPreviousParagraph()); }
 bool mergeWithNextParagraph() { return finish(g_engine.mergeWithNextParagraph()); }
-bool moveCaret(int dcp, bool extend) { return g_engine.moveCaretAndRender(dcp, extend); }
-bool caretToLineStart(bool extend) { return g_engine.moveCaretToLineStartAndRender(extend); }
-bool caretToLineEnd(bool extend) { return g_engine.moveCaretToLineEndAndRender(extend); }
+bool moveCaret(int dcp, bool extend) { return finish(g_engine.moveCaretBy(dcp, extend)); }
+bool caretToLineStart(bool extend) { return finish(g_engine.moveCaretToLineStart(extend)); }
+bool caretToLineEnd(bool extend) { return finish(g_engine.moveCaretToLineEnd(extend)); }
 /**
  * 到文档首 / 末（Ctrl+Home / Ctrl+End）。
  */
-bool caretToDocStart(bool extend) { return g_engine.moveCaretToDocStartAndRender(extend); }
-bool caretToDocEnd(bool extend) { return g_engine.moveCaretToDocEndAndRender(extend); }
+bool caretToDocStart(bool extend) { return finish(g_engine.moveCaretToDocStart(extend)); }
+bool caretToDocEnd(bool extend) { return finish(g_engine.moveCaretToDocEnd(extend)); }
 /**
  * 上下键：dir < 0 向上、> 0 向下。列位沿行内轴保持（跨短行不丢列）。
  */
 bool moveCaretVertical(int dir, bool extend) {
-    return g_engine.moveCaretVerticalAndRender(dir, extend);
+    return finish(g_engine.moveCaretVertical(dir, extend));
 }
 /**
  * 选区三个入口。两端是全局流位置，不是段内偏移 —— 与事务里那两份选区快照
  * 同一个坐标系，所以探针拿到的数与模型层的 Range 是同一把尺子。
  */
-bool selectAll() { return g_engine.selectAllAndRender(); }
+bool selectAll() { return finish(g_engine.selectAll()); }
 
 /**
  * 整格选区。段号来自 hitTest 的 cellPara 字段 —— 宿主原样搬回来，不自己算几何。
  * 与 setSelection 的区别只在粒度：它是"单元格选区"，渲染铺满整格（含内边距与显式行高）。
  */
-bool selectCellAtFlow(int flow) { return g_engine.selectCellAtFlowAndRender(flow); }
+bool selectCellAtFlow(int flow) { return finish(g_engine.selectCellAtFlow(flow)); }
 
 /**
  * 按点选整格（三击）。点用文档坐标（磅），与 hitTest 同一个坐标系。
  * 点在表格之外返回 false，宿主据此退回落光标。
  */
-bool cellSelectAt(float x_pt, float y_pt) {
-    if (!g_engine.selectCellAtPt(x_pt, y_pt)) return false;
-    g_engine.repaint();
-    return true;
-}
+bool cellSelectAt(float x_pt, float y_pt) { return finish(g_engine.selectCellAtPt(x_pt, y_pt)); }
 
 /**
  * 双击选词。点用文档坐标（磅），与 hitTest 同一个坐标系。
  * 落点不在正文上、或那一段是空的时返回 false，宿主据此退回落光标。
  */
-bool selectWordAt(float x_pt, float y_pt) { return g_engine.selectWordAtPtAndRender(x_pt, y_pt); }
+bool selectWordAt(float x_pt, float y_pt) { return finish(g_engine.selectWordAtPt(x_pt, y_pt)); }
 
 /**
  * 三击选段（表格内退化成选整格）。返回 false 表示没得选，宿主退回落光标。
  */
-bool selectParaAt(float x_pt, float y_pt) { return g_engine.selectParaAtPtAndRender(x_pt, y_pt); }
+bool selectParaAt(float x_pt, float y_pt) { return finish(g_engine.selectParaAtPt(x_pt, y_pt)); }
 
 /**
  * 把当前选区搬到点上（一次事务，撤销一步）。
  */
 bool moveSelectionTo(float x_pt, float y_pt) {
-    return g_engine.moveSelectionToPtAndRender(x_pt, y_pt);
+    return finish(g_engine.moveSelectionToPt(x_pt, y_pt));
 }
 
 /**
@@ -554,7 +550,7 @@ bool select(int anchor, int focus, int affinity) {
     s.anchor.flow = static_cast<FlowPos>(anchor);
     s.focus.flow = static_cast<FlowPos>(focus);
     s.focus.affinity = affinity;
-    return g_engine.setSelectionAndRender(s);
+    return finish(g_engine.setSelectionPositions(s));
 }
 bool clearSelection() {
     g_engine.clearSelection();

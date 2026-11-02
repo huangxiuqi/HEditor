@@ -1186,14 +1186,16 @@ TextSelection EditorEngine::selectionPositions() const {
     return impl_->edit_session_.caret.selectionPositions();
 }
 
-bool EditorEngine::setSelectionPositions(const TextSelection& s) {
+EditOutcome EditorEngine::setSelectionPositions(const TextSelection& s) {
     impl_->image_sel_ = kInvalidNodeId;
-    return impl_->edit_session_.caret.setSelectionPositions(s);
+    if (!impl_->edit_session_.caret.setSelectionPositions(s)) return {};
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::setSelection(Range r) {
+EditOutcome EditorEngine::setSelection(Range r) {
     impl_->image_sel_ = kInvalidNodeId;
-    return impl_->edit_session_.caret.setSelection(r);
+    if (!impl_->edit_session_.caret.setSelection(r)) return {};
+    return {true, Present::Repaint, {}};
 }
 
 void EditorEngine::clearSelection() {
@@ -1201,9 +1203,10 @@ void EditorEngine::clearSelection() {
     impl_->edit_session_.caret.clearSelection();
 }
 
-bool EditorEngine::selectAll() {
+EditOutcome EditorEngine::selectAll() {
     impl_->image_sel_ = kInvalidNodeId;
-    return impl_->edit_session_.caret.selectAll();
+    if (!impl_->edit_session_.caret.selectAll()) return {};
+    return {true, Present::Repaint, {}};
 }
 
 /**
@@ -1212,31 +1215,32 @@ bool EditorEngine::selectAll() {
  * 格的身份是它占的块区间（块号是数组下标），不是流区间 —— 空格的内容长度为 0，
  * 流区间退化成一个点，与下一格的第一段共用同一个流位置（见 CaretResolver::CellBlocks）。
  */
-bool EditorEngine::selectCellAtFlow(FlowPos flow) {
-    if (!impl_->loaded_ || !impl_->flow_.has_value()) return false;
+EditOutcome EditorEngine::selectCellAtFlow(FlowPos flow) {
+    if (!impl_->loaded_ || !impl_->flow_.has_value()) return {};
     const int para = impl_->edit_session_.caret.blockForFlow(flow);
     const LayoutTable* ta = nullptr;
     const LayoutCell* c = layoutCellAt(para, &ta);
-    if (c == nullptr || ta == nullptr || c->block_count <= 0) return false;
+    if (c == nullptr || ta == nullptr || c->block_count <= 0) return {};
     const int first = c->first_block;
     const int last_b = first + c->block_count - 1;
     if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_flow.size()) ||
         last_b >= static_cast<int>(impl_->projection_.block_flow_span.size()))
-        return false;
+        return {};
     // 插入点钉在这一格的末尾（整格选区的光标不跟鼠标走）。
     const FlowPos prev_lo = impl_->projection_.block_flow[static_cast<size_t>(first)];
     const FlowPos caret_flow = impl_->projection_.block_flow[static_cast<size_t>(last_b)] +
                                impl_->projection_.block_flow_span[static_cast<size_t>(last_b)];
     // 离散动作（单击边距带、三击）要把两端也落到这一格上：拖选那条路不能这么做
     //   （锚点要留着，往回拖才退得回文字选区），所以吸附由这里做而不是 setCellRange。
-    if (!impl_->edit_session_.caret.setSelection(Range{prev_lo, caret_flow})) return false;
+    if (!impl_->edit_session_.caret.setSelection(Range{prev_lo, caret_flow})) return {};
     CellRange range;
     range.table = ta->handle;
     range.r0 = range.r1 = c->row;
     range.c0 = range.c1 = c->cell;
     range.focus_row = c->row;
     range.focus_cell = c->cell;
-    return impl_->edit_session_.caret.setCellRange(range, cellIndex());
+    if (!impl_->edit_session_.caret.setCellRange(range, cellIndex())) return {};
+    return {true, Present::Repaint, {}};
 }
 
 doc::EditCheck EditorEngine::policyAtFlow(FlowPos f) const {
@@ -1418,63 +1422,67 @@ bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
     return target != before;
 }
 
-bool EditorEngine::moveCaretBy(int dcp, bool extend) {
+EditOutcome EditorEngine::moveCaretBy(int dcp, bool extend) {
     // 移动本身在解析器里；"换占位集合要重排"归引擎 —— 聚焦档下显示哪些括号由光标位置定。
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretBy(dcp, extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretBy(dcp, extend)) return {};
     // 扩展选区不受落点限制（选区可以盖住只读区），单步移动要收进可插入位置。
     const bool moved = extend ? true : confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
-    return moved;
+    if (!moved) return {};
+    // 呈现方式是 Repaint，不是 RepaintAfterEdit：移动光标不是编辑，光标该继续按自己的
+    //   相位闪。强行点亮会让"按着方向键"时看不出闪烁，而单测里"隐藏相位写入量更小"
+    //   那条断言量的正是这条路径。
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::moveCaretToLineStart(bool extend) {
+EditOutcome EditorEngine::moveCaretToLineStart(bool extend) {
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretToLineStart(extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretToLineStart(extend)) return {};
     if (!extend) confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
     // 行首/行尾是 (偏移, 侧别) 投影出来的，投影要吸附簇 ⇒ 重排换了簇表就得再投影一次。
     impl_->edit_session_.caret.reprojectCaret(extend);
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::moveCaretToLineEnd(bool extend) {
+EditOutcome EditorEngine::moveCaretToLineEnd(bool extend) {
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretToLineEnd(extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretToLineEnd(extend)) return {};
     if (!extend) confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
     impl_->edit_session_.caret.reprojectCaret(extend);
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::moveCaretToDocStart(bool extend) {
+EditOutcome EditorEngine::moveCaretToDocStart(bool extend) {
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretToDocStart(extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretToDocStart(extend)) return {};
     if (!extend) confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::moveCaretToDocEnd(bool extend) {
+EditOutcome EditorEngine::moveCaretToDocEnd(bool extend) {
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretToDocEnd(extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretToDocEnd(extend)) return {};
     if (!extend) confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::moveCaretVertical(int dir, bool extend) {
+EditOutcome EditorEngine::moveCaretVertical(int dir, bool extend) {
     const int plan_before = bracketPlanId();
     const FlowPos before = caretFlowPos();
-    if (!impl_->edit_session_.caret.moveCaretVertical(dir, extend)) return false;
+    if (!impl_->edit_session_.caret.moveCaretVertical(dir, extend)) return {};
     if (!extend) confineCaret(before);
     relayoutIfBracketPlanChanged(plan_before);
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
 void EditorEngine::showCaret(bool on) { impl_->edit_session_.caret_visible = on; }
@@ -1713,75 +1721,15 @@ bool EditorEngine::tabCaretAndRender(bool backward) {
     return true;
 }
 
-bool EditorEngine::moveCaretAndRender(int dcp, bool extend) {
-    if (!moveCaretBy(dcp, extend)) return false;
-    // 光标移动不重排 —— 这就是增量的意义：
-    //   页位图一个字都没变，只需要把两个小矩形标脏。
-    //
-    // 这里用裸 repaint()，刻意不把光标拉成可见（repaintAfterEdit 才会）。
-    //   理由：移动光标不是编辑，光标该继续按自己的相位闪；把它强行点亮会让
-    //   "按着方向键"时看不出闪烁。而"隐藏相位 + 宿主补救一次 present"这条
-    //   双 present 路径是安全的 —— 页脏矩形累积到宿主读走为止，第二次的矩形
-    //   挤不掉第一次的账（见 takePendingRectsJson 的注释、单测 [12]）。
-    //   顺带一条：单测里"光标隐藏时写入量更小（只擦不画）"这条断言，
-    //   量的正是这条路径 —— 把它改成 repaintAfterEdit 会让它失去意义。
-    repaint();
-    return true;
-}
 
-bool EditorEngine::moveCaretToLineStartAndRender(bool extend) {
-    if (!moveCaretToLineStart(extend)) return false;
-    repaint();  // 不重排 —— 和 moveCaretAndRender 同一条增量路径（也不点亮光标，同上）
-    return true;
-}
 
-bool EditorEngine::moveCaretToLineEndAndRender(bool extend) {
-    if (!moveCaretToLineEnd(extend)) return false;
-    repaint();  // 同 moveCaretAndRender：不重排、不点亮光标
-    return true;
-}
 
-bool EditorEngine::moveCaretToDocStartAndRender(bool extend) {
-    if (!moveCaretToDocStart(extend)) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::moveCaretToDocEndAndRender(bool extend) {
-    if (!moveCaretToDocEnd(extend)) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::moveCaretVerticalAndRender(int dir, bool extend) {
-    if (!moveCaretVertical(dir, extend)) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::selectAllAndRender() {
-    if (!selectAll()) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::setSelectionAndRender(Range r) {
-    if (!setSelection(r)) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::setSelectionAndRender(const TextSelection& s) {
-    if (!setSelectionPositions(s)) return false;
-    repaint();
-    return true;
-}
 
-bool EditorEngine::selectCellAtFlowAndRender(FlowPos flow) {
-    if (!selectCellAtFlow(flow)) return false;
-    repaint();
-    return true;
-}
 
 /**
  * 整格内容的流区间。嵌套表格取最短的那一格 = 最内层（见头文件）。
@@ -1917,9 +1865,9 @@ std::optional<FlowSpan> EditorEngine::cellFlowRangeOf(const LayoutCell& c) const
  * 与 hitTestPt 的 out_cell 分开：那一对是"单击落在边距带上"这个手势的判据（点字上不该
  * 变成整格），三击则明确是"我要这一格"，点在哪都成立。
  */
-bool EditorEngine::selectCellAtPt(float x_pt_doc, float y_pt_doc) {
+EditOutcome EditorEngine::selectCellAtPt(float x_pt_doc, float y_pt_doc) {
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
-    if (!hit.ok) return false;
+    if (!hit.ok) return {};
     return selectCellAtFlow(hit.pos);
 }
 
@@ -1950,16 +1898,16 @@ int wordClassOf(uint32_t cp) {
 /**
  * 双击选词。落点落在两个字之间时取右边那个字 —— 点在某个字的右半边时命中的正是它。
  */
-bool EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
-    if (!impl_->loaded_ || impl_->layout_service_.layout.lines.empty()) return false;
+EditOutcome EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
+    if (!impl_->loaded_ || impl_->layout_service_.layout.lines.empty()) return {};
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
-    if (!hit.ok) return false;
+    if (!hit.ok) return {};
     const int block = impl_->edit_session_.caret.blockForFlow(hit.pos);
     const std::vector<BlockSpec>& bs = blocks();
-    if (block < 0 || block >= static_cast<int>(bs.size())) return false;
+    if (block < 0 || block >= static_cast<int>(bs.size())) return {};
     const doc::Text& cps = bs[static_cast<size_t>(block)].cp_text;
     const size_t n = cps.size();
-    if (n == 0) return false;
+    if (n == 0) return {};
     const int at_cp = impl_->edit_session_.caret.cpAtFlow(hit.pos);
     const size_t i = (at_cp < static_cast<int>(n)) ? static_cast<size_t>(at_cp) : n - 1;
     const int cls = wordClassOf(cps[i]);
@@ -1969,38 +1917,27 @@ bool EditorEngine::selectWordAtPt(float x_pt_doc, float y_pt_doc) {
     while (b < n && wordClassOf(cps[b]) == cls) ++b;
     const FlowPos lo = impl_->edit_session_.caret.flowInBlock(block, a, 0);
     const FlowPos hi = impl_->edit_session_.caret.flowInBlock(block, b, 0);
-    if (hi <= lo) return false;
+    if (hi <= lo) return {};
     return setSelection(Range{lo, hi});
-}
-
-bool EditorEngine::selectWordAtPtAndRender(float x_pt_doc, float y_pt_doc) {
-    if (!selectWordAtPt(x_pt_doc, y_pt_doc)) return false;
-    repaint();
-    return true;
 }
 
 /**
  * 三击选段。表格里优先整格：三击在格内表达的是"我要这一格"，与 Word 同。
  */
-bool EditorEngine::selectParaAtPt(float x_pt_doc, float y_pt_doc) {
-    if (!impl_->loaded_ || impl_->layout_service_.layout.lines.empty()) return false;
+EditOutcome EditorEngine::selectParaAtPt(float x_pt_doc, float y_pt_doc) {
+    if (!impl_->loaded_ || impl_->layout_service_.layout.lines.empty()) return {};
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
-    if (!hit.ok) return false;
-    if (selectCellAtFlow(hit.pos)) return true;
+    if (!hit.ok) return {};
+    // 点在表格里就是选整格：三击的粒度到格为止，不跨格选段。
+    if (selectCellAtFlow(hit.pos)) return {true, Present::Repaint, {}};
     const int block = impl_->edit_session_.caret.blockForFlow(hit.pos);
     const std::vector<BlockSpec>& bs = blocks();
-    if (block < 0 || block >= static_cast<int>(bs.size())) return false;
+    if (block < 0 || block >= static_cast<int>(bs.size())) return {};
     const size_t n = bs[static_cast<size_t>(block)].cp_text.size();
     const FlowPos lo = impl_->edit_session_.caret.flowInBlock(block, 0, 0);
     const FlowPos hi = impl_->edit_session_.caret.flowInBlock(block, n, 0);
-    if (hi <= lo) return false;
+    if (hi <= lo) return {};
     return setSelection(Range{lo, hi});
-}
-
-bool EditorEngine::selectParaAtPtAndRender(float x_pt_doc, float y_pt_doc) {
-    if (!selectParaAtPt(x_pt_doc, y_pt_doc)) return false;
-    repaint();
-    return true;
 }
 
 /**
