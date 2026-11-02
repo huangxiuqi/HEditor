@@ -370,6 +370,102 @@ Point clampFloatBoxToTextArea(const PageMetrics& page, Size box, Point at) {
 }
 
 /**
+ * 块轴坐标的六个换算方向。
+ *
+ * 分页下块轴是"页号 + 页内 y"两截，连页下是整篇累加的绝对 y，两套不能合成一套：合成之后
+ * 第二页起的后缀会被拽回条带顶。六件事原本是排版函数里的六个 lambda，各自捕获同一批
+ * 局部变量；收成值类型之后，"有哪几个方向"只有一处说了算，调用点也不必自己记住该不该
+ * 加页高。
+ *
+ * 游标 y 在分页下是页内坐标、在连页下是绝对坐标；flow 位置恒为绝对块轴坐标。
+ */
+class BlockAxis {
+public:
+
+    /**
+     * @param page 页度量（页高、页间隙、上边距与连页开关）
+     */
+    explicit BlockAxis(const PageMetrics& page)
+        : top_pt_(page.margins.top),
+          stride_pt_(page.continuous ? page.slabHeightPt() : page.height_pt),
+          continuous_(page.continuous) {}
+
+    /**
+     * 排版游标 -> 页号。分页下页号由排版循环决定（游标只在页内走），连页下按条带切。
+     * @param y 游标 y
+     * @param page_now 分页下的当前页号
+     * @returns 页号
+     */
+    int pageOfCursor(float y, int page_now) const {
+        return continuous_ ? static_cast<int>(std::floor(y / stride_pt_)) : page_now;
+    }
+
+    /**
+     * 游标 y -> 写进行盒的页内 y。分页下恒等，连页下减去条带偏移。
+     * @param page 页号
+     * @param y 游标 y
+     * @returns 页内 y（磅）
+     */
+    float localY(int page, float y) const {
+        return continuous_ ? y - static_cast<float>(page) * stride_pt_ : y;
+    }
+
+    /**
+     * 游标是不是正好落在版心顶上（页首不叠加段前距）。
+     * @param inside_cell 这一段是否在表格里
+     * @param page 页号
+     * @param y 游标 y
+     * @returns true = 版心顶
+     */
+    bool atPageTop(bool inside_cell, int page, float y) const {
+        return !continuous_ && !inside_cell && page > 0 && y <= top_pt_ + 0.01f;
+    }
+
+    /**
+     * (页号, 页内 y) -> 块轴绝对 y。浮动框与排除带记在这一套里。
+     * @param page 页号
+     * @param y 页内 y（连页下本就是绝对 y）
+     * @returns 块轴绝对 y
+     */
+    float flowY(int page, float y) const {
+        return continuous_ ? y : static_cast<float>(page) * stride_pt_ + y;
+    }
+
+    /**
+     * 块轴绝对 y -> 页号。
+     * @param flow_y 块轴绝对 y
+     * @param page_now 步距退化（页度量不合法）时的当前页号
+     * @returns 页号（不小于 0）
+     */
+    int flowPage(float flow_y, int page_now) const {
+        if (!(stride_pt_ > 0.0f)) return page_now;
+        return std::max(0, static_cast<int>(std::floor(flow_y / stride_pt_)));
+    }
+
+    /**
+     * 块轴绝对 y -> 页内 y。
+     * @param page 页号
+     * @param flow_y 块轴绝对 y
+     * @returns 页内 y（磅）
+     */
+    float flowLocal(int page, float flow_y) const {
+        return flow_y - static_cast<float>(page) * stride_pt_;
+    }
+
+    /**
+     * 一页在块轴上占多高：分页是页高，连页是条带高（页高 + 页间隙）。
+     * @returns 步距（磅）
+     */
+    float stride() const { return stride_pt_; }
+
+private:
+
+    float top_pt_ = 0.0f;
+    float stride_pt_ = 0.0f;
+    bool continuous_ = false;
+};
+
+/**
  * 全量排版：从第 0 段排到末尾，不使用缓存（对照路径与基准）。
  */
 LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
@@ -428,30 +524,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
     //   在排版层就定下来了 —— 绘制、光标、选区、命中测试读的都是同一个页号。
     const bool cont = page.continuous;
     const float slab = page.slabHeightPt();
-    // 块轴位置 -> 页号。分页下就是循环里那个页号（排版自己决定翻页），
-    //   连页下由位置现算（没有翻页这回事）。
-    auto slabOfY = [&](float y) -> int {
-        if (!cont) return page_index;
-        return static_cast<int>(std::floor(y / slab));
-    };
-    // 块轴位置 -> 页内位置。分页下是恒等（cursor_y 本来就是页内坐标），
-    //   连页下要减掉条带偏移。凡是"写进 LineBox / PlacedGlyph 的 y"都必须过它 ——
-    //   漏一处就是那一处按绝对坐标落进帧里（跨条带时整体错位一条带）。
-    auto locY = [&](int pg, float y) -> float {
-        if (!cont) return y;
-        return y - static_cast<float>(pg) * slab;
-    };
-    /**
-     * 这一段的段首是不是正好落在版心顶上。Word 在页顶不叠加段前距 —— 页首那截空白
-     * 属于页边距，不属于段落；正文第一段（第 0 页）与格内照常让出。
-     * @param inside_cell 这一段是否在表格里
-     * @param pg 当前页号
-     * @param y 块轴位置
-     * @return true = 版心顶，段前距不加
-     */
-    auto atPageTop = [&](bool inside_cell, int pg, float y) -> bool {
-        return !cont && !inside_cell && pg > 0 && y <= cy + 0.01f;
-    };
+    // 六个块轴换算方向都走它：页号与页内 y 不在这里手算（见 BlockAxis）。
+    const BlockAxis axis(page);
 
     // 取出一段的纯整形结果（优先命中段级缓存）；整形与缓存逻辑在同文件的
     // shapeBlockShaping。pi 是出参，提前返回的路径同样要写好统计值。
@@ -516,41 +590,6 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
     //   定，段后距是段与段之间的距离，最后一段后面没有下一段可让。
     float last_space_after = 0.0f;
 
-    /**
-     * 块轴纵坐标：分页下 = 页号 x 页高 + 页内 y，连页下就是那个绝对 y。
-     *
-     * 浮动框必须记在这一套里而不是页内：它可能横跨两条带（连页）或跨页（分页），
-     *   而"这一行落不落在框上"是一句纵向区间比较 —— 记成页内坐标就得多判页号，
-     *   漏一处就是"第二页起浮动框完全不生效"。页号由它现算，不另存。
-     * @param pg 页号（分页下用；连页下 y 已经是绝对的，页号不参与）
-     * @param y 页内 y（连页下传绝对 y）
-     * @returns 块轴纵坐标
-     */
-    const float page_stride = cont ? slab : page.height_pt;
-    auto flowY = [&](int pg, float y) -> float {
-        return cont ? y : (static_cast<float>(pg) * page_stride + y);
-    };
-
-    /**
-     * 块轴纵坐标 -> 页号。
-     * @param f 块轴纵坐标
-     * @returns 页号（不小于 0）
-     */
-    auto flowPage = [&](float f) -> int {
-        if (!(page_stride > 0.0f)) return page_index;
-        return std::max(0, static_cast<int>(std::floor(f / page_stride)));
-    };
-
-    /**
-     * 块轴纵坐标 -> 页内 y。
-     * @param pg 页号
-     * @param f 块轴纵坐标
-     * @returns 页内 y（磅）
-     */
-    auto flowLocal = [&](int pg, float f) -> float {
-        return f - static_cast<float>(pg) * page_stride;
-    };
-
     // 有浮动图时排版整篇重来（引擎侧 must_full），所以"预先判页"这条规则只在这里成立。
     const bool wrap_floats = !floats.empty();
     // 续排锚点带来的排除带先铺上：更早段落的图不在本轮的输入里，但它们挖掉的版面还在。
@@ -577,12 +616,12 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             if (f.para < para) continue;
             if (!(f.w_pt > 0.0f) || !(f.h_pt > 0.0f)) continue;
             const float f0 = anchor_flow + f.dy_pt;
-            const int pg = flowPage(f0);
+            const int pg = axis.flowPage(f0, page_index);
             PlacedFloat pf;
             pf.handle = f.handle;
             pf.page = pg;
             pf.x = content_x + f.dx_pt;
-            pf.y = flowLocal(pg, f0);
+            pf.y = axis.flowLocal(pg, f0);
             pf.w = f.w_pt;
             pf.h = f.h_pt;
             // 框夹进版心：出去的那一截画不进页位图，图会被页边界切掉一半。
@@ -592,7 +631,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 pf.x = clamped.x;
                 pf.y = clamped.y;
             }
-            const float fy = flowY(pg, pf.y);
+            const float fy = axis.flowY(pg, pf.y);
             pf.wrap = f.wrap;
             pf.content_hash = f.content_hash;
             res.placed_floats.push_back(pf);
@@ -1108,8 +1147,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   —— 它与"脏区排完之后的真实状态"永远不等，增量排版因此从第二页起每次都落到
         //   "后缀重新分页"那一路（见 repaginateSuffix），多排一遍还有排错的风险。
         const float anchor_y = opened_outer ? cursor_before_switch : cursor_y;
-        pi.state_at_start = ReflowState{cont ? slabOfY(anchor_y) : page_index, anchor_y, line_total,
-                                        live_flow.bands};
+        pi.state_at_start = ReflowState{axis.pageOfCursor(anchor_y, page_index), anchor_y,
+                                        line_total, live_flow.bands};
         pi.line_begin = static_cast<int>(res.lines.size());
         pi.glyph_begin = static_cast<int>(res.glyphs.size());
         pi.cluster_count = 0;
@@ -1142,7 +1181,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 ++*page_out;
                 top = cy;
             }
-            if (b.space_before_pt > 0.0f && !atPageTop(!tstack.empty(), *page_out, top))
+            if (b.space_before_pt > 0.0f && !axis.atPageTop(!tstack.empty(), *page_out, top))
                 top += b.space_before_pt;
             return top;
         };
@@ -1242,12 +1281,12 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     lb.cell->box_lo_pt = tstack.back().cell_box_lo;
                     lb.cell->box_hi_pt = tstack.back().cell_box_hi;
                     if (!vertical) {
-                        lb.page = slabOfY(cursor_y);
-                        lb.block_lo_pt = locY(lb.page, cursor_y + lb.lead_top_pt);
-                        lb.block_hi_pt = locY(
+                        lb.page = axis.pageOfCursor(cursor_y, page_index);
+                        lb.block_lo_pt = axis.localY(lb.page, cursor_y + lb.lead_top_pt);
+                        lb.block_hi_pt = axis.localY(
                             lb.page, cursor_y + lb.lead_top_pt + (lb.ascent_pt + lb.descent_pt));
                         lb.bracket_axis_pt =
-                            locY(lb.page, cursor_y + lb.lead_top_pt + lb.ascent_pt);
+                            axis.localY(lb.page, cursor_y + lb.lead_top_pt + lb.ascent_pt);
                         lb.inline_origin_pt = cur_cx;
                         cursor_y += lb.advance_pt + b.space_after_pt;
                     } else {
@@ -1285,7 +1324,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 cursor_y = cy;
             }
             // 段前距：页顶那一段不加（页首的空白属于页边距，不属于段落），与段后距各算各的。
-            if (b.space_before_pt > 0.0f && !atPageTop(!tstack.empty(), page_index, cursor_y))
+            if (b.space_before_pt > 0.0f && !axis.atPageTop(!tstack.empty(), page_index, cursor_y))
                 cursor_y += b.space_before_pt;
             // 空段落一样要插括号占位：回车正好把字段断在两段之间、或字段所在段被删空时，
             //   这一段里就只剩字段边界了。走的是与有内容段落同一个 withInlineObjects ——
@@ -1319,7 +1358,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             LineBox lb;
             lb.paragraph = static_cast<int>(para_index);
             lb.line = line_total;
-            lb.page = slabOfY(cursor_y);
+            lb.page = axis.pageOfCursor(cursor_y, page_index);
             // 格范围（命中用）：在格内时记这一格的内容区与外框；正文里留空。
             if (!tstack.empty()) {
                 lb.cell = CellBox{};
@@ -1349,18 +1388,18 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 if (!cont && tstack.empty() && cursor_y + line_h > cy + ch) {
                     ++page_index;
                     cursor_y = cy;
-                    lb.page = slabOfY(cursor_y);
+                    lb.page = axis.pageOfCursor(cursor_y, page_index);
                 }
-                lb.page = slabOfY(cursor_y);
+                lb.page = axis.pageOfCursor(cursor_y, page_index);
                 lb.lead_top_pt = lead;
-                lb.block_lo_pt = locY(lb.page, cursor_y + lead);
-                lb.block_hi_pt = locY(lb.page, cursor_y + lead + (ascent_eff + descent));
+                lb.block_lo_pt = axis.localY(lb.page, cursor_y + lead);
+                lb.block_hi_pt = axis.localY(lb.page, cursor_y + lead + (ascent_eff + descent));
                 lb.ascent_pt = ascent_eff;
                 lb.descent_pt = descent;
                 lb.advance_pt = line_h;
                 lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, descent);
                 lb.inline_origin_pt = cur_cx;
-                lb.bracket_axis_pt = locY(lb.page, cursor_y + lead + ascent_eff);
+                lb.bracket_axis_pt = axis.localY(lb.page, cursor_y + lead + ascent_eff);
                 cursor_y += line_h + b.space_after_pt;
             } else {
                 const float col_w = line_h;
@@ -1368,12 +1407,12 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     ++page_index;
                     cursor_y = cy;
                 }
-                lb.page = slabOfY(cursor_y);
+                lb.page = axis.pageOfCursor(cursor_y, page_index);
                 const float center =
                     b.wm.isBlockReversed() ? cx + cw - 0.5f * col_w : cx + 0.5f * col_w;
                 lb.block_lo_pt = center - col_w * 0.5f;
                 lb.block_hi_pt = center + col_w * 0.5f;
-                lb.inline_origin_pt = locY(lb.page, cursor_y);
+                lb.inline_origin_pt = axis.localY(lb.page, cursor_y);
                 lb.bracket_axis_pt = center;
                 // 竖排块在分页下吃掉本页剩余高度；连页下它占的是一条高 col_w 的横带。
                 cursor_y =
@@ -1449,7 +1488,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   页边距），与上一段的段后距相加、不折叠 —— 那正是 Word 的算法。
         //   简单块的段前分页与段前距一起交给 planBlockLines，这里跳过。
         if (!simple_block && b.space_before_pt > 0.0f &&
-            !atPageTop(!tstack.empty(), page_index, cursor_y)) {
+            !axis.atPageTop(!tstack.empty(), page_index, cursor_y)) {
             cursor_y += b.space_before_pt;
         }
 
@@ -1496,7 +1535,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             // 锚点用块轴纵坐标记（分页下是"页号 + 页内"，连页下就是绝对 y）：
             //   段首行可能被翻页推走，而"推走多少"必须在同一套坐标里才加得对。
             const int anchor_page = page_index;
-            float anchor_flow = wrap_floats ? flowY(anchor_page, cursor_y) : cursor_y;
+            float anchor_flow = wrap_floats ? axis.flowY(anchor_page, cursor_y) : cursor_y;
             placeFloatsForPara(static_cast<int>(para_index), cur_cx, anchor_flow);
 
             // 分页与落位：三条规则（不绕排、排除带驱动、格内）共用同一个结果类型与
@@ -1511,7 +1550,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             pin.content_width_pt = cur_cw;
             pin.continuous = cont;
             pin.slab_pt = slab;
-            pin.page_stride_pt = page_stride;
+            pin.page_stride_pt = axis.stride();
             // 格内不翻页：跨页由表格的行切片负责。段前分页与段前距只有简单块交给分页层
             //   （其余块的块首已经由上面的块级处理加过），所以按键与简单块绑定，避免加两次。
             pin.no_page_break = cell_block;
@@ -1533,9 +1572,9 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             if (plan.first_line_shift_pt != 0.0f) {
                 for (size_t k = placed_base; k < res.placed_floats.size(); ++k) {
                     PlacedFloat& pf = res.placed_floats[k];
-                    const float f0 = flowY(pf.page, pf.y) + plan.first_line_shift_pt;
-                    pf.page = flowPage(f0);
-                    pf.y = flowLocal(pf.page, f0);
+                    const float f0 = axis.flowY(pf.page, pf.y) + plan.first_line_shift_pt;
+                    pf.page = axis.flowPage(f0, page_index);
+                    pf.y = axis.flowLocal(pf.page, f0);
                 }
             }
             for (const BlockPlanLine& line : plan.lines) {
@@ -1544,7 +1583,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             line_total = plan.line_total;
             cursor_y = plan.cursor_y_pt;
             page_index = plan.page_index;
-            pruneFloats(wrap_floats ? flowY(page_index, cursor_y) : cursor_y);
+            pruneFloats(wrap_floats ? axis.flowY(page_index, cursor_y) : cursor_y);
 
         } else {
             // 竖排
@@ -1624,7 +1663,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
     summarizeLayoutStats(&res);
     // 连页下页号是派生的：把收尾那一处的条带号写回状态，否则续排从这里开始时
     //   page_index 还停在上一段的值（ReflowState 的相等判据会因此恒不等，增量续排白跑）。
-    if (cont) page_index = slabOfY(cursor_y);
+    if (cont) page_index = axis.pageOfCursor(cursor_y, page_index);
     res.stats.page_count = page_index + 1;
     // shape_ms 只计本轮：命中缓存的段不产生整形耗时，本轮耗时才是关心的量。
     res.stats.shape_ms = shape_ms;
