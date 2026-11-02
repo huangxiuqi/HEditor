@@ -74,7 +74,6 @@ import {
   type Args,
   type ZoomControl,
 } from './input/keymap';
-import { then1, type Maybe } from './input/chain';
 import { assertSimd, simdProbeBytes, simdSupported } from './engine/simd';
 import { resolveFonts, type AssetPaths } from './transport/assets';
 import { createWorker } from './transport/worker';
@@ -475,7 +474,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
   // 引擎自己的默认值不必等于库的默认值（撤销上限在引擎里是 0 = 不限，库给 100 条
   //   有界栈）。装载时把两者对齐一次，之后 configure 只推变化项。
-  await Promise.resolve(then1(link.write('setUndoLimit', { n: config.undoLimit }), () => undefined));
+  await link.write('setUndoLimit', { n: config.undoLimit });
 
   // 读写
 
@@ -543,7 +542,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   function fontIndexOf(ref: number | string): number {
     if (typeof ref === 'number') return Math.trunc(ref);
     const want = String(ref).trim();
-    const list = (link.read('fontList') || []) as FontInfo[];
+    const list = (link.snapshot('fontList') || []) as FontInfo[];
     const hit = list.find(
       (f) => f.family === want || f.postScript === want || f.file === want || f.label === want,
     );
@@ -668,7 +667,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       });
       return Promise.resolve(false);
     }
-    return Promise.resolve(then1(link.write(name, args), (changed) => {
+    return link.write(name, args).then((changed) => {
       // 没生效就报一次拒绝（序号没前进表示那是幂等无操作，不是拒绝）。
       //   这里不抛：拒绝是"换个做法就能成"的常态（只读字段、模式不对），而公开面上
       //   一次调用失败就抛异常，会让示例与调用方到处写 try/catch 去忽略它 —— 那些
@@ -677,13 +676,13 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
         dom.reportRejection();
         return false;
       }
-      return then1(dom.afterEdit(name, 'api'), () => {
+      return dom.afterEdit(name, 'api').then(() => {
         // 纸张以文档为准：打开、撤销与改纸张之后要把影子跟上，否则面板显示的是上一张纸，
         //   下一次提交按它算宽高，把旧纸写回文档。
         if (!PAGE_TOUCHING.has(name)) return true;
-        return then1(syncPageSetup(link, config), () => true);
+        return syncPageSetup(link, config).then(() => true);
       });
-    }) as boolean | Promise<boolean>);
+    });
   };
 
   /**
@@ -699,30 +698,24 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
    *   "不做"不等于"不管"：位置仍要记进滚动判据的基线，否则该位移会被下一条命令消费
    *   （见下面的 if 分支）。
    */
-  const caretOp = (name: string, args?: Args, reveal = false): Promise<void> => {
+  const caretOp = async (name: string, args?: Args, reveal = false): Promise<void> => {
     alive();
-    return Promise.resolve(
-      then1(link.write(name, args), () =>
-        then1(link.settle(name), () => {
-          // 与宿主 afterEdit 同一口径：滚动要先把位置交给引擎（可能换窗），收尾再按
-          //   新窗口建画布 —— 顺序颠倒就是"这一拍贴的是旧窗口那几页"。
-          // 读数由宿主从传输层那份快照里取，这里不另递一份：两次读之间的状态可能不是
-          //   同一拍，而"按哪一拍滚"正是滚动行为本身。
-          if (!reveal) {
-            // 位置要记进这一拍的基线（只记账，不滚）：不记的话该位移会留给下一条命令
-            //   去消费 —— 全选之后改一次段落格式，afterEdit 拿文首的旧基线比文末的光标，
-            //   判成"光标挪了"并把视口拽到文末，中间那一下是白跳的。
-            dom.noteCaret();
-            dom.finish();
-            return undefined;
-          }
-          return then1(dom.scrollCaretIntoView(), () => {
-            dom.finish();
-            return undefined;
-          });
-        }),
-      ),
-    ) as Promise<void>;
+    await link.write(name, args);
+    await link.settle(name);
+    // 与宿主 afterEdit 同一口径：滚动要先把位置交给引擎（可能换窗），收尾再按
+    //   新窗口建画布 —— 顺序颠倒就是"这一拍贴的是旧窗口那几页"。
+    // 读数由宿主从传输层那份快照里取，这里不另递一份：两次读之间的状态可能不是
+    //   同一拍，而"按哪一拍滚"正是滚动行为本身。
+    if (!reveal) {
+      // 位置要记进这一拍的基线（只记账，不滚）：不记的话该位移会留给下一条命令
+      //   去消费 —— 全选之后改一次段落格式，afterEdit 拿文首的旧基线比文末的光标，
+      //   判成"光标挪了"并把视口拽到文末，中间那一下是白跳的。
+      dom.noteCaret();
+      dom.finish();
+      return;
+    }
+    await dom.scrollCaretIntoView();
+    dom.finish();
   };
 
   /**
@@ -745,7 +738,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
    * @returns 光标
    */
   function caretOf(l: EngineLink): Caret {
-    return caretFrom(l.read('editStats') ?? {});
+    return caretFrom(l.snapshot('editStats') ?? {});
   }
 
   /**
@@ -795,7 +788,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
    * @returns 选区
    */
   function selectionOf(l: EngineLink): Selection {
-    return selectionFrom((l.read('selectionReport') ?? {}) as never);
+    return selectionFrom((l.snapshot('selectionReport') ?? {}) as never);
   }
 
   const editor: Editor = {
@@ -871,7 +864,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async save() {
       alive();
-      return String((await Promise.resolve(link.serialize())) ?? '');
+      return String((await link.serialize()) ?? '');
     },
 
     // 字体
@@ -882,8 +875,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       const flat = ([] as FontInput[]).concat(...sources);
       if (!flat.length) return [];
       const entries = await resolveFonts(String(assets.base), flat);
-      await Promise.resolve(link.write('addFont', { list: entries }));
-      await Promise.resolve(link.settle('addFont'));
+      await link.write('addFont', { list: entries });
+      await link.settle('addFont');
       // 回哪几份由"这一次交出去的地址或文件名"对回来：引擎只认自己装了什么，
       //   而清单里那一条正是它。重复注册同一份时对回来的是既有那一条 —— 那正是想要的。
       const list = await editor.fonts();
@@ -968,15 +961,13 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     async tableState() {
       alive();
       // 现状是读：走查询而不是命令 —— 属性面板打开时读一次，不该因此重画一次画面。
-      return (await Promise.resolve(link.read('tableState'))) as TableState;
+      return (await link.fresh('tableState')) as TableState;
     },
 
     async tableGrid(xPt, yPt) {
       alive();
       // 几何是读：拖拽判定每一下都问一次，不能因此重画。
-      return (await Promise.resolve(
-        link.read('tableGrid', { x: Number(xPt), y: Number(yPt) }),
-      )) as TableGrid;
+      return (await link.fresh('tableGrid', { x: Number(xPt), y: Number(yPt) })) as TableGrid;
     },
 
     async setTableColBoundary(grid, boundary, dxPt) {
@@ -1013,7 +1004,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async watermark() {
       alive();
-      return (await Promise.resolve(link.read('watermark'))) as WatermarkState;
+      return (await link.fresh('watermark')) as WatermarkState;
     },
 
     async setImageLayout(index, layout) {
@@ -1128,20 +1119,20 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       alive();
       const data = opts?.data;
       if (!(data instanceof Uint8Array)) throw new TypeError('registerImage 需要 Uint8Array');
-      await Promise.resolve(link.write('registerImage', {
+      await link.write('registerImage', {
         id: String(opts?.id ?? ''),
         w: Math.trunc(Number(opts?.width ?? 0)),
         h: Math.trunc(Number(opts?.height ?? 0)),
         data,
-      }));
-      await Promise.resolve(link.settle('registerImage'));
+      });
+      await link.settle('registerImage');
       dom.finish();
     },
 
     async dropImage(id) {
       alive();
-      await Promise.resolve(link.write('dropImage', { id: String(id ?? '') }));
-      await Promise.resolve(link.settle('dropImage'));
+      await link.write('dropImage', { id: String(id ?? '') });
+      await link.settle('dropImage');
       dom.finish();
     },
 
@@ -1149,7 +1140,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       alive();
       // 读要经一次往返（Worker 传输），所以是异步的 —— 与 fonts() 不同：那一份是随状态
       //   推过来的副本，这里是现场查询。
-      const raw = (await Promise.resolve(link.read('imageList'))) as { images?: unknown[] } | null;
+      const raw = (await link.fresh('imageList')) as { images?: unknown[] } | null;
       const list = raw && Array.isArray(raw.images) ? (raw.images as any[]) : [];
       // 引擎给的版式是 0..4 的档位（三个字段的投影），对外只认名字：
       //   折在这里而不是让调用方去比数字，两种传输、两个宿主就只有一个口径。
@@ -1162,7 +1153,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async imageHit(x, y) {
       alive();
-      const raw = (await Promise.resolve(link.read('imageHit', { x, y }))) as ImageHit | null;
+      const raw = (await link.fresh('imageHit', { x, y })) as ImageHit | null;
       return raw && typeof raw.index === 'number' ? raw : { index: -1, handle: -1 };
     },
 
@@ -1170,8 +1161,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       alive();
       // 选中一张图片改的是"哪套选区"，文档一个字都没变 —— 走 edit() 会被当成一次
       //   内容变更（change 事件里会带一份没变的文本）。所以只写命令再收尾。
-      await Promise.resolve(link.write('selectImage', { i: Math.trunc(index) }));
-      await Promise.resolve(link.settle('selectImage'));
+      await link.write('selectImage', { i: Math.trunc(index) });
+      await link.settle('selectImage');
       dom.finish();
     },
 
@@ -1264,14 +1255,12 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     },
 
     async formatAt(opts) {
-      const raw = await Promise.resolve(
-        link.read('charFormatAt', opts?.effective ? { effective: 1 } : undefined),
-      );
+      const raw = await link.fresh('charFormatAt', opts?.effective ? { effective: 1 } : undefined);
       return charPatchOf(raw);
     },
 
     async paragraphFormatAt() {
-      const raw = await Promise.resolve(link.read('paraFormatAt'));
+      const raw = await link.fresh('paraFormatAt');
       return paraPatchOf(raw);
     },
 
@@ -1281,7 +1270,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       // 先收起到选区左端：引擎那两条命令（Tab / Shift+Tab）改的是"把选区换成缩进"，
       //   而这里是"给这一段加缩进"。带着选区过去等于把用户选中的字删掉；收到右端则
       //   会把空格插进句子中间。两种都不对，所以收到左端再插。
-      const raw = (link.read('selectionReport') ?? {}) as { anchor?: number; focus?: number; empty?: boolean };
+      const raw = (link.snapshot('selectionReport') ?? {}) as { anchor?: number; focus?: number; empty?: boolean };
       if (!raw.empty) {
         const a = raw.anchor ?? 0;
         const f = raw.focus ?? 0;
@@ -1378,7 +1367,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     form(): ControlSummary[] {
       alive();
-      const raw = (link.read('controls') ?? {}) as {
+      const raw = (link.snapshot('controls') ?? {}) as {
         items?: Array<{
           i?: number;
           kind?: string;
@@ -1483,7 +1472,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       const scroller =
         stageOf(opts.container) ?? opts.container;
       scroller.scrollTop = y;
-      await Promise.resolve(then1(link.view(y * g.dpr), () => dom.finish()));
+      await link.view(y * g.dpr).then(() => dom.finish());
     },
 
     // 配置
@@ -1555,9 +1544,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
         const prevDensity = dom.zoom.density;
         dom.zoom.set(density);
         steps.push(() =>
-          then1(settleAfter('density', { density, dpr }), () =>
-            dom.keepScrollAcrossZoom(prevDensity, density),
-          ),
+          settleAfter('density', { density, dpr }).then(() =>
+            dom.keepScrollAcrossZoom(prevDensity, density)),
         );
       }
       if (changed.page !== undefined) {
@@ -1577,11 +1565,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       if (changed.pageMode !== undefined) {
         const continuous = next.pageMode === 'continuous';
         steps.push(() =>
-          Promise.resolve(
-            then1(link.setViewMode(continuous ? 0 : kPageGapPt, continuous), () =>
-              settleAfter('viewMode'),
-            ),
-          ),
+          link.setViewMode(continuous ? 0 : kPageGapPt, continuous).then(() =>
+              settleAfter('viewMode')),
         );
       }
       if (changed.showBrackets !== undefined) {
@@ -1612,7 +1597,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
         steps.push(() => settleAfter('setEditMode', { mode: EDIT_MODE_CODES[next.mode] }));
       }
 
-      for (const run of steps) await Promise.resolve(run());
+      for (const run of steps) await run();
 
       Object.assign(config, next);
       // 样式由引擎夹取（光标宽度下限、颜色通道），读回来才是"生效值" ——
@@ -1629,7 +1614,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       // 页度量同样以引擎为准：文档写过纸张时它会盖过传进来的那一份，照抄用户的输入
       //   会让面板显示一张并不存在的纸。
       if (changed.page !== undefined) {
-        config.page = await Promise.resolve(syncPageSetup(link, config));
+        config.page = await syncPageSetup(link, config);
       }
       emitter.emit('configchange', { changed, config: { ...config } });
       return { ...config };
@@ -1689,18 +1674,17 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   /**
    * 一次配置类命令的收尾：写完就 present + 贴页（与 doOp 的口径同一条）。
    */
-  function settleAfter(opName: string, args?: Args): Promise<unknown> | unknown {
+  function settleAfter(opName: string, args?: Args): Promise<unknown> {
     // 写必须等它落地再收尾。Worker 传输下 write 是一次往返，而 settle 在那一侧是同步的
     //   （收尾已经在 doOp 里做完了）—— 不等 write 就等于"配置还没生效就去读生效值"，
     //   症状是每次读回的都是上一次的样式，而调用方以为只是"夹取规则不对"。
-    return then1(args ? link.write(opName, args) : null, () =>
-      then1(link.settle(opName), (st) => {
+    return (args ? link.write(opName, args) : Promise.resolve(undefined)).then(() =>
+      link.settle(opName).then((st) => {
         // 收尾从传输层那份快照读（见 DomHost.finish）：settle 已经等过那一拍的回推，
         //   两者同源。传进来的 st 只用来给调用方回话。
         dom.finish();
         return st;
-      }),
-    );
+      }));
   }
 
   /**
@@ -1714,10 +1698,10 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       source,
       version: v,
       get text() {
-        return String(link.read('textAll') ?? '');
+        return String(link.snapshot('textAll') ?? '');
       },
       async json() {
-        if (cached === undefined) cached = String((await Promise.resolve(link.serialize())) ?? '');
+        if (cached === undefined) cached = String((await link.serialize()) ?? '');
         return cached;
       },
     };
@@ -1745,8 +1729,8 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
  * @param cfg 配置影子（就地更新）
  * @returns 同步之后的页设置
  */
-function syncPageSetup(l: EngineLink, cfg: EditorConfig): Maybe<PageSetup> {
-  return then1(l.read('pageMetrics'), (raw) => {
+function syncPageSetup(l: EngineLink, cfg: EditorConfig): Promise<PageSetup> {
+  return l.fresh('pageMetrics').then((raw) => {
     const m = raw as PageMetricsReport | null;
     if (!m || !(Number(m.widthPt) > 0) || !(Number(m.heightPt) > 0)) return cfg.page;
     cfg.page = pageSetupOfMetrics(m, cfg.page);
@@ -1765,24 +1749,21 @@ function syncConfigFromEngine(
   link: EngineLink,
   cfg: EditorConfig,
   zoom: ZoomControl,
-): Promise<void> | void {
-  // 两条读都是"引擎现在是什么"，在 Worker 传输下是往返 —— 必须等到值再写影子，
-  //   否则 Number(Promise) 是 NaN，配置影子被写成"文档模式 + 原始缩放"，
-  //   而它下一拍又会被当成差集的基准。
-  return then1(link.read('editMode'), (code) =>
-    then1(link.read('stats'), (st) => {
-      const c = Number(code);
-      cfg.mode = c === 1 ? 'form' : c === 2 ? 'readOnly' : 'document';
-      const density = Number((st as { zoom?: number } | null)?.zoom ?? 0);
-      if (density > 0) {
-        cfg.zoom = density / (ZOOM_BASE * (window.devicePixelRatio || 1));
-        // 命中把设备像素折成磅时除的就是这个密度。它只跟着 configure 走过，而诊断面
-        //   能直接改引擎的 zoom —— 不同步的症状不是"显示大小不对"，是点击落点整体偏：
-        //   除错了倍数，点同一个像素会落到右边或左边的一格上。
-        zoom.set(density);
-      }
-      // 诊断面能直接装载带纸张的文档：页度量跟上，理由与 edit 的收尾同一条。
-      return then1(syncPageSetup(link, cfg), () => undefined);
-    }),
-  );
+): Promise<void> {
+  // 模式是引擎此刻的值，要一次往返；统计读快照，同步。
+  return link.fresh('editMode').then((code) => {
+    const st = link.snapshot('stats') as { zoom?: number } | null;
+    const c = Number(code);
+    cfg.mode = c === 1 ? 'form' : c === 2 ? 'readOnly' : 'document';
+    const density = Number(st?.zoom ?? 0);
+    if (density > 0) {
+      cfg.zoom = density / (ZOOM_BASE * (window.devicePixelRatio || 1));
+      // 命中把设备像素折成磅时除的就是这个密度。它只跟着 configure 走过，而诊断面
+      //   能直接改引擎的 zoom —— 不同步的症状不是"显示大小不对"，是点击落点整体偏：
+      //   除错了倍数，点同一个像素会落到右边或左边的一格上。
+      zoom.set(density);
+    }
+    // 诊断面能直接装载带纸张的文档：页度量跟上，理由与 edit 的收尾同一条。
+    return syncPageSetup(link, cfg).then(() => undefined);
+  });
 }

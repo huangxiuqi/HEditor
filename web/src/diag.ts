@@ -1,6 +1,5 @@
 import { simdProbeBytes, simdSupported } from './engine/simd';
 import type { EngineLink, DomHost } from './host/dom';
-import { isThenable, then1, type Maybe } from './input/chain';
 import type { Args } from './input/keymap';
 import type { Diag, Direct, PageMetricsPt } from './types';
 
@@ -22,60 +21,59 @@ export function makeDiag(
   link: EngineLink,
   dom: DomHost,
   errors: string[],
-  syncConfig: () => void,
+  syncConfig: () => Promise<void>,
 ): Diag {
-  const read = (name: string, args?: Args): unknown => link.read(name, args);
-
   /**
-   * 读一个标量并把形状钉住（数字 / 字符串 / 数组）。
+   * 现问引擎一个字符串。
    *
-   * Worker 传输下 read 是往返，直接 Number(...) / String(...) 得到的是对 Promise 的
-   *   NaN 与 "[object Promise]" —— 而且它们能一路流进判据里，看起来只是"这个字段
-   *   没有值"。then1 把同步值与 Promise 折成一条链，两种传输共用一个写法。
+   * 不落进 snapshot：这些命令没有本地快照（审计、控件描述），只能走一次往返。
+   *   等回来再转 String —— 直接 String(未 await 的 Promise) 得到 "[object Promise]"，
+   *   而它会一路流进判据里，看起来只是"这个字段没有值"。
+   * @param name 读命令名
+   * @param args 参数
+   * @returns 引擎那一刻的值（字符串化之后）
    */
-  const num = (name: string, args?: Args, fallback = 0): number | Promise<number> =>
-    then1(read(name, args), (v) => (v === undefined || v === null ? fallback : Number(v)));
-  const str = (name: string, args?: Args): string | Promise<string> =>
-    then1(read(name, args), (v) => String(v ?? ''));
+  const str = async (name: string, args?: Args): Promise<string> =>
+    String((await link.fresh(name, args)) ?? '');
 
   /**
    * 装载类收尾：写完等一次收尾，返回那一拍的账。
    */
   const settleAs = async (name: string, args: Args): Promise<unknown> => {
-    await Promise.resolve(link.write(name, args));
-    await Promise.resolve(link.settle(name));
+    await link.write(name, args);
+    await link.settle(name);
     // 装载与设置类命令会直接改引擎的编辑模式与缩放（样例自带表单模式、场景带缩放），
     //   而库那份配置是影子 —— 不同步回来的话，下一次 configure 会按过期的差集算，
     //   于是"切成文档模式"变成空操作。
-    await Promise.resolve(syncConfig());
-    return read('editStats');
+    await syncConfig();
+    return link.snapshot('editStats');
   };
 
   return {
-    stats: () => read('stats'),
+    stats: () => link.snapshot('stats'),
     // 选区两端在引擎里是全局流位置，对外是 {段号, 段内偏移}；诊断要的是前者。
-    selectionRaw: () => read('selectionReport'),
+    selectionRaw: () => link.snapshot('selectionReport'),
     dragState: () => (dom.drag ? dom.drag.state() : null),
     dragSettled: () => (dom.drag ? dom.drag.settled() : Promise.resolve()),
-    editStats: () => read('editStats'),
-    auditFrame: () => read('auditFrame'),
-    auditBase: () => read('auditBase'),
-    auditPage: () => read('auditPage'),
-    auditLayout: () => read('auditLayout'),
-    auditCompile: () => read('auditCompile'),
-    auditGlyphPages: () => read('auditGlyphPages'),
-    selfCheck: () => read('selfCheck'),
-    markCheck: () => read('markCheck'),
-    pageMetrics: () => read('pageMetrics') as Direct<PageMetricsPt>,
+    editStats: () => link.snapshot('editStats'),
+    auditFrame: () => link.fresh('auditFrame'),
+    auditBase: () => link.fresh('auditBase'),
+    auditPage: () => link.fresh('auditPage'),
+    auditLayout: () => link.fresh('auditLayout'),
+    auditCompile: () => link.fresh('auditCompile'),
+    auditGlyphPages: () => link.fresh('auditGlyphPages'),
+    selfCheck: () => link.fresh('selfCheck'),
+    markCheck: () => link.fresh('markCheck'),
+    pageMetrics: () => link.fresh('pageMetrics') as Direct<PageMetricsPt>,
     present: () => void dom.repaint(),
-    controls: () => read('controls'),
-    bracketSlots: () => read('bracketSlots'),
-    hit: (x: number, y: number) => read('hit', { x, y }),
-    controlAt: (x: number, y: number) => read('controlAt', { x, y }),
+    controls: () => link.snapshot('controls'),
+    bracketSlots: () => link.fresh('bracketSlots'),
+    hit: (x: number, y: number) => link.fresh('hit', { x, y }),
+    controlAt: (x: number, y: number) => link.fresh('controlAt', { x, y }),
     describeControls: () => str('describeControls'),
     // 下面几条读的是随状态推过来的快照：同步值。
-    blockedEdits: () => Number(read('blockedEdits') ?? 0),
-    pagesWrittenThisFrame: () => (read('pagesWrittenThisFrame') as number[]) ?? [],
+    blockedEdits: () => link.snapshot('blockedEdits'),
+    pagesWrittenThisFrame: () => link.snapshot('pagesWrittenThisFrame'),
     pagePx: () => {
       const g = link.geom();
       return { w: g.pw, h: g.ph, gap: g.gap };
@@ -85,35 +83,35 @@ export function makeDiag(
     prewarmPage: (page: number) => {
       // 预热是"捎带的一件事"，不是命令：Worker 传输下它是一次异步往返，没人等它，
       //   拒掉的话会变成未处理的 Promise（页面级错误面会红）。这里只收掉拒绝。
-      const p = read('prewarmPage', { page });
-      if (isThenable(p)) p.catch(() => undefined);
+      const p = link.fresh('prewarmPage', { page });
+      void p.catch(() => undefined);
     },
-    bench: () => read('bench'),
-    caretReport: () => String(read('caretReport') ?? ''),
-    caretLive: () => Number(read('caretFlowLive') ?? -1),
+    bench: () => link.fresh('bench'),
+    caretReport: () => link.snapshot('caretReport'),
+    caretLive: () => link.snapshot('caretFlowLive'),
     env: () => ({
       ua: navigator.userAgent,
       url: location.href,
       dpr: window.devicePixelRatio || 1,
       // heap 是随状态推过来的快照，同步读。
-      heapMB: Number(read('heap') ?? 0) / 1048576,
+      heapMB: link.snapshot('heap') / 1048576,
     }),
-    fonts: () => read('stats'),
+    fonts: () => link.snapshot('stats'),
     blitStats: () => dom.blitStats(),
     lastBlit: () => null,
     focus: () => dom.focus(),
     clickAt: async (pt) => {
       const { x, y } = pt as { x: number; y: number };
-      await Promise.resolve(dom.input.placeAt({ x, y }));
+      await dom.input.placeAt({ x, y });
     },
     selectCell: async (flow: number) => {
-      await Promise.resolve(link.write('selectCellAtFlow', { flow }));
+      await link.write('selectCellAtFlow', { flow });
       dom.finish();
     },
     removeControl: async (index: number, keepContent?: boolean) => {
       // 返回值必须是引擎的判定：表单模式里被 structureLock 拦下的删除是失败，
       //   硬写 true 会让"锁住了没删掉"看起来像"删掉了"。
-      const ok = await Promise.resolve(link.write('removeControl', { i: index, keepContent: !!keepContent }));
+      const ok = await link.write('removeControl', { i: index, keepContent: !!keepContent });
       if (ok) dom.finish();
       return !!ok;
     },
@@ -128,10 +126,10 @@ export function makeDiag(
 
     reloadFonts: async (mode) => {
       const m = mode === 'lazy' ? 'lazy' : 'full';
-      await Promise.resolve(link.write('fonts', { mode: m }));
-      await Promise.resolve(link.settle('fonts'));
+      await link.write('fonts', { mode: m });
+      await link.settle('fonts');
       // 字体字节的账在 editStats 里（按需读发生在排版之后，快照会漏掉大头）。
-      const st = (await Promise.resolve(read('editStats'))) as {
+      const st = link.snapshot('editStats') as {
         fontStorageBytes?: number;
         fontResidentBytes?: number;
       } | null;

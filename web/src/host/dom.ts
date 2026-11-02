@@ -1,11 +1,10 @@
 // 浏览器宿主：标记、页画布、输入接线、光标与 IME 的位置、滚动跟随。
-// 与引擎打交道的两处差别都收在 EngineLink：结果何时到（写与查询是 Promise）、
-//   片元在哪贴（画布归 Worker，那一侧自己贴）。宿主这一侧只管标记、命中与摆放。
+// 与引擎的往返都走 EngineLink：写与查询是 Promise，同步读只有快照
+//   （host/snapshot.ts），片元归 Worker（那一侧自己贴）。宿主这一侧只管标记、命中与摆放。
 // 一条纪律：宿主不持有文档，也不做任何字符索引。偏移的单位在引擎里是码点，
 //   而 JS 字符串是 UTF-16 码元，JS 侧只要碰过 offset 算术，错就只在中文/上标/emoji
 //   上出现，而英文测试全过。
 import { armDprWatch, createZoom, type Args, type ZoomControl } from '../input/keymap';
-import { isThenable, then1, type Maybe } from '../input/chain';
 import { createDragSelect, type DragSelect } from '../input/drag';
 import { createInput, type InputLayer } from '../input/input';
 import {
@@ -15,11 +14,11 @@ import {
   latestPayload,
   readSystemClipboard,
   recallPayload,
-  writeToDataTransfer,
   writeToSystemClipboard,
 } from './clipboard';
 import type { ContextTarget, RejectedEdit } from '../types';
 import { caretBoxInPage, caretInWindow, pageStep, pageTopPx, type CaretBox } from './geometry';
+import type { SnapshotReads } from './snapshot';
 import { type CanvasStore, type ScrollGeometry } from './pages';
 import {
   imeOf,
@@ -53,11 +52,14 @@ export interface HostView extends ScrollGeometry {
  */
 export interface EngineLink {
   /**
-   * 读命令。Worker 侧读的是主线程快照（host/snapshot.ts），所以是同步的。
-   * @param name 读命令名
-   * @param args 参数
+   * 读主线程快照。同步，且只认快照里有的字段。
+   *
+   * 名字不在表里就是编译错误。收任意字符串时，查不到会静默走一次往返 ——
+   *   同步读与异步读在调用点看不出区别，拿到 Promise 当值用，[object Promise]
+   *   一路流进判据。现问引擎走 fresh。
+   * @param name 快照字段的读命令名
    */
-  read(name: string, args?: Args): any;
+  snapshot<K extends keyof SnapshotReads>(name: K): SnapshotReads[K];
 
   /**
    * 读命令，取引擎此刻的值（一次往返）。
@@ -76,19 +78,19 @@ export interface EngineLink {
    * @param name 写命令名
    * @param args 参数
    */
-  write(name: string, args?: Args): Maybe<boolean>;
+  write(name: string, args?: Args): Promise<boolean>;
 
   /**
    * 一次写之后的收尾：对窗口 → 必要时呈现 → 贴脏页。Worker 侧是空实现。
    * @param opName 刚跑完的命令名（决定要不要补呈现）
    */
-  settle(opName: string): Maybe<any>;
+  settle(opName: string): Promise<any>;
 
   /**
    * 视口位置（设备像素）。窗口跟着可见页走，滚动本身不重排。
    * @param scrollY 滚动位置（设备像素）
    */
-  view(scrollY: number): Maybe<any>;
+  view(scrollY: number): Promise<any>;
 
   /**
    * 几何快照。
@@ -100,26 +102,23 @@ export interface EngineLink {
    * @param gap 页间隙（磅，连页时是 0）
    * @param continuous 是否连页
    */
-  setViewMode(gap: number, continuous: boolean): Maybe<any>;
+  setViewMode(gap: number, continuous: boolean): Promise<any>;
 
   /**
-   * 整份序列化成 JSON 文本。同线程直接读，Worker 是一次往返。
+   * 整份序列化成 JSON 文本。一次往返。
    */
-  serialize(): Maybe<string>;
+  serialize(): Promise<string>;
 
   /**
    * 复制选区，回一份剪贴板载荷（{f, t} 或 {e} 的 JSON 文本）。
    *
-   * 同线程是同步值（copy 事件里必须当场拿到，否则浏览器已经把剪贴板写完了）；
-   * Worker 是一条往返，调用方只能等 —— 那时改用 ClipboardItem 写系统剪贴板。
+   * 是一条往返：回来时 copy 事件已经结束，载荷只能经 navigator.clipboard 写出去。
    */
-  copy(): Maybe<string>;
+  copy(): Promise<string>;
 
   /**
-   * 等队列排空。
-   *
-   * 同线程没有队列，直接落地；Worker 要等所有在途的 do / ask 都收到回话 ——
-   *   回话是 Worker 处理完那条消息之后才发的，所以"回话到了"等于"命令已经落地"。
+   * 等队列排空。所有在途的 do / ask 都收到回话才算 —— 回话是 Worker 处理完那条
+   *   消息之后才发的，所以"回话到了"等于"命令已经落地"。
    */
   flush(): Promise<void>;
 }
@@ -257,12 +256,12 @@ export interface DomHost {
    * @param before 缩放前的密度（设备像素 / 磅）
    * @param after 缩放后的密度
    */
-  keepScrollAcrossZoom(before: number, after: number): Maybe<boolean>;
+  keepScrollAcrossZoom(before: number, after: number): Promise<boolean>;
 
   /**
    * 只是一次重贴（配置类命令改的是光栅签名，不是内容）。
    */
-  repaint(): Maybe<any>;
+  repaint(): Promise<any>;
 
   /**
    * 收尾：对齐窗口、贴页、摆 IME、发事件。
@@ -277,7 +276,7 @@ export interface DomHost {
    * @param opName 刚跑完的命令名
    * @param source 改动来自哪条路
    */
-  afterEdit(opName: string, source: ChangeSource): Maybe<boolean>;
+  afterEdit(opName: string, source: ChangeSource): Promise<boolean>;
 
   /**
    * 命令没生效之后读一次拒绝记录，变了才报给宿主。
@@ -286,7 +285,7 @@ export interface DomHost {
    *   把同一笔拒绝报两次。
    * @returns 这一笔新的拒绝；序号没前进（幂等无操作）时为 null
    */
-  reportRejection(): Maybe<RejectedEdit | null>;
+  reportRejection(): Promise<RejectedEdit | null>;
 
   /**
    * 复制选区到系统剪贴板（选区为空时返回 false，剪贴板内容不变）。
@@ -310,7 +309,7 @@ export interface DomHost {
    * 把光标滚进视口（装载、程序化定位之后用）。
    * @param reveal 是否真的改滚动位置（false = 只同步窗口与状态）
    */
-  scrollCaretIntoView(reveal?: boolean): Maybe<boolean>;
+  scrollCaretIntoView(reveal?: boolean): Promise<boolean>;
 
   /**
    * 把这一拍的光标记成"滚动判据的基线"，但不动视口也不对窗口。
@@ -339,7 +338,7 @@ export interface DomHost {
    * @param xPt 文档横坐标（设备像素）
    * @param yPt 文档纵坐标（设备像素）
    */
-  hitAt(xPt: number, yPt: number): Maybe<any>;
+  hitAt(xPt: number, yPt: number): Promise<any>;
 
   /**
    * 输入层（自动化宿主可以 takeInput 之后自己驱动）。
@@ -381,7 +380,7 @@ export interface DomHost {
   /**
    * 卡片尺寸变了：重新报视口（引擎按它算窗口）。
    */
-  resize(): Maybe<any>;
+  resize(): Promise<any>;
 
   /**
    * 拆掉输入层、定时器与标记（容器清空）。
@@ -551,7 +550,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
     hoverRaf: 0,
   };
 
-  const read = (name: string, args?: Args): any => link.read(name, args);
   const dpr = (): number => window.devicePixelRatio || 1;
 
   /**
@@ -697,8 +695,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param reveal 是否真的改滚动位置
    * @returns 有没有产生视口变化
    */
-  function scrollCaretIntoView(reveal = true): Maybe<boolean> {
-    const s = link.read('editStats');
+  async function scrollCaretIntoView(reveal = true): Promise<boolean> {
+    const s = link.snapshot('editStats');
     own.lastScrollFlow = scrollFlow(s);
 
     if (!s || s.windowPages === undefined) return false;
@@ -730,11 +728,11 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param before 改动之前的 scrollTop
    * @returns 发出了视口变化没有
    */
-  function nudgeViewport(before: number): Maybe<boolean> {
+  async function nudgeViewport(before: number): Promise<boolean> {
     const top = scroller.scrollTop;
     if (top === before) return false;
     own.lastScrollTop = top;
-    return then1(link.view(docScrollTop() * dpr()), () => true);
+    return link.view(docScrollTop() * dpr()).then(() => true);
   }
 
   // 收尾
@@ -766,7 +764,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     own.healedFor = top;
     own.healing = true;
     fireAndForget(
-      then1(link.view(top * d), () => {
+      link.view(top * d).then(() => {
         own.healing = false;
         finish();
       }),
@@ -781,7 +779,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    */
   function finish(): void {
     if (own.disposed) return;
-    const s = link.read('editStats');
+    const s = link.snapshot('editStats');
     const g = view();
     // 画布集合跟着窗口走。这是唯一的建画布时机 —— 建好一张就 transfer 一张。
     pages.sync(g.first, g.count, g.totalPages, g);
@@ -814,25 +812,24 @@ export function createDomHost(o: DomHostOptions): DomHost {
   // 事件处理器里发起的异步链：没人 await 它，拒绝必须在这里收掉。典型场景是销毁那一拍
   //   还在途的视口消息 —— 它注定被拒，而浏览器只会把它记成一条 uncaught（用户看不见，
   //   探针的"无 console 错误"却会红）。非销毁态的失败照样报到错误面，那是用户该看见的。
-  function fireAndForget(p: Maybe<any>): void {
-    if (!isThenable(p)) return;
+  function fireAndForget(p: Promise<any>): void {
     p.catch((e) => {
       if (own.disposed) return;
       o.onPageError?.('异步收尾失败：' + String((e as Error)?.message ?? e));
     });
   }
 
-  function afterEdit(opName: string, source: ChangeSource): Maybe<boolean> {
+  async function afterEdit(opName: string, source: ChangeSource): Promise<boolean> {
     if (own.disposed) return false;
     // 编辑之后光标必须当场可见：相位要在 settle 之前写 —— settle 里的 present 才会把
     //   它画出来（present 之后再写只能等下一拍）。
     own.caretOn = true;
     writeOp('phase', { on: true });
-    return then1(link.settle(opName), (r: any) => {
-      // settle 回的是 { moved, scrolled, stats }（两种传输同形，见 EngineLink.settle）。
+    return link.settle(opName).then((r: any) => {
+      // settle 回的是 { moved, scrolled, stats }（见 EngineLink.settle）。
       //   stats 里才是这一拍的光标读数 —— 少了这层解包，IME 与"滚进视野"读到的都是
       //   undefined：输入法框塌成一像素，而"滚进视野"按上一次的位置算。
-      const s = r?.stats ?? link.read('editStats');
+      const s = r?.stats ?? link.snapshot('editStats');
       // 滚动必须在 settle 之后：settle 之前读到的 editStats 还是上一拍的（它只在
       //   present 时刷新）。拿旧读数决定滚动方向，多页文档上点第二页会把视口拽回
       //   上一次编辑所在的那一页 —— 看起来就是"点一下页面乱跳、光标不见了"。
@@ -846,7 +843,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       // 滚动与收尾之间还要等一次视口消息：滚动之后引擎可能得换窗，而 finish 是按
       //   "引擎这一刻的窗口"建画布、贴页的。不等的话这一拍贴的是旧窗口那几页，
       //   新窗口要等下一拍 —— 连续粘贴时就是每一拍都落后一点，越粘差距越大。
-      return then1(scrollCaretIntoView(relocated), () => {
+      return scrollCaretIntoView(relocated).then(() => {
         finish();
         // 计时器在这里重新起：相位从"可见"开始，530 ms 后翻到隐藏。放在 finish 里会
         //   被每一份状态重置（Worker 每拍都推一份），于是永远停在可见那一拍。
@@ -863,14 +860,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * 序号挡掉两类误报：幂等无操作（已经全粗再设粗）根本不产生拒绝；同一笔拒绝被几条
    *   命令各自读到一次时只报一次。
    */
-  function reportRejection(): Maybe<RejectedEdit | null> {
-    return then1(link.read('rejection'), (raw: unknown) => {
+  function reportRejection(): Promise<RejectedEdit | null> {
+    return link.fresh('rejection').then((raw: unknown) => {
       const r = (typeof raw === 'string' ? JSON.parse(raw) : raw) as RejectedEdit | null;
       if (!r || !r.seq || r.seq <= own.lastRejectionSeq) return null;
       own.lastRejectionSeq = r.seq;
       o.onRejected?.(r);
       return r;
-    }) as Maybe<RejectedEdit | null>;
+    });
   }
 
   // 剪贴板
@@ -879,28 +876,20 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * 跑一条可能抛的写命令：失败转成状态栏提示，不把异常留给事件处理器。
    *
    * paste 那条命令在"片段读不下去"时抛出（那是用户输入坏了，不是 bug），
-   *   同步传输会当场抛，Worker 传输会拒绝 —— 两条路都得收成同一句提示。
+   *   跨线程传回来是一次拒绝 —— 收成同一句提示，不留给事件处理器。
    * @param name 命令名
    * @param args 参数
    * @returns 有没有改动
    */
-  function tryWrite(name: string, args?: Args): Maybe<boolean> {
+  async function tryWrite(name: string, args?: Args): Promise<boolean> {
     const failed = (e: unknown): false => {
       o.status?.(`${name} 失败：${String((e as Error)?.message || e)}`, true);
       return false;
     };
     try {
-      const r = writeOp(name, args);
-      if (isThenable<boolean>(r)) {
-        return r
-          .then((changed) => {
-            if (!changed) reportRejection();
-            return changed;
-          })
-          .catch(failed);
-      }
-      if (!r) reportRejection();
-      return r;
+      const changed = await writeOp(name, args);
+      if (!changed) reportRejection();
+      return changed;
     } catch (e) {
       return failed(e);
     }
@@ -909,18 +898,12 @@ export function createDomHost(o: DomHostOptions): DomHost {
   /**
    * 把引擎给的载荷写进系统剪贴板。
    *
-   * 两条路走的是同一个载荷，差别只在"写进哪里"：事件里的 DataTransfer 只能同步写，
-   *   所以同线程传输（copy 查询当场返回值）优先走它；Worker 传输要等一趟往返，
-   *   那时事件已经结束，只能写 navigator.clipboard。
-   * @param dt copy / cut 事件里的 clipboardData（程序化调用时为 null）
+   * 载荷要走一趟 Worker，回来时 copy / cut 事件已经结束、clipboardData 也失效了 ——
+   *   所以只走 navigator.clipboard（异步，需要焦点标签页的写权限）。
    * @returns 写成了没有
    */
-  function copyToClipboard(dt: DataTransfer | null): Maybe<boolean> {
-    const raw = link.copy();
-    // 载荷是同步回来的（同线程传输）才能写进事件的 DataTransfer —— 那个对象只在事件
-    //   处理器的这一次调用里可写，异步回来之后再 setData 不会报错，但剪贴板是空的。
-    const sync = !isThenable<string>(raw);
-    return then1(raw, (v: string) => {
+  function copyToClipboard(): Promise<boolean> {
+    return link.copy().then((v: string) => {
       const parsed = parseClipPayload(v, instanceId);
       if (!parsed.payload) {
         // 没选中内容就什么都不写：剪贴板保持上一次那份。清空它不是这里该做的事 ——
@@ -928,9 +911,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
         o.status?.(parsed.error || '没有选中内容', true);
         return false;
       }
-      const p = parsed.payload;
-      const write = dt && sync ? writeToDataTransfer(dt, p) : writeToSystemClipboard(p);
-      return then1(write as Maybe<boolean>, (ok: boolean) => {
+      return writeToSystemClipboard(parsed.payload).then((ok: boolean) => {
         if (!ok) o.status?.('写不进系统剪贴板', true);
         return ok;
       });
@@ -939,15 +920,13 @@ export function createDomHost(o: DomHostOptions): DomHost {
 
   /**
    * 剪切：复制成功之后才删 —— 反过来会让"复制失败但内容已经没了"变成一次数据丢失。
-   * @param dt cut 事件里的 clipboardData
    * @returns 复制并删掉了没有
    */
-  function cutToClipboard(dt: DataTransfer | null): Maybe<boolean> {
-    return then1(copyToClipboard(dt), (ok: boolean) => {
+  function cutToClipboard(): Promise<boolean> {
+    return copyToClipboard().then((ok: boolean) => {
       if (!ok) return false;
-      return then1(tryWrite('deleteSelection'), (changed: boolean) =>
-        changed ? afterEdit('deleteSelection', 'user') : false,
-      );
+      return tryWrite('deleteSelection').then((changed: boolean) =>
+        changed ? afterEdit('deleteSelection', 'user') : false);
     });
   }
 
@@ -957,10 +936,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param source 改动来自哪条路
    * @returns 粘上了没有
    */
-  function pasteFragmentText(fragment: string, source: ChangeSource): Maybe<boolean> {
-    return then1(tryWrite('paste', { s: fragment }), (done: boolean) =>
-      done ? afterEdit('paste', source) : false,
-    );
+  function pasteFragmentText(fragment: string, source: ChangeSource): Promise<boolean> {
+    return tryWrite('paste', { s: fragment }).then((done: boolean) =>
+      done ? afterEdit('paste', source) : false);
   }
 
   /**
@@ -969,10 +947,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param source 改动来自哪条路
    * @returns 粘上了没有
    */
-  function pastePlainText(text: string, source: ChangeSource): Maybe<boolean> {
-    return then1(tryWrite('pasteText', { s: text }), (done: boolean) =>
-      done ? afterEdit('pasteText', source) : false,
-    );
+  function pastePlainText(text: string, source: ChangeSource): Promise<boolean> {
+    return tryWrite('pasteText', { s: text }).then((done: boolean) =>
+      done ? afterEdit('pasteText', source) : false);
   }
 
   /**
@@ -1011,9 +988,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
   /**
    * 命中：收设备像素（与 drag 的 pointAt 同一口径），内部折算成文档坐标。
    */
-  const hitAt = (xPx: number, yPx: number, clamp?: boolean): Maybe<any> => {
+  const hitAt = (xPx: number, yPx: number, clamp?: boolean): Promise<any> => {
     const p = docPt(xPx, yPx);
-    return read('hit', clamp ? { x: p.x, y: p.y, clamp: 1 } : { x: p.x, y: p.y });
+    return link.fresh('hit', clamp ? { x: p.x, y: p.y, clamp: 1 } : { x: p.x, y: p.y });
   };
 
   // 拖选的移动端：搬焦点端，不搬 anchor。走"不滚视口"那一档：拖动过程中每拍都把
@@ -1026,10 +1003,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
     writeOp('extendTo', { flow: pos.flow, affinity: pos.affinity | 0 });
     own.caretOn = true;
     writeOp('phase', { on: true });
-    then1(link.settle('extendTo'), () => finish());
+    link.settle('extendTo').then(() => finish());
   }
 
-  function writeOp(name: string, args?: Args): Maybe<boolean> {
+  function writeOp(name: string, args?: Args): Promise<boolean> {
     own.pendingOp = name;
     return link.write(name, args);
   }
@@ -1050,7 +1027,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     }
     // 组合事件不带坐标：按这一拍的光标摆。读快照而不是自己留一份 —— 留下来的那一份
     //   停在上一次编辑收尾的时刻，与页面的现状可能已经差了两拍。
-    const st = link.read('editStats');
+    const st = link.snapshot('editStats');
     if (!st || !caretInWindow(st)) return;
     const box = caretBoxOf(st);
     preeditEl.textContent = text;
@@ -1131,7 +1108,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
    * @param h 这一下的命中（带格线三格）
    * @returns 接管了没有
    */
-  function tableResize(ptPx: { x: number; y: number }, h: any): Maybe<boolean> {
+  async function tableResize(ptPx: { x: number; y: number }, h: any): Promise<boolean> {
     const col = typeof h.gridCol === 'number' ? h.gridCol : 0;
     const row = typeof h.gridRow === 'number' ? h.gridRow : -1;
     if (col <= 0 && row < 0) return false;
@@ -1219,7 +1196,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
         const args = vertical
           ? { handle: table, boundary: col, dx: want }
           : { handle: table, row, dy: want };
-        void then1(read(vertical ? 'tableColShift' : 'tableRowShift', args), (v: any) => {
+        void link.fresh(vertical ? 'tableColShift' : 'tableRowShift', args).then((v: any) => {
           if (stopped) return;
           // 读失败（null）按指针位移画：返回 0 会让线卡在边界上一动不动。
           const shift = v === null || v === undefined ? NaN : Number(v);
@@ -1242,7 +1219,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
      */
     const fetchGeom = (): void => {
       fetching = true;
-      void then1(read('tableGrid', { x: start.x, y: start.y }), (g: any) => {
+      void link.fresh('tableGrid', { x: start.x, y: start.y }).then((g: any) => {
         fetching = false;
         if (stopped) return;
         if (!g || g.ok !== true || !Array.isArray(g.cols) || g.cols.length < 2) {
@@ -1295,12 +1272,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
       //   宽度算出同样的结果，夹两次也是同一个数。
       if (vertical) {
         const dx = last.x - start.x;
-        void then1(writeOp('setTableColBoundary', { handle: table, boundary: col, dx }),
-          () => afterEdit('setTableColBoundary', 'user'));
+        void writeOp('setTableColBoundary', { handle: table, boundary: col, dx }).then(() => afterEdit('setTableColBoundary', 'user'));
       } else {
         const dy = last.y - start.y;
-        void then1(writeOp('setTableRowBoundary', { handle: table, row, dy }),
-          () => afterEdit('setTableRowBoundary', 'user'));
+        void writeOp('setTableRowBoundary', { handle: table, row, dy }).then(() => afterEdit('setTableRowBoundary', 'user'));
       }
     };
     window.addEventListener('mousemove', onMove);
@@ -1312,8 +1287,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
     isReady: () => own.ready && !own.disposed,    isBusy: () => own.busy,
     ta,
     hot: () => ({
-      vertical: !!read('caretVerticalNow'),
-      blockReversed: !!read('caretBlockReversedNow'),
+      vertical: link.snapshot('caretVerticalNow'),
+      blockReversed: link.snapshot('caretBlockReversedNow'),
     }),
     write: (name, args) => writeOp(name, args),
     hit: (xPx, yPx) => hitAt(xPx, yPx),
@@ -1343,7 +1318,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
      *   出插入位置），这里只负责画。按帧节流：每次移动都问一次会让拖动发滞。
      * @param pt 指针位置（文档设备像素）；null 表示收起
      */
-    dropMark: (pt: { x: number; y: number } | null) => {
+    dropMark: async (pt: { x: number; y: number } | null) => {
       const el = dropBar();
       if (pt === null) {
         if (own.dropRaf) {
@@ -1357,7 +1332,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       own.dropRaf = requestAnimationFrame(() => {
         own.dropRaf = 0;
         const p = docPt(pt.x, pt.y);
-        void then1(read('dropSpot', { x: p.x, y: p.y }), (r: any) => {
+        void link.fresh('dropSpot', { x: p.x, y: p.y }).then((r: any) => {
           if (!r || typeof r.page !== 'number') {
             el.style.display = 'none';
             return;
@@ -1423,10 +1398,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
       own.caretOn = true;
       void afterEdit('cellSelectAt', 'user');
     },
-    images: () => then1(read('imageList'), (r: any) => (r && Array.isArray(r.images) ? r.images : [])),
+    images: () => link.fresh('imageList').then((r: any) => (r && Array.isArray(r.images) ? r.images : [])),
     controlToggle: (h: any) => {
       // 只看"点了哪个控件"：值、类型、选项都在主线程这份快照里，不必再问引擎一趟。
-      const st = (read('controls') ?? {}) as any;
+      const st = (link.snapshot('controls') ?? {}) as any;
       const items = Array.isArray(st.items) ? st.items : [];
       const it = items[h.field];
       if (!it) return null;
@@ -1447,14 +1422,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
         },
       };
     },
-    beforeControlChange: (change: any) =>
+    beforeControlChange: async (change: any) =>
       typeof o.beforeControlChange === 'function' ? o.beforeControlChange(change) : true,
     toggleControl: (index: number, option: number) =>
       writeOp('toggleControl', { i: index, option }),
     onControlTap: (index: number) => {
       // 弹出层要落在控件上，所以把它的第一块矩形一起带出去（页面坐标、磅）。
       //   只读位一并带出：宿主不必再回头查一次快照，也免得两处读到不同时刻的那一份。
-      const st = (read('controls') ?? {}) as any;
+      const st = (link.snapshot('controls') ?? {}) as any;
       const items = Array.isArray(st.items) ? st.items : [];
       const rs = Array.isArray(items[index]?.rects) ? items[index].rects : [];
       o.onControlTap?.(index, rs.length > 0 ? rs[0] : null, items[index]?.ro === true);
@@ -1462,10 +1437,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
     selectImage: (i) => writeOp('selectImage', { i }),
     resizeImage: (i, w, h, merge) => writeOp('resizeImage', { i, w, h, merge }),
     previewImageSize: (i, w, h, handle) =>
-      writeOp('previewImageResize', { i, w, h, handle }) as Maybe<any>,
+      writeOp('previewImageResize', { i, w, h, handle }) as Promise<any>,
     previewImageMove: (i, dx, dy) =>
-      writeOp('previewImageMove', { i, dx, dy }) as Maybe<any>,
-    clearImagePreview: () => writeOp('clearImagePreview') as Maybe<any>,
+      writeOp('previewImageMove', { i, dx, dy }) as Promise<any>,
+    clearImagePreview: () => writeOp('clearImagePreview') as Promise<any>,
     tableResize,
     status: (text, isErr) => o.status?.(text, isErr),
     preedit: (text) => showPreedit(text),
@@ -1493,9 +1468,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
   /**
    * 只呈现一次（不重排）：闪烁、样式变更、显式 present 都走它。
    */
-  function repaint(): Maybe<any> {
+  function repaint(): Promise<any> {
     writeOp('present', {});
-    return then1(link.settle('present'), () => {
+    return link.settle('present').then(() => {
       finish();
     });
   }
@@ -1513,12 +1488,12 @@ export function createDomHost(o: DomHostOptions): DomHost {
   ta.addEventListener('copy', (ev) => {
     if (!own.ready || own.disposed) return;
     ev.preventDefault();
-    void copyToClipboard(ev.clipboardData);
+    void copyToClipboard();
   });
   ta.addEventListener('cut', (ev) => {
     if (!own.ready || own.disposed) return;
     ev.preventDefault();
-    void cutToClipboard(ev.clipboardData);
+    void cutToClipboard();
   });
   ta.addEventListener('paste', (ev) => {
     if (!own.ready || own.disposed || !ev.clipboardData) return;
@@ -1561,14 +1536,14 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const p = docPt(px.x, px.y);
     ev.preventDefault();
     fireAndForget(
-      then1(read('contextTarget', { x: p.x, y: p.y }), (target: ContextTarget) => {
+      link.fresh('contextTarget', { x: p.x, y: p.y }).then((target: ContextTarget) => {
         // 读不回来（引擎还没装载）就什么都不发：宿主拿到一个形状不对的落点只会崩在它自己手里。
         if (!target || typeof target.kind !== 'string') return undefined;
         if (target.kind === 'none') {
           notify(target, { x: ev.clientX, y: ev.clientY });
           return undefined;
         }
-        return then1(input.placeAt(px, undefined, { tap: false }), () => {
+        return input.placeAt(px, undefined, { tap: false }).then(() => {
           notify(target, { x: ev.clientX, y: ev.clientY });
         });
       }),
@@ -1623,7 +1598,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       own.healedFor = -1;
       // 滚动不重排：窗口没变就什么都不做，画布摆在文档流里，浏览器已经把像素搬走了。
       fireAndForget(
-        then1(link.view(docScrollTop() * dpr()), (r: any) => {
+        link.view(docScrollTop() * dpr()).then((r: any) => {
           if (r && r.moved) finish();
         }),
       );
@@ -1659,7 +1634,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     if (!px) return;
     own.hoverRaf = requestAnimationFrame(() => {
       own.hoverRaf = 0;
-      void then1(hitAt(px.x, px.y), (h) => {
+      void hitAt(px.x, px.y).then((h) => {
         if (!h) {
           pagesEl.style.cursor = 'text';
           return;
@@ -1696,7 +1671,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const density = zoom.ofFactor(factor);
     zoom.set(density);
     writeOp('density', { density, dpr: next });
-    then1(link.settle('density'), () => finish());
+    link.settle('density').then(() => finish());
   });
 
   const onWindowError = (e: ErrorEvent): void => {
@@ -1725,7 +1700,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       const g = view();
       pages.sync(g.first, g.count, g.totalPages, g);
     },
-    keepScrollAcrossZoom: (before: number, after: number) => {
+    keepScrollAcrossZoom: async (before: number, after: number) => {
       if (!(before > 0) || !(after > 0) || before === after) return false;
       // 折算的是"页顶之上那一段边距之下"的部分：上边距是骨架给的固定 CSS 值，
       //   不随缩放变，跟着乘倍率会把页整体推下来一截。
@@ -1738,8 +1713,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
     finish,
     afterEdit,
     reportRejection,
-    copy: async () => !!(await Promise.resolve(copyToClipboard(null))),
-    cut: async () => !!(await Promise.resolve(cutToClipboard(null))),
+    copy: async () => !!(await copyToClipboard()),
+    cut: async () => !!(await cutToClipboard()),
     /**
      * 程序化粘贴：先读系统剪贴板，再按"自家片段优先、否则纯文本"落进文档。
      *
@@ -1753,17 +1728,17 @@ export function createDomHost(o: DomHostOptions): DomHost {
         // 读整条被拒（没有 clipboard-read 授权）：用最近一次写出去的那一份 ——
         //   编辑器内的"复制 → 粘贴"本来就不该依赖权限。
         const memo = latestPayload(instanceId);
-        if (memo) return !!(await Promise.resolve(pasteFragmentText(memo.fragment, 'api')));
+        if (memo) return !!(await pasteFragmentText(memo.fragment, 'api'));
         o.status?.('读不到系统剪贴板（浏览器未授权）', true);
         return false;
       }
-      if (clip.fragment) return !!(await Promise.resolve(pasteFragmentText(clip.fragment, 'api')));
+      if (clip.fragment) return !!(await pasteFragmentText(clip.fragment, 'api'));
       const inHtml = clip.html ? fragmentInHtml(clip.html) : null;
-      if (inHtml) return !!(await Promise.resolve(pasteFragmentText(inHtml, 'api')));
+      if (inHtml) return !!(await pasteFragmentText(inHtml, 'api'));
       if (clip.text) {
         const memo = recallPayload(clip.text, instanceId);
-        if (memo) return !!(await Promise.resolve(pasteFragmentText(memo.fragment, 'api')));
-        return !!(await Promise.resolve(pastePlainText(clip.text, 'api')));
+        if (memo) return !!(await pasteFragmentText(memo.fragment, 'api'));
+        return !!(await pastePlainText(clip.text, 'api'));
       }
       o.status?.('剪贴板里没有可粘贴的文字', true);
       return false;
@@ -1774,7 +1749,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
      * @param st 这一拍的账；不传就现读
      */
     noteCaret(): void {
-      own.lastScrollFlow = scrollFlow(link.read('editStats'));
+      own.lastScrollFlow = scrollFlow(link.snapshot('editStats'));
     },
     resetScroll: applyScrollReset,
     blitStats,
@@ -1806,7 +1781,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       own.busy = on;
     },
     resize() {
-      return then1(link.view(docScrollTop() * dpr()), () => finish());
+      return link.view(docScrollTop() * dpr()).then(() => finish());
     },
     destroy() {
       if (own.disposed) return;

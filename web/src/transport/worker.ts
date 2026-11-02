@@ -5,7 +5,13 @@
 //   同步栈里，而跨线程读只能异步 —— 所以 worker 每一拍把那份状态随消息一起推过来
 //   （见 api 的 sendState）。其余读一律走 fresh，现问引擎。
 import type { DomHost, EngineLink, HostView } from '../host/dom';
-import { EMPTY_SNAPSHOT, snapshotOf, type HostSnapshot, type StateMessage } from '../host/snapshot';
+import {
+  EMPTY_SNAPSHOT,
+  snapshotOf,
+  type HostSnapshot,
+  type SnapshotReads,
+  type StateMessage,
+} from '../host/snapshot';
 import { SlotCanvases, type CanvasStore } from '../host/pages';
 import { stageOf } from '../host/parts';
 import type { Args } from '../input/keymap';
@@ -187,58 +193,27 @@ export function createWorker(opts: WorkerOptions): {
     };
   }
 
+  // 快照能同步回答的那一组读命令。表与 EngineLink.snapshot 的键一一对应，
+  //   少一个键编不过；多出来的名字不在表里，调用方只能走 fresh。
+  const snapshotReads: { [K in keyof SnapshotReads]: () => SnapshotReads[K] } = {
+    editStats: () => snap.stats,
+    stats: () => snap.layout,
+    textAll: () => snap.textAll,
+    selectionReport: () => snap.selection,
+    controls: () => snap.controls,
+    blockedEdits: () => snap.blockedEdits,
+    pagesWrittenThisFrame: () => snap.pagesWrittenThisFrame,
+    caretReport: () => snap.caretReport,
+    caretFlowLive: () => snap.caretLive,
+    caretVerticalNow: () => snap.caretVertical,
+    caretBlockReversedNow: () => snap.caretBlockReversed,
+    fontList: () => snap.fonts,
+    heap: () => snap.heapMB * 1048576,
+  };
+
   const link: EngineLink = {
-    read(name: string, args?: Args): any {
-      switch (name) {
-        case 'editStats':
-          return snap.stats;
-        case 'stats':
-          return snap.layout;
-        case 'textAll':
-          return snap.textAll;
-        case 'selectionReport':
-          return snap.selection;
-        case 'controls':
-          return snap.controls;
-        case 'blockedEdits':
-          return snap.blockedEdits;
-        case 'pagesWrittenThisFrame':
-          return snap.pagesWrittenThisFrame;
-        case 'caretReport':
-          return snap.caretReport;
-        case 'caretFlowLive':
-          return snap.caretLive;
-        // 这两个是键位映射的热读，必须是同步布尔：hot() 拿它分支，而 ask 返回的
-        //   Promise 恒为真 —— 少了这两条，Worker 下方向键全部按竖排文档处理
-        //   （左右变成上下，位移读数为零），而 API 的 moveCaret 照样正常。
-        case 'caretVerticalNow':
-          return snap.caretVertical;
-        case 'caretBlockReversedNow':
-          return snap.caretBlockReversed;
-        case 'fontList':
-          return snap.fonts;
-        case 'heap':
-          return snap.heapMB * 1048576;
-        case 'pagePxWidth':
-          return snap.geom?.pageW ?? 0;
-        case 'pagePxHeight':
-          return snap.geom?.pageH ?? 0;
-        case 'pageGapPx':
-          return snap.geom?.gap ?? 0;
-        case 'windowFirstPage':
-          return snap.geom?.first ?? 0;
-        case 'windowPageCount':
-          return snap.geom?.count ?? 0;
-        case 'hit':
-          // 命中是输入层的必经之路，不是诊断：少了它，Worker 模式下单击不落光标、
-          //   拖选永远是空的。它必须是一次真往返（ask），不能落进下面的 default。
-          return ask('hit', args);
-        default:
-          // 其余读命令（审计、帧摘要、行格式……）没有本地快照，走一次真往返。
-          //   不能返回 null：诊断面在 worker 传输下会整体变成"读到 null 也算成功"，
-          //   而 diag 的每个成员只做转发 —— 它没有别的地方能发现自己是空的。
-          return ask(name, args);
-      }
+    snapshot<K extends keyof SnapshotReads>(name: K): SnapshotReads[K] {
+      return snapshotReads[name]();
     },
     fresh(name: string, args?: Args): Promise<any> {
       const p = ask(name, args);

@@ -1552,8 +1552,8 @@ export interface PageMetricsPt {
  * 参数与返回暂为 unknown：它们对应引擎内部的账本载荷（19 份 / 245 个键），
  * 形状由 schema 生成到 payloads.gen.d.ts 之后再把这里换成具体类型。
  *
- * 带 Direct 的那几个是"每次都真的问引擎一次"的读：同线程传输下是同步值，
- * Worker 传输下是一次往返。调用方写成 await，两种传输都对（await 普通值是恒等）。
+ * 带 Direct 的那几个是读：快照里有的当场给（同步值），其余是一次往返。
+ * 调用方一律写成 await —— 对同步值是恒等。
  */
 export type Direct<T> = T | Promise<T>;
 

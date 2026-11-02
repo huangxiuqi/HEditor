@@ -1,7 +1,7 @@
 // 输入层：键盘、快捷键、IME、指针按下的判定与提交。
-// 环境对象（两套传输的差异全部从这里进来）：
+// 环境对象（宿主与引擎的差异全部从这里进来）：
 //   isReady() / isBusy() / ta / hot()           就绪、忙、承接层、{ vertical, blockReversed }
-//   write(name, args) / hit(xPt, yPt)           发命令、命中；返回布尔/对象或 Promise
+//   write(name, args) / hit(xPt, yPt)           发命令、命中；都返回 Promise
 //   pointOf(ev) / zoom()                        客户端坐标到文档设备像素、折磅除数
 //   capturePointer() / beginDrag(ev) / focus()  指针记账、起手、把焦点交给承接层
 //   commit(changed)                             键位与组合结束后的收尾
@@ -18,7 +18,7 @@ import {
   type HitAction,
   type HotState,
 } from './keymap';
-import { isThenable, latestOnly, then1, type Maybe } from './chain';
+import { latestOnly } from './chain';
 import type { ImageBox } from '../types';
 
 export interface InputEnv {
@@ -47,14 +47,14 @@ export interface InputEnv {
    * @param name 命令名
    * @param args 参数
    */
-  write(name: string, args?: Args): Maybe<any>;
+  write(name: string, args?: Args): Promise<any>;
 
   /**
    * 命中。收设备像素（宿主内部折算成文档坐标，与拖选同一口径）。
    * @param xPx 文档横坐标（设备像素）
    * @param yPx 文档纵坐标（设备像素）
    */
-  hit(xPx: number, yPx: number): Maybe<Hit | null>;
+  hit(xPx: number, yPx: number): Promise<Hit | null>;
 
   /**
    * 设备像素 -> 文档坐标。写类命令（如 cellSelectAt）要自己传坐标时用它。
@@ -105,13 +105,13 @@ export interface InputEnv {
    * 落光标（含侧别与行别）。
    * @param act 命中折出来的落点
    */
-  place(act: CaretAction): Maybe<any>;
+  place(act: CaretAction): Promise<any>;
 
   /**
    * 选中 para 所在的整格。
    * @param para 段落号
    */
-  selectCellPara(para: number): Maybe<any>;
+  selectCellPara(para: number): Promise<any>;
 
   /**
    * 整格选区的收尾（重画之后不再起拖）。
@@ -135,7 +135,7 @@ export interface InputEnv {
    * 把在途链登记给宿主（测试可以等它）。
    * @param p 那条链
    */
-  onChain?(p: Maybe<any>): void;
+  onChain?(p: Promise<any>): void;
 
   /**
    * 缩放编辑器（Ctrl + 滚轮 / 触控板捏合 / Ctrl + 加减号）。
@@ -151,7 +151,7 @@ export interface InputEnv {
   /**
    * 文档里全部图片（拖拽开始时要取起始尺寸）。
    */
-  images?(): Maybe<ImageBox[]>;
+  images?(): Promise<ImageBox[]>;
 
   /**
    * 命中的控件是不是选择类；是就给出切换请求（含切换之前的值），否则 null。
@@ -169,14 +169,14 @@ export interface InputEnv {
    * 切换之前问一次宿主（可能是异步的）。没接就一律允许。
    * @param change 切换请求
    */
-  beforeControlChange?(change: any): Maybe<boolean>;
+  beforeControlChange?(change: any): Promise<boolean>;
 
   /**
    * 让引擎切换某个控件的某一项。
    * @param index 控件下标
    * @param option 选项下标（单控件 -1）
    */
-  toggleControl?(index: number, option: number): Maybe<any>;
+  toggleControl?(index: number, option: number): Promise<any>;
 
   /**
    * 点到一个不是选择类的控件（下拉、日期）时通知宿主 —— 弹出层归宿主。
@@ -188,7 +188,7 @@ export interface InputEnv {
    * 选中一张图片（-1 = 取消选中）。
    * @param index 图片下标
    */
-  selectImage?(index: number): Maybe<any>;
+  selectImage?(index: number): Promise<any>;
 
   /**
    * 改图片尺寸（磅）。merge 为真表示与上一帧合成一步撤销。
@@ -197,7 +197,7 @@ export interface InputEnv {
    * @param h 新高度（磅）
    * @param merge 与上一帧合成一步撤销
    */
-  resizeImage?(index: number, w: number, h: number, merge: boolean): Maybe<any>;
+  resizeImage?(index: number, w: number, h: number, merge: boolean): Promise<any>;
 
   /**
    * 拖拽改尺寸的预览（不动文档、不重排）：只把选中框换成"松手会变成多大"。
@@ -206,12 +206,12 @@ export interface InputEnv {
    * @param h 预览高度（磅）
    * @param handle 正在拖的把手（0 左上顺时针）
    */
-  previewImageSize?(index: number, w: number, h: number, handle: number): Maybe<any>;
+  previewImageSize?(index: number, w: number, h: number, handle: number): Promise<any>;
 
   /**
    * 收起尺寸预览（拖拽取消时用；正常松手由 resizeImage 自己收）。
    */
-  clearImagePreview?(): Maybe<any>;
+  clearImagePreview?(): Promise<any>;
 
   /**
    * 拖动浮动图的预览（不动文档、不重排）：图按位移跟手，文字松手才绕排。
@@ -221,13 +221,13 @@ export interface InputEnv {
    * @param dx 相对起手位置的横向位移（磅）
    * @param dy 同上，纵向
    */
-  previewImageMove?(index: number, dx: number, dy: number): Maybe<any>;
+  previewImageMove?(index: number, dx: number, dy: number): Promise<any>;
 
   /**
    * 拖动搬运期间把正文光标收起来（页面上只留一个落点指示）。
    * @param on false = 收起，true = 放回并恢复闪烁
    */
-  setCaretPhase?(on: boolean): Maybe<unknown>;
+  setCaretPhase?(on: boolean): Promise<unknown>;
 
   /**
    * 拖动搬运的落点提示：一条竖线，说明松手会插在哪。
@@ -235,7 +235,7 @@ export interface InputEnv {
    * 只画提示，不动光标与选区 —— 被搬的那一段必须一直保持选中。
    * @param pt 指针位置（文档设备像素）；null 表示收起
    */
-  dropMark?(pt: { x: number; y: number } | null): Maybe<unknown>;
+  dropMark?(pt: { x: number; y: number } | null): Promise<unknown>;
 
   /**
    * 表格边界拖拽：指针落在内部格线上就由宿主接管（返回真），此后不落光标。
@@ -245,7 +245,7 @@ export interface InputEnv {
    * @param pt 文档坐标（设备像素）
    * @param h 这一下的命中结果（带格线三格）
    */
-  tableResize?(pt: { x: number; y: number }, h: Hit): Maybe<boolean>;
+  tableResize?(pt: { x: number; y: number }, h: Hit): Promise<boolean>;
 }
 
 export interface InputLayer {
@@ -253,7 +253,7 @@ export interface InputLayer {
    * 键盘按下。
    * @param ev 键盘事件
    */
-  onKeyDown(ev: KeyboardEvent): Maybe<any>;
+  onKeyDown(ev: KeyboardEvent): Promise<any>;
 
   /**
    * 输入法开始组合：这一段时间不碰引擎。
@@ -270,7 +270,7 @@ export interface InputLayer {
    * 组合结束：一次提交进文档。
    * @param ev 组合事件
    */
-  onCompositionEnd(ev: CompositionEvent): Maybe<any>;
+  onCompositionEnd(ev: CompositionEvent): Promise<any>;
 
   /**
    * 鼠标悬停：落在图片把手上时把光标换成对应方向。
@@ -287,7 +287,7 @@ export interface InputLayer {
    * 指针按下：命中、落光标、起拖选。
    * @param ev 鼠标事件
    */
-  onPointerDown(ev: MouseEvent): Maybe<any>;
+  onPointerDown(ev: MouseEvent): Promise<any>;
 
   /**
    * 滚轮：带 Ctrl（捏合也是）时转成编辑器缩放。
@@ -305,7 +305,7 @@ export interface InputLayer {
    * @param preHit 已经拿到的命中结果（省一次往返）
    * @param opts tap 为假时不触发控件的弹出层（右键走这条路：菜单归宿主，不该再弹一个值面板）
    */
-  placeAt(pt: { x: number; y: number }, preHit?: Hit | null, opts?: { tap?: boolean }): Maybe<Hit | null>;
+  placeAt(pt: { x: number; y: number }, preHit?: Hit | null, opts?: { tap?: boolean }): Promise<Hit | null>;
   readonly clickState: ClickState;
   readonly composing: boolean;
 }
@@ -380,13 +380,11 @@ export function createInput(env: InputEnv): InputLayer {
    *   （最典型的是销毁时在途的那几条被拒），浏览器只在控制台留一条 uncaught ——
    *   用户看不见，而探针会把整份判据判红。这里统一降级成状态栏与 error 事件。
    */
-  const keep = (p: Maybe<any>): Maybe<any> => {
-    const guarded = isThenable(p)
-      ? p.catch((e) => {
-          const msg = String((e && (e as Error).message) || e);
-          env.status('输入处理失败：' + msg, true);
-        })
-      : p;
+  const keep = (p: Promise<any>): Promise<any> => {
+    const guarded = p.catch((e) => {
+      const msg = String((e && (e as Error).message) || e);
+      env.status('输入处理失败：' + msg, true);
+    });
     if (typeof env.onChain === 'function') env.onChain(guarded);
     return guarded;
   };
@@ -521,7 +519,7 @@ export function createInput(env: InputEnv): InputLayer {
       const done = last;
       // 尺寸真的变过才收尾一次：change 事件按"一次拖拽一次"发，不是按帧发。
       keep(
-        then1(resize(index, done.w, done.h, false), () => {
+        resize(index, done.w, done.h, false).then(() => {
           env.commit(true);
         }),
       );
@@ -530,7 +528,7 @@ export function createInput(env: InputEnv): InputLayer {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     keep(
-      then1(images(), (list) => {
+      images().then((list) => {
         const box = (list || []).find((b) => b.index === index);
         if (!box || !(box.w > 0) || !(box.h > 0)) {
           // 这一趟起不来（图被删了、尺寸还没量出来）：收掉监听，别让它留着。
@@ -556,14 +554,14 @@ export function createInput(env: InputEnv): InputLayer {
     pt: { x: number; y: number },
     preHit?: Hit | null,
     opts?: { tap?: boolean },
-  ): Maybe<Hit | null> =>
-    then1(preHit !== undefined ? preHit : env.hit(pt.x, pt.y), (h) => {
+  ): Promise<Hit | null> =>
+    Promise.resolve(preHit !== undefined ? preHit : env.hit(pt.x, pt.y)).then((h) => {
       // 图片优先：点在图身或把手上都不落光标 —— 图片是原子，光标只能停在它两侧。
       //   把手还要起一次拖拽（后续帧由 window 上的监听接手）。
       if (h && typeof h.img === 'number' && h.img >= 0) {
         armDrag(false);
         const selected = typeof env.selectImage === 'function' ? env.selectImage(h.img) : null;
-        return then1(selected, () => {
+        return Promise.resolve(selected).then(() => {
           const handle = typeof h.imgHandle === 'number' ? h.imgHandle : -1;
           if (handle >= 0) beginImageResize(pt, h.img as number, handle);
           return h;
@@ -581,21 +579,33 @@ export function createInput(env: InputEnv): InputLayer {
           if (act && act.kind === 'caret') {
             const placed = env.place(act);
             armDrag(true);
-            return then1(placed, () => {
+            return placed.then(() => {
               const allowed =
-                typeof env.beforeControlChange === 'function' ? env.beforeControlChange(info) : true;
-              return then1(allowed, (ok) => {
-                if (ok) keep(env.toggleControl ? env.toggleControl(info.index, info.option) : null);
+                typeof env.beforeControlChange === 'function'
+                  ? env.beforeControlChange(info)
+                  : Promise.resolve(true);
+              return allowed.then((ok) => {
+                if (ok) {
+                  keep(
+                    env.toggleControl
+                      ? env.toggleControl(info.index, info.option)
+                      : Promise.resolve(null),
+                  );
+                }
                 return h;
               });
             });
           }
           armDrag(false);
           const allowed =
-            typeof env.beforeControlChange === 'function' ? env.beforeControlChange(info) : true;
-          return then1(allowed, (ok) => {
+            typeof env.beforeControlChange === 'function'
+              ? env.beforeControlChange(info)
+              : Promise.resolve(true);
+          return allowed.then((ok) => {
             if (!ok) return h;
-            keep(env.toggleControl ? env.toggleControl(info.index, info.option) : null);
+            keep(
+              env.toggleControl ? env.toggleControl(info.index, info.option) : Promise.resolve(null),
+            );
             return h;
           });
         }
@@ -612,11 +622,11 @@ export function createInput(env: InputEnv): InputLayer {
         // 搬到别的格上去，与文字选区那条路混成一件说不清的事。
         const done = env.selectCellPara(act.para);
         armDrag(false);
-        return then1(done, () => h);
+        return done.then(() => h);
       }
       const done = env.place(act);
       armDrag(true);
-      return then1(done, () => h);
+      return done.then(() => h);
     });
 
   /**
@@ -642,11 +652,11 @@ export function createInput(env: InputEnv): InputLayer {
     ((typeof h.gridCol === 'number' && h.gridCol > 0) ||
       (typeof h.gridRow === 'number' && h.gridRow >= 0));
 
-  function onKeyDown(ev: KeyboardEvent): Maybe<any> {
-    if (!env.isReady() || isBusy()) return undefined;
+  function onKeyDown(ev: KeyboardEvent): Promise<any> {
+    if (!env.isReady() || isBusy()) return Promise.resolve(undefined);
     // 组合期间一律不动文档：输入法在组合时会持续发 keydown，每次都重排会让画面
     // 又卡又闪，这是 WASM 编辑器最容易出问题的一处。
-    if (composing || ev.isComposing) return undefined;
+    if (composing || ev.isComposing) return Promise.resolve(undefined);
     // 缩放键排在命令表之前：它们不是文档命令（改的是密度，不是内容），而浏览器的
     //   默认行为是缩放整个页面 —— 不拦的话工具栏与画布会一起放大，画布是位图，放大只是插值。
     const zoom = zoomKeyOf(ev);
@@ -654,12 +664,12 @@ export function createInput(env: InputEnv): InputLayer {
       ev.preventDefault();
       if (Number.isNaN(zoom)) env.zoomReset?.();
       else env.zoomBy?.(zoom);
-      return true;
+      return Promise.resolve(true);
     }
     const op = keyToOp(ev, env.hot());
-    if (!op) return undefined; // 不认识的键（含 IME 的 Process 键）放行
+    if (!op) return Promise.resolve(undefined); // 不认识的键（含 IME 的 Process 键）放行
     ev.preventDefault();
-    return keep(then1(env.write(op[0], op[1]), (changed) => env.commit(!!changed)));
+    return keep(env.write(op[0], op[1]).then((changed) => env.commit(!!changed)));
   }
 
   function onCompositionStart(): void {
@@ -675,26 +685,26 @@ export function createInput(env: InputEnv): InputLayer {
     env.preedit?.(ev.data || '');
   }
 
-  function onCompositionEnd(ev: CompositionEvent): Maybe<any> {
+  function onCompositionEnd(ev: CompositionEvent): Promise<any> {
     composing = false;
     env.preedit?.('');
     const text = ev.data || env.ta.value || '';
     env.ta.value = '';
     const ready = env.isReady() && !isBusy();
-    const w = text && ready ? env.write('type', { s: text }) : false;
+    const w = text && ready ? env.write('type', { s: text }) : Promise.resolve(false);
     return keep(
-      then1(w, (changed) => {
+      w.then((changed) => {
         if (changed) env.commit(true);
         env.status('就绪');
       }),
     );
   }
 
-  function onPointerDown(ev: MouseEvent): Maybe<any> {
-    if (!env.isReady() || isBusy()) return undefined;
-    if (ev.button !== 0) return undefined;
+  function onPointerDown(ev: MouseEvent): Promise<any> {
+    if (!env.isReady() || isBusy()) return Promise.resolve(undefined);
+    if (ev.button !== 0) return Promise.resolve(undefined);
     const pt = env.pointOf(ev);
-    if (!pt) return undefined;
+    if (!pt) return Promise.resolve(undefined);
     env.capturePointer();
     const count = clickCountOf(ev, click);
     // 监听必须当场挂上：命中在异步宿主上是往返，等它回来才起手的话，
@@ -708,7 +718,7 @@ export function createInput(env: InputEnv): InputLayer {
     //   —— 一次快速单击就是"按下、抬起"背靠背，等命中回来才挂，那次抬手永远收不到，
     //   于是既没落光标也没搬家（判据：点控件内部清不掉已有选区）。
     const move = trackMove(pt);
-    const chain = then1(env.hit(pt.x, pt.y), (h) => {
+    const chain = env.hit(pt.x, pt.y).then((h) => {
       if (onGridLine(h) && typeof env.tableResize === 'function') {
         // 格线：整条拖拽归宿主（它要画指示线、把指针增量换算成磅）。
         armDrag(false);
@@ -716,7 +726,7 @@ export function createInput(env: InputEnv): InputLayer {
         // 抬手已经先到了：这一下就是"在格线上点了一下"，按单击落点收尾。
         //   交给宿主它只会挂上一串等不到的监听。
         if (move.afterUp()) return placeAt(pt, h);
-        return then1(env.tableResize(pt, h as Hit), () => null);
+        return env.tableResize(pt, h as Hit).then(() => null);
       }
       // 拖拽移动：按住已经落定的选区或图片再拖，表达的是"搬到别处"。
       //   只认单击之后的拖动：第二下、第三下落在一个已有的选区里是常态（双击选词、
@@ -746,8 +756,8 @@ export function createInput(env: InputEnv): InputLayer {
    * @param h 这一下的命中结果（与上面那两条判断共用同一次命中）
    * @returns 这一下的收尾
    */
-  function placeChain(count: number, pt: { x: number; y: number }, h: Hit | null): Maybe<any> {
-    let chain: Maybe<any>;
+  function placeChain(count: number, pt: { x: number; y: number }, h: Hit | null): Promise<any> {
+    let chain: Promise<any>;
     if (count >= 3) {
       // 三击：表格里选整格、正文里选整段。但先看命中 —— 控件与图片是"格子里的东西"，
       //   连点两下选项之后第三下仍落在控件上时，那一下表达的是"再点一次这个选项"，
@@ -759,7 +769,7 @@ export function createInput(env: InputEnv): InputLayer {
       } else {
         // 走命令而不是查询：选整格会重画帧，查询只回一个值、不重贴脏页，
         //   画面于是停在旧帧上，看起来是"点了要等一秒才选中"。
-        chain = then1(env.write('selectPara', env.docPt(pt)), (ok) => {
+        chain = env.write('selectPara', env.docPt(pt)).then((ok) => {
           if (ok) {
             // 选中之后照样起拖：三击再往下拖表达的是"从这里扩展"，而不是"钉住这一段"。
             armDrag(true);
@@ -776,7 +786,7 @@ export function createInput(env: InputEnv): InputLayer {
         armDrag(true);
         chain = placeAt(pt, h);
       } else {
-        chain = then1(env.write('selectWord', env.docPt(pt)), (ok) => {
+        chain = env.write('selectWord', env.docPt(pt)).then((ok) => {
           if (ok) {
             // 选中之后照样起拖：双击是"选一个词"，双击再往外拖是"从这儿开始选"。
             //   挂上拖选还兼着一个作用：连点两下之后再拖不能只当成第二击 —— 否则
@@ -830,7 +840,7 @@ export function createInput(env: InputEnv): InputLayer {
     //   上一个回来再发下一个，中间那些只记最后一个（拖动只关心当前位置）。
     let preview_idx = -1;
     const previewLatest = latestOnly<{ dx: number; dy: number }>((cur) => {
-      if (preview_idx < 0 || typeof env.previewImageMove !== 'function') return undefined;
+      if (preview_idx < 0 || typeof env.previewImageMove !== 'function') return Promise.resolve(undefined);
       return keep(env.previewImageMove(preview_idx, cur.dx, cur.dy));
     });
     const detach = (): void => {
@@ -879,7 +889,7 @@ export function createInput(env: InputEnv): InputLayer {
             })
           : env.write('moveSelection', { x: dest.x, y: dest.y });
       keep(
-        then1(done, (changed) => {
+        done.then((changed) => {
           if (changed) env.commit(true);
           return changed;
         }),

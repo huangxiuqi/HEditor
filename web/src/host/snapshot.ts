@@ -98,6 +98,80 @@ export interface HostSnapshot {
 }
 
 /**
+ * 快照能同步回答的读命令名 → 值。
+ *
+ * 与 HostSnapshot 的字段不是一一对应：editStats 取 stats、stats 取 layout，
+ *   heap 由 MB 折成字节。表放在这里，是因为"哪些读是同步的"由主线程这份快照
+ *   决定，不由调用方猜。
+ */
+export interface SnapshotReads {
+  /**
+   * 编辑账（光标矩形、窗口、选区两端、总页数）。
+   */
+  editStats: any;
+
+  /**
+   * 排版账（页数、字形 run 数）。
+   */
+  stats: any;
+
+  /**
+   * 整篇纯文本。
+   */
+  textAll: string;
+
+  /**
+   * 选区取证（两端流位置与每页矩形）。
+   */
+  selectionReport: any;
+
+  /**
+   * 控件表。
+   */
+  controls: any;
+
+  /**
+   * 被拒的编辑次数。
+   */
+  blockedEdits: number;
+
+  /**
+   * 这一拍写了哪几页。
+   */
+  pagesWrittenThisFrame: number[];
+
+  /**
+   * 光标取证字符串。
+   */
+  caretReport: string;
+
+  /**
+   * 引擎实时光标流位置。
+   */
+  caretFlowLive: number;
+
+  /**
+   * 光标在竖排文档里。
+   */
+  caretVerticalNow: boolean;
+
+  /**
+   * 光标所在块的书写方向与直观相反。
+   */
+  caretBlockReversedNow: boolean;
+
+  /**
+   * 已注册的字体清单。
+   */
+  fontList: any[];
+
+  /**
+   * wasm 堆占用（字节）。
+   */
+  heap: number;
+}
+
+/**
  * Worker 推来的一条状态消息：快照的全部字段，加四个封套字段。
  */
 export interface StateMessage extends HostSnapshot {

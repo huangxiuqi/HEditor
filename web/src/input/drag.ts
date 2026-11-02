@@ -1,10 +1,10 @@
-// 拖选：按下、移动、抬起这一条链，两套传输共用一份。
-// 为什么共享：这条链里有三处容易分叉的地方 —— 起始阈值、边缘自动滚动的节拍、
-//   以及异步宿主下"同一时刻只允许一次命中测试在飞"的合并。各写一份，迟早会出现
-//   "单线程能选、Worker 上选不动"这类只在一边复现的偏差。
+// 拖选：按下、移动、抬起这一条链，只有一份。
+// 为什么集中：这条链里有三处容易分叉的地方 —— 起始阈值、边缘自动滚动的节拍、
+//   以及"同一时刻只允许一次命中测试在飞"的合并。各写一份，迟早会出现
+//   "这里能选、那里选不动"这类只在一处复现的偏差。
 // 宿主注入三件事（按下时的定位由宿主自己做，模块只管"按下之后"），模块不碰引擎门面：
 //   pointAt(cx, cy)   客户端坐标 -> 文档设备像素
-//   hitAt(x, y)       命中：返回 {para, offset, side}；同步值或 Promise 都收
+//   hitAt(x, y)       命中：一次往返，返回 {para, offset, side}
 //   extendTo(hit)     移动时的焦点端搬运（只动 focus）
 // 另加一个滚动容器（container），边缘自动滚动用它。
 import type { Hit } from './keymap';
@@ -55,11 +55,11 @@ export interface DragSelectOptions {
   pointAt(clientX: number, clientY: number): DragPoint;
 
   /**
-   * 命中；同步值或 Promise 都收。
+   * 命中；一次往返。
    * @param x 文档横坐标（磅）
    * @param y 文档纵坐标（磅）
    */
-  hitAt(x: number, y: number): Hit | null | Promise<Hit | null>;
+  hitAt(x: number, y: number): Promise<Hit | null>;
 
   /**
    * 移动时的焦点端搬运（只动 focus）。
@@ -161,7 +161,7 @@ export function createDragSelect(opts: DragSelectOptions): DragSelect {
   const hits = latestOnly<DragPoint, Hit | null>(
     // 统一走一条 Promise 链：命中失败（手势已经作废、通道已拆）当一个空点落地，
     //   队列因此不会卡在"在飞"上。
-    (pt) => Promise.resolve(opts.hitAt(pt.x, pt.y)).catch(() => null),
+    (pt) => opts.hitAt(pt.x, pt.y).catch(() => null),
     (hit) => {
       if (st && hit) {
         opts.extendTo(hit);

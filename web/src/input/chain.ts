@@ -1,42 +1,7 @@
-// 异步链的三件工具：同步值与 Promise 同形、判定、以及"在途一个 + 只留最新"。
+// 异步链的合流工具："在途一个 + 只留最新"。
 //
-// 为什么放在一处：宿主有两套传输（单线程同步、Worker 往返），同一段逻辑要同时吃得下
-//   "当场就有值"和"过一会儿才有值"。判定散开写，迟早有一处漏判 —— 漏判的表现是
-//   把 Promise 当成值用（[object Promise] 一路流进判据，看起来只是"这个字段没有值"）。
-//
-// 一条纪律：同步值当场回调，不推进微任务。单线程宿主靠"调用即生效"当对照物，
-//   那条性质不能为了统一形状而丢掉（一轮下来耗时数倍、增量断言变红）。
-
-/**
- * 同步值或 Promise。两套传输共用一套判定，差别只在返回的是哪一种。
- */
-export type Maybe<T> = T | Promise<T>;
-
-/**
- * 是不是 thenable（含 Promise）。
- *
- * 只判 then 不看构造函数：跨 realm（iframe、Worker）的 Promise 不满足
- *   instanceof Promise，而它照样能 await。
- * @param v 任意值
- * @returns 是异步值则为真
- */
-export function isThenable<V>(v: unknown): v is Promise<V> {
-  return !!v && typeof (v as Promise<V>).then === 'function';
-}
-
-/**
- * 把同步值与 Promise 折成一条链。
- *
- * 不用 Promise.resolve 包一层：那会把同步宿主也推进微任务，于是"输入事件处理完
- *   就已生效"这条性质消失，探针的同步假设连带失效（一轮下来耗时数倍、增量断言变红）。
- *   同步值当场回调，Promise 才等 —— 两个宿主的执行时序各自保持原样。
- * @param v 同步值或 Promise
- * @param fn 拿到值之后做什么
- * @returns 同步值或 Promise（与输入同形）
- */
-export function then1<V, R>(v: Maybe<V>, fn: (v: V) => Maybe<R>): Maybe<R> {
-  return isThenable<V>(v) ? v.then(fn) : fn(v as V);
-}
+// 只认 Promise：宿主只剩 Worker 一条传输，写与查询都在另一条线程上 ——
+//   "当场就有值"那条路已经不存在了，判定同步值的那一层一并收掉。
 
 /**
  * "在途一个 + 只留最新"的合流队列。
@@ -72,13 +37,13 @@ export interface LatestOnly<T> {
  *
  * 失败的处理是丢弃待发、不重试：会失败的是跨边界的那一趟（销毁时在途的被拒），
  *   补发下一份只会再被拒一次，而每次都补就是一条停不下来的循环。
- * @param run 处理一份（可以是同步的，也可以返回 Promise）
+ * @param run 处理一份
  * @param onResult 拿到结果之后做什么（失败不调）
  * @param onIdle 在飞结束且没有待发时调
  * @returns 队列
  */
 export function latestOnly<T, R = unknown>(
-  run: (v: T) => Maybe<R>,
+  run: (v: T) => Promise<R>,
   onResult?: (r: R) => void,
   onIdle?: () => void,
 ): LatestOnly<T> {
@@ -100,30 +65,25 @@ export function latestOnly<T, R = unknown>(
     has = false;
     busy = true;
     const g = gen;
-    let r: Maybe<R>;
+    let r: Promise<R>;
     try {
       r = run(v);
     } catch (e) {
       busy = false;
       throw e;
     }
-    if (isThenable<R>(r)) {
-      r.then(
-        (ok) => {
-          if (g !== gen) return;
-          onResult?.(ok);
-          settle();
-        },
-        () => {
-          if (g !== gen) return;
-          has = false;
-          settle();
-        },
-      );
-      return;
-    }
-    onResult?.(r as R);
-    settle();
+    r.then(
+      (ok) => {
+        if (g !== gen) return;
+        onResult?.(ok);
+        settle();
+      },
+      () => {
+        if (g !== gen) return;
+        has = false;
+        settle();
+      },
+    );
   };
 
   return {
