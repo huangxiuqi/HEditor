@@ -2110,7 +2110,7 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
         float text_start = best->inline_origin_pt;
         for (const LineCluster& lc : best->clusters) {
             // 提示文字算"有字"：它替内容占位，点在它上面要落光标，不是选整格。
-            if (!lc.placeholder || lc.control_hint) {
+            if (isGlyphCluster(lc) || hintOf(lc) != nullptr) {
                 text_start += lc.inline_pt;
                 break;
             }

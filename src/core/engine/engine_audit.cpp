@@ -76,6 +76,37 @@ bool sameField(const LineBox::Span& a, const LineBox::Span& b) {
     return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kSpanFields);
 }
 
+/**
+ * 普通字形簇没有附加信息，两支都是它时必然相同。
+ */
+bool sameField(const LineGlyph&, const LineGlyph&) { return true; }
+
+bool sameField(const LineBracket& a, const LineBracket& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); },
+                      kLineBracketFields);
+}
+
+bool sameField(const LineAtom& a, const LineAtom& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kLineAtomFields);
+}
+
+bool sameField(const LineHint& a, const LineHint& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kLineHintFields);
+}
+
+/**
+ * 簇的形状：两支不同就是不同，同支再按那一支的字段表比。
+ */
+bool sameField(const LineClusterKind& a, const LineClusterKind& b) {
+    if (a.index() != b.index()) return false;
+    return std::visit(
+        [&](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            return sameField(v, std::get<T>(b));
+        },
+        a);
+}
+
 bool sameField(const LineCluster& a, const LineCluster& b) {
     return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); },
                       kLineClusterFields);

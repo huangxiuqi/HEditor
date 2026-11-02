@@ -527,16 +527,18 @@ inline LineCluster lineClusterOf(const BlockShaping::Cluster& from, float inline
     LineCluster lc;
     lc.cp = from.cp;
     lc.inline_pt = inline_pt;
-    lc.placeholder = from.placeholder;
-    lc.control_hint = from.control_hint;
-    lc.bracket_side = from.bracket_side;
-    lc.bracket_font = from.bracket_font;
-    lc.read_only = from.read_only;
-    lc.owner_control = from.owner_control;
-    lc.slot = from.slot;
-    lc.atom = from.atom;
-    lc.atom_h_pt = from.atom_h_pt;
-    lc.content_hash = from.content_hash;
+    // 判别顺序就是"最具体的那一种先说"：原子一定不是提示，提示一定不是括号。
+    // 整形层用几个并列的 bool / 枚举表达形状，这里换成一支 variant，越界组合到不了行盒。
+    if (from.atom != InlineAtom::None) {
+        lc.kind =
+            LineAtom{from.atom, from.atom_h_pt, from.owner_control, from.slot, from.content_hash};
+    } else if (from.control_hint) {
+        lc.kind =
+            LineHint{from.read_only, from.bracket_font, from.owner_control, from.content_hash};
+    } else if (from.placeholder) {
+        lc.kind = LineBracket{from.bracket_side,  from.read_only, from.bracket_font,
+                              from.owner_control, from.slot,      from.content_hash};
+    }
     return lc;
 }
 

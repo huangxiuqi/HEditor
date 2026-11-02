@@ -29,6 +29,8 @@
 
 - 数据流：修订 → `blocks_` → `layout_` → 页位图 → 画布；光标真源 `Range selection_`，
   写入口 `setCaretRel`；改帧必须是命令；块流只有一份，脏区带右端。
+- 行内簇是 `LineClusterKind`（Glyph / Bracket / Atom / Hint 的 variant）；读侧只走
+  `bracketOf` / `atomOf` / `hintOf` / `slotOf` / `ownerOf`，构造点只有 `lineClusterOf`。
 - 页指纹必须含行盒的 `clip_text` / `advance_pt` / `lead_top_pt`（漏了 = 命令成功画面不动，
   TRAPS 232）；覆盖层配色也进 `overlayRoot`。
 - `caret().rect` 是设备像素，`selection().rects` 与控件矩形是磅（乘 `ZOOM` = zoom×4/3×dpr，

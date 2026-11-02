@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 #include "core/layout/api/float_band.h"
@@ -1331,10 +1332,122 @@ float hintAdvancePt(const FontInstance* f, const std::string& utf8);
 enum class BracketSide : uint8_t { None = 0, Open = 1, Close = 2 };
 
 /**
+ * 普通字形簇：一枚或几枚字形，没有额外负载。
+ */
+struct LineGlyph {};
+
+/**
+ * 表单括号占位：只占 advance，不产生字形。
+ *
+ * 它存在的意义是让括号进文档流 —— 宽度被算进断行、行盒长度与每个簇的位置，于是括号把
+ * 后面的字挤开，而不是盖在字上。控件矩形靠它不是字形把括号排除在内容之外。
+ */
+struct LineBracket {
+    /**
+     * 开括号还是闭括号。括号占位只会取 Open / Close；None 是枚举的默认值，同一枚举在
+     * 整形层另有用途（非占位簇用 None）。
+     */
+    BracketSide side = BracketSide::None;
+
+    /**
+     * 这个占位是只读字段的边界（绘制按它选灰色）。
+     */
+    bool read_only = false;
+
+    /**
+     * 画这枚括号用的字体：取控件边界那一侧正文 run 的字体，而不是块主字体。为空时
+     * 退回行盒的 bracket_font。
+     */
+    const FontInstance* font = nullptr;
+
+    /**
+     * 产生者句柄：持树时是控件节点的 id，不是控件集合下标。
+     *
+     * 命中测试要用它回答"点的这个括号是谁的"：共享边界上两个字段的括号挨在一起（][），
+     * 光凭 (cp, 朝向) 反查，空字段与相邻字段会给出同一个答案。
+     */
+    NodeId owner = kInvalidNodeId;
+
+    /**
+     * 这个簇在同一偏移上的占位序号（见 InlineObject::slot）。侧别直接读它，不按簇下标数。
+     */
+    int slot = -1;
+
+    /**
+     * 控件边界的外观摘要。改样式而不改几何时，行指纹靠它变化。
+     */
+    uint64_t content_hash = 0;
+};
+
+/**
+ * 行内原子（图片 / 公式）：占一个槽，绘制成图片或占位框。
+ */
+struct LineAtom {
+    /**
+     * 哪一种原子。
+     */
+    InlineAtom atom = InlineAtom::None;
+
+    /**
+     * 盒高（磅）。盒宽不在这里 —— 它是"到下一个簇的距离"，也就是 inline_pt 的差。
+     */
+    float h_pt = 0.0f;
+
+    /**
+     * 产生者句柄（原子节点的 id）。
+     */
+    NodeId owner = kInvalidNodeId;
+
+    /**
+     * 这个簇在同一偏移上的占位序号。
+     */
+    int slot = -1;
+
+    /**
+     * 内容指纹：几何一样而内容变了（换了一张同样大的图、改了公式表达式）在行盒上
+     * 看不出来，行指纹靠它变化。
+     */
+    uint64_t content_hash = 0;
+};
+
+/**
+ * 空控件的提示文字：占宽度、不产生字形，也不是一个可以停光标的位置。
+ *
+ * 它夹在一对括号之间（[提示]），同一偏移上的簇序是 括号、提示、括号。侧别是"跨过了
+ * 几个位置"，数格子时必须跳过它。
+ */
+struct LineHint {
+    /**
+     * 只读字段的边界。绘制用的是固定的提示色，这个值只进诊断面的槽清单。
+     */
+    bool read_only = false;
+
+    /**
+     * 提示文字用的字体，与它左边那枚开括号同一份。
+     */
+    const FontInstance* font = nullptr;
+
+    /**
+     * 产生者句柄（控件节点的 id）。
+     */
+    NodeId owner = kInvalidNodeId;
+
+    /**
+     * 提示文字的指纹：换一句等宽的话时几何不变，行指纹靠它变化。
+     */
+    uint64_t content_hash = 0;
+};
+
+/**
+ * 行内簇的形状：普通字形、括号占位、行内原子、提示文字。
+ */
+using LineClusterKind = std::variant<LineGlyph, LineBracket, LineAtom, LineHint>;
+
+/**
  * 行内的一个"簇"在行内轴上的位置。
- * 这是光标/命中测试所依赖的几何的正面半边：
- * 簇首码点 --(这一层)--> 沿行内轴的磅坐标。
- * 反向查询（磅坐标 → 码点偏移）由引擎层在 LineBox 数组上做。
+ *
+ * 这是光标与命中测试所依赖的几何的正面半边：簇首码点经这一层换算成沿行内轴的磅坐标。
+ * 反向查询（磅坐标到码点偏移）由引擎层在 LineBox 数组上做。
  */
 struct LineCluster {
     /**
@@ -1348,115 +1461,96 @@ struct LineCluster {
     float inline_pt = 0.0f;
 
     /**
-     * 这个簇是"表单括号的占位"：只占 advance，没有字形。
-     * 它存在的意义就是让括号进文档流 —— 括号的宽度被算进断行、
-     * 行盒长度和每个簇的位置里，于是它把后面的字挤开，
-     * 而不是盖在字上（overlay）。
-     * controlRects 靠这个标记把括号排除在"控件矩形"之外：
-     * 括号在内容之外（[内容]），控件矩形只该框住内容。
+     * 这一簇是哪一种。四种都有 cp 与 inline_pt，但附加信息互不相同：括号有开闭与只读，
+     * 原子有种类与盒高，提示有字体与摘要。用 variant 之后，"原子带开闭"这类组合写不出来。
      */
-    bool placeholder = false;
-
-    /**
-     * 占位括号是开括号还是闭括号。
-     *
-     * 非括号的占位（行内原子）恒为 None，所以 None 有两种来源：不是占位，或者是占位但
-     * 不是括号。反过来读（"占位就一定是括号"）会错：绘制按它分派画法，把 None 当成开
-     * 括号会在每枚原子左边画出一枚开括号。它只被绘制与行指纹用 —— 光标与命中测试按
-     * cp 与 placeholder 定位，不看这个字段。
-     */
-    BracketSide bracket_side = BracketSide::None;
-
-    /**
-     * 这个占位是只读字段的边界（决定括号用灰还是蓝）。
-     * 只有占位簇有意义。
-     * 放在这里而不是让绘制层反查控件：插槽的是排版，它知道自己在给谁插 ——
-     * 反查要拿 (段, cp, 朝向) 去控件集合里匹配，遇到相邻/嵌套字段就会出现歧义。
-     */
-    bool read_only = false;
-
-    /**
-     * 画这枚括号用的字体；只有括号占位有意义，原子与普通簇为空。
-     *
-     * 取控件边界那一侧正文 run 的字体，而不是块主字体：括号是内容的边框，换字体时
-     * 字形与槽宽都要跟着换。为空时退回行盒的 bracket_font（块主字体）。
-     */
-    const FontInstance* bracket_font = nullptr;
-
-    /**
-     * 这个占位的产生者句柄：持树时是控件（或原子）节点的 id。非占位恒为 -1。
-     *
-     * 它不是控件集合里的下标 —— 那个要过 controlIndexOfOwner 换一次，两者差一层。
-     * 与 read_only 同一个理由：只有插槽那一步知道答案。命中测试要用它来回答
-     * "用户点的这个括号是谁的" —— 共享边界上两个字段的括号挨在一起（][），
-     * 光凭 (cp, 朝向) 反查，空字段与相邻字段会给出同一个答案。绘制要靠它回树里取
-     * "框里写什么"。见 InlineObject::owner。
-     *
-     * 宽度跟节点号一致（64 位）：它是节点号本身，不是下标 —— 存成 int 会在水位过 2^31
-     *   之后把两枚括号指向同一个控件，而那要跑到很大的文档才会显形。
-     */
-    NodeId owner_control = kInvalidNodeId;
-
-    /**
-     * 这个簇在同一偏移上的占位序号（见 InlineObject::slot）；提示文字那一枚是 -1。
-     *
-     * 侧别直接读它，不再按簇下标数：数的时候要记得跳过提示簇，每个消费点都得记一次。
-     */
-    int slot = -1;
-
-    /**
-     * 行内原子：这是哪一种（不是原子时为 None）。绘制按它分派画法。
-     */
-    InlineAtom atom = InlineAtom::None;
-
-    /**
-     * 原子的盒高（磅）；不是原子时为 0。盒宽不在这里 —— 它是"到下一个簇的距离"，
-     * 也就是 inline_pt 的差（最后一个簇用 LineBox::inline_end_pt）。
-     *
-     * 绘制要它：框的高度是原子自己的，不是行盒的 —— 一行里混排大字号文字时行盒会更高。
-     */
-    float atom_h_pt = 0.0f;
-
-    /**
-     * 这个簇是"空控件的提示文字"：占宽度、不产生字形，也不是一个可以停光标的位置。
-     *
-     * 它夹在一对括号之间（[提示]），所以同一偏移上的簇序是 括号、提示、括号。侧别是
-     * "跨过了几个位置"，数格子时必须跳过它 —— 不跳的话"控件之后"会落在闭括号上（差
-     * 一个括号宽），而控件内部的插入点会多出一个。
-     */
-    bool control_hint = false;
-
-    /**
-     * 原子的内容指纹（见 InlineObject::content_hash）。行指纹要它 ——
-     * 几何一样而内容变了（换了一张同样大的图、改了公式表达式）在行盒上看不出来。
-     */
-    uint64_t content_hash = 0;
+    LineClusterKind kind;
 };
+
+/**
+ * 括号占位；不是括号时为空。
+ * @param c 簇
+ * @returns 括号那一支的指针，或 nullptr
+ */
+inline const LineBracket* bracketOf(const LineCluster& c) {
+    return std::get_if<LineBracket>(&c.kind);
+}
+
+/**
+ * 行内原子；不是原子时为空。
+ * @param c 簇
+ * @returns 原子那一支的指针，或 nullptr
+ */
+inline const LineAtom* atomOf(const LineCluster& c) { return std::get_if<LineAtom>(&c.kind); }
+
+/**
+ * 空控件的提示；不是提示时为空。
+ * @param c 簇
+ * @returns 提示那一支的指针，或 nullptr
+ */
+inline const LineHint* hintOf(const LineCluster& c) { return std::get_if<LineHint>(&c.kind); }
+
+/**
+ * 普通字形簇（不是任何占位）。
+ * @param c 簇
+ * @returns true = 有字形的簇
+ */
+inline bool isGlyphCluster(const LineCluster& c) {
+    return std::holds_alternative<LineGlyph>(c.kind);
+}
+
+/**
+ * 占位槽的序号。普通字形与提示不占位置，返回 -1。
+ * @param c 簇
+ * @returns 槽序号，或 -1
+ */
+inline int slotOf(const LineCluster& c) {
+    if (const LineBracket* b = bracketOf(c)) return b->slot;
+    if (const LineAtom* a = atomOf(c)) return a->slot;
+    return -1;
+}
+
+/**
+ * 簇的产生者句柄。普通字形没有，返回 kInvalidNodeId。
+ * @param c 簇
+ * @returns 节点号，或 kInvalidNodeId
+ */
+inline NodeId ownerOf(const LineCluster& c) {
+    if (const LineBracket* b = bracketOf(c)) return b->owner;
+    if (const LineAtom* a = atomOf(c)) return a->owner;
+    if (const LineHint* h = hintOf(c)) return h->owner;
+    return kInvalidNodeId;
+}
 
 /**
  * 行内簇的字段表：比较与绘制版本都从这一份走。
  *
- * 顺序就是混进绘制版本的顺序。字段抄在四处（结构声明、行版本、自审比对、诊断导出）
- * 时必然分叉：行版本认 advance_pt / lead_top_pt / clip_text，自审可以不认，于是
- * "改了行距、命令成功、画面不动"在自审里是隐形的。两者读同一张表就不会分叉，
- * 剩下的风险只有"表漏一个字段"。
- *
- * 加字段就是往表里加一行。表与结构体之间没有编译器闸（C++ 没有反射），漏了不会编不过，
- * 但比较与版本会一起漏 —— 不会出现一边有、另一边没有。
+ * 顺序就是混进绘制版本的顺序。四种簇各有一张表，比较与版本共用，不会出现"一边认、
+ * 另一边不认"的字段。加字段就是往对应的表里加一行；表与结构体之间没有编译器闸，
+ * 漏了不会编不过，但比较与版本会一起漏。
  */
+inline constexpr auto kLineGlyphFields = std::tuple{};
+
+inline constexpr auto kLineBracketFields = std::tuple{
+    &LineBracket::side,  &LineBracket::read_only, &LineBracket::font,
+    &LineBracket::owner, &LineBracket::slot,      &LineBracket::content_hash,
+};
+
+inline constexpr auto kLineAtomFields = std::tuple{
+    &LineAtom::atom, &LineAtom::h_pt, &LineAtom::owner, &LineAtom::slot, &LineAtom::content_hash,
+};
+
+inline constexpr auto kLineHintFields = std::tuple{
+    &LineHint::read_only,
+    &LineHint::font,
+    &LineHint::owner,
+    &LineHint::content_hash,
+};
+
 inline constexpr auto kLineClusterFields = std::tuple{
     &LineCluster::cp,
     &LineCluster::inline_pt,
-    &LineCluster::placeholder,
-    &LineCluster::bracket_side,
-    &LineCluster::read_only,
-    &LineCluster::bracket_font,
-    &LineCluster::owner_control,
-    &LineCluster::slot,
-    &LineCluster::atom,
-    &LineCluster::atom_h_pt,
-    &LineCluster::control_hint,
-    &LineCluster::content_hash,
+    &LineCluster::kind,
 };
 
 /**
@@ -1717,8 +1811,9 @@ struct LineBox {
     int bracketCountAt(uint32_t cp) const {
         int n = 0;
         for (size_t i = firstClusterAt(cp); i < clusters.size() && clusters[i].cp == cp; ++i) {
-            // 提示文字那枚不占位置（slot 为 -1），所以序号的最大值加一就是枚数。
-            if (clusters[i].slot >= n) n = clusters[i].slot + 1;
+            // 提示文字那枚不占位置（槽序号为 -1），所以序号的最大值加一就是枚数。
+            const int slot = slotOf(clusters[i]);
+            if (slot >= n) n = slot + 1;
         }
         return n;
     }
@@ -1755,7 +1850,7 @@ struct LineBox {
         //   提示文字夹在两枚括号之间时，两者差着一句话的宽度。按序号定位，不按簇下标数：
         //   提示簇的序号是 -1，数下标时会把它算进去。
         for (size_t k = k0; k < clusters.size() && clusters[k].cp == cp; ++k) {
-            if (clusters[k].slot != s - 1) continue;
+            if (slotOf(clusters[k]) != s - 1) continue;
             const size_t next = k + 1;
             return (next < clusters.size()) ? clusters[next].inline_pt : inline_end_pt;
         }
@@ -2239,7 +2334,7 @@ struct LayoutResult {
  * 排版整篇文档：逐段整形、断行、分页，产出字形与行盒。
  *
  * 输入只有块流与前一段的页度量：行内对象（控件边界、将来的图片与域）已经在
- * BlockSpec::objects 里，排版层据此在对应位置插入"占位簇"（见 LineCluster::placeholder）。
+ * BlockSpec::objects 里，排版层据此在对应位置插入占位簇（见 LineBracket / LineAtom）。
  * 占宽度、不产生字形，于是断行、行盒长度与光标位置都把它算进去，括号把正文挤开而不是
  * 盖上去；objects 为空则不插占位（与无表单时逐字节相同）。
  *

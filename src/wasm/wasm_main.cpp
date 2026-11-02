@@ -1446,22 +1446,30 @@ std::string bracketSlotsJson() {
     bool first = true;
     for (const LineBox& lb : lay.lines) {
         for (const LineCluster& c : lb.clusters) {
-            if (!c.placeholder) continue;
+            if (isGlyphCluster(c)) continue;
+            const LineBracket* bracket = bracketOf(c);
+            const LineAtom* atom = atomOf(c);
+            const LineHint* hint = hintOf(c);
             if (!first) o << ",";
             first = false;
             o << "{\"para\":" << lb.paragraph << ",\"line\":" << lb.line << ",\"cp\":" << c.cp
-              << ",\"side\":" << static_cast<int>(c.bracket_side) << ",\"ro\":"
-              << (c.read_only ? "true" : "false")
+              << ",\"side\":" << (bracket != nullptr ? static_cast<int>(bracket->side) : 0)
+              << ",\"ro\":"
+              << (((bracket != nullptr && bracket->read_only) ||
+                   (hint != nullptr && hint->read_only))
+                      ? "true"
+                      : "false")
               // 占位簇上记的是产生端的句柄（持树时是控件节点 id），宿主要的是控件下标 ——
               //   差这一道翻译，报出来的归属就与 controls.items 的下标对不上。
               << ",\"owner\":"
-              << g_engine.controlIndexOfOwner(c.owner_control)
+              << g_engine.controlIndexOfOwner(ownerOf(c))
               // 行内原子也在这张表里（它同样是"占了一个槽的占位簇"）：kind 0 不是原子，
               //   1 是图片、2 是公式。判据靠它区分"槽是括号还是原子" —— 两者的
               //   side / owner 都是 0 与 -1，光看那两个字段分不开。
               //   空控件的提示文字也在里面：side 0 且 atom 0 —— 括号不会出现 side 0，
               //   所以这一组取值唯一地标识"这是提示文字那一枚槽"（它占宽度不占位置）。
-              << ",\"atom\":" << static_cast<int>(c.atom) << ",\"h\":" << c.atom_h_pt
+              << ",\"atom\":" << (atom != nullptr ? static_cast<int>(atom->atom) : 0)
+              << ",\"h\":" << (atom != nullptr ? atom->h_pt : 0.0f)
               << ",\"x\":" << (lb.inline_origin_pt + c.inline_pt) << "}";
         }
     }

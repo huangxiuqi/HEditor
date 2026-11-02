@@ -143,6 +143,38 @@ uint64_t mixField(uint64_t h, const LineBox::Span& s) {
     return h;
 }
 
+/**
+ * 普通字形簇没有附加信息；混一个常量没有意义，直接跳过。
+ */
+uint64_t mixField(uint64_t h, const LineGlyph&) { return h; }
+
+uint64_t mixField(uint64_t h, const LineBracket& b) {
+    std::apply([&](auto... m) { ((h = mixField(h, b.*m)), ...); }, kLineBracketFields);
+    return h;
+}
+
+uint64_t mixField(uint64_t h, const LineAtom& a) {
+    std::apply([&](auto... m) { ((h = mixField(h, a.*m)), ...); }, kLineAtomFields);
+    return h;
+}
+
+uint64_t mixField(uint64_t h, const LineHint& hint) {
+    std::apply([&](auto... m) { ((h = mixField(h, hint.*m)), ...); }, kLineHintFields);
+    return h;
+}
+
+/**
+ * 簇的形状：先混是哪一支，再按那一支的字段表混。
+ *
+ * 先混下标是必须的：两支的字段值恰好相同（例如两侧都是空表）时，只看字段分不出
+ *   "字形"与"别的空负载"。
+ */
+uint64_t mixField(uint64_t h, const LineClusterKind& kind) {
+    h = fnvMix(h, static_cast<uint64_t>(kind.index()));
+    std::visit([&](const auto& alt) { h = mixField(h, alt); }, kind);
+    return h;
+}
+
 uint64_t mixField(uint64_t h, const LineCluster& c) {
     std::apply([&](auto... m) { ((h = mixField(h, c.*m)), ...); }, kLineClusterFields);
     return h;
@@ -651,9 +683,9 @@ void rasterPageScene(Bitmap& target, const PageScene& scene, PageRasterCost* cos
 
         void operator()(const DrawGlyphsOp& o) const {
             if (o.ids.empty()) return;
-            b.drawGlyphs(GlyphBatch{o.ids.data(), o.xs.data(), o.ys.data(),
-                                    static_cast<int>(o.ids.size())},
-                         GlyphPaint{o.font, o.units_to_px, o.color, o.rotate_deg, o.italic});
+            b.drawGlyphs(
+                GlyphBatch{o.ids.data(), o.xs.data(), o.ys.data(), static_cast<int>(o.ids.size())},
+                GlyphPaint{o.font, o.units_to_px, o.color, o.rotate_deg, o.italic});
         }
 
         void operator()(const DrawImageOp& o) const {

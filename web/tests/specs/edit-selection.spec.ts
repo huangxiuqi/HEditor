@@ -1221,4 +1221,82 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
           guide ? `left=${guide.left}，期望 ${wantG.toFixed(1)}` : '没有引导线');
     check('覆盖物判据不产生 uncaught', consoleErrors.length === 0, consoleErrors.join('; '));
   });
+
+});
+
+test.describe('编辑面：四种簇的命中与反白', () => {
+  // 四种簇在同一个行盒里各就各位：字形、括号、提示、原子。判别字段收成 variant 之后，
+  //   命中分派与反白是同一支类型判断的两条下游（一条取落点、一条取矩形），这里一起钉住。
+  test('四种簇各自命中：字形 / 括号 / 提示 / 原子', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲乙');
+      await H.setCaret(1);
+      await H.flush();
+      await H.insertControl({ type: 'text', key: 'a' });
+      await H.type('内');
+      await H.flush();
+      let items = (await D.controls()).items;
+      // 第一个字段之后（跳过它自己的闭括号）再放一个空字段：它带提示文字。
+      await H.setCaret(items[0].e + 1);
+      await H.insertControl({ type: 'text', key: 'b', placeholder: '请输入' });
+      await H.flush();
+      // 插图要在文档模式下，插完保持在文档模式并显式打开括号。
+      await H.configure({ mode: 'document', showBrackets: true });
+      const data = new Uint8Array(32 * 16 * 4).fill(180);
+      await H.registerImage({ id: 'pic', width: 32, height: 16, data });
+      items = (await D.controls()).items;
+      await H.setCaret(items[1].e + 1);
+      await H.insertImage({ resourceId: 'pic', pxWidth: 32, pxHeight: 16 });
+      await H.flush();
+      await D.stopBlink();
+      await H.setCaret(0);
+      await H.flush();
+      const c0 = CARET();
+      const slots = await D.bracketSlots();
+      const imgs = await H.images();
+      return {
+        items: items.map((i) => [i.s, i.e]),
+        lineY: c0.y / ZOOM(), lineH: c0.h / ZOOM(),
+        openA: slots.find((s) => s.owner === 0 && s.side === 1),
+        closeA: slots.find((s) => s.owner === 0 && s.side === 2),
+        hintB: slots.find((s) => s.owner === 1 && s.side === 0 && s.atom === 0),
+        closeB: slots.find((s) => s.owner === 1 && s.side === 2),
+        img: imgs.length ? imgs[0].rects[0] : null,
+      };`);
+    check('前提：一行里有字形、两对括号、一枚提示、一枚原子',
+          !!geo.openA && !!geo.closeA && !!geo.hintB && !!geo.closeB && !!geo.img,
+          JSON.stringify(geo));
+
+    // 槽的 x 已经是页面磅（inline_origin 含页边距），不用再加行首；y 取段首光标那一行。
+    const yMid = geo.lineY + geo.lineH / 2;
+    const hitAt = (xPt: number, yPt = yMid) =>
+      p.read<any>(`return await D.hit(${xPt.toFixed(3)}, ${yPt.toFixed(3)});`);
+    const glyph = await hitAt(geo.openA.x - 2);
+    check('字形：命中归正文，落点在第一个字段之前',
+          glyph.field < 0 && glyph.position.flow === 1, JSON.stringify(glyph));
+    // 开括号槽的左半归字段外（光标停在 [ 之前），右半才算进了字段 —— 点右半。
+    const openA = await hitAt(geo.openA.x + 4);
+    check('开括号：命中归第一个字段，落点是内容起点',
+          openA.field === 0 && openA.position.flow === geo.items[0][0], JSON.stringify(openA));
+    const closeA = await hitAt(geo.closeA.x + 1.5);
+    check('闭括号：仍归第一个字段，落点在内容末尾',
+          closeA.field === 0 && closeA.position.flow === geo.items[0][1], JSON.stringify(closeA));
+    const hintB = await hitAt(geo.hintB.x + 1.5);
+    check('提示：命中归第二个字段，落点是空字段的内容位置',
+          hintB.field === 1 && hintB.position.flow === geo.items[1][0], JSON.stringify(hintB));
+    const img = await hitAt(geo.img.x + geo.img.w / 2, geo.img.y + geo.img.h / 2);
+    check('原子：命中报出图片句柄，不归任何控件',
+          img.field < 0 && img.img >= 0, JSON.stringify(img));
+
+    // 反白：整行选中之后一个矩形，左右两端把四类槽全包在里面。
+    await p.read('await H.setCaret(1); return true;');
+    await p.read(key('a', ', ctrlKey: true'));
+    const sel = await p.read<any>('return SEL();');
+    const r = sel.rects.length ? sel.rects[0] : null;
+    check('整行反白是一个矩形', !!r && sel.rects.length === 1, JSON.stringify(sel.rects));
+    check('★ 反白从第一枚括号之前起、盖到最后一枚括号之后',
+          !!r && r.x <= geo.openA.x && r.x + r.w >= geo.closeB.x,
+          JSON.stringify({ r, open: geo.openA.x, closeB: geo.closeB.x }));
+  });
 });

@@ -942,7 +942,8 @@ void CaretResolver::hitTestInLine(const LineBox& lb, float inline_page_pt, uint3
     //   按簇下标数会把它算进去 —— 点空字段的提示会被判成跨过两个槽，落点跑到闭括号右边。
     int side = 0;
     for (size_t i = k0; i < hit_i && i < n; ++i) {
-        if (lb.clusters[i].slot >= side) side = lb.clusters[i].slot + 1;
+        const int slot = slotOf(lb.clusters[i]);
+        if (slot >= side) side = slot + 1;
     }
     if (cp_out) *cp_out = cp;
     if (side_out) *side_out = side;

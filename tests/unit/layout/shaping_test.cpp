@@ -66,6 +66,29 @@ void loadFonts(EditorEngine& e, std::initializer_list<std::string> paths) {
     expectTrue(ok, "装字体（宿主路径：fonts().addFaceLazy）");
 }
 
+/**
+ * 两个簇是否同一形状：种类相同，且该种类里影响几何与绘制的字段相同。
+ *
+ * 逐字段抄在每处判据里时，variant 加一支就要改所有比较点；这里只写一次。
+ * @param a 左簇
+ * @param b 右簇
+ * @returns true = 同一种类且负载相同
+ */
+bool sameCluster(const LineCluster& a, const LineCluster& b) {
+    if (a.cp != b.cp || std::fabs(a.inline_pt - b.inline_pt) > 1e-3f) return false;
+    if (a.kind.index() != b.kind.index()) return false;
+    if (const LineBracket* x = bracketOf(a)) {
+        const LineBracket* y = bracketOf(b);
+        return x->side == y->side && x->owner == y->owner;
+    }
+    if (const LineAtom* x = atomOf(a)) {
+        const LineAtom* y = atomOf(b);
+        return x->atom == y->atom && std::fabs(x->h_pt - y->h_pt) < 1e-3f && x->owner == y->owner;
+    }
+    if (const LineHint* x = hintOf(a)) return x->owner == hintOf(b)->owner;
+    return true;
+}
+
 
 /**
  * 浮动图场景的排版指纹：行盒、字形与浮动几何逐项混入。
@@ -106,8 +129,11 @@ uint64_t floatCaseDigest(const LayoutResult& r) {
         for (const LineCluster& c : lb.clusters) {
             u(c.cp);
             f(c.inline_pt);
-            u(c.placeholder ? 1u : 0u);
-            u(static_cast<uint64_t>(c.bracket_side));
+            // 摘要的算式不变：占位与否 + 括号朝向。换了 variant 之后从种类反推这两项，
+            //   基线值（kPlainDigest 等）仍是同一把尺子量出来的。
+            u(isGlyphCluster(c) ? 0u : 1u);
+            const LineBracket* bracket = bracketOf(c);
+            u(static_cast<uint64_t>(bracket != nullptr ? bracket->side : BracketSide::None));
         }
     }
     u(r.glyphs.size());
@@ -717,7 +743,7 @@ int main() {
         auto atomAdvance = [](const LineBox& lb, int* count) -> float {
             float adv = 0.0f;
             for (size_t i = 0; i < lb.clusters.size(); ++i) {
-                if (lb.clusters[i].atom == InlineAtom::None) continue;
+                if (atomOf(lb.clusters[i]) == nullptr) continue;
                 ++(*count);
                 adv = (i + 1 < lb.clusters.size())
                           ? (lb.clusters[i + 1].inline_pt - lb.clusters[i].inline_pt)
@@ -728,7 +754,7 @@ int main() {
         auto textAdvance = [](const LineBox& lb) -> float {
             float adv = 0.0f;
             for (size_t i = 0; i < lb.clusters.size(); ++i) {
-                if (lb.clusters[i].atom != InlineAtom::None) continue;
+                if (atomOf(lb.clusters[i]) != nullptr) continue;
                 adv += (i + 1 < lb.clusters.size())
                            ? (lb.clusters[i + 1].inline_pt - lb.clusters[i].inline_pt)
                            : (lb.inline_end_pt - lb.clusters[i].inline_pt);
@@ -807,7 +833,7 @@ int main() {
             ++wide_lines;
             if (l.clusters.empty()) ++wide_empty;
             for (const LineCluster& c : l.clusters) {
-                if (c.atom != InlineAtom::None) saw_atom = true;
+                if (atomOf(c) != nullptr) saw_atom = true;
             }
         }
         expectTrue(saw_atom && wide_empty == 0 && wide_lines >= 3,
@@ -1477,9 +1503,7 @@ int main() {
                 same = same && a.clip_text == b.clip_text && a.vertical == b.vertical;
                 same = same && a.clusters.size() == b.clusters.size();
                 for (size_t k = 0; same && k < a.clusters.size(); ++k) {
-                    same = same && a.clusters[k].cp == b.clusters[k].cp &&
-                           std::fabs(a.clusters[k].inline_pt - b.clusters[k].inline_pt) < 1e-3f &&
-                           a.clusters[k].placeholder == b.clusters[k].placeholder;
+                    same = same && sameCluster(a.clusters[k], b.clusters[k]);
                 }
                 if (!same) ++bad_line;
             }
@@ -2357,13 +2381,7 @@ int main() {
                             std::fabs(got.inline_end_pt - want.inline_end_pt) < 1e-4f &&
                             std::fabs(got.bracket_axis_pt - want.bracket_axis_pt) < 1e-4f;
                 for (size_t k = 0; same && k < got.clusters.size(); ++k) {
-                    same =
-                        got.clusters[k].cp == want.clusters[k].cp &&
-                        got.clusters[k].placeholder == want.clusters[k].placeholder &&
-                        got.clusters[k].control_hint == want.clusters[k].control_hint &&
-                        got.clusters[k].bracket_side == want.clusters[k].bracket_side &&
-                        got.clusters[k].owner_control == want.clusters[k].owner_control &&
-                        std::fabs(got.clusters[k].inline_pt - want.clusters[k].inline_pt) < 1e-4f;
+                    same = sameCluster(got.clusters[k], want.clusters[k]);
                 }
                 expectTrue(same, "空竖排段的占位簇与块局部逐字段相同");
             }
@@ -2397,8 +2415,11 @@ int main() {
                                (full_plain.lines[0].block_hi_pt - full_plain.lines[0].block_lo_pt),
                        "空竖排段里的原子撑高列盒（列宽按盒高定）");
             if (full_atom.lines.size() == 1) {
-                expectTrue(full_atom.lines[0].clusters.size() == 1 &&
-                               full_atom.lines[0].clusters[0].atom == InlineAtom::Image,
+                const LineAtom* atom =
+                    full_atom.lines[0].clusters.empty() ? nullptr
+                                                        : atomOf(full_atom.lines[0].clusters[0]);
+                expectTrue(full_atom.lines[0].clusters.size() == 1 && atom != nullptr &&
+                               atom->atom == InlineAtom::Image,
                            "空竖排段的原子进簇并带盒高");
             }
         }
@@ -3344,10 +3365,10 @@ int main() {
                 int atoms = 0;
                 float atom_h = 0.0f;
                 for (const LineCluster& c : got[0]->clusters) {
-                    if (c.control_hint) ++hints;
-                    if (c.atom != InlineAtom::None) {
+                    if (hintOf(c) != nullptr) ++hints;
+                    if (const LineAtom* atom = atomOf(c)) {
                         ++atoms;
-                        atom_h = c.atom_h_pt;
+                        atom_h = atom->h_pt;
                     }
                 }
                 expectTrue(hints == 1 && atoms == 1, "空行里有一枚提示文字与一枚原子");

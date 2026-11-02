@@ -52,7 +52,8 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
         if (lo >= hi) {
             for (size_t i = 0; i < lb.clusters.size(); ++i) {
                 const LineCluster& c = lb.clusters[i];
-                if (!c.control_hint || indexOfOwner(c.owner_control) != index) continue;
+                const LineHint* h = hintOf(c);
+                if (h == nullptr || indexOfOwner(h->owner) != index) continue;
                 const float h0 = lb.inline_origin_pt + c.inline_pt;
                 const float h1 = (i + 1 < lb.clusters.size())
                                      ? lb.inline_origin_pt + lb.clusters[i + 1].inline_pt
@@ -80,7 +81,7 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
         //   于是"点在字段矩形中心"这类断言会差几像素，而画面看着又是对的。
         float left = lb.inline_end_pt;
         for (const LineCluster& c : lb.clusters) {
-            if (c.cp >= lo && !c.placeholder) {
+            if (c.cp >= lo && isGlyphCluster(c)) {
                 left = c.inline_pt;
                 break;
             }

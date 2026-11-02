@@ -199,10 +199,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         bool run_italic = false;
         auto flush_run = [&]() {
             if (run_ids.empty()) return;
-            target.drawGlyphs(
-                GlyphBatch{run_ids.data(), run_x.data(), run_y.data(),
-                           static_cast<int>(run_ids.size())},
-                GlyphPaint{run_font, units_to_px, run_color, run_rot, run_italic});
+            target.drawGlyphs(GlyphBatch{run_ids.data(), run_x.data(), run_y.data(),
+                                         static_cast<int>(run_ids.size())},
+                              GlyphPaint{run_font, units_to_px, run_color, run_rot, run_italic});
             run_ids.clear();
             run_x.clear();
             run_y.clear();
@@ -339,7 +338,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
             }
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 const LineCluster& c = lb.clusters[ci];
-                if (c.atom == InlineAtom::None) continue;
+                if (atomOf(c) == nullptr) continue;
                 // 框在行内轴上的末端 = 下一个簇的起点（最后一个簇用行末）。
                 const float a1 = (ci + 1 < lb.clusters.size())
                                      ? lb.inline_origin_pt + lb.clusters[ci + 1].inline_pt
@@ -403,11 +402,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     {
         const auto t_mark0 = Clock::now();
         drawEditingMarks(target, in, page_index, band, 0.0f, false);
-        if (spill)
-            drawEditingMarks(target, in, page_index - 1, band, spill_dy, true);
+        if (spill) drawEditingMarks(target, in, page_index - 1, band, spill_dy, true);
         drawControlMarks(target, in, page_index, band, 0.0f, false);
-        if (spill)
-            drawControlMarks(target, in, page_index - 1, band, spill_dy, true);
+        if (spill) drawControlMarks(target, in, page_index - 1, band, spill_dy, true);
         if (cost != nullptr) cost->glyph_ms += msSince(t_mark0);
     }
 }

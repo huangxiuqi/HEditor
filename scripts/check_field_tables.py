@@ -24,6 +24,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 文件、结构体、表名、表里的成员限定名。
 TABLES = [
+    ('src/core/layout/api/layout.h', 'LineGlyph', 'kLineGlyphFields', 'LineGlyph'),
+    ('src/core/layout/api/layout.h', 'LineBracket', 'kLineBracketFields', 'LineBracket'),
+    ('src/core/layout/api/layout.h', 'LineAtom', 'kLineAtomFields', 'LineAtom'),
+    ('src/core/layout/api/layout.h', 'LineHint', 'kLineHintFields', 'LineHint'),
     ('src/core/layout/api/layout.h', 'LineCluster', 'kLineClusterFields', 'LineCluster'),
     ('src/core/layout/api/layout.h', 'Span', 'kSpanFields', 'LineBox::Span'),
     ('src/core/layout/api/layout.h', 'CellBox', 'kCellBoxFields', 'CellBox'),
@@ -145,6 +149,9 @@ def main():
         if verbose:
             print('{} {}: {}'.format(table, qualifier, ' '.join(declared)))
         if not declared:
+            # 空结构体（LineGlyph）没有字段要混，表本来就该是空的；两边都空就是一致。
+            if not listed:
+                continue
             problems.append('{}：一个字段都没读出来（结构体形状变了？脚本要跟着改）'.format(name))
             continue
         missing = [f for f in declared if f not in listed]

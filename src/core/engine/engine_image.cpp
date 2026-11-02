@@ -67,17 +67,18 @@ void collectImages(const doc::Ref& n, std::vector<NodeId>* out) {
  * @return true = 这是个图片簇，几何可算
  */
 bool imageClusterRect(const LineBox& lb, const LineCluster& c, size_t ci, Rect* out) {
-    if (c.atom != InlineAtom::Image) return false;
+    const LineAtom* atom = atomOf(c);
+    if (atom == nullptr || atom->atom != InlineAtom::Image) return false;
     const float a0 = lb.inline_origin_pt + c.inline_pt;
     const float a1 = (ci + 1 < lb.clusters.size())
                          ? lb.inline_origin_pt + lb.clusters[ci + 1].inline_pt
                          : lb.inline_origin_pt + lb.inline_end_pt;
-    if (!(a1 > a0) || !(c.atom_h_pt > 0.0f)) return false;
-    const float top = lb.bracket_axis_pt - c.atom_h_pt;
+    if (!(a1 > a0) || !(atom->h_pt > 0.0f)) return false;
+    const float top = lb.bracket_axis_pt - atom->h_pt;
     if (lb.vertical) {
-        *out = Rect{top, a0, c.atom_h_pt, a1 - a0};
+        *out = Rect{top, a0, atom->h_pt, a1 - a0};
     } else {
-        *out = Rect{a0, top, a1 - a0, c.atom_h_pt};
+        *out = Rect{a0, top, a1 - a0, atom->h_pt};
     }
     return true;
 }
@@ -234,7 +235,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
             PageRect pr;
             pr.page = lb.page;
             pr.r_pt = r;
-            rects[c.owner_control].push_back(pr);
+            rects[ownerOf(c)].push_back(pr);
         }
     }
 
@@ -347,14 +348,14 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
                 const float dx = std::fabs(x_pt_doc - centers[h * 2]);
                 const float dy = std::fabs(local_y - centers[h * 2 + 1]);
                 if (dx <= half && dy <= half) {
-                    hit.index = indexOf(c.owner_control);
+                    hit.index = indexOf(ownerOf(c));
                     hit.handle = h;
                     return hit;
                 }
             }
             const bool inside =
                 x_pt_doc >= r.x && x_pt_doc <= r.x + r.w && local_y >= r.y && local_y <= r.y + r.h;
-            if (inside && body_hit < 0) body_hit = indexOf(c.owner_control);
+            if (inside && body_hit < 0) body_hit = indexOf(ownerOf(c));
         }
     }
     hit.index = body_hit;
@@ -403,9 +404,9 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
         const LineBox& lb = impl_->layout_.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
-            if (c.owner_control != impl_->image_sel_) continue;
             Rect r;
             if (!imageClusterRect(lb, c, ci, &r)) continue;
+            if (ownerOf(c) != impl_->image_sel_) continue;
             // 拖动中：框按"松手会变成多大"画，锚点由把手的方位定 —— 拖左上角时
             //   右下角不动，框往左上长。页位图里那张图还是旧尺寸（预览本来就不重排）。
             if (impl_->image_preview_.id == impl_->image_sel_) {
@@ -826,7 +827,7 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 Rect r;
                 if (!imageClusterRect(lb, lb.clusters[ci], ci, &r)) continue;
-                if (lb.clusters[ci].owner_control != id) continue;
+                if (ownerOf(lb.clusters[ci]) != id) continue;
                 para = lb.paragraph;
                 break;
             }
