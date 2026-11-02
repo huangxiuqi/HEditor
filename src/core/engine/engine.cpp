@@ -698,6 +698,8 @@ void EditorEngine::rebuildProjection(const doc::BlockDamage* dmg) {
     //   下一次排版会按新的名单重筛（见 syncInlineObjects），在那之前 blocks() 读全量那份。
     impl_->filter_active_ = false;
     refreshViews();
+    // 落基读数按旧基读：下面就要把 block_entries 换成本轮投影的结果，换完旧起点就没了。
+    const CaretRebase rebase = readCaretRebase();
     impl_->edit_stats_.rebuild_path = 0;
     impl_->edit_stats_.rebuild_reject = 0;
     const FlowVisibility vis = flowVisibility();
@@ -710,11 +712,14 @@ void EditorEngine::rebuildProjection(const doc::BlockDamage* dmg) {
     impl_->edit_stats_.rebuild_reused = res.reused;
     impl_->projection_.history.style_version = res.style_version;
     impl_->projection_.history.keys = std::move(res.keys);
-    impl_->projection_.block_src.clear();
-    impl_->projection_.block_src.reserve(impl_->projection_.history.keys.size());
-    for (const doc::BlockKey& k : impl_->projection_.history.keys)
-        impl_->projection_.block_src.push_back(k.source);
-    impl_->projection_.block_extents = std::move(res.extents);
+    // 一条记录的两半来自同一轮投影：extents 给尺寸，keys 给来源身份。
+    std::vector<doc::BlockExtent> extents = std::move(res.extents);
+    const std::vector<doc::BlockKey>& keys = impl_->projection_.history.keys;
+    impl_->projection_.block_entries.assign(extents.size(), BlockEntry{});
+    for (size_t i = 0; i < extents.size(); ++i) {
+        impl_->projection_.block_entries[i].extent = extents[i];
+        if (i < keys.size()) impl_->projection_.block_entries[i].src = keys[i].source;
+    }
     impl_->projection_.tables = std::move(res.tables);
     impl_->projection_.slots = std::move(res.slots);
     {
@@ -726,10 +731,20 @@ void EditorEngine::rebuildProjection(const doc::BlockDamage* dmg) {
     }
     impl_->edit_stats_.rebuild_projection_ms = msSince(t_compile0);
     impl_->projection_.structure.control_spans = std::move(res.controls);
-    finishRebuildProjection(vis);
+    finishRebuildProjection(vis, rebase);
 }
 
-void EditorEngine::finishRebuildProjection(FlowVisibility vis) {
+EditorEngine::CaretRebase EditorEngine::readCaretRebase() const {
+    const CaretResolver& caret = impl_->edit_session_.caret;
+    CaretRebase out;
+    out.focus_para = caret.caretBlock();
+    out.focus_rel = caret.caretRel();
+    out.anchor_para = caret.blockForFlow(caret.selection().anchor);
+    out.anchor_rel = caret.relForFlow(caret.selection().anchor);
+    return out;
+}
+
+void EditorEngine::finishRebuildProjection(FlowVisibility vis, const CaretRebase& rebase) {
     const auto t_index0 = Clock::now();
     // 流索引与块起点一起重建：两者是同一份文档的两种说法，分两次建就会出现
     //   "块按新树、流位置按旧树"的错配，而那种错配只表现为光标落偏一个字，很难查。
@@ -739,27 +754,22 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis) {
     const auto t_pos0 = Clock::now();
 
     // 光标与块起点是同一套坐标的两半，所以重建块起点时必须一起重算光标：光标存的是全局
-    //   流位置，而这个下标只有配上 projection_.block_flow 才读得出"段与段内位置"。基一换，光标的数字
-    //   没变、含义却变了 —— 前面某一段变长之后，它会静默漂到相邻位置。
+    //   流位置，而这个下标只有配上块起点（每条记录的 flow）才读得出"段与段内位置"。基一换，
+    //   光标的数字没变、含义却变了 —— 前面某一段变长之后，它会静默漂到相邻位置。
     //   重算按"段内位置"落基而不是保留绝对下标：光标此刻的语义是"停在这一段内容的这个流
     //   位置上"，段落内容变了它该跟着文本走。编辑之后真正的跟随由事务的位置映射负责，
     //   这条只保证"基换过之后读数仍然自洽"。
-    //   两个读数必须在覆盖 projection_.block_flow 之前取，assign 之后旧基就没了。
+    //   四个读数由调用方按旧基取好传进来（readCaretRebase）：在这里现取的话，新起点
+    //   已经在位，读出来的是"新基上的同一个数字"，等于没落基。
     //   选区落地之后 anchor 也要跟着落基：它现在是一个真位置，只落 focus 会把它收成空选区
     //   （症状是"Shift 扩展之后来一次重编译，选区就没了"）。
-    const int rebase_para = impl_->edit_session_.caret.caretBlock();
-    const int rebase_rel = impl_->edit_session_.caret.caretRel();
-    const int rebase_anchor_para =
-        impl_->edit_session_.caret.blockForFlow(impl_->edit_session_.caret.selection().anchor);
-    const int rebase_anchor_rel =
-        impl_->edit_session_.caret.relForFlow(impl_->edit_session_.caret.selection().anchor);
     // 绝对位置在这里由局部量累加出来：投影给的 span（本块几位）与 gap（前面那道边界几位）。
     //   没有"第二遍算法"要调和，也就没有两处 max —— 表格的格边界是 gap=2 这个事实，
     //   而不是"两个读数取较大值"得出的结论。
     buildBlockFlow();
     // 新基写完了才落基（见上面那段说明）。两端一起落。
-    impl_->edit_session_.caret.rebaseSelection(rebase_anchor_para, rebase_anchor_rel, rebase_para,
-                                        rebase_rel);
+    impl_->edit_session_.caret.rebaseSelection(rebase.anchor_para, rebase.anchor_rel,
+                                               rebase.focus_para, rebase.focus_rel);
 
     impl_->edit_stats_.rebuild_flowpos_ms = msSince(t_pos0);
     const auto t_copy0 = Clock::now();
@@ -779,17 +789,14 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis) {
 }
 
 void EditorEngine::buildBlockFlow() {
-    const size_t n = impl_->projection_.block_extents.size();
-    impl_->projection_.block_flow.assign(n, 0);
-    impl_->projection_.block_flow_span.assign(n, 0);
     // gap 是"这一块之前那道界占几位"，所以先跨过去再记起点：普通段界一位（段落标记），
     //   表格格边界两位（出上一格 + 进这一格），正文第一段前面则是节边界。
+    //   每个字段只写这一份：span 只在 extent 里存一次，读侧不再有第二个副本要对齐。
     FlowPos cursor = 0;
-    for (size_t i = 0; i < n; ++i) {
-        cursor += impl_->projection_.block_extents[i].gap;
-        impl_->projection_.block_flow[i] = cursor;
-        impl_->projection_.block_flow_span[i] = impl_->projection_.block_extents[i].span;
-        cursor += impl_->projection_.block_extents[i].span;
+    for (BlockEntry& e : impl_->projection_.block_entries) {
+        cursor += e.extent.gap;
+        e.flow = cursor;
+        cursor += e.extent.span;
     }
 }
 
@@ -798,13 +805,13 @@ int EditorEngine::caretSide() const { return impl_->edit_session_.caret.caretSid
 int EditorEngine::caretFieldHint() const { return impl_->edit_session_.caret.caretFieldHint(); }
 
 FlowPos EditorEngine::blockFlowStart(int para) const {
-    if (para < 0 || para >= static_cast<int>(impl_->projection_.block_flow.size())) return 0;
-    return impl_->projection_.block_flow[static_cast<size_t>(para)];
+    if (para < 0 || para >= static_cast<int>(impl_->projection_.block_entries.size())) return 0;
+    return impl_->projection_.block_entries[static_cast<size_t>(para)].flow;
 }
 
 int EditorEngine::blockFlowSpan(int para) const {
-    if (para < 0 || para >= static_cast<int>(impl_->projection_.block_flow_span.size())) return 0;
-    return impl_->projection_.block_flow_span[static_cast<size_t>(para)];
+    if (para < 0 || para >= static_cast<int>(impl_->projection_.block_entries.size())) return 0;
+    return impl_->projection_.block_entries[static_cast<size_t>(para)].extent.span;
 }
 
 /**
@@ -864,8 +871,7 @@ void EditorEngine::refreshViews() {
     PositionView v;
     v.blocks = &blocks();
     v.blocks_full = &impl_->projection_.blocks_full;
-    v.block_flow = &impl_->projection_.block_flow;
-    v.block_flow_span = &impl_->projection_.block_flow_span;
+    v.block_entries = &impl_->projection_.block_entries;
     v.flow = &impl_->flow_;
     v.controls = &impl_->controls_;
     v.control_node_ids = &impl_->control_node_ids_;
@@ -885,9 +891,7 @@ void EditorEngine::refreshViews() {
     e.flow = &impl_->flow_;
     e.blocks = &blocks();
     e.blocks_full = &impl_->projection_.blocks_full;
-    e.block_flow = &impl_->projection_.block_flow;
-    e.block_flow_span = &impl_->projection_.block_flow_span;
-    e.block_src = &impl_->projection_.block_src;
+    e.block_entries = &impl_->projection_.block_entries;
     e.tables = &impl_->projection_.tables;
     e.controls = &impl_->controls_;
     e.structure = &impl_->projection_.structure;
@@ -1220,13 +1224,10 @@ EditOutcome EditorEngine::selectCellAtFlow(FlowPos flow) {
     if (c == nullptr || ta == nullptr || c->block_count <= 0) return {};
     const int first = c->first_block;
     const int last_b = first + c->block_count - 1;
-    if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_flow.size()) ||
-        last_b >= static_cast<int>(impl_->projection_.block_flow_span.size()))
-        return {};
+    if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_entries.size())) return {};
     // 插入点钉在这一格的末尾（整格选区的光标不跟鼠标走）。
-    const FlowPos prev_lo = impl_->projection_.block_flow[static_cast<size_t>(first)];
-    const FlowPos caret_flow = impl_->projection_.block_flow[static_cast<size_t>(last_b)] +
-                               impl_->projection_.block_flow_span[static_cast<size_t>(last_b)];
+    const FlowPos prev_lo = blockFlowStart(first);
+    const FlowPos caret_flow = impl_->edit_session_.caret.blockEnd(last_b);
     // 离散动作（单击边距带、三击）要把两端也落到这一格上：拖选那条路不能这么做
     //   （锚点要留着，往回拖才退得回文字选区），所以吸附由这里做而不是 setCellRange。
     if (!impl_->edit_session_.caret.setSelection(Range{prev_lo, caret_flow})) return {};
@@ -1813,12 +1814,10 @@ std::optional<FlowSpan> EditorEngine::cellFlowRangeOf(const LayoutCell& c) const
     if (c.block_count <= 0) return std::nullopt;
     const int first = c.first_block;
     const int last_b = first + c.block_count - 1;
-    if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_flow.size()) ||
-        last_b >= static_cast<int>(impl_->projection_.block_flow_span.size()))
+    if (first < 0 || last_b >= static_cast<int>(impl_->projection_.block_entries.size()))
         return std::nullopt;
-    const FlowPos a = impl_->projection_.block_flow[static_cast<size_t>(first)];
-    const FlowPos b = impl_->projection_.block_flow[static_cast<size_t>(last_b)] +
-                      impl_->projection_.block_flow_span[static_cast<size_t>(last_b)];
+    const FlowPos a = blockFlowStart(first);
+    const FlowPos b = impl_->edit_session_.caret.blockEnd(last_b);
     if (b <= a) return std::nullopt;
     return FlowSpan{a, b};
 }

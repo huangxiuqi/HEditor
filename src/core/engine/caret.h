@@ -25,6 +25,7 @@
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/range.h"
+#include "core/engine/block_entry.h"
 #include "core/layout/api/layout.h"
 #include "core/utils/api/types.h"
 
@@ -55,14 +56,9 @@ struct PositionView {
     const std::vector<BlockSpec>* blocks_full = nullptr;
 
     /**
-     * 每块内容起点（全局流位置）。
+     * 每块的派生量：内容起点（全局流位置）、占几个流位置、来源身份。
      */
-    const std::vector<FlowPos>* block_flow = nullptr;
-
-    /**
-     * 每块占几个流位置（流索引给的权威段长）。
-     */
-    const std::vector<int>* block_flow_span = nullptr;
+    const std::vector<BlockEntry>* block_entries = nullptr;
 
     /**
      * 流索引（树 → 流位置）。没持树时它为空。
@@ -436,7 +432,31 @@ public:
     int cpInBlock(int block, int rel) const;
 
     /**
-     * 任意流位置落在哪一块（派生）。view_.block_flow 单调，二分取最后一个起点不超过它的块。
+     * 第 para 块内容起点的流位置。
+     * @param para 块下标（调用方保证在范围内）
+     * @return 全局流位置
+     */
+    FlowPos blockStart(int para) const;
+
+    /**
+     * 第 para 块内容占几个流位置（流索引给的权威段长）。
+     * @param para 块下标（调用方保证在范围内）
+     * @return 位数
+     */
+    int blockSpan(int para) const;
+
+    /**
+     * 第 para 块内容的末尾流位置：起点加长度。
+     *
+     * 块末尾只有这一个算式（起点加长度）。写在调用处的话，七八处各算一遍，改口径时得一处
+     * 处找；而少算一位的表现是"末段最后一格选不到"。
+     * @param para 块下标（调用方保证在范围内）
+     * @return 全局流位置
+     */
+    FlowPos blockEnd(int para) const;
+
+    /**
+     * 任意流位置落在哪一块（派生）。块起点按块序单调，二分取最后一个起点不超过它的块。
      * caretPara 是它在 focus 上的特例 —— 选区另一端的段号也走这里。
      * @param f 流位置
      * @return 块下标

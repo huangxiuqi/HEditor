@@ -36,6 +36,7 @@
 #include "core/doc/api/step_types.h"
 #include "core/doc/api/table_ops.h"
 #include "core/engine/api/rejection.h"
+#include "core/engine/block_entry.h"
 #include "core/engine/caret.h"
 #include "core/layout/api/layout.h"
 
@@ -111,19 +112,9 @@ struct EditView {
     const std::vector<BlockSpec>* blocks_full = nullptr;
 
     /**
-     * 每块内容起点（全局流位置）。
+     * 每块的派生量：内容起点、占几个流位置、来源身份。
      */
-    const std::vector<FlowPos>* block_flow = nullptr;
-
-    /**
-     * 每块占几个流位置。
-     */
-    const std::vector<int>* block_flow_span = nullptr;
-
-    /**
-     * 每块的来源身份（节点号与种类）。
-     */
-    const std::vector<BlockSource>* block_src = nullptr;
+    const std::vector<BlockEntry>* block_entries = nullptr;
 
     /**
      * 表格的逻辑格（每格的内容块区间）。整格删除要按格清空时用它 ——
@@ -810,19 +801,9 @@ private:
     const std::vector<BlockSpec>& blocksFull() const { return *view_.blocks_full; }
 
     /**
-     * 每块内容起点的流位置（二分定位用）。
+     * 每块的派生量，按块序排列（起点、长度与来源身份在同一条记录上）。
      */
-    const std::vector<FlowPos>& blockFlow() const { return *view_.block_flow; }
-
-    /**
-     * 每块占几个流位置（流索引给的权威段长）。
-     */
-    const std::vector<int>& blockFlowSpan() const { return *view_.block_flow_span; }
-
-    /**
-     * 每块的来源身份（哪棵子树、被哪枚标记结束）。
-     */
-    const std::vector<BlockSource>& blockSrc() const { return *view_.block_src; }
+    const std::vector<BlockEntry>& blockEntries() const { return *view_.block_entries; }
 
     /**
      * 控件集合（区间树）。

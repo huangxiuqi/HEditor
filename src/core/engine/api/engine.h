@@ -2332,14 +2332,51 @@ private:
     void rebuildProjection(const doc::BlockDamage* dmg = nullptr);
 
     /**
+     * 光标落基的四个读数：两端各自的段号与段内流位置。
+     *
+     * 它们必须按"旧基"算出来 —— 也就是在块起点被这一轮投影覆盖之前。做成参数而不是让
+     * 收尾自己现取：现取时新起点已经在位，读出来的段内位置是"新基上的同一个数字"，
+     * 含义完全变了（症状是重建之后选区整体平移）。
+     */
+    struct CaretRebase {
+        /**
+         * 锚端的段号。
+         */
+        int anchor_para = 0;
+
+        /**
+         * 锚端的段内流位置。
+         */
+        int anchor_rel = 0;
+
+        /**
+         * 焦点端的段号。
+         */
+        int focus_para = 0;
+
+        /**
+         * 焦点端的段内流位置。
+         */
+        int focus_rel = 0;
+    };
+
+    /**
+     * 按旧基读一次落基读数。必须在重建块流之前调。
+     * @return 两端的段号与段内位置
+     */
+    CaretRebase readCaretRebase() const;
+
+    /**
      * 重建的收尾：流索引、块位置的前缀和、控件视图。
      *
      * 控件跨度由投影给（它走树时记下的），存在 StructureIndex 里 —— 见 exportControls。
+     * @param vis 隐藏控件的可见性口径
+     * @param rebase 落基读数（旧基上取的，见 readCaretRebase）
      */
-    void finishRebuildProjection(FlowVisibility vis);
+    void finishRebuildProjection(FlowVisibility vis, const CaretRebase& rebase);
 
     /**
-     * 由 projection_.block_extents 累加出 projection_.block_flow / projection_.block_flow_span。
+     * 由每条块记录的 gap 前缀和算出内容起点（flow）。
      *
      * 只是把局部量加起来，不做任何查询、也没有第二种说法要调和 —— 表格的格边界表现为
      * 那一个 gap 等于 2，而不是"两个算法给出不同答案时取较大值"。

@@ -56,10 +56,10 @@ bool EditCommand::caretIntoCell(NodeId table, int row, int col) {
     for (const CellNode& n : view_.structure->cells_index.nodes) {
         if (n.slot.table != static_cast<uint64_t>(target.table)) continue;
         if (n.slot.row != target.row_index || n.slot.cell != target.cell_index) continue;
-        if (n.first_block < 0 || n.first_block >= static_cast<int>(blockFlow().size())) {
+        if (n.first_block < 0 || n.first_block >= static_cast<int>(blockEntries().size())) {
             return false;
         }
-        pos().setCaretAtFlow(blockFlow()[static_cast<size_t>(n.first_block)]);
+        pos().setCaretAtFlow(pos().blockStart(n.first_block));
         return true;
     }
     return false;

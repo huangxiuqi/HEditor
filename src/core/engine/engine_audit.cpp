@@ -299,7 +299,7 @@ int diffBlockSpec(const BlockSpec& a, const BlockSpec& b) {
  * 也看不出"区间钉错了段"或"顺序换了"，而换了序等于换了"第几个字段"这张表。
  */
 std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& blocks,
-                                              const std::vector<FlowPos>& block_flow) {
+                                              const std::vector<BlockEntry>& block_entries) {
     struct Pair {
         FlowPos start = 0;
         FlowPos end = 0;
@@ -312,7 +312,7 @@ std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& bloc
         // 块内边界序号自己数：这一侧是独立口径，不借光标解析器的换算。
         //   排在这一枚之前的对象各占一格，所以它自己的位置 = 块起点 + 码点 + 前面几枚。
         int seen = 0;
-        const FlowPos base = (i < block_flow.size()) ? block_flow[i] : 0;
+        const FlowPos base = (i < block_entries.size()) ? block_entries[i].flow : 0;
         for (const InlineObject& o : blocks[i].objects) {
             auto it = acc.find(o.owner);
             if (it == acc.end()) {
@@ -587,12 +587,12 @@ EditorEngine::TableAudit EditorEngine::auditTablesDetail() const {
 
     // 文档最后一块可以没有结束标记（末尾未结束），格里的块不行：缺了它这一格就会与
     //   下一格并成一段。
-    const bool marks_known = impl_->projection_.block_src.size() == blocks().size();
+    const bool marks_known = impl_->projection_.block_entries.size() == blocks().size();
     if (marks_known) {
         for (int i = 0; i + 1 < n_blocks; ++i) {
             const size_t k = static_cast<size_t>(i);
             if (owner[k] < 0) continue;
-            if (impl_->projection_.block_src[k].mark == kInvalidNodeId) ++a.block_without_mark;
+            if (impl_->projection_.block_entries[k].src.mark == kInvalidNodeId) ++a.block_without_mark;
         }
     }
     return a;
@@ -713,7 +713,7 @@ int EditorEngine::auditCompile() const {
     //   整批消失（"字段没了"就是这么被放大出来的）。独立数一遍，让这一类差异可读。
     {
         const std::vector<ControlRange> want =
-            pairedControlRanges(full.blocks, impl_->projection_.block_flow);
+            pairedControlRanges(full.blocks, impl_->projection_.block_entries);
         if (want.size() != static_cast<size_t>(impl_->controls_.size())) {
             ++d;
         } else {
@@ -729,14 +729,16 @@ int EditorEngine::auditCompile() const {
     //   （与投影重算同一口径，刻意不共享代码），审计的价值就来自独立。
     {
         const doc::FlowIndex idx(document(), vis);
-        for (size_t i = 0; i < impl_->projection_.block_src.size(); ++i) {
+        for (size_t i = 0; i < impl_->projection_.block_entries.size(); ++i) {
             int seg_start = -1;
             if (i == 0) {
-                if (!idx.intervalOf(impl_->projection_.block_src[0].first, &seg_start, nullptr)) {
+                if (!idx.intervalOf(impl_->projection_.block_entries[0].src.first, &seg_start,
+                                    nullptr)) {
                     ++d;
                     continue;
                 }
-            } else if (!idx.intervalOf(impl_->projection_.block_src[i - 1].mark, nullptr, &seg_start)) {
+            } else if (!idx.intervalOf(impl_->projection_.block_entries[i - 1].src.mark, nullptr,
+                                       &seg_start)) {
                 ++d;
                 continue;
             }
@@ -746,26 +748,28 @@ int EditorEngine::auditCompile() const {
             //   进入这一格）就夹在两者之间。所以只要求它不越过这个元素的末尾：越过了
             //   说明段起点跑进了下一块的内容里。
             (void)lo;
-            if (!idx.intervalOf(impl_->projection_.block_src[i].first, &lo, &hi) || seg_start >= hi) {
+            if (!idx.intervalOf(impl_->projection_.block_entries[i].src.first, &lo, &hi) ||
+                seg_start >= hi) {
                 ++d;
             }
         }
         // 块区间与流索引对拍：带标记的块，内容末尾必须正好落在自己那枚标记的起点上。
-        //   这一条是独立参照物 —— projection_.block_flow 由投影的游标累加而来，标记位置由流索引数出，
+        //   这一条是独立参照物 —— 块起点由投影的游标累加而来，标记位置由流索引数出，
         //   两条路算同一个数。格边界少算一位、上游变长没跟上，都会在这里现形，而只看
         //   "段起点不越过首元素末尾"那一条是看不出来的。
-        if (impl_->projection_.block_flow.size() != impl_->projection_.block_src.size() ||
-            impl_->projection_.block_flow_span.size() != impl_->projection_.block_src.size()) {
+        // 两条长度（起点表与身份表）已经合成一条记录，只剩"记录数与块数一致"这一条。
+        if (impl_->projection_.block_entries.size() != blocks().size()) {
             ++d;
         } else {
-            for (size_t i = 0; i < impl_->projection_.block_src.size(); ++i) {
-                if (impl_->projection_.block_src[i].mark == kInvalidNodeId) continue;
+            for (size_t i = 0; i < impl_->projection_.block_entries.size(); ++i) {
+                const BlockEntry& e = impl_->projection_.block_entries[i];
+                if (e.src.mark == kInvalidNodeId) continue;
                 int mark_first = -1;
-                if (!idx.intervalOf(impl_->projection_.block_src[i].mark, &mark_first, nullptr)) {
+                if (!idx.intervalOf(e.src.mark, &mark_first, nullptr)) {
                     ++d;
                     continue;
                 }
-                if (impl_->projection_.block_flow[i] + impl_->projection_.block_flow_span[i] != mark_first) ++d;
+                if (e.flow + e.extent.span != mark_first) ++d;
             }
         }
     }

@@ -114,8 +114,8 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     //   逐位问是 O(位置数 x 扇出)（posAt 要从根下降到最内层，每层线性扫孩子），
     //   2000 段文档整篇删除是亿级 —— 实测那一笔占了删除总耗时的几秒。
     if (hasFlow()) {
-        for (size_t k = 1; k < blockFlow().size(); ++k) {
-            const FlowPos p = blockFlow()[k] - 1;
+        for (size_t k = 1; k < blockEntries().size(); ++k) {
+            const FlowPos p = pos().blockStart(static_cast<int>(k)) - 1;
             if (p < from || p >= to) continue;
             if (insideUnit(p)) continue;
             const ParaMarkBuild mb = removeMarkStep(doc(), flowIndex(), p);
@@ -129,8 +129,8 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     //   只对原子发步骤，所以下面按对象表整体遍历、只在原子处发。
     if (hasFlow()) {
         for (size_t p = 0; p < blocks().size(); ++p) {
-            const FlowPos base = blockFlow()[p];
-            const FlowPos span = blockFlowSpan()[p];
+            const FlowPos base = pos().blockStart(static_cast<int>(p));
+            const FlowPos span = pos().blockSpan(static_cast<int>(p));
             if (base + span <= from || base >= to) continue;  // 这一段与区间不相交
             const std::vector<InlineObject>& objs = blocks()[p].objects;
             for (size_t i = 0; i < objs.size(); ++i) {
@@ -179,7 +179,7 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
 
 EditCommand::SelectionErase EditCommand::planEraseSelection() {
     SelectionErase plan;
-    if (!pos().hasSelection() || !hasFlow() || blockFlow().empty()) return plan;
+    if (!pos().hasSelection() || !hasFlow() || blockEntries().empty()) return plan;
     plan.before = pos().selection();
     plan.at = pos().selection().begin();
     FlowPos from = pos().selection().begin();
@@ -290,12 +290,9 @@ std::vector<Step> EditCommand::eraseCellContents(FlowPos from, FlowPos to) const
     } else {
         const auto span_of = [this](int first_b, int count) -> std::optional<FlowSpan> {
             const int last_b = first_b + count - 1;
-            if (first_b < 0 || count <= 0 || last_b >= static_cast<int>(blockFlow().size()) ||
-                last_b >= static_cast<int>(blockFlowSpan().size()))
+            if (first_b < 0 || count <= 0 || last_b >= static_cast<int>(blockEntries().size()))
                 return std::nullopt;
-            return FlowSpan{blockFlow()[static_cast<size_t>(first_b)],
-                            blockFlow()[static_cast<size_t>(last_b)] +
-                                blockFlowSpan()[static_cast<size_t>(last_b)]};
+            return FlowSpan{pos().blockStart(first_b), pos().blockEnd(last_b)};
         };
         const auto add_cell = [&](int first_b, int count) {
             const std::optional<FlowSpan> cell = span_of(first_b, count);
@@ -304,8 +301,7 @@ std::vector<Step> EditCommand::eraseCellContents(FlowPos from, FlowPos to) const
             // 交集判据按块看：这一格有没有段落在区间里。空格的段是零长的，
             //   按流位置判"hi <= from"会把它判成不相交 —— 它本来也不该被删。
             const int last_b = first_b + count - 1;
-            const FlowPos last_end = blockFlow()[static_cast<size_t>(last_b)] +
-                                     blockFlowSpan()[static_cast<size_t>(last_b)];
+            const FlowPos last_end = pos().blockEnd(last_b);
             if (last_end <= from || lo >= to) return;
             spans.push_back({first_b, count});
         };
@@ -327,11 +323,10 @@ std::vector<Step> EditCommand::eraseCellContents(FlowPos from, FlowPos to) const
         }
         if (!contained) inner.push_back(spans[i]);
     }
-    const auto flow_of = [this](int block) { return blockFlow()[static_cast<size_t>(block)]; };
     for (const CellSpan& sp : inner) {
         const int last_b = sp.first + sp.count - 1;
-        const FlowPos lo = flow_of(sp.first);
-        const FlowPos hi = flow_of(last_b) + blockFlowSpan()[static_cast<size_t>(last_b)];
+        const FlowPos lo = pos().blockStart(sp.first);
+        const FlowPos hi = pos().blockEnd(last_b);
         // 空格：没有内容可删，跳过（格本来就是空的，删它不需要任何步骤）。
         if (hi <= lo) continue;
         const std::vector<Step> part = eraseFlowSteps(lo, hi);
@@ -360,10 +355,10 @@ std::vector<Step> EditCommand::eraseWholeTables(FlowPos from, FlowPos to) const 
     if (!hasFlow() || !view_.tables || view_.tables->empty() || view_.structure == nullptr ||
         from >= to)
         return steps;
-    if (blockFlow().empty() || blockFlowSpan().empty()) return steps;
-    const FlowPos doc_begin = blockFlow()[0];
-    const size_t last_block = blockFlow().size() - 1;
-    const FlowPos doc_end = blockFlow()[last_block] + blockFlowSpan()[last_block];
+    if (blockEntries().empty()) return steps;
+    const FlowPos doc_begin = pos().blockStart(0);
+    const size_t last_block = blockEntries().size() - 1;
+    const FlowPos doc_end = pos().blockEnd(static_cast<int>(last_block));
     const bool whole_doc = (from <= doc_begin && to >= doc_end);
     struct Whole {
         NodeId id = kInvalidNodeId;
@@ -385,11 +380,10 @@ std::vector<Step> EditCommand::eraseWholeTables(FlowPos from, FlowPos to) const 
         const int last_b = span.last_block;
         bool covered = (lo >= from && hi <= to);
         bool spans_over = covered;
-        if (first_b >= 0 && last_b >= static_cast<int>(blockFlow().size())) continue;
+        if (first_b >= 0 && last_b >= static_cast<int>(blockEntries().size())) continue;
         if (first_b >= 0) {
-            const FlowPos blo = blockFlow()[static_cast<size_t>(first_b)];
-            const FlowPos bhi = blockFlow()[static_cast<size_t>(last_b)] +
-                                blockFlowSpan()[static_cast<size_t>(last_b)];
+            const FlowPos blo = pos().blockStart(first_b);
+            const FlowPos bhi = pos().blockEnd(last_b);
             covered = (blo >= from && bhi <= to);
             spans_over = covered && (from < blo || to > bhi || whole_doc);
         }

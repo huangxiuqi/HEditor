@@ -10,6 +10,7 @@
 
 #include "core/compile/api/compile_result.h"
 #include "core/compile/api/project.h"
+#include "core/engine/block_entry.h"
 #include "core/engine/structure_index.h"
 #include "core/layout/api/layout.h"
 
@@ -32,24 +33,9 @@ public:
     std::vector<BlockSpec> blocks_full;
 
     /**
-     * 每块的局部尺寸。
+     * 每块的派生量：局部尺寸、内容起点、来源身份。与 blocks / blocks_full 同长同序。
      */
-    std::vector<doc::BlockExtent> block_extents;
-
-    /**
-     * 每块内容起点的全局流位置。
-     */
-    std::vector<FlowPos> block_flow;
-
-    /**
-     * 每块内容占的位数。
-     */
-    std::vector<int> block_flow_span;
-
-    /**
-     * 每块的来源身份。
-     */
-    std::vector<BlockSource> block_src;
+    std::vector<BlockEntry> block_entries;
 
     /**
      * 表格结构。

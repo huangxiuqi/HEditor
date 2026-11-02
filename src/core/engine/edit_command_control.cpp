@@ -241,8 +241,8 @@ EditCommand::PropResult EditCommand::setControlProp(int index, ControlProp prop,
 
 bool EditCommand::posAfterParagraph(int para, Pos* out) const {
     if (out == nullptr || !hasFlow()) return false;
-    if (para < 0 || para >= static_cast<int>(blockSrc().size())) return false;
-    const BlockSource& src = blockSrc()[static_cast<size_t>(para)];
+    if (para < 0 || para >= static_cast<int>(blockEntries().size())) return false;
+    const BlockSource& src = blockEntries()[static_cast<size_t>(para)].src;
     // 有标记时锚在标记上，没有时锚在段首元素上 —— 两者都指向"这一段所在的那一层"。
     const NodeId anchor = (src.mark != kInvalidNodeId) ? src.mark : src.first;
     const doc::Node* parent = doc::parentOf(doc(), anchor);

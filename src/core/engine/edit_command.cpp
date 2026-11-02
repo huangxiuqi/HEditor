@@ -14,29 +14,12 @@
 #include "core/engine/structure_index.h"
 #include "core/utils/api/utf8.h"
 
-#include <algorithm>
 #include <functional>
 #include <variant>
 
 namespace heditor {
 
 using namespace detail;
-
-using namespace detail;
-
-namespace {
-
-/**
- * 流位置所属的段号。
- *
- * 块起点升序，二分即得；为了一个段号再投影一次文本坐标，等于把位置换回地址再换回来。
- */
-int paraOfFlow(const std::vector<FlowPos>& bases, FlowPos f) {
-    const auto it = std::upper_bound(bases.begin(), bases.end(), f);
-    return it == bases.begin() ? 0 : static_cast<int>(it - bases.begin()) - 1;
-}
-
-}  // namespace
 
 /**
  * 落点判定：走模型层的能力表（树 + 流位置）。
@@ -92,7 +75,8 @@ bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>
     pending_before_ = Range{landing, landing};
     pending_after_ = Range{after, after};
     steps.push_back(Step{s});
-    if (!commit(std::move(steps), paraOfFlow(blockFlow(), landing))) {
+    // 段号问位置解析器：它那一条二分是"流位置落在哪一块"的唯一实现。
+    if (!commit(std::move(steps), pos().blockForFlow(landing))) {
         noteBlocked(doc::BlockReason::HostRefused);
         return false;
     }
@@ -554,7 +538,7 @@ bool EditCommand::splitParagraph() {
         noteBlocked(doc::BlockReason::OutOfRange);
         return consumed;
     }
-    const int at_para = paraOfFlow(blockFlow(), at_flow);
+    const int at_para = pos().blockForFlow(at_flow);
     if (at_para < 0 || at_para >= static_cast<int>(blocks().size())) {
         noteBlocked(doc::BlockReason::OutOfRange);
         return consumed;
@@ -571,8 +555,8 @@ bool EditCommand::splitParagraph() {
     //   同格式），只有一条例外 —— 拆出来的后半段不该跟着强制分页。
     //   后半段由被替代的那枚标记结束，所以那一条例外要落到它身上；原段不带强制
     //   分页时不必动它（那样会平白多出一条内联覆盖）。
-    const NodeId mark_a = (at_para < static_cast<int>(blockSrc().size()))
-                              ? blockSrc()[static_cast<size_t>(at_para)].mark
+    const NodeId mark_a = (at_para < static_cast<int>(blockEntries().size()))
+                              ? blockEntries()[static_cast<size_t>(at_para)].src.mark
                               : kInvalidNodeId;
     const doc::Node* mk = doc::findNode(doc(), mark_a);
     ParaFormatPatch patch;
@@ -630,8 +614,8 @@ bool EditCommand::mergeParagraphInto(int head) {
 
     // 合并 = 删掉前一段的结束标记。两段的内容合成一段，而留下来的标记是后一段的 ——
     //   于是"合并之后那一段保留前一段的格式"这条约定不能白拿：要显式搬到后一段的标记上。
-    const NodeId mark_a = blockSrc()[static_cast<size_t>(head)].mark;
-    const NodeId mark_b = blockSrc()[static_cast<size_t>(head + 1)].mark;
+    const NodeId mark_a = blockEntries()[static_cast<size_t>(head)].src.mark;
+    const NodeId mark_b = blockEntries()[static_cast<size_t>(head + 1)].src.mark;
     const doc::Node* ma = doc::findNode(doc(), mark_a);
     FlowPos at_a = 0;
     if (ma == nullptr || !flowIndex().intervalOf(mark_a, &at_a, nullptr)) return false;
@@ -675,8 +659,7 @@ bool EditCommand::mergeParagraphInto(int head) {
         //   标记了 —— 它会按默认段落格式编译，前一段的格式静默丢掉。所以补一枚标记在末尾，
         //   带上被删那枚的格式。
         //   位置要按"删完之后"的坐标系给：删除让标记之后的一切前移一位。
-        const FlowPos end_before = blockFlow()[static_cast<size_t>(head + 1)] +
-                                   blockFlowSpan()[static_cast<size_t>(head + 1)];
+        const FlowPos end_before = pos().blockEnd(head + 1);
         InsertParaMark ins;
         ins.at = mapPos(rm.step, end_before, Assoc::After);
         ins.para = ma_pl->para;
