@@ -691,7 +691,7 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
         bad << "{\"position\":{\"flow\":-1,\"affinity\":0},\"field\":-1,\"img\":" << img.index
             << ",\"imgHandle\":" << img.handle;
         // 没有文字落点，但"按下去能不能拖"照样要回答（搬图那一半）。
-        const int dk = g_engine.dragKindAt(-1, 0, img);
+        const int dk = g_engine.dragKindAt(-1, img);
         if (dk > 0) {
             bad << ",\"drag\":" << dk << ",\"dragImage\":" << img.index;
         }
@@ -729,7 +729,7 @@ std::string hitTest(float x_pt, float y_pt, int clamp) {
     //   能不能开始拖拽移动（drag / dragImage），以及是不是压在表格内部的格线上
     //   （gridTable / gridCol / gridRow）。分成三条命令问，宿主就要三次往返才轮得到
     //   落光标 —— 拖选与图片把手都来不及起手（按下到第一次移动只隔几毫秒）。
-    const int drag_kind = g_engine.dragKindAt(flow, 0, img);
+    const int drag_kind = g_engine.dragKindAt(flow, img);
     if (drag_kind > 0) {
         o << ",\"drag\":" << drag_kind << ",\"dragImage\":" << img.index;
     }
@@ -843,7 +843,7 @@ bool setControlPropAt(int index, int prop, bool value) {
  * 放行 —— 表单模式在填值、只读模式不许改，两者都不该长出新表。
  */
 bool insertTableAt(int rows, int cols, bool header) {
-    return g_engine.insertTableAndRender(rows, cols, header);
+    return finish(g_engine.insertTable(rows, cols, header));
 }
 
 /**
@@ -900,7 +900,7 @@ ControlPatch controlPatchFrom(val o) {
  */
 bool tableOpAt(int op) {
     if (op < 0 || op >= codes::kTableOpCount) return false;
-    return g_engine.tableOpAndRender(static_cast<EditorEngine::TableOp>(op));
+    return finish(g_engine.tableOp(static_cast<EditorEngine::TableOp>(op)));
 }
 
 /**
@@ -955,7 +955,7 @@ TablePatch tablePatchFrom(val o) {
  */
 bool setCellSpecAt(val opts) {
     const val o = (opts.isUndefined() || opts.isNull()) ? val::object() : opts;
-    return g_engine.setCellSpecAndRender(cellPatchFrom(o));
+    return finish(g_engine.setCellSpec(cellPatchFrom(o)));
 }
 
 /**
@@ -963,7 +963,7 @@ bool setCellSpecAt(val opts) {
  */
 bool setRowSpecAt(val opts) {
     const val o = (opts.isUndefined() || opts.isNull()) ? val::object() : opts;
-    return g_engine.setRowSpecAndRender(rowPatchFrom(o));
+    return finish(g_engine.setRowSpec(rowPatchFrom(o)));
 }
 
 /**
@@ -971,7 +971,7 @@ bool setRowSpecAt(val opts) {
  */
 bool setTableSpecAt(val opts) {
     const val o = (opts.isUndefined() || opts.isNull()) ? val::object() : opts;
-    return g_engine.setTableSpecAndRender(tablePatchFrom(o));
+    return finish(g_engine.setTableSpec(tablePatchFrom(o)));
 }
 
 /**
@@ -988,14 +988,14 @@ std::string tableGrid(float x, float y) { return g_engine.tableGridJson(x, y); }
  * 拖拽结束：把一条列边界挪 dx 磅（boundary 从 1 起，等于列数表示右边框）。
  */
 bool setTableColBoundary(int handle, int boundary, float dx_pt) {
-    return g_engine.setTableColBoundaryAndRender(static_cast<uint64_t>(handle), boundary, dx_pt);
+    return finish(g_engine.setTableColBoundary(static_cast<uint64_t>(handle), boundary, dx_pt));
 }
 
 /**
  * 拖拽结束：把一行加高 dy 磅。
  */
 bool setTableRowBoundary(int handle, int row, float dy_pt) {
-    return g_engine.setTableRowBoundaryAndRender(static_cast<uint64_t>(handle), row, dy_pt);
+    return finish(g_engine.setTableRowBoundary(static_cast<uint64_t>(handle), row, dy_pt));
 }
 
 /**

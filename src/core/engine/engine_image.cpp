@@ -618,7 +618,7 @@ bool EditorEngine::clearImagePreviewAndRender() {
 /**
  * 拖拽移动的起手判定：图片（已选中、点在图身上）优先，其次是"点落在当前文字选区里"。
  */
-int EditorEngine::dragKindAt(FlowPos p, int side, const ImageHit& ih) const {
+int EditorEngine::dragKindAt(FlowPos p, const ImageHit& ih) const {
     if (!impl_->loaded_) return 0;
     // 图片那半：按在图身上（不是把手上）就是"搬这张图"，选没选中都算 ——
     //   先点一下选中再拖，那第二下会落在连击窗口里，按"已选中"卡的话，

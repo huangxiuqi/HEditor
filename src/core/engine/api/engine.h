@@ -944,14 +944,15 @@ public:
     std::vector<PageRect> selectionRectsVisible() const;
 
     /**
-     * 插入表格 + 重排 + 呈现（理由同上面那组 AndRender）。
+     * 插入表格。走 InsertNode 那条结构步骤，所以撤销、位置映射与增量排版全部复用现成
+     * 机制。只在文档模式放行：插入表格是设计动作。
      *
      * @param rows 行数
      * @param cols 每行的格数
      * @param header true = 首行是标题行
      * @return true = 插进去了
      */
-    bool insertTableAndRender(int rows, int cols, bool header);
+    EditOutcome insertTable(int rows, int cols, bool header);
 
     /**
      * 表格结构命令的动词。
@@ -973,32 +974,32 @@ public:
     };
 
     /**
-     * 表格结构命令 + 重排 + 呈现。
+     * 跑一条表格结构命令。光标必须落在表格里，否则拒绝（"删一行"的主语是光标所在的那一行）。
      * @param op 动词
      * @return true = 改成了
      */
-    bool tableOpAndRender(TableOp op);
+    EditOutcome tableOp(TableOp op);
 
     /**
-     * 改光标所在格的记录 + 重排 + 呈现。
+     * 改光标所在格的记录（垂直对齐）。
      * @param patch 要改的项
-     * @return true = 改成了
+     * @return true = 改成了（幂等时也成立）
      */
-    bool setCellSpecAndRender(const CellPatch& patch);
+    EditOutcome setCellSpec(const CellPatch& patch);
 
     /**
-     * 改光标所在行的记录 + 重排 + 呈现。
+     * 改光标所在行的记录（标题行、跨页断行、行前分页、行高）。
      * @param patch 要改的项
-     * @return true = 改成了
+     * @return true = 改成了（幂等时也成立）
      */
-    bool setRowSpecAndRender(const RowPatch& patch);
+    EditOutcome setRowSpec(const RowPatch& patch);
 
     /**
-     * 改光标所在表格的记录 + 重排 + 呈现。
+     * 改光标所在表格的记录（宽度、水平位置）。
      * @param patch 要改的项
-     * @return true = 改成了
+     * @return true = 改成了（幂等时也成立）
      */
-    bool setTableSpecAndRender(const TablePatch& patch);
+    EditOutcome setTableSpec(const TablePatch& patch);
 
     /**
      * 当前水印（第一节的记录）。没有文档时返回默认（不画）。
@@ -1097,17 +1098,8 @@ public:
      * @param dx_pt 位移（磅，向右为正）
      * @return true = 改成了
      */
-    bool setTableColBoundary(uint64_t handle, int boundary, float dx_pt);
+    EditOutcome setTableColBoundary(uint64_t handle, int boundary, float dx_pt);
 
-    /**
-     * 同上 + 重排 + 呈现。
-     *
-     * @param handle 表格身份
-     * @param boundary 边界序号
-     * @param dx_pt 位移（磅）
-     * @return true = 改成了
-     */
-    bool setTableColBoundaryAndRender(uint64_t handle, int boundary, float dx_pt);
 
     /**
      * 拖一条行边界：row 是逻辑行号，dy 是磅位移。
@@ -1120,17 +1112,8 @@ public:
      * @param dy_pt 位移（磅，向下为正）
      * @return true = 改成了
      */
-    bool setTableRowBoundary(uint64_t handle, int row, float dy_pt);
+    EditOutcome setTableRowBoundary(uint64_t handle, int row, float dy_pt);
 
-    /**
-     * 同上 + 重排 + 呈现。
-     *
-     * @param handle 表格身份
-     * @param row 逻辑行号
-     * @param dy_pt 位移（磅）
-     * @return true = 改成了
-     */
-    bool setTableRowBoundaryAndRender(uint64_t handle, int row, float dy_pt);
 
     /**
      * 同样的位移实际会挪多少：被下限挡住时小于指针位移。拖动过程中画指示线用。
@@ -1387,11 +1370,10 @@ public:
      * 宿主就先问一条、再问一条，两次往返之后才轮到落光标 —— 拖选与把手都来不及起手。
      *
      * @param p 命中出来的位置；para 为 -1 表示这一点没有文字落点（例如只命中了图）
-     * @param side 命中的侧别（与落点同一个身份）
      * @param img 同一时刻的图片命中（imageAtPt 的结果）
      * @return 0 不能拖 / 1 拖当前文字选区 / 2 拖已选中的那张图
      */
-    int dragKindAt(FlowPos p, int side, const ImageHit& img) const;
+    int dragKindAt(FlowPos p, const ImageHit& img) const;
 
     /**
      * 选中一张图片（画面上出拖拽框与八个把手）。
@@ -2148,27 +2130,6 @@ private:
     bool removeControl(int index, bool keep_content, FlowPos caret_before = -1);
 
     /**
-     * 在当前段之后插一张空表格，光标落进第一格。
-     *
-     * 走 InsertNode 那条结构步骤，所以撤销、位置映射与增量排版全部复用现成机制。
-     * 只在文档模式放行：插入表格是设计动作。
-     *
-     * @param rows 行数
-     * @param cols 每行的格数
-     * @param header true = 首行是标题行
-     * @return true = 插进去了
-     */
-    bool insertTable(int rows, int cols, bool header);
-
-    /**
-     * 跑一条表格结构命令。光标必须落在表格里，否则拒绝（"删一行"的主语是光标所在的那一行）。
-     *
-     * @param op 动词
-     * @return true = 改成了
-     */
-    bool tableOp(TableOp op);
-
-    /**
      * 这条表格结构命令现在做不做得成。
      *
      * 与 tableOp 同一条判定：模式、光标在不在表里、结构上的前置条件都算。宿主据此置灰，
@@ -2177,27 +2138,6 @@ private:
      * @return true = 现在执行会成功
      */
     bool canTableOp(TableOp op) const;
-
-    /**
-     * 改光标所在格的记录（垂直对齐）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setCellSpec(const CellPatch& patch);
-
-    /**
-     * 改光标所在行的记录（标题行、跨页断行、行前分页、行高）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setRowSpec(const RowPatch& patch);
-
-    /**
-     * 改光标所在表格的记录（宽度、水平位置）。
-     * @param patch 要改的项
-     * @return true = 改成了（幂等时也成立）
-     */
-    bool setTableSpec(const TablePatch& patch);
 
     /**
      * 在光标处插一个内容控件（表单字段），光标落进它的内容末尾。

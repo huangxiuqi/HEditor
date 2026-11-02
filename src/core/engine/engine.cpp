@@ -2174,16 +2174,11 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
     return r;
 }
 
-bool EditorEngine::insertTable(int rows, int cols, bool header) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.insertTable(rows, cols, header);
-}
-
-bool EditorEngine::insertTableAndRender(int rows, int cols, bool header) {
-    if (!insertTable(rows, cols, header)) return false;
+EditOutcome EditorEngine::insertTable(int rows, int cols, bool header) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.insertTable(rows, cols, header)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 bool EditorEngine::insertControl(const ControlSpec& spec, const std::string& label) {

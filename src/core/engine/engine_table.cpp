@@ -1,8 +1,8 @@
 /**
  * 表格的用户命令：插删行列、合并拆分、三层记录的属性修改，以及两条读（现状与落点归属）。
  *
- * 结构操作全是"一批步骤 + 一次提交"，与插入表格同一条路；重排与重画由 AndRender 那一层
- * 统一补，所以这里没有第二套刷新逻辑。
+ * 结构操作全是"一批步骤 + 一次提交"，与插入表格同一条路；重排在这里补，画面交给调用方
+ * 按命令交代的 present 收尾，所以这里没有第二套刷新逻辑。
  */
 #include "core/engine/api/engine.h"
 #include "core/engine/engine_impl.h"
@@ -36,72 +36,63 @@ constexpr float kGridLineTolPt = 6.0f;
 
 }  // namespace
 
-bool EditorEngine::tableOp(TableOp op) {
-    if (!impl_->loaded_) return false;
+EditOutcome EditorEngine::tableOp(TableOp op) {
+    if (!impl_->loaded_) return {};
+    bool ok = false;
     switch (op) {
         case TableOp::InsertRowAbove:
-            return impl_->edit_session_.edit.insertTableRow(false);
+            ok = impl_->edit_session_.edit.insertTableRow(false);
+            break;
         case TableOp::InsertRowBelow:
-            return impl_->edit_session_.edit.insertTableRow(true);
+            ok = impl_->edit_session_.edit.insertTableRow(true);
+            break;
         case TableOp::RemoveRow:
-            return impl_->edit_session_.edit.removeTableRow();
+            ok = impl_->edit_session_.edit.removeTableRow();
+            break;
         case TableOp::InsertColumnLeft:
-            return impl_->edit_session_.edit.insertTableColumn(false);
+            ok = impl_->edit_session_.edit.insertTableColumn(false);
+            break;
         case TableOp::InsertColumnRight:
-            return impl_->edit_session_.edit.insertTableColumn(true);
+            ok = impl_->edit_session_.edit.insertTableColumn(true);
+            break;
         case TableOp::RemoveColumn:
-            return impl_->edit_session_.edit.removeTableColumn();
+            ok = impl_->edit_session_.edit.removeTableColumn();
+            break;
         case TableOp::MergeCells:
-            return impl_->edit_session_.edit.mergeTableCells();
+            ok = impl_->edit_session_.edit.mergeTableCells();
+            break;
         case TableOp::SplitCell:
-            return impl_->edit_session_.edit.splitTableCell();
+            ok = impl_->edit_session_.edit.splitTableCell();
+            break;
         case TableOp::RemoveTable:
-            return impl_->edit_session_.edit.removeTableAtCaret();
+            ok = impl_->edit_session_.edit.removeTableAtCaret();
+            break;
     }
-    return false;
-}
-
-bool EditorEngine::tableOpAndRender(TableOp op) {
-    if (!tableOp(op)) return false;
+    if (!ok) return {};
+    // 改结构必然换行数与格位：整篇可能换页，重排之后才画。
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setCellSpec(const CellPatch& patch) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.setCellSpec(patch);
-}
-
-bool EditorEngine::setCellSpecAndRender(const CellPatch& patch) {
-    if (!setCellSpec(patch)) return false;
+EditOutcome EditorEngine::setCellSpec(const CellPatch& patch) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.setCellSpec(patch)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setRowSpec(const RowPatch& patch) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.setRowSpec(patch);
-}
-
-bool EditorEngine::setRowSpecAndRender(const RowPatch& patch) {
-    if (!setRowSpec(patch)) return false;
+EditOutcome EditorEngine::setRowSpec(const RowPatch& patch) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.setRowSpec(patch)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setTableSpec(const TablePatch& patch) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.setTableSpec(patch);
-}
-
-bool EditorEngine::setTableSpecAndRender(const TablePatch& patch) {
-    if (!setTableSpec(patch)) return false;
+EditOutcome EditorEngine::setTableSpec(const TablePatch& patch) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.setTableSpec(patch)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 /**
@@ -234,34 +225,26 @@ float EditorEngine::tableRowShift(uint64_t handle, int row, float dy_pt) const {
     return doc::shiftTableRowHeight(h0, dy_pt) - h0;
 }
 
-bool EditorEngine::setTableColBoundary(uint64_t handle, int boundary, float dx_pt) {
-    if (!impl_->loaded_) return false;
+EditOutcome EditorEngine::setTableColBoundary(uint64_t handle, int boundary, float dx_pt) {
+    if (!impl_->loaded_) return {};
     std::vector<float> widths;
-    if (!tableColWidthsOf(handle, &widths)) return false;
-    if (boundary < 1 || boundary > static_cast<int>(widths.size())) return false;
-    return impl_->edit_session_.edit.setTableGridCols(
-        handle, doc::shiftTableColumnBoundary(widths, boundary, dx_pt));
-}
-
-bool EditorEngine::setTableColBoundaryAndRender(uint64_t handle, int boundary, float dx_pt) {
-    if (!setTableColBoundary(handle, boundary, dx_pt)) return false;
+    if (!tableColWidthsOf(handle, &widths)) return {};
+    if (boundary < 1 || boundary > static_cast<int>(widths.size())) return {};
+    if (!impl_->edit_session_.edit.setTableGridCols(
+            handle, doc::shiftTableColumnBoundary(widths, boundary, dx_pt)))
+        return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy_pt) {
-    if (!impl_->loaded_) return false;
+EditOutcome EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy_pt) {
+    if (!impl_->loaded_) return {};
     float h0 = 0.0f;
-    if (!tableRowHeightOf(handle, row, &h0)) return false;
-    return impl_->edit_session_.edit.setTableRowHeight(handle, row, doc::shiftTableRowHeight(h0, dy_pt));
-}
-
-bool EditorEngine::setTableRowBoundaryAndRender(uint64_t handle, int row, float dy_pt) {
-    if (!setTableRowBoundary(handle, row, dy_pt)) return false;
+    if (!tableRowHeightOf(handle, row, &h0)) return {};
+    if (!impl_->edit_session_.edit.setTableRowHeight(handle, row, doc::shiftTableRowHeight(h0, dy_pt)))
+        return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 bool EditorEngine::canTableOp(TableOp op) const {
