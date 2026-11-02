@@ -37,7 +37,8 @@
   `stats().zoom` 只是倍数）；空段也有行盒。
 - 行距 `line_240`（240 = 单倍），JSON 的 `"lf"` 写整数；`exact` 矮于墨迹时 `clip_text` 为真，
   裁剪用 `clipMark/restoreToMark`；行盒 `block_lo/hi` 是字面盒，`slotLoPt()` 起是行槽。
-- 块轴两套坐标：分页是页内 y，连页是整篇累加 y，不能混。
+- 块轴两套坐标：分页是页内 y，连页是整篇累加 y，不能混。块轴游标只有一份（`TablePager`
+  持 `FlowCursor`，正文与格内共用）：表格跨页会在一行中间改页号与 y，各持副本就会错开。
 - 删除落点取被删节点的起点，不取选区起点；复制与删除同一把尺子（`eraseAcrossControls`）。
 - 控件区间只查 `control_spans.h`；空控件提示是排版槽不是流位置，数槽处都跳过。
 - 表格：右边与底边也是格线；改格一律整份 `CellSpec`，新格带 `ParagraphMark`；文档不能以
@@ -50,8 +51,8 @@
 - 契约头在 `core/<层>/api/`，层根目录的是内部头。跨层只能 include `core/<层>/api/`，
   宿主只能 include `engine` 与 `utils` 的 api（闸 `scripts/check_layers.mjs`）。
   默认安全：新加的头不放进 `api/` 就自动是内部的。
-- `engine` 暂无 api（公开段成员是具体类型，要 pimpl），闸里 `NO_API_YET` 豁免。公开面
-  209 个方法，宿主只用 128 个（`docs/公开面盘点-2026-11-01.md`）。
+- 公开面只经 `core/engine/api/engine.h`（pimpl），盘点见
+  `docs/公开面盘点-2026-11-01.md`。
 
 ## 评审纪律
 

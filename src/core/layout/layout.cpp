@@ -466,6 +466,728 @@ private:
 };
 
 /**
+ * 块流的游标：正文与格内共用同一条。
+ *
+ * y 是块轴纵坐标（分页下是页内 y，连页下是整篇累加 y）；x 与 w 是当前可用的行内起点与
+ * 宽度（正文是内容区，格内是格矩形去掉内边距）；page 是当前页号（连页下是条带号）。
+ * 表格跨页会在一行中间改 page 与 y，所以这几项只能有一份：各持一个副本，切页时就会错开。
+ */
+struct FlowCursor {
+    /**
+     * 块轴纵坐标（磅）。
+     */
+    float y = 0.0f;
+
+    /**
+     * 当前行内起点（磅，页内坐标）。
+     */
+    float x = 0.0f;
+
+    /**
+     * 当前可用宽度（磅）。
+     */
+    float w = 0.0f;
+
+    /**
+     * 当前页号；连页下是条带号。
+     */
+    int page = 0;
+
+    /**
+     * 翻一页：页号加一，纵坐标回到版心顶。
+     * @param page_top 版心上沿（页内坐标，磅）
+     */
+    void nextPage(float page_top) {
+        ++page;
+        y = page_top;
+    }
+};
+
+/**
+ * 按句柄找表定义。
+ * @param tables 表格定义表
+ * @param h 表格句柄
+ * @returns 表定义，或 nullptr（表结构缺失）
+ */
+const LayoutTable* tableByHandle(const std::vector<LayoutTable>& tables, uint64_t h) {
+    for (const LayoutTable& t : tables) {
+        if (t.handle == h) return &t;
+    }
+    return nullptr;
+}
+
+/**
+ * 表格分页状态机：进表、进格、行结算与切片、出格、出表。
+ *
+ * 表格是扁平化进块流的：格里的块照常走逐块循环，只是行内起点与可用宽度由格矩形给。一行
+ * 多格的顺序就是块流顺序，于是"同行的下一格"要回到行顶重排，而"这一行多高"要等这一行的
+ * 所有格都排完才知道。整行放不下时把这一行已经写下的行盒与字形一起平移 —— 行内排版不
+ * 翻页，否则同一行的几个格会落到不同的页上。
+ *
+ * 这八件事共用同一批状态（表格栈、块轴游标、页号、行内起点与宽度）。状态是成员、只有这些
+ * 方法改它，逐块循环只负责按格路径派发（alignTo）与读当前格的外框。
+ */
+class TablePager {
+public:
+
+    /**
+     * @param page 页度量
+     * @param continuous 是否连页（条带）排版
+     * @param res 排版结果缓冲（行盒、字形与表格几何都写在这里）
+     * @param start_y 起排的块轴纵坐标
+     * @param start_page 起排的页号
+     */
+    TablePager(const PageMetrics& page, bool continuous, LayoutResult& res, float start_y,
+               int start_page)
+        : page_(page),
+          cont_(continuous),
+          res_(res),
+          flow_{start_y, page.margins.left, page.contentWidthPt(), start_page},
+          page_top_(page.margins.top),
+          content_h_(page.contentHeightPt()),
+          content_x_(page.margins.left),
+          content_w_(page.contentWidthPt()) {}
+
+    /**
+     * 块流游标。正文排版与表格分页读写同一份。
+     * @returns 游标
+     */
+    FlowCursor& flow() { return flow_; }
+
+    /**
+     * 表格栈是否为空。为空表示这一块在正文里排，不在任何格里。
+     * @returns true = 表格栈为空
+     */
+    bool empty() const { return stack_.empty(); }
+
+    /**
+     * 把一个行盒的格范围填成当前格：内容区左右沿与外框左右沿。
+     *
+     * 命中测试要内容区，选区反白要外框，两对都得记；少一对就有一种操作用错边界。
+     * @param cell 目标（空盒，函数里现填）
+     */
+    void fillCell(std::optional<CellBox>& cell) const {
+        cell = CellBox{};
+        cell->lo_pt = flow_.x;
+        cell->hi_pt = flow_.x + flow_.w;
+        cell->box_lo_pt = stack_.back().cell_box_lo;
+        cell->box_hi_pt = stack_.back().cell_box_hi;
+    }
+
+    /**
+     * 记下刚排完那一块的段后距。格内容高结算时要扣掉它。
+     * @param pt 段后距（磅）
+     */
+    void setSpaceAfter(float pt) { space_after_ = pt; }
+
+    /**
+     * 把表格栈对齐到这一块的格路径，并给出这一块的续排锚点。
+     *
+     * 逐层比对前缀：相同的层留着，多出来的层从内往外关，缺的层从外往内开。表结构缺失
+     * （句柄找不到）时这一块按正文排 —— 位置不对也胜过拿一张错表去排。
+     *
+     * 锚点取"切换之前的游标位置"：表起点（最外层表刚打开的那一块）的锚点是表顶，而进表
+     * 与进格会把游标推进到格内第一行；拿它当锚点，从表起点续排会把整张表下移一个上内边距，
+     * 与全量重排差一个偏移。
+     * @param path 这一块的格路径（外层表在前）
+     * @param tables 表格定义（按句柄查）
+     * @returns 这一块的续排锚点（块轴纵坐标，磅）
+     */
+    float alignTo(const std::vector<CellSlot>& path, const std::vector<LayoutTable>& tables) {
+        const float before = flow_.y;
+        bool opened_outer = false;
+        size_t keep = 0;
+        while (keep < path.size() && keep < stack_.size() &&
+               stack_[keep].t->handle == path[keep].table) {
+            ++keep;
+        }
+        while (stack_.size() > keep) closeTable();
+        for (size_t d = keep; d < path.size(); ++d) {
+            const LayoutTable* t = tableByHandle(tables, path[d].table);
+            if (t == nullptr) break;
+            openTable(*t, flow_.y);
+            if (d == 0) opened_outer = true;
+        }
+        if (!path.empty() && path.size() == stack_.size()) {
+            const TableFrame& f = stack_.back();
+            if (f.row != path.back().row || f.cell != path.back().cell) {
+                openCell(path.back());
+            }
+        }
+        return opened_outer ? before : flow_.y;
+    }
+
+    /**
+     * 关掉所有还开着的表（排版收尾）。
+     */
+    void closeAll() {
+        while (!stack_.empty()) closeTable();
+    }
+
+private:
+
+    /**
+     * 一层表的分页状态：列几何、当前格、当前行，以及这一行已经写下的行盒与字形范围。
+     */
+    struct TableFrame {
+        /**
+         * 表定义（列宽、对齐与行规格都在里面）。
+         */
+        const LayoutTable* t = nullptr;
+
+        /**
+         * 每列左边缘（相对表格左边，磅）。
+         */
+        std::vector<float> col_x;
+
+        /**
+         * 每列宽度（磅）。
+         */
+        std::vector<float> col_w;
+
+        /**
+         * 表格左边缘（页内坐标，磅）。
+         */
+        float x = 0.0f;
+
+        /**
+         * 表格宽度（磅）。
+         */
+        float w = 0.0f;
+
+        /**
+         * 当前格的行内起点（进内层表时保存，回来后恢复）。
+         */
+        float cell_cx = 0.0f;
+
+        /**
+         * 当前格的可用宽度（磅）。
+         */
+        float cell_cw = 0.0f;
+
+        /**
+         * 当前格的外框左右沿（行内轴，页内坐标）。选区反白要这一对；用内容区反白会在左右
+         * 各留一条缝。
+         */
+        float cell_box_lo = 0.0f;
+
+        /**
+         * 当前格的外框右沿（磅）。
+         */
+        float cell_box_hi = 0.0f;
+
+        /**
+         * 当前行号；-1 表示还没进任何一行。
+         */
+        int row = -1;
+
+        /**
+         * 当前格号；-1 表示还没进格。
+         */
+        int cell = -1;
+
+        /**
+         * 当前行的行顶（块轴纵坐标，磅）。
+         */
+        float row_top = 0.0f;
+
+        /**
+         * 本行已排内容的最大高度（不含上下内边距，磅）。
+         */
+        float row_content_h = 0.0f;
+
+        /**
+         * 本行第一个行盒的下标（换页时整行平移从这里起）。
+         */
+        size_t line_begin = 0;
+
+        /**
+         * 本行第一个字形的下标。
+         */
+        size_t glyph_begin = 0;
+
+        /**
+         * 这张表在 res.placed_tables 里的下标（绘制几何写在那里）。
+         */
+        size_t placed_index = 0;
+    };
+
+    struct RowPiece {
+        /**
+         * 落在第几页（连页下是条带号）。
+         */
+        int page = 0;
+
+        /**
+         * 片段的格线上沿（页内坐标，磅）。
+         */
+        float box_top = 0.0f;
+
+        /**
+         * 片段内容的第一行能落到的位置（页内坐标，磅）。
+         */
+        float content_top = 0.0f;
+
+        /**
+         * 片段的格线下沿（页内坐标，磅）。
+         */
+        float box_bottom = 0.0f;
+
+        /**
+         * 这一片的上边是切出来的（接着上一片），不是这一行自己的边。
+         */
+        bool cont_top = false;
+
+        /**
+         * 这一片的下边是切出来的，不是这一行自己的边。
+         */
+        bool cont_bottom = false;
+    };
+
+    /**
+     * 进表：列宽与表格位置只由表宽与列定义决定，与内容无关，所以一次算好。自动列平分
+     * 剩余宽度；显式列宽之和超出表宽时整体按比例缩，否则表格会越出内容区。
+     * @param t 表格定义
+     * @param top_y 表格上沿的块轴纵坐标
+     */
+    void openTable(const LayoutTable& t, float top_y) {
+        TableFrame f;
+        f.t = &t;
+        float w = content_w_;
+        switch (t.width.kind) {
+            case WidthSpec::Kind::Abs:
+                w = t.width.pt;
+                break;
+            case WidthSpec::Kind::Percent:
+                w = content_w_ * t.width.ratio;
+                break;
+            case WidthSpec::Kind::Auto:
+                break;
+        }
+        // 上限给到"内容区 + 右边距"：拖表格的右边框就是把表加宽，Word 也允许表伸进右边距。
+        //   再往右就越过纸张右沿了，那一截画不进页位图。
+        w = std::min(std::max(w, 1.0f), content_w_ + page_.margins.right);
+        float shift = 0.0f;
+        switch (t.align) {
+            case TableHAlign::Center:
+                shift = 0.5f * (content_w_ - w);
+                break;
+            case TableHAlign::End:
+                shift = content_w_ - w;
+                break;
+            case TableHAlign::Start:
+                break;
+        }
+        // 表比内容区还宽时居中/右对齐会把表推到左边距里：贴住内容区左边。
+        if (shift < 0.0f) shift = 0.0f;
+        f.x = content_x_ + shift;
+        f.w = w;
+        const int cols = std::max(t.cols, 0);
+        f.col_w.assign(static_cast<size_t>(cols), 0.0f);
+        float used = 0.0f;
+        int auto_cols = 0;
+        for (int c = 0; c < cols; ++c) {
+            const WidthSpec spec = (static_cast<size_t>(c) < t.col_widths.size())
+                                       ? t.col_widths[static_cast<size_t>(c)]
+                                       : WidthSpec{};
+            if (spec.kind == WidthSpec::Kind::Abs) {
+                f.col_w[static_cast<size_t>(c)] = spec.pt;
+            } else if (spec.kind == WidthSpec::Kind::Percent) {
+                f.col_w[static_cast<size_t>(c)] = w * spec.ratio;
+            } else {
+                ++auto_cols;
+            }
+            used += f.col_w[static_cast<size_t>(c)];
+        }
+        if (auto_cols > 0) {
+            const float each = std::max(0.0f, w - used) / static_cast<float>(auto_cols);
+            for (int c = 0; c < cols; ++c) {
+                const WidthSpec spec = (static_cast<size_t>(c) < t.col_widths.size())
+                                           ? t.col_widths[static_cast<size_t>(c)]
+                                           : WidthSpec{};
+                if (spec.kind == WidthSpec::Kind::Auto) f.col_w[static_cast<size_t>(c)] = each;
+            }
+        }
+        float total = 0.0f;
+        for (float v : f.col_w) total += v;
+        if (total > w && total > 0.0f) {
+            const float k = w / total;
+            for (float& v : f.col_w) v *= k;
+        }
+        f.col_x.assign(f.col_w.size(), 0.0f);
+        float acc = 0.0f;
+        for (size_t c = 0; c < f.col_w.size(); ++c) {
+            f.col_x[c] = acc;
+            acc += f.col_w[c];
+        }
+        f.row_top = top_y;
+        f.line_begin = res_.lines.size();
+        f.glyph_begin = res_.glyphs.size();
+        // 绘制几何：列边界与表格位置在这里定下，行片段由 closeRow 逐行追加。
+        {
+            PlacedTable pt;
+            pt.handle = t.handle;
+            // 起始段 = 所有格里最小的 first_block。表的位置由列定义定，但"它从第几段开始"
+            //   是格 → 段的映射给的，两者一起构成这张表的身份。
+            pt.first_block = t.cells.empty() ? 0 : t.cells.front().first_block;
+            for (const LayoutCell& c : t.cells) {
+                pt.first_block = std::min(pt.first_block, c.first_block);
+            }
+            pt.x = f.x;
+            pt.w = w;
+            pt.rows = t.rows;
+            pt.cols = cols;
+            pt.col_x = f.col_x;
+            pt.col_x.push_back(w);
+            pt.cells = t.cells;
+            res_.placed_tables.push_back(std::move(pt));
+            f.placed_index = res_.placed_tables.size() - 1;
+        }
+        stack_.push_back(std::move(f));
+    }
+
+    /**
+     * 出一个格：把这一格的内容高记进本行的最大值。
+     *
+     * 游标此刻已经在格内容的末尾：收尾放在"切到下一格或下一行"时做，于是遍历途中的提前
+     * 返回一个都不用记。
+     */
+    void closeCell() {
+        TableFrame& f = stack_.back();
+        if (f.cell >= 0) {
+            f.row_content_h =
+                std::max(f.row_content_h, flow_.y - f.row_top - kTableCellPadYPt - space_after_);
+        }
+        f.cell = -1;
+    }
+
+    /**
+     * 整行挪到下一页（不允许跨页断行的那一档）。
+     * @param f 当前表帧
+     */
+    void shiftRowDown(TableFrame& f) {
+        const float dy = page_top_ - f.row_top;
+        for (size_t k = f.line_begin; k < res_.lines.size(); ++k) {
+            LineBox& lb = res_.lines[k];
+            lb.block_lo_pt += dy;
+            lb.block_hi_pt += dy;
+            lb.bracket_axis_pt += dy;
+            lb.page += 1;
+        }
+        const int line_no = (f.line_begin < res_.lines.size()) ? res_.lines[f.line_begin].line : 0;
+        for (PlacedGlyph& g : res_.glyphs) {
+            if (g.line < line_no) continue;
+            g.y_pt += dy;
+            g.page += 1;
+        }
+        ++flow_.page;
+        f.row_top = page_top_;
+        flow_.y = page_top_;
+    }
+
+    /**
+     * 把这一行占的块轴范围切成若干片段（一块落在某一页上），并把行盒与字形挪到各自的页上。
+     *
+     * 切点落在行与行之间，一个行盒不被切开；行盒按自己的纵向位置归属片段，不从数组后缀推。
+     * @param f 当前表帧（行盒与字形从它记下的位置起）
+     * @param row_top 行顶的块轴纵坐标（页内坐标，磅）
+     * @param row_h 行高（磅）
+     * @param allow_split 为假时整行一片，放不下就溢出
+     * @returns 这一行的片段（按页升序）
+     */
+    std::vector<RowPiece> sliceRowByPage(TableFrame& f, float row_top, float row_h,
+                                         bool allow_split) {
+        // 本行行盒的纵向位置（相对行顶）。同高的行盒按块流顺序（列序）稳定排。
+        struct Item {
+            size_t index = 0;
+            float off = 0.0f;
+            float h = 0.0f;
+            float dy = 0.0f;
+        };
+        std::vector<Item> items;
+        items.reserve(res_.lines.size() - f.line_begin);
+        for (size_t j = f.line_begin; j < res_.lines.size(); ++j) {
+            const LineBox& lb = res_.lines[j];
+            items.push_back(
+                Item{j, lb.block_lo_pt - row_top, lb.block_hi_pt - lb.block_lo_pt, 0.0f});
+        }
+        std::stable_sort(items.begin(), items.end(),
+                         [](const Item& a, const Item& b) { return a.off < b.off; });
+
+        std::vector<RowPiece> pieces;
+        std::vector<float> starts;
+        const float page_bottom = page_top_ + content_h_;
+        int page = flow_.page;
+        float start = 0.0f;
+        float content_top = row_top;
+        RowPiece first;
+        first.page = page;
+        first.box_top = row_top;
+        first.content_top = row_top;
+        pieces.push_back(first);
+        starts.push_back(0.0f);
+
+        bool retagged = false;
+        for (Item& it : items) {
+            // 这一行在本片放不下：另起一片，从页面的内容区上沿开始（续排片段的内容
+            //   仍要让出一层内边距，否则第一行的字要压在补画的那条格线上）。
+            if (allow_split && it.off > start + 0.01f &&
+                content_top + (it.off - start) + it.h > page_bottom + 0.01f && pieces.size() < 64) {
+                ++page;
+                start = it.off;
+                content_top = page_top_ + kTableCellPadYPt;
+                RowPiece next;
+                next.page = page;
+                next.box_top = page_top_;
+                next.content_top = content_top;
+                next.cont_top = true;
+                pieces.back().cont_bottom = true;
+                pieces.push_back(next);
+                starts.push_back(start);
+            }
+            it.dy = content_top + (it.off - start) - res_.lines[it.index].block_lo_pt;
+            LineBox& lb = res_.lines[it.index];
+            lb.block_lo_pt += it.dy;
+            lb.block_hi_pt += it.dy;
+            lb.bracket_axis_pt += it.dy;
+            if (lb.page != page) retagged = true;
+            lb.page = page;
+        }
+        // 片段的上下沿：首片从行顶起，续片从页面内容区上沿起；最后一片到行底，
+        //   其余各片填到页底（跨页的那一刀画在页边界上）。
+        for (size_t k = 0; k < pieces.size(); ++k) {
+            RowPiece& p = pieces[k];
+            const bool last = (k + 1 == pieces.size());
+            p.box_bottom = last ? (p.content_top + (row_h - starts[k])) : page_bottom;
+            if (p.box_bottom < p.box_top) p.box_bottom = p.box_top;
+        }
+        // 字形跟着它那一行一起挪：行号（不是下标）是字形的归属键，行号在增量续排之后
+        //   不一定等于行盒的下标。只在这一行真的被切过时才走一遍 —— 没切时每个 dy 都是 0，
+        //   而这张表每出一行都要过一遍字形，大表上的代价是 O(行数 x 字形数)。
+        bool moved = retagged;
+        for (const Item& it : items) {
+            if (it.dy != 0.0f) moved = true;
+        }
+        if (moved) {
+            /**
+             * 一条行盒的位移：字形的归属键是行号，页号也要跟着走。
+             */
+            struct Shift {
+                /**
+                 * 行号（LineBox::line）。
+                 */
+                int line = 0;
+
+                /**
+                 * 页内 y 的位移（磅）。
+                 */
+                float dy = 0.0f;
+
+                /**
+                 * 这一行落到第几页。
+                 */
+                int page = 0;
+            };
+            std::vector<Shift> shifts;
+            shifts.reserve(items.size());
+            for (const Item& it : items) {
+                const LineBox& lb = res_.lines[it.index];
+                shifts.push_back(Shift{lb.line, it.dy, lb.page});
+            }
+            std::sort(shifts.begin(), shifts.end(),
+                      [](const Shift& a, const Shift& b) { return a.line < b.line; });
+            size_t si = 0;
+            // 本行的字形是 glyph_begin 之后那一段（格按流顺序排，前面几行的字形不在这里）。
+            //   页号必须一起改：字形是按页号区间画的，页号留在旧页 = 画到上一页去
+            //   （重叠在别的字上），新页上则一个字都没有 —— 而两份自审都是"同一份错"。
+            for (size_t gi = f.glyph_begin; gi < res_.glyphs.size(); ++gi) {
+                PlacedGlyph& g = res_.glyphs[gi];
+                if (g.line < shifts.front().line) continue;
+                while (si + 1 < shifts.size() && shifts[si + 1].line <= g.line) ++si;
+                if (shifts[si].line != g.line) continue;
+                g.y_pt += shifts[si].dy;
+                g.page = shifts[si].page;
+            }
+        }
+        return pieces;
+    }
+
+    /**
+     * 连页切片：行不拆（条带不是页，切一刀不该改变内容的分页），只按条带边界切出若干
+     * 绘制片段。行盒的页内坐标在放置时已经按条带折过，这里只算片段几何。
+     * @param row_top 行顶的块轴纵坐标（绝对坐标，磅）
+     * @param row_h 行高（磅）
+     * @returns 行片段（按条带升序）
+     */
+    std::vector<RowPiece> sliceRowByBand(float row_top, float row_h) const {
+        std::vector<RowPiece> pieces;
+        const float slab = page_.slabHeightPt();
+        float off = 0.0f;
+        while (pieces.size() < 64) {
+            const float top_global = row_top + off;
+            const int band = static_cast<int>(std::floor(top_global / slab));
+            const float band_top = static_cast<float>(band) * slab;
+            const float bottom_global = std::min(row_top + row_h, band_top + slab);
+            RowPiece p;
+            p.page = band;
+            p.box_top = top_global - band_top;
+            p.content_top = p.box_top;
+            p.box_bottom = bottom_global - band_top;
+            p.cont_top = !pieces.empty();
+            pieces.push_back(p);
+            if (bottom_global >= row_top + row_h - 0.01f) break;
+            off = bottom_global - row_top;
+        }
+        for (size_t k = 0; k + 1 < pieces.size(); ++k) pieces[k].cont_bottom = true;
+        return pieces;
+    }
+
+    /**
+     * 出一行：结算行高。整行放不下时先看要不要整行挪走，剩下的按行盒切片 —— 切片按行盒
+     * 自己的纵向位置分页，同行的几个格各归各的页。
+     */
+    void closeRow() {
+        TableFrame& f = stack_.back();
+        closeCell();
+        if (f.row < 0) return;
+        LayoutRow rs;
+        if (static_cast<size_t>(f.row) < f.t->row_specs.size()) {
+            rs = f.t->row_specs[static_cast<size_t>(f.row)];
+        }
+        const float spec_h = rs.height_pt.value_or(0.0f);
+        float row_h = std::max(f.row_content_h + 2.0f * kTableCellPadYPt, spec_h);
+        // 上下内边距为 0 时这条下限不能跟着变成 0：零高的行会让格线、命中与翻页判定
+        //   同时退化。正常路径下每格至少有一枚段落标记，内容高不会是 0。
+        if (!(row_h > 0.0f)) row_h = 1.0f;
+        // 整行挪到下一页的两个条件：本页剩余空间连一行都放不下（留下一条几磅宽的
+        //   碎片格线毫无意义），或者这一行不允许跨页拆开。已经在页顶时不挪 ——
+        //   挪过去也放不下，那就只能溢出或者拆开。
+        float first_line_h = row_h;
+        if (f.line_begin < res_.lines.size()) {
+            first_line_h =
+                res_.lines[f.line_begin].block_hi_pt - res_.lines[f.line_begin].block_lo_pt;
+        }
+        const bool allow_split = rs.can_split_by_page && !rs.page_break_before;
+        const bool overflow = (f.row_top + row_h > page_top_ + content_h_ + 0.01f);
+        const bool sliver =
+            (page_top_ + content_h_ - f.row_top) < first_line_h + 2.0f * kTableCellPadYPt;
+        if (!cont_ && (rs.page_break_before || overflow) && f.row_top > page_top_ + 0.01f &&
+            (!allow_split || sliver)) {
+            shiftRowDown(f);
+        }
+        const float top = f.row_top;
+        // 连页下行不拆：条带不是页，切开它会让表格出现分页模式才有的断口。
+        std::vector<RowPiece> pieces =
+            cont_ ? sliceRowByBand(top, row_h) : sliceRowByPage(f, top, row_h, allow_split);
+        flow_.page = pieces.back().page;
+        // 下一行的起点。分页下行的进给是"最后一片的页内下沿"，连页下是"块轴上的
+        //   绝对下沿"—— 两者不能混：条带切片给的是页内坐标，拿它当块轴位置，第二行起
+        //   整张表就会塌到第一条带的顶上（表看上去飞走了）。
+        const float next_top = cont_ ? (top + row_h) : pieces.back().box_bottom;
+        f.row_top = next_top;
+        flow_.y = next_top;
+        // 记录这一行的绘制几何：一片一条。切出来的那两条边记 cont_top / cont_bottom，
+        //   绘制据此决定"这一刀要不要画线"（分页要画、连页的条带切口不画）。
+        {
+            PlacedTable& pt = res_.placed_tables[f.placed_index];
+            for (const RowPiece& piece : pieces) {
+                PlacedRow pr;
+                pr.row = f.row;
+                pr.page = piece.page;
+                pr.y = piece.box_top;
+                pr.h = std::max(0.0f, piece.box_bottom - piece.box_top);
+                pr.cont_top = piece.cont_top;
+                pr.cont_bottom = piece.cont_bottom;
+                // 把这一片段的块轴范围回填给落在该页的行盒：选区高亮要铺满整格
+                //   （含 AtLeast 行高多出来的那两截空白），而行盒本身只有文字那一带。
+                for (size_t j = f.line_begin; j < res_.lines.size(); ++j) {
+                    LineBox& placed = res_.lines[j];
+                    // 只有格里的行有格范围：同一页上的正文行不带格，写了也没人读。
+                    if (placed.page != pr.page || !placed.cell) continue;
+                    placed.cell->top_pt = pr.y;
+                    placed.cell->bottom_pt = pr.y + pr.h;
+                }
+                pt.placed.push_back(pr);
+            }
+        }
+        f.line_begin = res_.lines.size();
+        f.glyph_begin = res_.glyphs.size();
+        f.row = -1;
+        f.row_content_h = 0.0f;
+    }
+
+    /**
+     * 进一个格：摆好行内起点、可用宽度与块轴起点。跨列的格把覆盖的列宽加起来。
+     * @param slot 要进的格（行号与格号）
+     */
+    void openCell(const CellSlot& slot) {
+        TableFrame& f = stack_.back();
+        // 先结算上一格：切格时游标还停在它的末尾，晚一步就被下面的重置覆盖了。
+        //   漏这一步的症状是"格内多行不撑开行高" —— 上一格只按一行算，第二行压到下一行表格上。
+        closeCell();
+        if (f.row != slot.row) {
+            closeRow();
+            f.row = slot.row;
+        }
+        int grid_col = 0;
+        const LayoutCell* lc = nullptr;
+        for (const LayoutCell& c : f.t->cells) {
+            if (c.row != slot.row) continue;
+            if (c.cell == slot.cell) {
+                lc = &c;
+                break;
+            }
+            grid_col += c.col_span;
+        }
+        const int span = (lc != nullptr) ? std::max(lc->col_span, 1) : 1;
+        float cell_x = 0.0f;
+        float cell_w = 0.0f;
+        for (int c = grid_col; c < grid_col + span && c < static_cast<int>(f.col_w.size()); ++c) {
+            if (c == grid_col) cell_x = f.col_x[static_cast<size_t>(c)];
+            cell_w += f.col_w[static_cast<size_t>(c)];
+        }
+        f.cell = slot.cell;
+        f.cell_cx = f.x + cell_x + kTableCellPadXPt;
+        f.cell_cw = std::max(1.0f, cell_w - 2.0f * kTableCellPadXPt);
+        // 外框：格线本身的位置，跨列时按覆盖的列宽加起来。
+        f.cell_box_lo = f.x + cell_x;
+        f.cell_box_hi = f.x + cell_x + cell_w;
+        flow_.x = f.cell_cx;
+        flow_.w = f.cell_cw;
+        flow_.y = f.row_top + kTableCellPadYPt;
+    }
+
+    /**
+     * 出表：结算最后一行，退回外层上下文（正文或外层格）。
+     */
+    void closeTable() {
+        closeRow();
+        stack_.pop_back();
+        if (stack_.empty()) {
+            flow_.x = content_x_;
+            flow_.w = content_w_;
+            // 表底之后让出表与下一块之间的间距（见 kTableGapAfterPt）。
+            flow_.y += kTableGapAfterPt;
+        } else {
+            TableFrame& outer = stack_.back();
+            flow_.x = outer.cell_cx;
+            flow_.w = outer.cell_cw;
+        }
+    }
+
+    const PageMetrics& page_;
+    bool cont_;
+    LayoutResult& res_;
+    FlowCursor flow_;
+    const float page_top_;
+    const float content_h_;
+    const float content_x_;
+    const float content_w_;
+    std::vector<TableFrame> stack_;
+    float space_after_ = 0.0f;
+};
+
+/**
  * 全量排版：从第 0 段排到末尾，不使用缓存（对照路径与基准）。
  */
 LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
@@ -514,8 +1236,6 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         res.para_cluster_starts.resize(blocks.size(), std::vector<uint32_t>{0});
     if (res.para_index.size() < blocks.size()) res.para_index.resize(blocks.size());
 
-    int page_index = state.page_index;
-    float cursor_y = state.cursor_y;  // 当前块在本页的起始 y（块流恒为自上而下）
     int line_total = state.line_total;
     double shape_ms = 0.0;  // 本轮真实整形耗时；命中缓存的段不计
 
@@ -542,40 +1262,10 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         return shaped;
     };
 
-    // 表格排版上下文。
-    //
-    // 表格是扁平化进块流的：格里的块照常走这个循环，只是它们的行内起点与可用宽度由格矩形
-    // 给。所以这里维护一个栈（嵌套表格），在块之间切换时开/关格与行。
-    //
-    // 一行多格的顺序就是块流顺序（(0,0) 的块、然后 (0,1) 的块、然后 (1,0) …），于是
-    // "同行的下一格"要回到行顶重排，而"这一行多高"要等所有格都排完才知道 —— 所以行高在
-    // closeRow 里结算。整行放不下时把这一行已经写下的行盒与字形一起平移（行内排版不翻页，
-    // 否则同一行的几个格会落到不同的页上）。
-    struct TableFrame {
-        const LayoutTable* t = nullptr;
-        std::vector<float> col_x;  // 每列左边缘（相对表格左边）
-        std::vector<float> col_w;
-        float x = 0.0f;  // 表格左边缘（页内坐标）
-        float w = 0.0f;
-        float cell_cx = 0.0f;  // 当前格的行内起点与可用宽度（进内层表时保存，回来后恢复）
-        float cell_cw = 0.0f;
-        // 当前格的外框（行内轴，页内坐标）：内容区两侧各让出一层内边距。
-        //   选区反白要的是这一对 —— 用内容区反白会在左右各留一条缝。
-        float cell_box_lo = 0.0f;
-        float cell_box_hi = 0.0f;
-        int row = -1;
-        int cell = -1;
-        float row_top = 0.0f;
-        float row_content_h = 0.0f;
-        size_t line_begin = 0;    // 本行第一个行盒下标（换页时整行平移）
-        size_t glyph_begin = 0;   // 同上，字形
-        size_t placed_index = 0;  // 这张表在 res.placed_tables 里的下标（绘制几何）
-    };
-    std::vector<TableFrame> tstack;
-    // 行内起点与可用宽度：正文是内容区左边界与内容区宽，格内是格左加内边距与格宽减两侧。
-    //   横排分支只读这两个变量，于是"在正文里排"与"在格里排"共用同一套断行与放置代码。
-    float cur_cx = cx;
-    float cur_cw = cw;
+    // 块流游标与表格分页状态。正文与格内排的是同一条流，游标只有一份：表格跨页会在
+    //   一行中间改页号与纵坐标，各持一个副本就会在切页时错开。
+    TablePager pager(page, cont, res, state.cursor_y, state.page_index);
+    FlowCursor& flow = pager.flow();
 
     /**
      * 交给块局部排版的宽度。
@@ -586,10 +1276,6 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
      * @returns 不小于 1 磅的宽度
      */
     auto blockWidth = [](float w) { return std::max(w, 1.0f); };
-    // 最后排完的那一块的段后距。格内容高要把它扣掉：格的底边由最后一段的文字底加内边距
-    //   定，段后距是段与段之间的距离，最后一段后面没有下一段可让。
-    float last_space_after = 0.0f;
-
     // 有浮动图时排版整篇重来（引擎侧 must_full），所以"预先判页"这条规则只在这里成立。
     const bool wrap_floats = !floats.empty();
     // 续排锚点带来的排除带先铺上：更早段落的图不在本轮的输入里，但它们挖掉的版面还在。
@@ -616,7 +1302,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             if (f.para < para) continue;
             if (!(f.w_pt > 0.0f) || !(f.h_pt > 0.0f)) continue;
             const float f0 = anchor_flow + f.dy_pt;
-            const int pg = axis.flowPage(f0, page_index);
+            const int pg = axis.flowPage(f0, flow.page);
             PlacedFloat pf;
             pf.handle = f.handle;
             pf.page = pg;
@@ -654,500 +1340,25 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
      */
     auto pruneFloats = [&](float at_flow) { live_flow.prune(at_flow); };
 
-    auto tableByHandle = [&tables](uint64_t h) -> const LayoutTable* {
-        for (const LayoutTable& t : tables) {
-            if (t.handle == h) return &t;
-        }
-        return nullptr;
-    };
-
-    // 进表：列宽与表格位置只由表宽与列定义决定，与内容无关，所以一次算好。
-    //   自动列平分剩余宽度；显式列宽之和超出表宽时整体按比例缩 —— 否则表格会越出内容区。
-    auto openTable = [&](const LayoutTable& t, float top_y) {
-        TableFrame f;
-        f.t = &t;
-        float w = cw;
-        switch (t.width.kind) {
-            case WidthSpec::Kind::Abs:
-                w = t.width.pt;
-                break;
-            case WidthSpec::Kind::Percent:
-                w = cw * t.width.ratio;
-                break;
-            case WidthSpec::Kind::Auto:
-                break;
-        }
-        // 上限给到"内容区 + 右边距"：拖表格的右边框就是把表加宽，Word 也允许表伸进右边距。
-        //   再往右就越过纸张右沿了，那一截画不进页位图。
-        w = std::min(std::max(w, 1.0f), cw + page.margins.right);
-        float shift = 0.0f;
-        switch (t.align) {
-            case TableHAlign::Center:
-                shift = 0.5f * (cw - w);
-                break;
-            case TableHAlign::End:
-                shift = cw - w;
-                break;
-            case TableHAlign::Start:
-                break;
-        }
-        // 表比内容区还宽时居中/右对齐会把表推到左边距里：贴住内容区左边。
-        if (shift < 0.0f) shift = 0.0f;
-        f.x = cx + shift;
-        f.w = w;
-        const int cols = std::max(t.cols, 0);
-        f.col_w.assign(static_cast<size_t>(cols), 0.0f);
-        float used = 0.0f;
-        int auto_cols = 0;
-        for (int c = 0; c < cols; ++c) {
-            const WidthSpec spec = (static_cast<size_t>(c) < t.col_widths.size())
-                                       ? t.col_widths[static_cast<size_t>(c)]
-                                       : WidthSpec{};
-            if (spec.kind == WidthSpec::Kind::Abs) {
-                f.col_w[static_cast<size_t>(c)] = spec.pt;
-            } else if (spec.kind == WidthSpec::Kind::Percent) {
-                f.col_w[static_cast<size_t>(c)] = w * spec.ratio;
-            } else {
-                ++auto_cols;
-            }
-            used += f.col_w[static_cast<size_t>(c)];
-        }
-        if (auto_cols > 0) {
-            const float each = std::max(0.0f, w - used) / static_cast<float>(auto_cols);
-            for (int c = 0; c < cols; ++c) {
-                const WidthSpec spec = (static_cast<size_t>(c) < t.col_widths.size())
-                                           ? t.col_widths[static_cast<size_t>(c)]
-                                           : WidthSpec{};
-                if (spec.kind == WidthSpec::Kind::Auto) f.col_w[static_cast<size_t>(c)] = each;
-            }
-        }
-        float total = 0.0f;
-        for (float v : f.col_w) total += v;
-        if (total > w && total > 0.0f) {
-            const float k = w / total;
-            for (float& v : f.col_w) v *= k;
-        }
-        f.col_x.assign(f.col_w.size(), 0.0f);
-        float acc = 0.0f;
-        for (size_t c = 0; c < f.col_w.size(); ++c) {
-            f.col_x[c] = acc;
-            acc += f.col_w[c];
-        }
-        f.row_top = top_y;
-        f.line_begin = res.lines.size();
-        f.glyph_begin = res.glyphs.size();
-        // 绘制几何：列边界与表格位置在这里定下，行片段由 closeRow 逐行追加。
-        {
-            PlacedTable pt;
-            pt.handle = t.handle;
-            // 起始段 = 所有格里最小的 first_block。表的位置由列定义定，但"它从第几段开始"
-            //   是格 → 段的映射给的，两者一起构成这张表的身份。
-            pt.first_block = t.cells.empty() ? 0 : t.cells.front().first_block;
-            for (const LayoutCell& c : t.cells) {
-                pt.first_block = std::min(pt.first_block, c.first_block);
-            }
-            pt.x = f.x;
-            pt.w = w;
-            pt.rows = t.rows;
-            pt.cols = cols;
-            pt.col_x = f.col_x;
-            pt.col_x.push_back(w);
-            pt.cells = t.cells;
-            res.placed_tables.push_back(std::move(pt));
-            f.placed_index = res.placed_tables.size() - 1;
-        }
-        tstack.push_back(std::move(f));
-    };
-
-    // 出一个格：把这一格的内容高记进本行的最大值。cursor_y 此刻已经在格内容的末尾 ——
-    //   收尾放在"切到下一格/下一行"时做，所以遍历途中的提前 continue 一个都不用记。
-    auto closeCell = [&]() {
-        TableFrame& f = tstack.back();
-        if (f.cell >= 0) {
-            f.row_content_h = std::max(f.row_content_h,
-                                       cursor_y - f.row_top - kTableCellPadYPt - last_space_after);
-        }
-        f.cell = -1;
-    };
-
-    // 整行挪到下一页（不允许跨页断行的那一档）。
-    auto shiftRowDown = [&](TableFrame& f) {
-        const float dy = cy - f.row_top;
-        for (size_t k = f.line_begin; k < res.lines.size(); ++k) {
-            LineBox& lb = res.lines[k];
-            lb.block_lo_pt += dy;
-            lb.block_hi_pt += dy;
-            lb.bracket_axis_pt += dy;
-            lb.page += 1;
-        }
-        const int line_no = (f.line_begin < res.lines.size()) ? res.lines[f.line_begin].line : 0;
-        for (PlacedGlyph& g : res.glyphs) {
-            if (g.line < line_no) continue;
-            g.y_pt += dy;
-            g.page += 1;
-        }
-        ++page_index;
-        f.row_top = cy;
-        cursor_y = cy;
-    };
-
-    // 把这一行占的块轴范围切成若干片段（一块落在某一页上）。切点落在行与行之间，
-    //   一个行盒不被切开；行盒按自己的纵向位置归属片段，不从数组后缀推 ——
-    //   一行的几个格都从行顶起排，它们的行盒在数组里是"格序"而不是"纵向次序"，
-    //   按后缀搬会把同行其它格的行盒一起搬走（空单元格的光标就此跑到下一页）。
-    //
-    // 每片的顶边是格线位置，内容从顶边下 kTableCellPadYPt 起；续排片段从页面内容区
-    //   上沿起画顶边，于是跨页那一刀看起来是"接着上一页"，而不是另起一格。
-    struct RowPiece {
-        /**
-         * 落在第几页（连页下是条带号）。
-         */
-        int page = 0;
-
-        /**
-         * 片段的格线上沿（页内坐标，磅）。
-         */
-        float box_top = 0.0f;
-
-        /**
-         * 片段内容的第一行能落到的位置（页内坐标，磅）。
-         */
-        float content_top = 0.0f;
-
-        /**
-         * 片段的格线下沿（页内坐标，磅）。
-         */
-        float box_bottom = 0.0f;
-
-        /**
-         * 这一片的上边是切出来的（接着上一片），不是这一行自己的边。
-         */
-        bool cont_top = false;
-
-        /**
-         * 这一片的下边是切出来的，不是这一行自己的边。
-         */
-        bool cont_bottom = false;
-    };
-    // 分页切片：返回这一行的片段（升序），并把行盒与字形挪到各自的页上。
-    //   allow_split 为假时整行一片，放不下就溢出（比一整页还高的固定行高）。
-    auto sliceRowByPage = [&](TableFrame& f, float row_top, float row_h,
-                              bool allow_split) -> std::vector<RowPiece> {
-        // 本行行盒的纵向位置（相对行顶）。同高的行盒按块流顺序（列序）稳定排。
-        struct Item {
-            size_t index = 0;
-            float off = 0.0f;
-            float h = 0.0f;
-            float dy = 0.0f;
-        };
-        std::vector<Item> items;
-        items.reserve(res.lines.size() - f.line_begin);
-        for (size_t j = f.line_begin; j < res.lines.size(); ++j) {
-            const LineBox& lb = res.lines[j];
-            items.push_back(
-                Item{j, lb.block_lo_pt - row_top, lb.block_hi_pt - lb.block_lo_pt, 0.0f});
-        }
-        std::stable_sort(items.begin(), items.end(),
-                         [](const Item& a, const Item& b) { return a.off < b.off; });
-
-        std::vector<RowPiece> pieces;
-        std::vector<float> starts;
-        const float page_bottom = cy + ch;
-        int page = page_index;
-        float start = 0.0f;
-        float content_top = row_top;
-        RowPiece first;
-        first.page = page;
-        first.box_top = row_top;
-        first.content_top = row_top;
-        pieces.push_back(first);
-        starts.push_back(0.0f);
-
-        bool retagged = false;
-        for (Item& it : items) {
-            // 这一行在本片放不下：另起一片，从页面的内容区上沿开始（续排片段的内容
-            //   仍要让出一层内边距，否则第一行的字要压在补画的那条格线上）。
-            if (allow_split && it.off > start + 0.01f &&
-                content_top + (it.off - start) + it.h > page_bottom + 0.01f && pieces.size() < 64) {
-                ++page;
-                start = it.off;
-                content_top = cy + kTableCellPadYPt;
-                RowPiece next;
-                next.page = page;
-                next.box_top = cy;
-                next.content_top = content_top;
-                next.cont_top = true;
-                pieces.back().cont_bottom = true;
-                pieces.push_back(next);
-                starts.push_back(start);
-            }
-            it.dy = content_top + (it.off - start) - res.lines[it.index].block_lo_pt;
-            LineBox& lb = res.lines[it.index];
-            lb.block_lo_pt += it.dy;
-            lb.block_hi_pt += it.dy;
-            lb.bracket_axis_pt += it.dy;
-            if (lb.page != page) retagged = true;
-            lb.page = page;
-        }
-        // 片段的上下沿：首片从行顶起，续片从页面内容区上沿起；最后一片到行底，
-        //   其余各片填到页底（跨页的那一刀画在页边界上）。
-        for (size_t k = 0; k < pieces.size(); ++k) {
-            RowPiece& p = pieces[k];
-            const bool last = (k + 1 == pieces.size());
-            p.box_bottom = last ? (p.content_top + (row_h - starts[k])) : page_bottom;
-            if (p.box_bottom < p.box_top) p.box_bottom = p.box_top;
-        }
-        // 字形跟着它那一行一起挪：行号（不是下标）是字形的归属键，行号在增量续排之后
-        //   不一定等于行盒的下标。只在这一行真的被切过时才走一遍 —— 没切时每个 dy 都是 0，
-        //   而这张表每出一行都要过一遍字形，大表上的代价是 O(行数 x 字形数)。
-        bool moved = retagged;
-        for (const Item& it : items) {
-            if (it.dy != 0.0f) moved = true;
-        }
-        if (moved) {
-            /**
-             * 一条行盒的位移：字形的归属键是行号，页号也要跟着走。
-             */
-            struct Shift {
-                /**
-                 * 行号（LineBox::line）。
-                 */
-                int line = 0;
-
-                /**
-                 * 页内 y 的位移（磅）。
-                 */
-                float dy = 0.0f;
-
-                /**
-                 * 这一行落到第几页。
-                 */
-                int page = 0;
-            };
-            std::vector<Shift> shifts;
-            shifts.reserve(items.size());
-            for (const Item& it : items) {
-                const LineBox& lb = res.lines[it.index];
-                shifts.push_back(Shift{lb.line, it.dy, lb.page});
-            }
-            std::sort(shifts.begin(), shifts.end(),
-                      [](const Shift& a, const Shift& b) { return a.line < b.line; });
-            size_t si = 0;
-            // 本行的字形是 glyph_begin 之后那一段（格按流顺序排，前面几行的字形不在这里）。
-            //   页号必须一起改：字形是按页号区间画的，页号留在旧页 = 画到上一页去
-            //   （重叠在别的字上），新页上则一个字都没有 —— 而两份自审都是"同一份错"。
-            for (size_t gi = f.glyph_begin; gi < res.glyphs.size(); ++gi) {
-                PlacedGlyph& g = res.glyphs[gi];
-                if (g.line < shifts.front().line) continue;
-                while (si + 1 < shifts.size() && shifts[si + 1].line <= g.line) ++si;
-                if (shifts[si].line != g.line) continue;
-                g.y_pt += shifts[si].dy;
-                g.page = shifts[si].page;
-            }
-        }
-        return pieces;
-    };
-
-    // 连页切片：行不拆（条带不是页，切一刀不该改变内容的分页），只按条带边界切出
-    //   若干绘制片段。行盒的页内坐标在放置时已经按条带折过，这里只算片段几何。
-    auto sliceRowByBand = [&](float row_top, float row_h) -> std::vector<RowPiece> {
-        std::vector<RowPiece> pieces;
-        const float slab = page.slabHeightPt();
-        float off = 0.0f;
-        while (pieces.size() < 64) {
-            const float top_global = row_top + off;
-            const int band = static_cast<int>(std::floor(top_global / slab));
-            const float band_top = static_cast<float>(band) * slab;
-            const float bottom_global = std::min(row_top + row_h, band_top + slab);
-            RowPiece p;
-            p.page = band;
-            p.box_top = top_global - band_top;
-            p.content_top = p.box_top;
-            p.box_bottom = bottom_global - band_top;
-            p.cont_top = !pieces.empty();
-            pieces.push_back(p);
-            if (bottom_global >= row_top + row_h - 0.01f) break;
-            off = bottom_global - row_top;
-        }
-        for (size_t k = 0; k + 1 < pieces.size(); ++k) pieces[k].cont_bottom = true;
-        return pieces;
-    };
-
-    // 出一行：结算行高。整行放不下时先看要不要整行挪走，剩下的按行盒切片 ——
-    //   切片按行盒自己的纵向位置分页，同行的几个格各归各的页。
-    auto closeRow = [&]() {
-        TableFrame& f = tstack.back();
-        closeCell();
-        if (f.row < 0) return;
-        LayoutRow rs;
-        if (static_cast<size_t>(f.row) < f.t->row_specs.size()) {
-            rs = f.t->row_specs[static_cast<size_t>(f.row)];
-        }
-        const float spec_h = rs.height_pt.value_or(0.0f);
-        float row_h = std::max(f.row_content_h + 2.0f * kTableCellPadYPt, spec_h);
-        // 上下内边距为 0 时这条下限不能跟着变成 0：零高的行会让格线、命中与翻页判定
-        //   同时退化。正常路径下每格至少有一枚段落标记，内容高不会是 0。
-        if (!(row_h > 0.0f)) row_h = 1.0f;
-        // 整行挪到下一页的两个条件：本页剩余空间连一行都放不下（留下一条几磅宽的
-        //   碎片格线毫无意义），或者这一行不允许跨页拆开。已经在页顶时不挪 ——
-        //   挪过去也放不下，那就只能溢出或者拆开。
-        float first_line_h = row_h;
-        if (f.line_begin < res.lines.size()) {
-            first_line_h =
-                res.lines[f.line_begin].block_hi_pt - res.lines[f.line_begin].block_lo_pt;
-        }
-        const bool allow_split = rs.can_split_by_page && !rs.page_break_before;
-        const bool overflow = (f.row_top + row_h > cy + ch + 0.01f);
-        const bool sliver = (cy + ch - f.row_top) < first_line_h + 2.0f * kTableCellPadYPt;
-        if (!cont && (rs.page_break_before || overflow) && f.row_top > cy + 0.01f &&
-            (!allow_split || sliver)) {
-            shiftRowDown(f);
-        }
-        const float top = f.row_top;
-        // 连页下行不拆：条带不是页，切开它会让表格出现分页模式才有的断口。
-        std::vector<RowPiece> pieces =
-            cont ? sliceRowByBand(top, row_h) : sliceRowByPage(f, top, row_h, allow_split);
-        page_index = pieces.back().page;
-        // 下一行的起点。分页下行的进给是"最后一片的页内下沿"，连页下是"块轴上的
-        //   绝对下沿"—— 两者不能混：条带切片给的是页内坐标，拿它当块轴位置，第二行起
-        //   整张表就会塌到第一条带的顶上（表看上去飞走了）。
-        const float next_top = cont ? (top + row_h) : pieces.back().box_bottom;
-        f.row_top = next_top;
-        cursor_y = next_top;
-        // 记录这一行的绘制几何：一片一条。切出来的那两条边记 cont_top / cont_bottom，
-        //   绘制据此决定"这一刀要不要画线"（分页要画、连页的条带切口不画）。
-        {
-            PlacedTable& pt = res.placed_tables[f.placed_index];
-            for (const RowPiece& piece : pieces) {
-                PlacedRow pr;
-                pr.row = f.row;
-                pr.page = piece.page;
-                pr.y = piece.box_top;
-                pr.h = std::max(0.0f, piece.box_bottom - piece.box_top);
-                pr.cont_top = piece.cont_top;
-                pr.cont_bottom = piece.cont_bottom;
-                // 把这一片段的块轴范围回填给落在该页的行盒：选区高亮要铺满整格
-                //   （含 AtLeast 行高多出来的那两截空白），而行盒本身只有文字那一带。
-                for (size_t j = f.line_begin; j < res.lines.size(); ++j) {
-                    LineBox& placed = res.lines[j];
-                    // 只有格里的行有格范围：同一页上的正文行不带格，写了也没人读。
-                    if (placed.page != pr.page || !placed.cell) continue;
-                    placed.cell->top_pt = pr.y;
-                    placed.cell->bottom_pt = pr.y + pr.h;
-                }
-                pt.placed.push_back(pr);
-            }
-        }
-        f.line_begin = res.lines.size();
-        f.glyph_begin = res.glyphs.size();
-        f.row = -1;
-        f.row_content_h = 0.0f;
-    };
-
-    // 进一个格：摆好行内起点、可用宽度与块轴起点。跨列的格把覆盖的列宽加起来。
-    auto openCell = [&](const CellSlot& slot) {
-        TableFrame& f = tstack.back();
-        // 先结算上一格：切格时 cursor_y 还停在它的末尾，晚一步就被下面的重置覆盖了。
-        //   漏这一步的症状是"格内多行不撑开行高" —— 上一格只按一行算，第二行压到下一行表格上。
-        closeCell();
-        if (f.row != slot.row) {
-            closeRow();
-            f.row = slot.row;
-        }
-        int grid_col = 0;
-        const LayoutCell* lc = nullptr;
-        for (const LayoutCell& c : f.t->cells) {
-            if (c.row != slot.row) continue;
-            if (c.cell == slot.cell) {
-                lc = &c;
-                break;
-            }
-            grid_col += c.col_span;
-        }
-        const int span = (lc != nullptr) ? std::max(lc->col_span, 1) : 1;
-        float cell_x = 0.0f;
-        float cell_w = 0.0f;
-        for (int c = grid_col; c < grid_col + span && c < static_cast<int>(f.col_w.size()); ++c) {
-            if (c == grid_col) cell_x = f.col_x[static_cast<size_t>(c)];
-            cell_w += f.col_w[static_cast<size_t>(c)];
-        }
-        f.cell = slot.cell;
-        f.cell_cx = f.x + cell_x + kTableCellPadXPt;
-        f.cell_cw = std::max(1.0f, cell_w - 2.0f * kTableCellPadXPt);
-        // 外框：格线本身的位置，跨列时按覆盖的列宽加起来。
-        f.cell_box_lo = f.x + cell_x;
-        f.cell_box_hi = f.x + cell_x + cell_w;
-        cur_cx = f.cell_cx;
-        cur_cw = f.cell_cw;
-        cursor_y = f.row_top + kTableCellPadYPt;
-    };
-
-    // 出表：结算最后一行，退回外层上下文（正文或外层格）。
-    auto closeTable = [&]() {
-        closeRow();
-        tstack.pop_back();
-        if (tstack.empty()) {
-            cur_cx = cx;
-            cur_cw = cw;
-            // 表底之后让出表与下一块之间的间距（见 kTableGapAfterPt）。
-            cursor_y += kTableGapAfterPt;
-        } else {
-            TableFrame& outer = tstack.back();
-            cur_cx = outer.cell_cx;
-            cur_cw = outer.cell_cw;
-        }
-    };
-
     for (int para_i = from_para; para_i < to_para; ++para_i) {
         const size_t para_index = static_cast<size_t>(para_i);
         const BlockSpec& b = blocks[para_index];
         ParaIndex& pi = res.para_index[para_index];
 
-        // 表格上下文切换：让 tstack 与这一块的格路径对齐。逐层比对前缀，不同的层
-        //   从内往外关、再按需从外往内开。表结构缺失（句柄找不到）时这一块按正文排 ——
-        //   宁可位置不对，也不要拿一张错表去排。
-        //
-        // 切换之前先记下块轴位置：表起点（最外层表刚打开的那一块）的续排锚点必须是
-        //   "表顶"，而 openTable/openCell 会把 cursor_y 推进到格内第一行 —— 用它当锚点的话，
-        //   从表起点续排会把整张表下移一个上内边距（与全量重排差一个偏移，[61] 抓到的
-        //   就是这个）。其余块不受影响：它们的 cursor_y 在切换前后是同一个值。
-        const float cursor_before_switch = cursor_y;
-        bool opened_outer = false;
-        {
-            cell_index.pathAt(para_i, &cell_path_buf);
-            const std::vector<CellSlot>& path = cell_path_buf;
-            size_t keep = 0;
-            while (keep < path.size() && keep < tstack.size() &&
-                   tstack[keep].t->handle == path[keep].table) {
-                ++keep;
-            }
-            while (tstack.size() > keep) closeTable();
-            for (size_t d = keep; d < path.size(); ++d) {
-                const LayoutTable* t = tableByHandle(path[d].table);
-                if (t == nullptr) break;
-                openTable(*t, cursor_y);
-                if (d == 0) opened_outer = true;
-            }
-            if (!path.empty() && path.size() == tstack.size()) {
-                const TableFrame& f = tstack.back();
-                if (f.row != path.back().row || f.cell != path.back().cell) {
-                    openCell(path.back());
-                }
-            }
-        }
-        // 切换之后才更新：上面 closeCell 要读的是"上一块"的段后距。
-        last_space_after = b.space_after_pt;
+        // 表格上下文切换与续排锚点一起由分页器回答：锚点必须在切换之前取，从表起点
+        //   续排要落在表顶，不是格内第一行。
+        cell_index.pathAt(para_i, &cell_path_buf);
+        const float anchor_y = pager.alignTo(cell_path_buf, tables);
+        // 切换之后才更新：进格与收行里的 closeCell 要读的是"上一块"的段后距。
+        pager.setSpaceAfter(b.space_after_pt);
 
-        // 续排锚点必须在任何提前返回之前记录，空段也记，否则「从第 k 段续排」在空段上无定义。
-        //   表起点那一段用切换之前的块轴位置（见上面 cursor_before_switch）：从表起点续排
-        //   要落在表顶，不是格内第一行。
+        // 续排锚点必须在任何提前返回之前记下，空段也记，否则「从第 k 段续排」在空段上无定义。
         //
-        //   页号在连页下必须按块轴位置现算：这条路上 page_index 一路不增（连页不翻页），
-        //   记成它的话全篇每一段的锚点都是 0 号条带。那一项是 ReflowState 的相等判据之一
-        //   —— 它与"脏区排完之后的真实状态"永远不等，增量排版因此从第二页起每次都落到
-        //   "后缀重新分页"那一路（见 repaginateSuffix），多排一遍还有排错的风险。
-        const float anchor_y = opened_outer ? cursor_before_switch : cursor_y;
-        pi.state_at_start = ReflowState{axis.pageOfCursor(anchor_y, page_index), anchor_y,
+        // 页号在连页下必须按块轴位置现算：这条路上页号一路不增（连页不翻页），记成它的话
+        //   全篇每一段的锚点都是 0 号条带。那一项是 ReflowState 的相等判据之一，它与
+        //   "脏区排完之后的真实状态"永远不等，增量排版因此从第二页起每次都落到"后缀重新
+        //   分页"那一路（见 repaginateSuffix），多排一遍还有排错的风险。
+        pi.state_at_start = ReflowState{axis.pageOfCursor(anchor_y, flow.page), anchor_y,
                                         line_total, live_flow.bands};
         pi.line_begin = static_cast<int>(res.lines.size());
         pi.glyph_begin = static_cast<int>(res.glyphs.size());
@@ -1165,23 +1376,22 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         }
         // 段前分页是否生效：块首不在版心顶时才翻页（在页顶再翻就是一张空页）。
         auto wantsBreakBefore = [&]() {
-            return !cont && tstack.empty() && b.page_break_before && cursor_y > cy + 0.01f;
+            return !cont && pager.empty() && b.page_break_before && flow.y > cy + 0.01f;
         };
         // 段前分页：简单块由分页函数翻；其余块仍在整形之前翻，位置不变。
         auto pageBreakBefore = [&]() {
             if (!wantsBreakBefore()) return;
-            ++page_index;
-            cursor_y = cy;
+            flow.nextPage(cy);
         };
         // 空竖排段的块首列顶：段前分页与段前距与空段旧路径同一判据。先算出来而不直接
         // 改游标，块局部排版万一不受理时旧路径还要用原状态。
         auto emptyVerticalTop = [&](int* page_out) -> float {
-            float top = cursor_y;
+            float top = flow.y;
             if (wantsBreakBefore()) {
                 ++*page_out;
                 top = cy;
             }
-            if (b.space_before_pt > 0.0f && !axis.atPageTop(!tstack.empty(), *page_out, top))
+            if (b.space_before_pt > 0.0f && !axis.atPageTop(!pager.empty(), *page_out, top))
                 top += b.space_before_pt;
             return top;
         };
@@ -1200,13 +1410,13 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             //   游标都由块局部排版与分页纯函数给出。文档里的浮动图不约束空列（排除带只作用于
             //   横排），所以有浮动图也走这一条；格内与块自身带浮动原子的空段仍走下面旧路径。
             const bool simple_empty_vertical =
-                b.wm.isVertical() && cell_index.nodeAt(para_i) == nullptr && tstack.empty() &&
-                !has_floating_object && cur_cw > 1.0f;
+                b.wm.isVertical() && cell_index.nodeAt(para_i) == nullptr && pager.empty() &&
+                !has_floating_object && flow.w > 1.0f;
             if (simple_empty_vertical) {
-                int col_page = page_index;
+                int col_page = flow.page;
                 const float col_top = emptyVerticalTop(&col_page);
                 BlockConstraints constraints;
-                constraints.width_pt = cur_cw;
+                constraints.width_pt = flow.w;
                 constraints.writing_mode = b.wm;
                 constraints.column.left_pt = cx;
                 constraints.column.bottom_pt = cy + ch;
@@ -1239,8 +1449,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     lb.page = plan.lines.front().page;
                     res.lines.push_back(std::move(lb));
                     line_total = plan.line_total;
-                    page_index = plan.page_index;
-                    cursor_y = plan.cursor_y_pt;
+                    flow.page = plan.page_index;
+                    flow.y = plan.cursor_y_pt;
                     pi.line_end = static_cast<int>(res.lines.size());
                     pi.glyph_end = static_cast<int>(res.glyphs.size());
                     continue;
@@ -1251,18 +1461,18 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             //   块内坐标相对内容区原点，直接平移会换掉加法分组、多一次舍入。竖排的列长
             //   与列位取版心，所以竖带按页传，宽度传版心宽。
             const bool empty_cell_block =
-                cell_index.nodeAt(para_i) != nullptr && !tstack.empty() && !has_floating_object;
+                cell_index.nodeAt(para_i) != nullptr && !pager.empty() && !has_floating_object;
             if (empty_cell_block) {
-                if (b.space_before_pt > 0.0f) cursor_y += b.space_before_pt;
+                if (b.space_before_pt > 0.0f) flow.y += b.space_before_pt;
                 const bool vertical = b.wm.isVertical();
                 BlockConstraints constraints;
-                constraints.width_pt = vertical ? cw : cur_cw;
+                constraints.width_pt = vertical ? cw : flow.w;
                 constraints.writing_mode = b.wm;
                 if (vertical) {
                     constraints.column.left_pt = cx;
                     constraints.column.bottom_pt = cy + ch;
-                    constraints.column.first_top_pt = cursor_y;
-                    constraints.column.band_top_pt = cont ? (cursor_y + ch) : cy;
+                    constraints.column.first_top_pt = flow.y;
+                    constraints.column.band_top_pt = cont ? (flow.y + ch) : cy;
                     constraints.column.band_step_pt = cont ? ch : 0.0f;
                     constraints.column.continuous = cont;
                     constraints.column.slab_pt = slab;
@@ -1275,23 +1485,19 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     LineBox lb = std::move(local.lines.front());
                     lb.paragraph = static_cast<int>(para_index);
                     lb.line = line_total;
-                    lb.cell = CellBox{};
-                    lb.cell->lo_pt = cur_cx;
-                    lb.cell->hi_pt = cur_cx + cur_cw;
-                    lb.cell->box_lo_pt = tstack.back().cell_box_lo;
-                    lb.cell->box_hi_pt = tstack.back().cell_box_hi;
+                    pager.fillCell(lb.cell);
                     if (!vertical) {
-                        lb.page = axis.pageOfCursor(cursor_y, page_index);
-                        lb.block_lo_pt = axis.localY(lb.page, cursor_y + lb.lead_top_pt);
+                        lb.page = axis.pageOfCursor(flow.y, flow.page);
+                        lb.block_lo_pt = axis.localY(lb.page, flow.y + lb.lead_top_pt);
                         lb.block_hi_pt = axis.localY(
-                            lb.page, cursor_y + lb.lead_top_pt + (lb.ascent_pt + lb.descent_pt));
+                            lb.page, flow.y + lb.lead_top_pt + (lb.ascent_pt + lb.descent_pt));
                         lb.bracket_axis_pt =
-                            axis.localY(lb.page, cursor_y + lb.lead_top_pt + lb.ascent_pt);
-                        lb.inline_origin_pt = cur_cx;
-                        cursor_y += lb.advance_pt + b.space_after_pt;
+                            axis.localY(lb.page, flow.y + lb.lead_top_pt + lb.ascent_pt);
+                        lb.inline_origin_pt = flow.x;
+                        flow.y += lb.advance_pt + b.space_after_pt;
                     } else {
                         BlockPlanInput pin;
-                        pin.page_index = page_index;
+                        pin.page_index = flow.page;
                         pin.line_total = line_total;
                         pin.content_bottom_pt = cy + ch;
                         pin.space_after_pt = b.space_after_pt;
@@ -1304,8 +1510,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                         lb.page = plan.lines.front().page;
                         lb.line = plan.lines.front().line_no;
                         line_total = plan.line_total;
-                        page_index = plan.page_index;
-                        cursor_y = plan.cursor_y_pt;
+                        flow.page = plan.page_index;
+                        flow.y = plan.cursor_y_pt;
                     }
                     res.lines.push_back(std::move(lb));
                     if (!vertical) ++line_total;
@@ -1319,13 +1525,12 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             const float ascent = f ? f->ascenderPt() : b.size_pt * 0.8f;
             const float descent = f ? f->descenderPt() : b.size_pt * 0.2f;
             const float gap = f ? f->lineGapPt() : 0.0f;
-            if (!cont && tstack.empty() && b.page_break_before && cursor_y > cy + 0.01f) {
-                ++page_index;
-                cursor_y = cy;
+            if (!cont && pager.empty() && b.page_break_before && flow.y > cy + 0.01f) {
+                flow.nextPage(cy);
             }
             // 段前距：页顶那一段不加（页首的空白属于页边距，不属于段落），与段后距各算各的。
-            if (b.space_before_pt > 0.0f && !axis.atPageTop(!tstack.empty(), page_index, cursor_y))
-                cursor_y += b.space_before_pt;
+            if (b.space_before_pt > 0.0f && !axis.atPageTop(!pager.empty(), flow.page, flow.y))
+                flow.y += b.space_before_pt;
             // 空段落一样要插括号占位：回车正好把字段断在两段之间、或字段所在段被删空时，
             //   这一段里就只剩字段边界了。走的是与有内容段落同一个 withInlineObjects ——
             //   对象表只有一份，不会两边不一致。
@@ -1341,7 +1546,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             empty_bs.st.sideways = b.wm.isSideways();
             BlockShaping slot_bs;
             const BlockShaping* slotted = withInlineObjects(b, /*n_cp=*/0, &empty_bs, &slot_bs,
-                                                            std::vector<FormatRun>{}, lib, cur_cw);
+                                                            std::vector<FormatRun>{}, lib, flow.w);
 
             float box_h = 0.0f;
             for (const BlockShaping::Cluster& c : slotted->clusters) {
@@ -1358,14 +1563,10 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             LineBox lb;
             lb.paragraph = static_cast<int>(para_index);
             lb.line = line_total;
-            lb.page = axis.pageOfCursor(cursor_y, page_index);
+            lb.page = axis.pageOfCursor(flow.y, flow.page);
             // 格范围（命中用）：在格内时记这一格的内容区与外框；正文里留空。
-            if (!tstack.empty()) {
-                lb.cell = CellBox{};
-                lb.cell->lo_pt = cur_cx;
-                lb.cell->hi_pt = cur_cx + cur_cw;
-                lb.cell->box_lo_pt = tstack.back().cell_box_lo;
-                lb.cell->box_hi_pt = tstack.back().cell_box_hi;
+            if (!pager.empty()) {
+                pager.fillCell(lb.cell);
             }
             lb.vertical = b.wm.isVertical();
             lb.sideways = b.wm.isSideways();
@@ -1385,38 +1586,35 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 lb.inline_end_pt = ax;
             }
             if (!lb.vertical) {
-                if (!cont && tstack.empty() && cursor_y + line_h > cy + ch) {
-                    ++page_index;
-                    cursor_y = cy;
-                    lb.page = axis.pageOfCursor(cursor_y, page_index);
+                if (!cont && pager.empty() && flow.y + line_h > cy + ch) {
+                    flow.nextPage(cy);
+                    lb.page = axis.pageOfCursor(flow.y, flow.page);
                 }
-                lb.page = axis.pageOfCursor(cursor_y, page_index);
+                lb.page = axis.pageOfCursor(flow.y, flow.page);
                 lb.lead_top_pt = lead;
-                lb.block_lo_pt = axis.localY(lb.page, cursor_y + lead);
-                lb.block_hi_pt = axis.localY(lb.page, cursor_y + lead + (ascent_eff + descent));
+                lb.block_lo_pt = axis.localY(lb.page, flow.y + lead);
+                lb.block_hi_pt = axis.localY(lb.page, flow.y + lead + (ascent_eff + descent));
                 lb.ascent_pt = ascent_eff;
                 lb.descent_pt = descent;
                 lb.advance_pt = line_h;
                 lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, descent);
-                lb.inline_origin_pt = cur_cx;
-                lb.bracket_axis_pt = axis.localY(lb.page, cursor_y + lead + ascent_eff);
-                cursor_y += line_h + b.space_after_pt;
+                lb.inline_origin_pt = flow.x;
+                lb.bracket_axis_pt = axis.localY(lb.page, flow.y + lead + ascent_eff);
+                flow.y += line_h + b.space_after_pt;
             } else {
                 const float col_w = line_h;
-                if (!cont && cursor_y + col_w * 2.0f > cy + ch) {
-                    ++page_index;
-                    cursor_y = cy;
+                if (!cont && flow.y + col_w * 2.0f > cy + ch) {
+                    flow.nextPage(cy);
                 }
-                lb.page = axis.pageOfCursor(cursor_y, page_index);
+                lb.page = axis.pageOfCursor(flow.y, flow.page);
                 const float center =
                     b.wm.isBlockReversed() ? cx + cw - 0.5f * col_w : cx + 0.5f * col_w;
                 lb.block_lo_pt = center - col_w * 0.5f;
                 lb.block_hi_pt = center + col_w * 0.5f;
-                lb.inline_origin_pt = axis.localY(lb.page, cursor_y);
+                lb.inline_origin_pt = axis.localY(lb.page, flow.y);
                 lb.bracket_axis_pt = center;
                 // 竖排块在分页下吃掉本页剩余高度；连页下它占的是一条高 col_w 的横带。
-                cursor_y =
-                    cont ? (cursor_y + col_w + b.space_after_pt) : (cy + ch + b.space_after_pt);
+                flow.y = cont ? (flow.y + col_w + b.space_after_pt) : (cy + ch + b.space_after_pt);
             }
             res.lines.push_back(std::move(lb));
             ++line_total;
@@ -1431,7 +1629,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   切换），不能当成第二个判断依据 —— 两处各判一次时，不一致的输入会落到另一条
         //   落位循环里，而那条循环是同一件事的第二份实现。
         const bool simple_block =
-            !b.wm.isVertical() && tstack.empty() && !wrap_floats && !has_floating_object;
+            !b.wm.isVertical() && pager.empty() && !wrap_floats && !has_floating_object;
         // 竖排（含格内）都由下面的竖排分支走块局部排版：列内容按竖带断好，分页只把每条带
         //   映射成页；分页与连页的差别全在约束里的竖带几何上（连页的带顶是绝对坐标）。
         //   排除带只作用于横排，块自身的浮动原子由块局部排版报告不支持 —— 这是竖排的边。
@@ -1463,7 +1661,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   哪些对象在这张表里，由产生端决定（引擎按模式与显示开关落成对象表），
         //   排版层不认识「聚焦」：表里有就占位。默认全部控件常显，故对象表与光标无关，
         //   光标移动不引起重排。para_cluster_starts 在此之前已生成，按约定不含占位簇。
-        shaped = withInlineObjects(b, n_cp, shaped, &scratch, fruns, lib, cur_cw);
+        shaped = withInlineObjects(b, n_cp, shaped, &scratch, fruns, lib, flow.w);
 
         // 从这里往下全是只读：断行、放置字形都只读整形结果。
         const BlockShaping& bs = *shaped;
@@ -1488,8 +1686,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   页边距），与上一段的段后距相加、不折叠 —— 那正是 Word 的算法。
         //   简单块的段前分页与段前距一起交给 planBlockLines，这里跳过。
         if (!simple_block && b.space_before_pt > 0.0f &&
-            !axis.atPageTop(!tstack.empty(), page_index, cursor_y)) {
-            cursor_y += b.space_before_pt;
+            !axis.atPageTop(!pager.empty(), flow.page, flow.y)) {
+            flow.y += b.space_before_pt;
         }
 
         if (!b.wm.isVertical()) {
@@ -1499,11 +1697,11 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             // 格内文本块只依赖格宽：格内不翻页（no_page_break），行高由表格在块排完之后
             //   结算，跨页由表格的行切片处理。文档里有浮动图时断行不能一次做完 ——
             //   排除带会按行顶挖开行，那一份由 planBlockLinesWithFloats 逐行取宽。
-            const bool cell_block = !tstack.empty();
+            const bool cell_block = !pager.empty();
             BlockLayout local_block;
             if (!wrap_floats) {
                 BlockConstraints constraints;
-                constraints.width_pt = blockWidth(cur_cw);
+                constraints.width_pt = blockWidth(flow.w);
                 constraints.writing_mode = b.wm;
                 local_block = layoutBlockFragments(b, constraints, bs, cluster_metric);
             }
@@ -1515,12 +1713,9 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                                  int line_no) {
                 if (parts.empty()) return;
                 std::optional<CellBox> cell;
-                if (!tstack.empty()) {
+                if (!pager.empty()) {
                     cell = CellBox{};
-                    cell->lo_pt = cur_cx;
-                    cell->hi_pt = cur_cx + cur_cw;
-                    cell->box_lo_pt = tstack.back().cell_box_lo;
-                    cell->box_hi_pt = tstack.back().cell_box_hi;
+                    pager.fillCell(cell);
                 }
                 // 连页下块轴 y 要减掉条带偏移；分页下这个位移是 0。
                 const float page_y_offset = cont ? -static_cast<float>(page) * slab : 0.0f;
@@ -1534,20 +1729,20 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             const size_t placed_base = res.placed_floats.size();
             // 锚点用块轴纵坐标记（分页下是"页号 + 页内"，连页下就是绝对 y）：
             //   段首行可能被翻页推走，而"推走多少"必须在同一套坐标里才加得对。
-            const int anchor_page = page_index;
-            float anchor_flow = wrap_floats ? axis.flowY(anchor_page, cursor_y) : cursor_y;
-            placeFloatsForPara(static_cast<int>(para_index), cur_cx, anchor_flow);
+            const int anchor_page = flow.page;
+            float anchor_flow = wrap_floats ? axis.flowY(anchor_page, flow.y) : flow.y;
+            placeFloatsForPara(static_cast<int>(para_index), flow.x, anchor_flow);
 
             // 分页与落位：三条规则（不绕排、排除带驱动、格内）共用同一个结果类型与
             //   同一个落位循环。页号与行号都由分页给出，本函数不再自己推进。
             BlockPlanInput pin;
-            pin.page_index = page_index;
+            pin.page_index = flow.page;
             pin.line_total = line_total;
-            pin.cursor_y_pt = cursor_y;
+            pin.cursor_y_pt = flow.y;
             pin.content_top_pt = cy;
             pin.content_bottom_pt = cy + ch;
-            pin.content_x_pt = cur_cx;
-            pin.content_width_pt = cur_cw;
+            pin.content_x_pt = flow.x;
+            pin.content_width_pt = flow.w;
             pin.continuous = cont;
             pin.slab_pt = slab;
             pin.page_stride_pt = axis.stride();
@@ -1573,7 +1768,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 for (size_t k = placed_base; k < res.placed_floats.size(); ++k) {
                     PlacedFloat& pf = res.placed_floats[k];
                     const float f0 = axis.flowY(pf.page, pf.y) + plan.first_line_shift_pt;
-                    pf.page = axis.flowPage(f0, page_index);
+                    pf.page = axis.flowPage(f0, flow.page);
                     pf.y = axis.flowLocal(pf.page, f0);
                 }
             }
@@ -1581,9 +1776,9 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 placeLine(line.parts, line.top_pt, line.page, line.line_no);
             }
             line_total = plan.line_total;
-            cursor_y = plan.cursor_y_pt;
-            page_index = plan.page_index;
-            pruneFloats(wrap_floats ? axis.flowY(page_index, cursor_y) : cursor_y);
+            flow.y = plan.cursor_y_pt;
+            flow.page = plan.page_index;
+            pruneFloats(wrap_floats ? axis.flowY(flow.page, flow.y) : flow.y);
 
         } else {
             // 竖排
@@ -1597,12 +1792,9 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             //   所以不再单独传：传进来就能和片段对不上。
             auto placeColumn = [&](const LinePart& part, float pen_y, int page, int line_no) {
                 std::optional<CellBox> cell;
-                if (!tstack.empty()) {
+                if (!pager.empty()) {
                     cell = CellBox{};
-                    cell->lo_pt = cur_cx;
-                    cell->hi_pt = cur_cx + cur_cw;
-                    cell->box_lo_pt = tstack.back().cell_box_lo;
-                    cell->box_hi_pt = tstack.back().cell_box_hi;
+                    pager.fillCell(cell);
                 }
                 placeVerticalColumn(b, bs, fruns, part.line, part.x, part.line.line_h, pen_y, page,
                                     cont, slab, static_cast<int>(para_index), line_no, cell,
@@ -1621,8 +1813,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 constraints.writing_mode = b.wm;
                 constraints.column.left_pt = cx;
                 constraints.column.bottom_pt = cy + ch;
-                constraints.column.first_top_pt = cursor_y;
-                constraints.column.band_top_pt = cont ? (cursor_y + ch) : cy;
+                constraints.column.first_top_pt = flow.y;
+                constraints.column.band_top_pt = cont ? (flow.y + ch) : cy;
                 constraints.column.band_step_pt = cont ? ch : 0.0f;
                 constraints.column.continuous = cont;
                 constraints.column.slab_pt = slab;
@@ -1630,7 +1822,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     layoutBlockFragments(b, constraints, bs, cluster_metric);
                 if (!local_block.columns.empty()) {
                     BlockPlanInput pin;
-                    pin.page_index = page_index;
+                    pin.page_index = flow.page;
                     pin.line_total = line_total;
                     pin.content_bottom_pt = cy + ch;
                     pin.space_after_pt = b.space_after_pt;
@@ -1644,8 +1836,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                         placeColumn(line.parts.front(), line.top_pt, line.page, line.line_no);
                     }
                     line_total = plan.line_total;
-                    page_index = plan.page_index;
-                    cursor_y = plan.cursor_y_pt;
+                    flow.page = plan.page_index;
+                    flow.y = plan.cursor_y_pt;
                 }
             }
         }
@@ -1655,21 +1847,21 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
     }
 
     // 收尾：文档以表格结尾时最后一行还没结算。出表的顺序与入表相反，逐层关到底。
-    while (!tstack.empty()) closeTable();
+    pager.closeAll();
 
     // 汇总量按 para_index 逐段求和（而非只统计本轮）：前缀可能复用自上一轮，
     // 只数本轮会让 page_count / glyph_count / placed_line_count 变成半篇，
     // 而这些数字是帧高、翻页与面板的直接判据。
     summarizeLayoutStats(&res);
     // 连页下页号是派生的：把收尾那一处的条带号写回状态，否则续排从这里开始时
-    //   page_index 还停在上一段的值（ReflowState 的相等判据会因此恒不等，增量续排白跑）。
-    if (cont) page_index = axis.pageOfCursor(cursor_y, page_index);
-    res.stats.page_count = page_index + 1;
+    //   页号还停在上一段的值（ReflowState 的相等判据会因此恒不等，增量续排白跑）。
+    if (cont) flow.page = axis.pageOfCursor(flow.y, flow.page);
+    res.stats.page_count = flow.page + 1;
     // shape_ms 只计本轮：命中缓存的段不产生整形耗时，本轮耗时才是关心的量。
     res.stats.shape_ms = shape_ms;
     res.stats.layout_ms = msSince(t_layout0);
     res.rebuildPageIndex();
-    return ReflowState{page_index, cursor_y, line_total, {}};
+    return ReflowState{flow.page, flow.y, line_total, {}};
 }
 
 bool LayoutResult::fragmentIndexValid() const {
