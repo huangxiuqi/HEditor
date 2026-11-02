@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "core/doc/api/control.h"
@@ -111,7 +113,55 @@ uint64_t pageDecorVersion(const RenderInput& in, SceneKind kind) {
 }
 
 /**
+ * 把字段表里的一个值混进版本。
+ *
+ * 浮点按位、布尔与枚举按其值、指针按地址；容器先混长度再逐项；带字段表的结构体
+ * 按那张表递归。只服务字段表 —— 手写的那几段（对象、字形）继续直接调 fnvMix。
+ * 类型不在下面几支里就是字段表加了新形状而这里还没认：编不过，比默默漏进版本好。
+ * @param h 累加器
+ * @param v 字段值
+ * @returns 新的累加器
+ */
+template <class T>
+uint64_t mixField(uint64_t h, T v) {
+    if constexpr (std::is_same_v<T, float>) {
+        return fnvMixFloat(h, v);
+    } else if constexpr (std::is_same_v<T, bool>) {
+        return fnvMix(h, v ? 1ull : 0ull);
+    } else if constexpr (std::is_pointer_v<T>) {
+        return fnvMix(h, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(v)));
+    } else {
+        static_assert(std::is_integral_v<T> || std::is_enum_v<T>,
+                      "字段表里出现了没有混合规则的字段类型");
+        return fnvMix(h, static_cast<uint64_t>(v));
+    }
+}
+
+uint64_t mixField(uint64_t h, const LineBox::Span& s) {
+    std::apply([&](auto... m) { ((h = mixField(h, s.*m)), ...); }, kSpanFields);
+    return h;
+}
+
+uint64_t mixField(uint64_t h, const LineCluster& c) {
+    std::apply([&](auto... m) { ((h = mixField(h, c.*m)), ...); }, kLineClusterFields);
+    return h;
+}
+
+/**
+ * 容器字段的混合：长度一并混入，避免"前缀相同、长度不同"的两个序列同值。
+ */
+template <class T>
+uint64_t mixField(uint64_t h, const std::vector<T>& v) {
+    h = fnvMix(h, static_cast<uint64_t>(v.size()));
+    for (const T& x : v) h = mixField(h, x);
+    return h;
+}
+
+/**
  * 一行的绘制版本：行盒几何、簇、对象摘要与这一行的字形。
+ *
+ * 行盒那一段由字段表生成（kLineBoxFields），与自审比对同源：加一个字段只改表，
+ * 两处一起认。手写的部分只剩对象表的提示文字与字形 —— 它们不在行盒里。
  *
  * 比只看字形坐标多三样：浮点按位而不做 1/16 磅量化、字体实例与字重进版本、
  * 对象表的提示文字进版本。后两项是“改了但画面不变”的两个已知缺口。
@@ -123,31 +173,7 @@ uint64_t lineVersion(const RenderInput& in, int li) {
     const LayoutResult& L = *in.layout;
     const LineBox& lb = L.lines[static_cast<size_t>(li)];
     uint64_t h = kFnvBasis;
-    h = fnvMixFloat(h, lb.block_lo_pt);
-    h = fnvMixFloat(h, lb.block_hi_pt);
-    h = fnvMixFloat(h, lb.inline_origin_pt);
-    h = fnvMixFloat(h, lb.inline_end_pt);
-    h = fnvMixFloat(h, lb.size_pt);
-    h = fnvMixFloat(h, lb.bracket_axis_pt);
-    h = fnvMixFloat(h, lb.advance_pt);
-    h = fnvMixFloat(h, lb.lead_top_pt);
-    h = fnvMix(h, lb.clip_text ? 1ull : 0ull);
-    h = fnvMix(h, lb.vertical ? 1ull : 0ull);
-    h = fnvMix(h, lb.sideways ? 1ull : 0ull);
-    h = fnvMix(h, static_cast<uint64_t>(lb.paragraph));
-    h = fnvMix(h, static_cast<uint64_t>(lb.first_cp));
-    h = fnvMix(h, static_cast<uint64_t>(lb.last_cp));
-
-    for (const LineCluster& c : lb.clusters) {
-        h = fnvMix(h, static_cast<uint64_t>(c.cp));
-        h = fnvMixFloat(h, c.inline_pt);
-        h = fnvMix(h, (c.placeholder ? 1ull : 0ull) | (c.read_only ? 2ull : 0ull) |
-                          (static_cast<uint64_t>(c.bracket_side) << 2) |
-                          (c.control_hint ? 32ull : 0ull));
-        h = fnvMix(h, static_cast<uint64_t>(c.atom));
-        h = fnvMixFloat(h, c.atom_h_pt);
-        h = fnvMix(h, c.content_hash);
-    }
+    std::apply([&](auto... m) { ((h = mixField(h, lb.*m)), ...); }, kLineBoxFields);
 
     // 对象表里的提示文字不在簇上：它挂在起始边界旁，绘制时按 owner 回树里取。
     //   不混字符串的话，换一句等宽的提示文字会被判成“这一行没变”。

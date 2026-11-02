@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <functional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -29,54 +30,60 @@ void hashColor(Hasher& h, const Color& c) {
     h.u8(c.a);
 }
 
+/**
+ * 把一个字段值混进哈希。
+ *
+ * 可选字段先混"有没有设置"：三态（未设置 / 设成默认值）必须能区分，否则"取消了加粗"
+ * 与"从没加粗过"算出同一个哈希。其余按类型分派，容器先混长度再逐项。
+ *
+ * 定义顺序就是依赖顺序（标量 / 枚举 → 容器 → 可选）：模板体里对 *v 的调用只看得到
+ * 定义点之前的名字，std 里的类型不触发本命名空间的 ADL。
+ * @param h 累加器
+ * @param v 字段值
+ */
+void hashField(Hasher& h, bool v) { h.u64(v ? 1 : 0); }
+
+void hashField(Hasher& h, int v) { h.i64(v); }
+
+void hashField(Hasher& h, const Length& v) { hashLength(h, v); }
+
+void hashField(Hasher& h, const Color& c) { hashColor(h, c); }
+
+void hashField(Hasher& h, const WritingMode& wm) {
+    h.u8(static_cast<uint8_t>(wm.inline_axis));
+    h.u8(static_cast<uint8_t>(wm.block_flow));
+    h.u8(static_cast<uint8_t>(wm.orientation));
+}
+
+void hashField(Hasher& h, const char* s) {
+    // 语言是驻留字符串的裸指针，哈希必须按内容算：同一个标签在不同进程里的地址不一样。
+    if (s) h.str(std::string(s));
+}
+
+template <class T>
+    requires std::is_enum_v<T>
+void hashField(Hasher& h, T v) {
+    h.u64(static_cast<uint64_t>(v));
+}
+
+template <class T>
+void hashField(Hasher& h, const std::vector<T>& v) {
+    h.u64(static_cast<uint64_t>(v.size()));
+    for (const T& x : v) hashField(h, x);
+}
+
+template <class T>
+void hashField(Hasher& h, const std::optional<T>& v) {
+    h.u64(v.has_value() ? 1 : 0);
+    if (v) hashField(h, *v);
+}
+
 void hashCharFormat(Hasher& h, const CharFormat& f) {
-    h.u64(f.bold.has_value() ? 1 : 0);
-    if (f.bold) h.u64(*f.bold ? 1 : 0);
-    h.u64(f.italic.has_value() ? 1 : 0);
-    if (f.italic) h.u64(*f.italic ? 1 : 0);
-    h.u64(f.underline.has_value() ? 1 : 0);
-    if (f.underline) h.u64(*f.underline ? 1 : 0);
-    h.u64(f.font_index.has_value() ? 1 : 0);
-    if (f.font_index) h.i64(*f.font_index);
-    h.u64(f.size.has_value() ? 1 : 0);
-    if (f.size) hashLength(h, *f.size);
-    h.u64(f.color.has_value() ? 1 : 0);
-    if (f.color) hashColor(h, *f.color);
+    std::apply([&](auto... m) { (hashField(h, f.*m), ...); }, kCharFormatFields);
 }
 
 void hashParaPatch(Hasher& h, const ParaFormatPatch& p) {
-    h.u64(p.font_index.has_value() ? 1 : 0);
-    if (p.font_index) h.i64(*p.font_index);
-    h.u64(p.size.has_value() ? 1 : 0);
-    if (p.size) hashLength(h, *p.size);
-    h.u64(p.wm.has_value() ? 1 : 0);
-    if (p.wm) {
-        h.u8(static_cast<uint8_t>(p.wm->inline_axis));
-        h.u8(static_cast<uint8_t>(p.wm->block_flow));
-        h.u8(static_cast<uint8_t>(p.wm->orientation));
-    }
-    h.u64(p.line_rule.has_value() ? 1 : 0);
-    if (p.line_rule) h.u64(static_cast<uint64_t>(*p.line_rule));
-    h.u64(p.line_240.has_value() ? 1 : 0);
-    if (p.line_240) h.i64(*p.line_240);
-    h.u64(p.line_exact.has_value() ? 1 : 0);
-    if (p.line_exact) hashLength(h, *p.line_exact);
-    h.u64(p.space_before.has_value() ? 1 : 0);
-    if (p.space_before) hashLength(h, *p.space_before);
-    h.u64(p.space_after.has_value() ? 1 : 0);
-    if (p.space_after) hashLength(h, *p.space_after);
-    h.u64(p.page_break_before.has_value() ? 1 : 0);
-    if (p.page_break_before) h.u64(*p.page_break_before ? 1 : 0);
-    h.u64(p.language.has_value() ? 1 : 0);
-    // 语言是驻留字符串的裸指针，哈希必须按内容算：同一个标签在不同进程里的地址不一样。
-    if (p.language && *p.language) h.str(std::string(*p.language));
-    h.u64(p.color.has_value() ? 1 : 0);
-    if (p.color) hashColor(h, *p.color);
-    h.u64(p.fallback_font_indices.has_value() ? 1 : 0);
-    if (p.fallback_font_indices) {
-        h.u64(p.fallback_font_indices->size());
-        for (int idx : *p.fallback_font_indices) h.i64(idx);
-    }
+    std::apply([&](auto... m) { (hashField(h, p.*m), ...); }, kParaFormatPatchFields);
 }
 
 void hashBorderSide(Hasher& h, const BorderSide& s) {

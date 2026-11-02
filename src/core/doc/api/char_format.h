@@ -14,6 +14,7 @@
 #pragma once
 
 #include <optional>
+#include <tuple>
 
 #include "core/doc/api/length.h"
 #include "core/utils/api/types.h"
@@ -66,6 +67,18 @@ struct CharFormat {
      * 不能只看其中几个。
      */
     bool operator==(const CharFormat& o) const = default;
+};
+
+/**
+ * 字段表：内容哈希从这一份生成（见 document.cpp 的 hashCharFormat）。
+ *
+ * 为什么不直接抄一遍：手抄的字段顺序与 operator== 之间没有任何闸 —— 加一个字段、
+ * 忘了在哈希里补，症状是"改了这个属性，修订哈希没变"，缓存与撤销都会当成没发生。
+ * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
+ */
+inline constexpr auto kCharFormatFields = std::tuple{
+    &CharFormat::bold,       &CharFormat::italic, &CharFormat::underline,
+    &CharFormat::font_index, &CharFormat::size,   &CharFormat::color,
 };
 
 /**

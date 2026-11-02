@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 
 #include "core/text/api/shaper.h"
@@ -57,45 +58,46 @@ bool sameGlyph(const PlacedGlyph& a, const PlacedGlyph& b) {
 }
 
 /**
- * 两个行盒是否逐字段相同。
- *
- * 行槽（advance_pt / lead_top_pt）与裁剪标记（clip_text）必须比：它们只影响绘制与
- *   光标，不进字形坐标 —— 漏掉的话"改了行距、画面不动"这一类差异在自审里是隐形的，
- *   而它正是增量复用最容易漏掉的一项。
+ * 一个字段值是否相同：浮点按容差（理由见 kPosTol），其余逐位相同；容器先比长度再逐项；
+ * 带字段表的结构体按那张表递归。
+ * @param a 左值
+ * @param b 右值
+ * @returns true = 相同
  */
-bool sameLine(const LineBox& a, const LineBox& b) {
-    if (a.paragraph != b.paragraph || a.line != b.line || a.page != b.page ||
-        a.vertical != b.vertical || a.sideways != b.sideways || !samePos(a.size_pt, b.size_pt) ||
-        !samePos(a.block_lo_pt, b.block_lo_pt) || !samePos(a.lead_top_pt, b.lead_top_pt) ||
-        !samePos(a.block_hi_pt, b.block_hi_pt) || !samePos(a.advance_pt, b.advance_pt) ||
-        a.clip_text != b.clip_text || !samePos(a.inline_origin_pt, b.inline_origin_pt) ||
-        !samePos(a.inline_end_pt, b.inline_end_pt) || a.first_cp != b.first_cp ||
-        a.last_cp != b.last_cp || a.bracket_font != b.bracket_font ||
-        !samePos(a.bracket_axis_pt, b.bracket_axis_pt) || a.spans.size() != b.spans.size() ||
-        a.clusters.size() != b.clusters.size() || !samePos(a.cell_lo_pt, b.cell_lo_pt) ||
-        !samePos(a.cell_hi_pt, b.cell_hi_pt) || !samePos(a.cell_box_lo_pt, b.cell_box_lo_pt) ||
-        !samePos(a.cell_box_hi_pt, b.cell_box_hi_pt) || !samePos(a.cell_top_pt, b.cell_top_pt) ||
-        !samePos(a.cell_bottom_pt, b.cell_bottom_pt)) {
-        return false;
-    }
-    for (size_t i = 0; i < a.spans.size(); ++i) {
-        if (!samePos(a.spans[i].lo_pt, b.spans[i].lo_pt) ||
-            !samePos(a.spans[i].hi_pt, b.spans[i].hi_pt)) {
-            return false;
-        }
-    }
-    for (size_t i = 0; i < a.clusters.size(); ++i) {
-        const LineCluster& x = a.clusters[i];
-        const LineCluster& y = b.clusters[i];
-        if (x.cp != y.cp || !samePos(x.inline_pt, y.inline_pt) || x.placeholder != y.placeholder ||
-            x.control_hint != y.control_hint || x.bracket_side != y.bracket_side ||
-            x.bracket_font != y.bracket_font || x.read_only != y.read_only ||
-            x.owner_control != y.owner_control || x.slot != y.slot || x.atom != y.atom ||
-            !samePos(x.atom_h_pt, y.atom_h_pt) || x.content_hash != y.content_hash) {
-            return false;
-        }
+bool sameField(float a, float b) { return samePos(a, b); }
+
+template <class T>
+bool sameField(const T& a, const T& b) {
+    return a == b;
+}
+
+bool sameField(const LineBox::Span& a, const LineBox::Span& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kSpanFields);
+}
+
+bool sameField(const LineCluster& a, const LineCluster& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); },
+                      kLineClusterFields);
+}
+
+template <class T>
+bool sameField(const std::vector<T>& a, const std::vector<T>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (!sameField(a[i], b[i])) return false;
     }
     return true;
+}
+
+/**
+ * 两个行盒是否逐字段相同。
+ *
+ * 字段表（kLineBoxFields）与绘制版本同一份：谁漏了字段，另一处也漏，不会再出现
+ *   "自审说没变、画面却变了"。行槽（advance_pt / lead_top_pt）与裁剪标记（clip_text）
+ *   也都在这张表里 —— 它们只影响绘制与光标，不进字形坐标，正是增量复用最容易漏的一项。
+ */
+bool sameLine(const LineBox& a, const LineBox& b) {
+    return std::apply([&](auto... m) { return ((sameField(a.*m, b.*m)) && ...); }, kLineBoxFields);
 }
 
 /**

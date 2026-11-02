@@ -17,6 +17,7 @@
 
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "core/doc/api/length.h"
@@ -265,6 +266,27 @@ struct ParaFormatPatch {
     }
 
     bool operator==(const ParaFormatPatch& o) const = default;
+};
+
+/**
+ * 字段表：内容哈希从这一份生成（见 document.cpp 的 hashParaPatch）。
+ *
+ * 顺序就是混进哈希的顺序。理由与 kCharFormatFields 同：手抄的字段集合与
+ * operator== 之间没有闸，漏一个的症状是"改了段落格式，修订哈希没变"。
+ */
+inline constexpr auto kParaFormatPatchFields = std::tuple{
+    &ParaFormatPatch::font_index,
+    &ParaFormatPatch::size,
+    &ParaFormatPatch::wm,
+    &ParaFormatPatch::line_rule,
+    &ParaFormatPatch::line_240,
+    &ParaFormatPatch::line_exact,
+    &ParaFormatPatch::space_before,
+    &ParaFormatPatch::space_after,
+    &ParaFormatPatch::page_break_before,
+    &ParaFormatPatch::language,
+    &ParaFormatPatch::color,
+    &ParaFormatPatch::fallback_font_indices,
 };
 
 /**

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "core/layout/api/float_band.h"
@@ -1433,6 +1434,32 @@ struct LineCluster {
 };
 
 /**
+ * 行内簇的字段表：比较与绘制版本都从这一份走。
+ *
+ * 顺序就是混进绘制版本的顺序。字段抄在四处（结构声明、行版本、自审比对、诊断导出）
+ * 时必然分叉：行版本认 advance_pt / lead_top_pt / clip_text，自审可以不认，于是
+ * "改了行距、命令成功、画面不动"在自审里是隐形的。两者读同一张表就不会分叉，
+ * 剩下的风险只有"表漏一个字段"。
+ *
+ * 加字段就是往表里加一行。表与结构体之间没有编译器闸（C++ 没有反射），漏了不会编不过，
+ * 但比较与版本会一起漏 —— 不会出现一边有、另一边没有。
+ */
+inline constexpr auto kLineClusterFields = std::tuple{
+    &LineCluster::cp,
+    &LineCluster::inline_pt,
+    &LineCluster::placeholder,
+    &LineCluster::bracket_side,
+    &LineCluster::read_only,
+    &LineCluster::bracket_font,
+    &LineCluster::owner_control,
+    &LineCluster::slot,
+    &LineCluster::atom,
+    &LineCluster::atom_h_pt,
+    &LineCluster::control_hint,
+    &LineCluster::content_hash,
+};
+
+/**
  * 一个行盒（竖排时是"列盒"）。
  * 为什么必须有这一层：
  * "画光标"需要 (段, 码点偏移) → 像素矩形；
@@ -1735,6 +1762,51 @@ struct LineBox {
     float slotSpanPt() const {
         return (advance_pt > 0.0f) ? advance_pt : (block_hi_pt - block_lo_pt);
     }
+};
+
+/**
+ * 行盒可用区间的字段表（见 kLineClusterFields 的说明）。
+ */
+inline constexpr auto kSpanFields = std::tuple{&LineBox::Span::lo_pt, &LineBox::Span::hi_pt};
+
+/**
+ * 行盒的字段表：比较与绘制版本都从这一份走，顺序就是混进版本的顺序。
+ *
+ * 与 kLineClusterFields 同一个理由。行盒里最容易漏在比对之外的是 ascent_pt /
+ * descent_pt：它们是增量平移重算行高的依据，却只出现在结构声明里。
+ *
+ * 行版本按表全认，不只认"影响这一行字形像素"的那一半。page / line / cell_* / spans /
+ * bracket_font 变化时会让这一行重画一次，而它多半本来就要重画；反过来漏一项的代价是
+ * 画面上留旧墨 —— 只在这一侧留余量。
+ */
+inline constexpr auto kLineBoxFields = std::tuple{
+    &LineBox::paragraph,
+    &LineBox::line,
+    &LineBox::page,
+    &LineBox::vertical,
+    &LineBox::sideways,
+    &LineBox::size_pt,
+    &LineBox::block_lo_pt,
+    &LineBox::lead_top_pt,
+    &LineBox::block_hi_pt,
+    &LineBox::ascent_pt,
+    &LineBox::descent_pt,
+    &LineBox::advance_pt,
+    &LineBox::clip_text,
+    &LineBox::inline_origin_pt,
+    &LineBox::inline_end_pt,
+    &LineBox::first_cp,
+    &LineBox::last_cp,
+    &LineBox::cell_lo_pt,
+    &LineBox::cell_hi_pt,
+    &LineBox::cell_box_lo_pt,
+    &LineBox::cell_box_hi_pt,
+    &LineBox::cell_top_pt,
+    &LineBox::cell_bottom_pt,
+    &LineBox::spans,
+    &LineBox::clusters,
+    &LineBox::bracket_font,
+    &LineBox::bracket_axis_pt,
 };
 
 // 增量排版（档 2）：续排状态 / 段切片 / 段级整形缓存
