@@ -528,14 +528,14 @@ std::string dropSpot(float x_pt, float y_pt) { return g_engine.dropSpotJson(x_pt
  * 把一张图片搬到点上（一次事务，撤销一步）。两个坐标是落点，dx / dy 是拖动位移。
  */
 bool moveImageTo(int index, float x_pt, float y_pt, int relative, float dx_pt, float dy_pt) {
-    return g_engine.moveImageToPtAndRender(index, x_pt, y_pt, relative != 0, dx_pt, dy_pt);
+    return finish(g_engine.moveImageToPt(index, x_pt, y_pt, relative != 0, dx_pt, dy_pt));
 }
 
 /**
  * 改图片版式：0 行内、1 四周型、2 上下型、3 衬于文字下方、4 浮于文字上方。
  */
 bool setImageLayout(int index, int layout) {
-    return g_engine.setImageLayoutAndRender(index, layout);
+    return finish(g_engine.setImageLayout(index, layout));
 }
 
 /**
@@ -1149,15 +1149,15 @@ std::string imageHit(float x_pt, float y_pt) {
  * 选中一张图片（出拖拽框与八个把手）。-1 表示取消选中。
  */
 bool selectImage(int index) {
-    if (index < 0) return g_engine.clearImageSelectionAndRender();
-    return g_engine.selectImageAndRender(index);
+    if (index < 0) return finish(g_engine.clearImageSelection());
+    return finish(g_engine.selectImage(index));
 }
 
 /**
  * 改一张图片的显示尺寸（磅）：拖把手的落点。
  */
 bool resizeImageAt(int index, float w_pt, float h_pt, bool merge) {
-    return g_engine.resizeImageAndRender(index, w_pt, h_pt, merge);
+    return finish(g_engine.resizeImage(index, w_pt, h_pt, merge));
 }
 
 /**
@@ -1165,7 +1165,7 @@ bool resizeImageAt(int index, float w_pt, float h_pt, bool merge) {
  * handle 是正在拖的把手（0 左上顺时针），它决定框往哪个方向长。
  */
 bool previewImageResizeAt(int index, float w_pt, float h_pt, int handle) {
-    return g_engine.previewImageResizeAndRender(index, w_pt, h_pt, handle);
+    return finish(g_engine.previewImageResize(index, w_pt, h_pt, handle));
 }
 
 /**
@@ -1173,9 +1173,7 @@ bool previewImageResizeAt(int index, float w_pt, float h_pt, int handle) {
  * 行内图没有预览：它在文字流里，挪一下就要重排。
  */
 bool previewImageMoveAt(int index, float dx_pt, float dy_pt) {
-    if (!g_engine.previewImageMove(index, dx_pt, dy_pt)) return false;
-    g_engine.repaint();
-    return true;
+    return finish(g_engine.previewImageMove(index, dx_pt, dy_pt));
 }
 
 /**
@@ -1183,7 +1181,7 @@ bool previewImageMoveAt(int index, float dx_pt, float dy_pt) {
  *
  * 拖动浮动图的预览改的是版面本身：丢掉它要连带重排，图才回到文档里的位置。
  */
-bool clearImagePreview() { return g_engine.clearImagePreviewAndRender(); }
+bool clearImagePreview() { return finish(g_engine.clearImagePreview()); }
 
 /**
  * 在光标处插一张图片。opts 的键：res（资源 id）、w、h（显示尺寸，磅，可省）、
@@ -1201,7 +1199,7 @@ bool insertImageAt(val opts) {
     if (!o["dpi"].isUndefined()) spec.dpi = o["dpi"].as<int>();
     if (!o["w"].isUndefined()) spec.width = Length::abs(ptToEmu(o["w"].as<double>()));
     if (!o["h"].isUndefined()) spec.height = Length::abs(ptToEmu(o["h"].as<double>()));
-    return g_engine.insertImageAndRender(spec);
+    return finish(g_engine.insertImage(spec));
 }
 
 /**

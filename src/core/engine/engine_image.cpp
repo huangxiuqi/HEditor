@@ -169,9 +169,11 @@ bool EditorEngine::dropImageAndRepaint(const std::string& id) {
     return true;
 }
 
-bool EditorEngine::insertImage(const ImageSpec& spec) {
-    if (!impl_->loaded_) return false;
-    return impl_->edit_session_.edit.insertImage(clampImageToContainer(spec));
+EditOutcome EditorEngine::insertImage(const ImageSpec& spec) {
+    if (!impl_->loaded_) return {};
+    if (!impl_->edit_session_.edit.insertImage(clampImageToContainer(spec))) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
@@ -216,13 +218,6 @@ ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
         out.height = Length::abs(ptToEmu(emuToPt(spec.height.abs_emu) * scale));
     }
     return out;
-}
-
-bool EditorEngine::insertImageAndRender(const ImageSpec& spec) {
-    if (!insertImage(spec)) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
 }
 
 const std::vector<NodeId>& EditorEngine::imageNodeIds() const {
@@ -457,8 +452,8 @@ void EditorEngine::restoreImageSelection(NodeId id) {
     }
 }
 
-bool EditorEngine::selectImage(int index) {
-    if (!impl_->loaded_ || impl_->mode_ != EditMode::Document) return false;
+EditOutcome EditorEngine::selectImage(int index) {
+    if (!impl_->loaded_ || impl_->mode_ != EditMode::Document) return {};
     // 下标按文档顺序，不是"返回数组里的第几项"：两者只在有节点查不到时才会分家，
     //   而那种分家会让宿主选中另一张图（静默的错对象）。
     const std::vector<ImageBox> all = images();
@@ -467,79 +462,59 @@ bool EditorEngine::selectImage(int index) {
         // 换了一张图：上一步没走完的尺寸预览跟着作废（它的锚点与把手都是那一张的）。
         if (impl_->image_preview_.id != b.id) clearImageResizePreview();
         impl_->image_sel_ = b.id;
-        return true;
+        // 拖拽框在瞬态层上，重贴一次才看得见。
+        return {true, Present::Repaint, {}};
     }
-    return false;
+    return {};
 }
 
-bool EditorEngine::selectImageAndRender(int index) {
-    if (!selectImage(index)) return false;
-    repaint();
-    return true;
-}
-
-void EditorEngine::clearImageSelection() {
+EditOutcome EditorEngine::clearImageSelection() {
+    if (impl_->image_sel_ == kInvalidNodeId && impl_->image_preview_.id == kInvalidNodeId) return {};
     impl_->image_sel_ = kInvalidNodeId;
     clearImageResizePreview();
+    return {true, Present::Repaint, {}};
 }
 
-bool EditorEngine::clearImageSelectionAndRender() {
-    if (impl_->image_sel_ == kInvalidNodeId && impl_->image_preview_.id == kInvalidNodeId) return false;
-    clearImageSelection();
-    repaint();
-    return true;
-}
-
-bool EditorEngine::resizeImage(int index, Size size, bool continue_run) {
-    if (!impl_->loaded_) return false;
-    if (!(size.w > 0.0f) || !(size.h > 0.0f)) return false;
+EditOutcome EditorEngine::resizeImage(int index, float w_pt, float h_pt, bool continue_run) {
+    if (!impl_->loaded_) return {};
+    if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return {};
     const std::vector<ImageBox> all = images();
     for (const ImageBox& b : all) {
         if (b.index != index) continue;
         // 尺寸真的落地了：预览的使命结束（松手那一下正是"预览尺寸 = 真尺寸"）。
         clearImageResizePreview();
-        return impl_->edit_session_.edit.resizeImage(b.id, size, continue_run);
+        if (!impl_->edit_session_.edit.resizeImage(b.id, Size{w_pt, h_pt}, continue_run)) return {};
+        // 尺寸改的是行盒几何，整段与后续内容都要跟着动。
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
-    return false;
+    return {};
 }
 
-bool EditorEngine::resizeImageAndRender(int index, float w_pt, float h_pt, bool continue_run) {
-    if (!resizeImage(index, Size{w_pt, h_pt}, continue_run)) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::previewImageResize(int index, Size size, int handle) {
-    if (!(size.w > 0.0f) || !(size.h > 0.0f)) return false;
+EditOutcome EditorEngine::previewImageResize(int index, float w_pt, float h_pt, int handle) {
+    if (!(w_pt > 0.0f) || !(h_pt > 0.0f)) return {};
     const std::vector<ImageBox> all = images();
     for (const ImageBox& b : all) {
         if (b.index != index) continue;
         // 幂等按磅比：拖动每帧都会调用一次，没变就不重贴（省下一整页 blit）。
         if (impl_->image_preview_.id == b.id && impl_->image_preview_.handle == handle &&
-            std::fabs(impl_->image_preview_.w_pt - size.w) < 0.01f &&
-            std::fabs(impl_->image_preview_.h_pt - size.h) < 0.01f) {
-            return false;
+            std::fabs(impl_->image_preview_.w_pt - w_pt) < 0.01f &&
+            std::fabs(impl_->image_preview_.h_pt - h_pt) < 0.01f) {
+            return {};
         }
         impl_->image_preview_.id = b.id;
-        impl_->image_preview_.w_pt = size.w;
-        impl_->image_preview_.h_pt = size.h;
+        impl_->image_preview_.w_pt = w_pt;
+        impl_->image_preview_.h_pt = h_pt;
         impl_->image_preview_.handle = handle;
-        return true;
+        // 只画：预览框在瞬态层上，页位图按缓存命中，不进重排。
+        return {true, Present::Repaint, {}};
     }
-    return false;
+    return {};
 }
 
 bool EditorEngine::clearImageResizePreview() {
     if (impl_->image_preview_.id == kInvalidNodeId) return false;
     impl_->image_preview_ = ImagePreview{};
-    return true;
-}
-
-bool EditorEngine::previewImageResizeAndRender(int index, float w_pt, float h_pt, int handle) {
-    if (!previewImageResize(index, Size{w_pt, h_pt}, handle)) return false;
-    // 只呈现：预览框在瞬态层上，页位图按缓存命中，不进重排。
-    repaint();
     return true;
 }
 
@@ -568,17 +543,17 @@ FloatPreview EditorEngine::floatPreview() const {
     return pv;
 }
 
-bool EditorEngine::previewImageMove(int index, float dx_pt, float dy_pt) {
-    if (!impl_->loaded_) return false;
+EditOutcome EditorEngine::previewImageMove(int index, float dx_pt, float dy_pt) {
+    if (!impl_->loaded_) return {};
     const std::vector<ImageBox> all = images();
     for (const ImageBox& b : all) {
         if (b.index != index) continue;
         // 行内图在文字流里：挪它必须重排（后面的字要让位），没有"只挪绘制位置"这回事。
-        if (b.layout == 0) return false;
+        if (b.layout == 0) return {};
         // 幂等按磅比：拖动每帧都会调用一次，没变就不重排（省下一整趟排版与光栅）。
         if (impl_->image_preview_.id == b.id && std::fabs(impl_->image_preview_.dx_pt - dx_pt) < 0.01f &&
             std::fabs(impl_->image_preview_.dy_pt - dy_pt) < 0.01f) {
-            return false;
+            return {};
         }
         impl_->image_preview_.id = b.id;
         impl_->image_preview_.handle = -1;
@@ -589,7 +564,7 @@ bool EditorEngine::previewImageMove(int index, float dx_pt, float dy_pt) {
             impl_->image_preview_.placed = false;
             // 拖动预览进 RenderInput::float_preview，下一拍场景根自然变化；
             //   这里不再手工改指纹或标页脏。
-            return true;
+            return {true, Present::Repaint, {}};
         }
         impl_->image_preview_.placed = true;
         // 拖动中就把文字排开：位移进浮动图表，整篇重排一次。
@@ -598,21 +573,20 @@ bool EditorEngine::previewImageMove(int index, float dx_pt, float dy_pt) {
         //   取决于它前面排了多高，续排拿不到那个上下文。
         markAllLayoutDirty();
         relayout();
-        return true;
+        return {true, Present::Repaint, {}};
     }
-    return false;
+    return {};
 }
 
-bool EditorEngine::clearImagePreviewAndRender() {
+EditOutcome EditorEngine::clearImagePreview() {
     // 拖动预览改的是版面：丢掉预览就等于"图回到文档里的位置"，必须重排一次才算回去。
     const bool placed = impl_->image_preview_.placed;
-    if (!clearImageResizePreview()) return false;
+    if (!clearImageResizePreview()) return {};
     if (placed) {
         markAllLayoutDirty();
         relayout();
     }
-    repaint();
-    return true;
+    return {true, Present::Repaint, {}};
 }
 
 /**
@@ -680,9 +654,9 @@ EditOutcome EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
 /**
  * 把一张图片搬到点上。搬完之后节点换了 id，对象选区收起来 —— 光标落在图片之后。
  */
-bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool relative,
-                                 float dx_pt, float dy_pt) {
-    if (!impl_->session_.has_value()) return false;
+EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool relative,
+                                       float dx_pt, float dy_pt) {
+    if (!impl_->session_.has_value()) return {};
     NodeId id = kInvalidNodeId;
     ImageSpec spec;
     bool found = false;
@@ -692,9 +666,9 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
     for (const ImageBox& b : images()) {
         if (b.index != index) continue;
         const doc::Node* n = doc::findNode(document(), b.id);
-        if (n == nullptr) return false;
+        if (n == nullptr) return {};
         const auto* s = std::get_if<ImageSpec>(&n->payload);
-        if (s == nullptr) return false;
+        if (s == nullptr) return {};
         id = b.id;
         spec = *s;
         w_pt = b.w_pt;
@@ -702,7 +676,7 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
         found = true;
         break;
     }
-    if (!found) return false;
+    if (!found) return {};
     // 浮动图的拖动是"挪偏移"，不是"换锚点"：换锚点会让图在段落之间跳，
     //   而它本来就可以停在任意位置（衬于文字下方那种更没处可锚）。
     if (spec.anchor == ImageAnchor::Float) {
@@ -722,7 +696,7 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
             }
             break;
         }
-        if (!anchored) return false;
+        if (!anchored) return {};
         ImageSpec next = spec;
         if (relative) {
             // 拖动浮动图：偏移跟着指针走，锚点不动 —— 图不会在段落之间跳。
@@ -748,23 +722,25 @@ bool EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool
             next.dx_pt = lx - impl_->cfg_.page.margins.left;
             next.dy_pt = (static_cast<float>(pg) * stride + ly) - anchor_flow;
         }
-        if (!impl_->edit_session_.edit.setImageSpec(id, next)) return false;
+        if (!impl_->edit_session_.edit.setImageSpec(id, next)) return {};
         // 位置真的落地了：预览的使命结束（松手那一下正是"预览位置 = 真位置"）。
         clearImageResizePreview();
         markAllLayoutDirty();
         clearImageSelection();
-        return true;
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
     // 行内图吃落点：插到文字流的哪里，只能由指针那一点命中出来。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
-    if (!hit.ok) return false;
-    if (!impl_->edit_session_.edit.moveImage(id, spec, hit.pos)) return false;
+    if (!hit.ok) return {};
+    if (!impl_->edit_session_.edit.moveImage(id, spec, hit.pos)) return {};
     // 块内容哈希看不见"图片换了节点号"：删了又插之后文本一模一样，损伤区间算出来是空的，
     //   增量排版于是原地不动，行盒里的图片簇还指着已经被删掉的那个节点 —— 画面上图还在
     //   老位置、选中框却在新位置。搬图是低频动作，整篇重排一次最省心。
     markAllLayoutDirty();
     clearImageSelection();
-    return true;
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
@@ -785,14 +761,6 @@ std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
     return pk::checked(pk::drop_spot::kSpec, o.str());
 }
 
-bool EditorEngine::moveImageToPtAndRender(int index, float x_pt_doc, float y_pt_doc, bool relative,
-                                          float dx_pt, float dy_pt) {
-    if (!moveImageToPt(index, x_pt_doc, y_pt_doc, relative, dx_pt, dy_pt)) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
-
 /**
  * 改版式：把菜单上的四档翻译成"锚定方式 + 环绕方式"两个字段。
  *
@@ -800,14 +768,14 @@ bool EditorEngine::moveImageToPtAndRender(int index, float x_pt_doc, float y_pt_
  *   会让图跳到段首，读者以为图丢了。做法是按当前几何反算 dx / dy（相对锚段
  *   第一行行顶与内容区左边），排完之后它落的还是原处。
  */
-bool EditorEngine::setImageLayout(int index, int layout) {
-    if (!impl_->loaded_) return false;
+EditOutcome EditorEngine::setImageLayout(int index, int layout) {
+    if (!impl_->loaded_) return {};
     for (const ImageBox& b : images()) {
         if (b.index != index) continue;
         const doc::Node* n = doc::findNode(document(), b.id);
-        if (n == nullptr) return false;
+        if (n == nullptr) return {};
         const auto* s = std::get_if<ImageSpec>(&n->payload);
-        if (s == nullptr) return false;
+        if (s == nullptr) return {};
         ImageSpec next = *s;
         // 码到 (anchor, wrap) 的对照只有一份（codes::kImageLayouts）：两边各写一张表时，
         //   漂移的表现是"选了四周型，文字却与行内时一样"，不会报错。
@@ -818,7 +786,7 @@ bool EditorEngine::setImageLayout(int index, int layout) {
                 break;
             }
         }
-        if (found == nullptr) return false;
+        if (found == nullptr) return {};
         next.anchor = static_cast<ImageAnchor>(found->anchor);
         next.wrap = static_cast<ImageWrap>(found->wrap);
         // 浮动 -> 浮动只换环绕方式，偏移一个字节都不动（图就留在原地）；
@@ -831,13 +799,14 @@ bool EditorEngine::setImageLayout(int index, int layout) {
                 next.dy_pt = dy;
             }
         }
-        if (!impl_->edit_session_.edit.setImageSpec(b.id, next)) return false;
+        if (!impl_->edit_session_.edit.setImageSpec(b.id, next)) return {};
         // 环绕方式改的是断行，而"图落在哪一页"可能整个变了：整篇重排一次，
         //   别指望块哈希算出来的损伤区间（它看得见行、看不见图的落点）。
         markAllLayoutDirty();
-        return true;
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
-    return false;
+    return {};
 }
 
 /**
@@ -891,14 +860,6 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
     const float img_flow = static_cast<float>(pr.page) * stride + pr.r_pt.y;
     *dx = pr.r_pt.x - impl_->cfg_.page.margins.left;
     *dy = img_flow - anchor_flow;
-    return true;
-}
-
-bool EditorEngine::setImageLayoutAndRender(int index, int layout) {
-    if (!setImageLayout(index, layout)) return false;
-    // 浮动与否改的是断行，必须重排。
-    relayout();
-    repaintAfterEdit();
     return true;
 }
 

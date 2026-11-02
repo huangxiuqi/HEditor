@@ -570,21 +570,8 @@ public:
      * @param dy_pt 纵向位移（磅）
      * @return true = 搬了
      */
-    bool moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool relative = false,
-                       float dx_pt = 0.0f, float dy_pt = 0.0f);
-
-    /**
-     * 搬图片 + 重排 + 呈现。
-     * @param index 图片下标
-     * @param x_pt_doc 文档横坐标（磅）
-     * @param y_pt_doc 文档纵坐标（磅）
-     * @param relative true = 这是一次拖动（浮动图改用 dx / dy）
-     * @param dx_pt 横向位移（磅）
-     * @param dy_pt 纵向位移（磅）
-     * @return true = 搬了
-     */
-    bool moveImageToPtAndRender(int index, float x_pt_doc, float y_pt_doc, bool relative = false,
-                                float dx_pt = 0.0f, float dy_pt = 0.0f);
+    EditOutcome moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool relative = false,
+                              float dx_pt = 0.0f, float dy_pt = 0.0f);
 
     /**
      * 改一张图的版式：0 行内、1 四周型、2 上下型、3 衬于文字下方、4 浮于文字上方。
@@ -596,15 +583,7 @@ public:
      * @param layout 版式档位
      * @return true = 改了（幂等时也成立）
      */
-    bool setImageLayout(int index, int layout);
-
-    /**
-     * 改版式 + 重排 + 呈现。浮动与否会改断行，所以必须重排。
-     * @param index 图片下标
-     * @param layout 版式档位
-     * @return true = 改了
-     */
-    bool setImageLayoutAndRender(int index, int layout);
+    EditOutcome setImageLayout(int index, int layout);
 
     /**
      * 选区是不是"单元格选区"。文字选区与它是两条独立的操作线，靠这个标记分开 ——
@@ -1338,11 +1317,11 @@ public:
     size_t imageBytes() const;
 
     /**
-     * 插图片 + 重排 + 呈现。
+     * 插图片。尺寸进格之前按格宽夹一次（见 clampImageToContainer）。
      * @param spec 图片记录
      * @return true = 插进去了
      */
-    bool insertImageAndRender(const ImageSpec& spec);
+    EditOutcome insertImage(const ImageSpec& spec);
 
     /**
      * 列出文档里全部图片（文档顺序）。
@@ -1384,40 +1363,33 @@ public:
      * @param index 图片下标
      * @return true = 选中了
      */
-    bool selectImage(int index);
+    EditOutcome selectImage(int index);
 
     /**
-     * 选中图片 + 呈现（拖拽框是瞬态层，必须重贴一次才看得见）。
-     * @param index 图片下标
-     * @return true = 选中了
-     */
-    bool selectImageAndRender(int index);
-
-    /**
-     * 取消图片选中 + 呈现。
+     * 取消图片选中。拖拽框在瞬态层上，所以要重贴一次才消失。
      * @return true = 之前选中着一张
      */
-    bool clearImageSelectionAndRender();
+    EditOutcome clearImageSelection();
 
     /**
-     * 改尺寸 + 重排 + 呈现。图片尺寸改的是行盒几何，整段与后续内容都要跟着动。
+     * 改尺寸。图片尺寸改的是行盒几何，整段与后续内容都要跟着动。
      * @param index 图片下标
      * @param w_pt 新宽度（磅）
      * @param h_pt 新高度（磅）
      * @param continue_run 拖拽的后续每一帧传 true；第一帧传 false
      * @return true = 改成了
      */
-    bool resizeImageAndRender(int index, float w_pt, float h_pt, bool continue_run = false);
+    EditOutcome resizeImage(int index, float w_pt, float h_pt, bool continue_run = false);
 
     /**
-     * 预览 + 呈现（只重贴瞬态层，页位图仍按缓存）。
+     * 拖动中的尺寸预览。只重贴瞬态层：页位图仍按缓存命中，不进重排。
      * @param index 图片下标
      * @param w_pt 预览宽度（磅）
      * @param h_pt 预览高度（磅）
      * @param handle 把手序号
      * @return true = 预览变了
      */
-    bool previewImageResizeAndRender(int index, float w_pt, float h_pt, int handle);
+    EditOutcome previewImageResize(int index, float w_pt, float h_pt, int handle);
 
     /**
      * 丢掉拖动预览并让版面回到文档里的位置（取消拖动时用）。
@@ -1426,7 +1398,7 @@ public:
      *   而是重排一次 —— 不重排的话图会停在松手前那一处，文档里却没有这个位移。
      * @return true = 确实有一份预览被丢掉
      */
-    bool clearImagePreviewAndRender();
+    EditOutcome clearImagePreview();
 
     /**
      * 拖动浮动图的预览：图按位移跟手，不动文档、不重排。
@@ -1440,7 +1412,7 @@ public:
      * @param dy_pt 同上，纵向
      * @return true = 预览变了（需要重画那一页）
      */
-    bool previewImageMove(int index, float dx_pt, float dy_pt);
+    EditOutcome previewImageMove(int index, float dx_pt, float dy_pt);
 
     /**
      * 一个控件的对外描述：类型、值、选项与策略。
@@ -2160,17 +2132,6 @@ private:
     bool setControlProp(int index, ControlProp prop, bool value);
 
     /**
-     * 在光标处插一张图片（行内原子）。光标摆到图片之后。
-     *
-     * 只在文档模式放行：插图是设计动作。插进去的图片落在当前段里，与文字同流，
-     * 所以断行、跨页、撤销与增量排版全部走现成那条路。
-     *
-     * @param spec 图片记录（资源 id、原始像素尺寸与显示尺寸）
-     * @return true = 插进去了
-     */
-    bool insertImage(const ImageSpec& spec);
-
-    /**
      * 把显示尺寸按落点所在的单元格限宽。
      *
      * 落在格里的图按版心宽度排会横穿整张表（宿主只知道版心，格宽是排版算出来的）。
@@ -2180,38 +2141,6 @@ private:
      * @return 可能被收窄的记录（不在格里、或本来就不超宽时原样返回）
      */
     ImageSpec clampImageToContainer(const ImageSpec& spec) const;
-
-    /**
-     * 取消图片选中。
-     */
-    void clearImageSelection();
-
-    /**
-     * 改一张图片的显示尺寸（磅）。幂等：尺寸没变时返回 true 但不产生步骤。
-     *
-     * 尺寸落成绝对长度（作者意图），按像素与 DPI 折算的 Auto 就此被钉住 ——
-     * 拖过把手之后那张图的显示尺寸不再随 DPI 变动，这是"我把它拖成这么大"的字面意思。
-     *
-     * @param index 图片下标
-     * @param size 新宽高（磅，都必须为正）
-     * @param continue_run 拖拽的后续每一帧传 true（并进上一步撤销）；第一帧传 false
-     * @return true = 改成了（或者本来就是这个尺寸）
-     */
-    bool resizeImage(int index, Size size, bool continue_run = false);
-
-    /**
-     * 拖拽改尺寸时的预览：只记"松手会变成多大"，不动文档、不重排。
-     *
-     * 拖动过程中每一帧都真改尺寸的话，每帧都要重排 + 重光栅该页 —— 放大一张图时
-     * 肉眼可见地卡，而且拖到一半看到的已经是最终画面，反而看不出框在跟手。
-     * 这里只更新瞬态层上的那个框（与选中框同一层），松手时宿主再发一次 resizeImage。
-     *
-     * @param index 图片下标
-     * @param size 预览宽高（磅，都必须为正）
-     * @param handle 正在拖的把手（0 左上顺时针）：决定框往哪个方向长
-     * @return true = 预览变了（需要重贴一格）
-     */
-    bool previewImageResize(int index, Size size, int handle);
 
     /**
      * 收起尺寸预览（松手、换选区、文档提交时都要收）。
