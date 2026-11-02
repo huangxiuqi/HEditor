@@ -49,7 +49,7 @@ std::string EditorEngine::describeCaret() const {
     os << "caret: flow=" << caret() << " 全文下标=" << impl_->edit_stats_.caret_index
        << " 全文码点=" << documentCodepoints() << "\n";
 
-    const LineBox* lb = impl_->edit_session_.caret.findLineFor(caret());
+    const LineBox* lb = impl_->caret_.findLineFor(caret());
     if (!lb) {
         os << "  找不到行盒（该段没有可排内容）\n";
         return os.str();
@@ -67,8 +67,7 @@ std::string EditorEngine::describeCaret() const {
     if (lb->clusters.size() > 12) os << " ...";
     os << "\n";
     os << "  本偏移的沿轴位置="
-       << lb->offsetAtSide(static_cast<uint32_t>(impl_->edit_session_.caret.cpAtFlow(caret())),
-                           caretSide())
+       << lb->offsetAtSide(static_cast<uint32_t>(impl_->caret_.cpAtFlow(caret())), caretSide())
        << " pt\n";
 
     Rect r{};

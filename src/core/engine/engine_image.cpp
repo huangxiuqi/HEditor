@@ -21,8 +21,8 @@
 
 #include "core/doc/api/clip_fragment.h"
 #include "core/doc/api/document.h"
-#include "core/engine/page_geometry.h"
 #include "core/engine/api/payload_schema.h"
+#include "core/engine/page_geometry.h"
 #include "core/layout/api/layout.h"
 #include "core/utils/api/hash.h"
 #include "core/utils/api/units.h"
@@ -135,13 +135,13 @@ float docToFlowY(const EngineConfig& cfg, int page_px_h, int gap_px, float y_doc
 }  // namespace
 
 EditOutcome EditorEngine::registerImage(const std::string& id, int width, int height,
-                                         const uint8_t* rgba, size_t bytes, std::string* error) {
+                                        const uint8_t* rgba, size_t bytes, std::string* error) {
     if (!impl_->images_.put(id, width, height, rgba, bytes, error)) return {};
     // 资源变了但文档没变：页场景看不出来，只有光栅签名里的资源变更计数能让页位图作废。
     //   不重光栅的话，画面上一直是上一张图（或者占位框）。
-    impl_->render_.pages.setSignature(rasterSignatureNow());
+    impl_->pages_.setSignature(rasterSignatureNow());
     // 注册与删除都可能让"待上屏的矩形"指向旧像素：签名没变时也要清一次。
-    impl_->render_.pages.clearDirty();
+    impl_->pages_.clearDirty();
     // 只重光栅，不重排：资源换了不影响断行。
     return {true, Present::Repaint, {}};
 }
@@ -151,15 +151,15 @@ EditOutcome EditorEngine::dropImage(const std::string& id) {
     // 后端按资源身份缓存了解码结果，表里删了它也不会自己消失 —— 那份缓存按 key 存，
     //   键是资源 id 的哈希，删掉资源之后就再没人能找回它。
     Bitmap::forgetImage(imageResourceKey(id));
-    impl_->render_.pages.setSignature(rasterSignatureNow());
+    impl_->pages_.setSignature(rasterSignatureNow());
     // 注册与删除都可能让"待上屏的矩形"指向旧像素：签名没变时也要清一次。
-    impl_->render_.pages.clearDirty();
+    impl_->pages_.clearDirty();
     return {true, Present::Repaint, {}};
 }
 
 EditOutcome EditorEngine::insertImage(const ImageSpec& spec) {
     if (!impl_->loaded_) return {};
-    if (!impl_->edit_session_.edit.insertImage(clampImageToContainer(spec))) return {};
+    if (!impl_->edit_.insertImage(clampImageToContainer(spec))) return {};
     relayout();
     return {true, Present::RepaintAfterEdit, {}};
 }
@@ -174,7 +174,7 @@ ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
     const LayoutCell* cell = layoutCellAt(para, nullptr);
     if (cell == nullptr || cell->col_span <= 0) return out;
     float cell_w = 0.0f;
-    for (const PlacedTable& t : impl_->layout_service_.layout.placed_tables) {
+    for (const PlacedTable& t : impl_->layout_.placed_tables) {
         const LayoutCell* hit = nullptr;
         for (const LayoutCell& c : t.cells) {
             if (c.block_count <= 0) continue;
@@ -226,7 +226,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     if (ids.empty()) return out;
 
     std::unordered_map<NodeId, std::vector<PageRect>> rects;
-    for (const LineBox& lb : impl_->layout_service_.layout.lines) {
+    for (const LineBox& lb : impl_->layout_.lines) {
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -239,7 +239,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     }
 
     // 浮动图在行盒里没有几何（它不占版面），矩形从排版的 placed_floats 取。
-    for (const PlacedFloat& pf : impl_->layout_service_.layout.placed_floats) {
+    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
         PageRect pr;
         pr.page = pf.page;
         float fx = pf.x;
@@ -283,7 +283,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
 
 EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) const {
     ImageHit hit;
-    if (!impl_->loaded_ || impl_->layout_service_.layout.lines.empty()) return hit;
+    if (!impl_->loaded_ || impl_->layout_.lines.empty()) return hit;
 
     // 文档坐标 → 页号 + 页内磅。
     const PageRef ref =
@@ -304,7 +304,7 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     int body_hit = -1;
 
     // 浮动图优先：它可能盖在文字上，而行盒里根本没有它的几何。
-    for (const PlacedFloat& pf : impl_->layout_service_.layout.placed_floats) {
+    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
         if (pf.page != page) continue;
         float fx = pf.x;
         float fy = pf.y;
@@ -329,8 +329,8 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     }
 
     // 把手先于图身：把手一半在框外，先判图身的话，贴边那几磅永远拖不动。
-    for (const int li : impl_->layout_service_.layout.linesOnPage(page)) {
-        const LineBox& lb = impl_->layout_service_.layout.lines[static_cast<size_t>(li)];
+    for (const int li : impl_->layout_.linesOnPage(page)) {
+        const LineBox& lb = impl_->layout_.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -372,7 +372,7 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
     const float bar = std::max(1.0f, kImageFramePt * density);
 
     // 浮动的图框不在行盒里，几何从 placed_floats 取；预览（拖动改尺寸 / 拖动移动）同样要跟手。
-    for (const PlacedFloat& pf : impl_->layout_service_.layout.placed_floats) {
+    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
         if (pf.page != page) continue;
         if (static_cast<NodeId>(pf.handle) != impl_->image_sel_) continue;
         float fx = pf.x;
@@ -399,8 +399,8 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
                                 centers[h * 2 + 1] * density - half, half * 2.0f, half * 2.0f});
         }
     }
-    for (const int li : impl_->layout_service_.layout.linesOnPage(page)) {
-        const LineBox& lb = impl_->layout_service_.layout.lines[static_cast<size_t>(li)];
+    for (const int li : impl_->layout_.linesOnPage(page)) {
+        const LineBox& lb = impl_->layout_.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             if (c.owner_control != impl_->image_sel_) continue;
@@ -457,7 +457,8 @@ EditOutcome EditorEngine::selectImage(int index) {
 }
 
 EditOutcome EditorEngine::clearImageSelection() {
-    if (impl_->image_sel_ == kInvalidNodeId && impl_->image_preview_.id == kInvalidNodeId) return {};
+    if (impl_->image_sel_ == kInvalidNodeId && impl_->image_preview_.id == kInvalidNodeId)
+        return {};
     impl_->image_sel_ = kInvalidNodeId;
     clearImageResizePreview();
     return {true, Present::Repaint, {}};
@@ -471,7 +472,7 @@ EditOutcome EditorEngine::resizeImage(int index, float w_pt, float h_pt, bool co
         if (b.index != index) continue;
         // 尺寸真的落地了：预览的使命结束（松手那一下正是"预览尺寸 = 真尺寸"）。
         clearImageResizePreview();
-        if (!impl_->edit_session_.edit.resizeImage(b.id, Size{w_pt, h_pt}, continue_run)) return {};
+        if (!impl_->edit_.resizeImage(b.id, Size{w_pt, h_pt}, continue_run)) return {};
         // 尺寸改的是行盒几何，整段与后续内容都要跟着动。
         relayout();
         return {true, Present::RepaintAfterEdit, {}};
@@ -507,7 +508,8 @@ bool EditorEngine::clearImageResizePreview() {
 }
 
 const std::vector<LayoutFloat>& EditorEngine::floatsForLayout() {
-    if (!impl_->image_preview_.placed || impl_->image_preview_.id == kInvalidNodeId) return impl_->floats_;
+    if (!impl_->image_preview_.placed || impl_->image_preview_.id == kInvalidNodeId)
+        return impl_->floats_;
     impl_->floats_preview_ = impl_->floats_;
     for (LayoutFloat& f : impl_->floats_preview_) {
         if (f.handle != impl_->image_preview_.id) continue;
@@ -539,7 +541,8 @@ EditOutcome EditorEngine::previewImageMove(int index, float dx_pt, float dy_pt) 
         // 行内图在文字流里：挪它必须重排（后面的字要让位），没有"只挪绘制位置"这回事。
         if (b.layout == 0) return {};
         // 幂等按磅比：拖动每帧都会调用一次，没变就不重排（省下一整趟排版与光栅）。
-        if (impl_->image_preview_.id == b.id && std::fabs(impl_->image_preview_.dx_pt - dx_pt) < 0.01f &&
+        if (impl_->image_preview_.id == b.id &&
+            std::fabs(impl_->image_preview_.dx_pt - dx_pt) < 0.01f &&
             std::fabs(impl_->image_preview_.dy_pt - dy_pt) < 0.01f) {
             return {};
         }
@@ -602,16 +605,15 @@ int EditorEngine::dragKindAt(FlowPos p, const ImageHit& ih) const {
     //   正是这一手）。
     //   para 为 -1 是"这一点没有文字落点"，那就只剩搬图那一半。
     //   整格选区不搬：搬一串格子没有语义（表结构不是"一段文字"），照常拖选。
-    if (p >= 0 && impl_->edit_session_.caret.hasSelection() && impl_->edit_session_.caret.cellBlocks().empty()) {
-        const Range sel = impl_->edit_session_.caret.selection();
+    if (p >= 0 && impl_->caret_.hasSelection() && impl_->caret_.cellBlocks().empty()) {
+        const Range sel = impl_->caret_.selection();
         // 选区只要压到表格里的块就不搬。跨格选的文字（撤销整格删除之后恢复的正是
         //   这一形态）落不到"搬家"上：搬进另一格要把表结构一起搬，搬进正文要把
         //   表格拆开 —— 两条都没有语义，命令层会拒绝，这里就不该起手。
-        for (size_t i = 0; i < impl_->projection_.blocks_full.size() &&
-                           i < impl_->projection_.block_entries.size();
+        for (size_t i = 0; i < impl_->blocks_full_.size() && i < impl_->block_entries_.size();
              ++i) {
-            if (impl_->projection_.structure.cells_index.nodeAt(static_cast<int>(i)) == nullptr) continue;
-            const BlockEntry& e = impl_->projection_.block_entries[i];
+            if (impl_->structure_.cells_index.nodeAt(static_cast<int>(i)) == nullptr) continue;
+            const BlockEntry& e = impl_->block_entries_[i];
             const FlowPos lo = e.flow;
             const FlowPos hi = lo + e.extent.span;
             if (hi > sel.begin() && lo < sel.end()) return 0;
@@ -626,16 +628,16 @@ int EditorEngine::dragKindAt(FlowPos p, const ImageHit& ih) const {
  */
 EditOutcome EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
     if (!impl_->session_.has_value()) return {};
-    if (!impl_->edit_session_.caret.hasSelection()) return {};
+    if (!impl_->caret_.hasSelection()) return {};
     // clamp：拖到页外也要能落，否则"拖着往外一推就取消"。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
     if (!hit.ok) return {};
     const FlowPos dest = hit.pos;
-    const Range sel = impl_->edit_session_.caret.selection();
+    const Range sel = impl_->caret_.selection();
     const doc::ClipCapture cap =
         doc::captureRange(impl_->session_->doc(), flowVisibility(), sel.begin(), sel.end());
     if (!cap.ok || cap.nodes.empty()) return {};
-    if (!impl_->edit_session_.edit.moveRange(cap.lo, cap.hi, dest, cap.nodes)) return {};
+    if (!impl_->edit_.moveRange(cap.lo, cap.hi, dest, cap.nodes)) return {};
     // 搬动的是内容，不是位置：整篇可能换页，重排之后再画。
     relayout();
     return {true, Present::RepaintAfterEdit, {}};
@@ -645,7 +647,7 @@ EditOutcome EditorEngine::moveSelectionToPt(float x_pt_doc, float y_pt_doc) {
  * 把一张图片搬到点上。搬完之后节点换了 id，对象选区收起来 —— 光标落在图片之后。
  */
 EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_doc, bool relative,
-                                       float dx_pt, float dy_pt) {
+                                        float dx_pt, float dy_pt) {
     if (!impl_->session_.has_value()) return {};
     NodeId id = kInvalidNodeId;
     ImageSpec spec;
@@ -674,10 +676,10 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
         bool anchored = false;
         for (const LayoutFloat& f : impl_->floats_) {
             if (f.handle != id) continue;
-            for (const LineBox& lb : impl_->layout_service_.layout.lines) {
+            for (const LineBox& lb : impl_->layout_.lines) {
                 if (lb.paragraph != f.para) continue;
-                const float stride =
-                    impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt() : impl_->cfg_.page.height_pt;
+                const float stride = impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt()
+                                                                 : impl_->cfg_.page.height_pt;
                 const float at = static_cast<float>(lb.page) * stride + lb.block_lo_pt;
                 if (!anchored || at < anchor_flow) {
                     anchor_flow = at;
@@ -694,13 +696,14 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
             next.dy_pt = spec.dy_pt + dy_pt;
         } else {
             next.dx_pt = x_pt_doc - impl_->cfg_.page.margins.left;
-            next.dy_pt = docToFlowY(impl_->cfg_, pagePxHeight(), pageGapPx(), y_pt_doc) - anchor_flow;
+            next.dy_pt =
+                docToFlowY(impl_->cfg_, pagePxHeight(), pageGapPx(), y_pt_doc) - anchor_flow;
         }
         // 存进去的偏移也要夹进版心。预览那一侧已经夹过了（排版与绘制都过同一个函数），
         //   这里不夹就会把出界的那一段存进文档 —— 下次拖动要先空走那一段图才动。
         {
-            const float stride =
-                impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt() : impl_->cfg_.page.height_pt;
+            const float stride = impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt()
+                                                             : impl_->cfg_.page.height_pt;
             const float flow = anchor_flow + next.dy_pt;
             const int pg = static_cast<int>(std::floor(flow / stride));
             float lx = impl_->cfg_.page.margins.left + next.dx_pt;
@@ -712,7 +715,7 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
             next.dx_pt = lx - impl_->cfg_.page.margins.left;
             next.dy_pt = (static_cast<float>(pg) * stride + ly) - anchor_flow;
         }
-        if (!impl_->edit_session_.edit.setImageSpec(id, next)) return {};
+        if (!impl_->edit_.setImageSpec(id, next)) return {};
         // 位置真的落地了：预览的使命结束（松手那一下正是"预览位置 = 真位置"）。
         clearImageResizePreview();
         markAllLayoutDirty();
@@ -723,7 +726,7 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
     // 行内图吃落点：插到文字流的哪里，只能由指针那一点命中出来。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, true);
     if (!hit.ok) return {};
-    if (!impl_->edit_session_.edit.moveImage(id, spec, hit.pos)) return {};
+    if (!impl_->edit_.moveImage(id, spec, hit.pos)) return {};
     // 块内容哈希看不见"图片换了节点号"：删了又插之后文本一模一样，损伤区间算出来是空的，
     //   增量排版于是原地不动，行盒里的图片簇还指着已经被删掉的那个节点 —— 画面上图还在
     //   老位置、选中框却在新位置。搬图是低频动作，整篇重排一次最省心。
@@ -738,7 +741,7 @@ std::string EditorEngine::dropSpotJson(float x_pt_doc, float y_pt_doc) const {
     if (!hit.ok) return pk::checked(pk::drop_spot::kSpec, "null");
     int page = -1;
     Rect r{};
-    if (!impl_->edit_session_.caret.caretRectFor(hit.pos, &page, &r))
+    if (!impl_->caret_.caretRectFor(hit.pos, &page, &r))
         return pk::checked(pk::drop_spot::kSpec, "null");
     std::ostringstream o;
     o.setf(std::ios::fixed);
@@ -789,7 +792,7 @@ EditOutcome EditorEngine::setImageLayout(int index, int layout) {
                 next.dy_pt = dy;
             }
         }
-        if (!impl_->edit_session_.edit.setImageSpec(b.id, next)) return {};
+        if (!impl_->edit_.setImageSpec(b.id, next)) return {};
         // 环绕方式改的是断行，而"图落在哪一页"可能整个变了：整篇重排一次，
         //   别指望块哈希算出来的损伤区间（它看得见行、看不见图的落点）。
         markAllLayoutDirty();
@@ -819,7 +822,7 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
         }
     }
     if (para < 0) {
-        for (const LineBox& lb : impl_->layout_service_.layout.lines) {
+        for (const LineBox& lb : impl_->layout_.lines) {
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 Rect r;
                 if (!imageClusterRect(lb, lb.clusters[ci], ci, &r)) continue;
@@ -833,18 +836,20 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
     if (para < 0) return false;
     // 锚段第一行：行盒按块轴自上而下，第一条属于这一段的就是它。
     const LineBox* first = nullptr;
-    for (const LineBox& lb : impl_->layout_service_.layout.lines) {
+    for (const LineBox& lb : impl_->layout_.lines) {
         if (lb.paragraph != para) continue;
         if (first == nullptr) {
             first = &lb;
             continue;
         }
         const float a = static_cast<float>(lb.page) * impl_->cfg_.page.height_pt + lb.block_lo_pt;
-        const float b0 = static_cast<float>(first->page) * impl_->cfg_.page.height_pt + first->block_lo_pt;
+        const float b0 =
+            static_cast<float>(first->page) * impl_->cfg_.page.height_pt + first->block_lo_pt;
         if (a < b0) first = &lb;
     }
     if (first == nullptr) return false;
-    const float stride = impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt() : impl_->cfg_.page.height_pt;
+    const float stride =
+        impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt() : impl_->cfg_.page.height_pt;
     const float anchor_flow = static_cast<float>(first->page) * stride + first->block_lo_pt;
     const PageRect& pr = rects.front();
     const float img_flow = static_cast<float>(pr.page) * stride + pr.r_pt.y;

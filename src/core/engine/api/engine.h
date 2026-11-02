@@ -24,14 +24,14 @@
 #include "core/doc/api/edit_mode.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
+#include "core/doc/api/range.h"
 #include "core/doc/api/serialize.h"
 #include "core/doc/api/session.h"
-#include "core/doc/api/range.h"
 #include "core/engine/api/caret.h"
 #include "core/engine/api/edit_outcome.h"
-#include "core/engine/api/rejection.h"
 #include "core/engine/api/engine_config.h"
 #include "core/engine/api/engine_stats.h"
+#include "core/engine/api/rejection.h"
 #include "core/layout/api/cell_index.h"
 #include "core/layout/api/layout.h"
 #include "core/render/api/bitmap.h"
@@ -168,7 +168,7 @@ public:
     int prewarmPageGlyphs(int page);
 
     /**
-     * 排版输入。名单覆盖全部控件时它就是 projection_.blocks_full（同一份，不拷贝）；
+     * 排版输入。名单覆盖全部控件时它就是完整的那一份（同一份，不拷贝）；
      * 只有真的筛掉了某些括号时才有另一份。
      *
      * 这是判据与审计面，不是宿主 API：块流是编译层的中间产物，字段随排版需要变。
@@ -1072,7 +1072,6 @@ public:
      */
     EditOutcome setTableColBoundary(uint64_t handle, int boundary, float dx_pt);
 
-
     /**
      * 拖一条行边界：row 是逻辑行号，dy 是磅位移。
      *
@@ -1085,7 +1084,6 @@ public:
      * @return true = 改成了
      */
     EditOutcome setTableRowBoundary(uint64_t handle, int row, float dy_pt);
-
 
     /**
      * 同样的位移实际会挪多少：被下限挡住时小于指针位移。拖动过程中画指示线用。
@@ -1880,10 +1878,6 @@ private:
      */
     TextSelection selectionPositions() const;
 
-
-
-
-
     /**
      * 反算一张图相对锚段第一行行顶与内容区左边的偏移（行内 -> 浮动时用）。
      *
@@ -2003,11 +1997,6 @@ private:
      */
     int caretSide() const;
 
-
-
-
-
-
     /**
      * 撤销栈里还有几步。宿主用它做禁用态，判据用它验"一次拖拽只留一步"。
      * @return 步数
@@ -2105,7 +2094,7 @@ private:
      * 表格结构自审：格声明的块区间是否自洽，返回不符项数（0 = 一致）。
      *
      * 为什么不并进 auditLayout：那一条比的是"增量排版与全量排版"，两边吃的是同一份
-     *   projection_.blocks 与 projection_.tables，结构本身坏了它照样全绿 —— 一格连一个块都不剩时，两边都排不出
+     *   块流与表结构，结构本身坏了它照样全绿 —— 一格连一个块都不剩时，两边都排不出
      *   那一格的行盒，逐字段比对完全一致。而"格没有块""块没有结束标记"这类损坏恰恰是表格
      *   编辑最典型的失败方式：后果是那一格连行盒都没有，光标点不进去，画面上只是少了几行字。
      *
@@ -2214,7 +2203,6 @@ private:
      * @return 判定结果（allowed 为假时带拒绝原因）
      */
     doc::EditCheck policyErase(FlowPos from, FlowPos to) const;
-
 
     /**
      * 撤销与重做共用的状态恢复序列。
@@ -2719,7 +2707,7 @@ private:
     int tablesFrom(int from) const;
 
     /**
-     * 把 layout_service_.layout 截断到第 para 段之前：丢掉 [para, ...) 的行盒、字形与切片，
+     * 把当前排版结果截断到第 para 段之前：丢掉 [para, ...) 的行盒、字形与切片，
      * 保留 [0, para) 原样，供 layoutDocumentRange 从 para 续排。
      * para <= 0 时清空整个结果。
      *
@@ -2969,7 +2957,6 @@ private:
      * 唯一的状态句柄。成员类型在头里不可见，所以每次访问多一层解引用 —— 这是隔离的代价。
      */
     std::unique_ptr<Impl> impl_;
-
 };
 
 // 序号就是协议：宿主按整数发命令，枚举一改就会静默错位。这三条把它变成编译错误。

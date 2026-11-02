@@ -22,7 +22,8 @@
 - **位置只能来自引擎**：`caret()` / `EditOutcome.caret` / `hitTestPt` 的 `pos` 加语义移动。
   测试不许自己换算（`blockFlowStart(p)+k` 有控件时算错：括号占流位置）。段号不是坐标
   （`para` 是投影下标，插表全变）。括号是可停位置，不为测试改产品语义。
-- 断结构读文档模型 / `paragraphs()`，断可见读 `tableGrid` / 页像素，不读 `projection_.*`。
+- 断结构读文档模型 / `paragraphs()`，断可见读 `tableGrid` / 页像素，不读 `blocks_` /
+  `block_entries_` / `structure_` 这类投影派生态。
 
 ## 不变量（细则见 TRAPS / docs）
 

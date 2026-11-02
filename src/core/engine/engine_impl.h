@@ -2,8 +2,8 @@
  * 引擎的实现面：宿主看不见的那一半。
  *
  * 为什么要有这一个文件：engine.h 是对外契约，只能 include 下层的 api 头；但引擎的成员是
- *   RenderService / EditSession / PageCache 这类具体类型，而 C++ 要求成员的类型定义在类
- *   定义处可见。不隔开的话，每个 include engine.h 的编译单元都要解析 12 个内部头，
+ *   PageCache / LayoutResult / EditCommand 这类具体类型，而 C++ 要求成员的类型定义在类
+ *   定义处可见。不隔开的话，每个 include engine.h 的编译单元都要解析十几个内部头，
  *   "只导出契约"就成了一句空话。
  *
  * 隔开的办法是 pimpl：engine.h 里只有一个不完整类型和一个 unique_ptr，真正的成员定义在
@@ -15,19 +15,21 @@
 
 #include "core/engine/api/engine.h"
 
+#include "core/engine/block_entry.h"
 #include "core/engine/caret.h"
 #include "core/engine/control_geometry.h"
 #include "core/engine/control_spans.h"
 #include "core/engine/document_session.h"
 #include "core/engine/edit_command.h"
-#include "core/engine/edit_session.h"
 #include "core/engine/image_store.h"
-#include "core/engine/layout_service.h"
 #include "core/engine/page_cache.h"
-#include "core/engine/projection_service.h"
+#include "core/engine/page_scene.h"
 #include "core/engine/render_input.h"
-#include "core/engine/render_service.h"
 #include "core/engine/structure_index.h"
+
+#include "core/compile/api/compile_result.h"
+#include "core/compile/api/project.h"
+#include "core/layout/api/layout.h"
 
 namespace heditor {
 
@@ -64,9 +66,9 @@ struct EditorEngine::Impl : public EditHost {
      * 页位图缓存与脏矩形账（页格、光栅签名、"哪几块像素变了"）。
      *
      * 缓存是唯一的像素存放处，脏矩形与像素分开存活：像素长期留着，脏矩形只活到宿主取走
-     * 那一刻。两者一起搬出去，是因为它们的失效条件只由"画出来是什么"决定。
+     * 那一刻。两者放在一起，是因为它们的失效条件只由"画出来是什么"决定。
      */
-    RenderService render_;
+    PageCache pages_;
 
     /**
      * 本拍光栅出来的账。字形只画进页位图，所以这几个数由
@@ -100,9 +102,39 @@ struct EditorEngine::Impl : public EditHost {
     FontLibrary fonts_;
 
     /**
-     * 投影产物：块流、块位置、表格与结构索引的所有者。
+     * 筛选后的排版输入；名单覆盖全部控件时为空，调用方用 blocks_full_。
      */
-    ProjectionService projection_;
+    std::vector<BlockSpec> blocks_;
+
+    /**
+     * 未筛选的全部块。
+     */
+    std::vector<BlockSpec> blocks_full_;
+
+    /**
+     * 每块的派生量：局部尺寸、内容起点、来源身份。与 blocks_ / blocks_full_ 同长同序。
+     */
+    std::vector<BlockEntry> block_entries_;
+
+    /**
+     * 表格结构。
+     */
+    std::vector<LayoutTable> tables_;
+
+    /**
+     * 投影槽位。
+     */
+    std::vector<doc::Slot> slots_;
+
+    /**
+     * 块历史：来源身份与样式版本，重建投影时用来复用未改动的块。
+     */
+    doc::BlockHistory block_history_;
+
+    /**
+     * 结构索引：控件、格与块的归属关系。
+     */
+    StructureIndex structure_;
 
     /**
      * 文档（唯一真相）：一份修订加一条历史。投影产物都是它的派生量，
@@ -211,9 +243,14 @@ struct EditorEngine::Impl : public EditHost {
     std::optional<doc::FlowIndex> flow_;
 
     /**
-     * 排版产物与段级整形缓存的所有者。
+     * 整篇排版结果。
      */
-    LayoutService layout_service_;
+    LayoutResult layout_;
+
+    /**
+     * 段级整形缓存。
+     */
+    ShapingCache shaping_cache_;
 
     /**
      * 需要重排的最小段下标；>= blocks().size() 表示没有脏段。
@@ -303,9 +340,19 @@ struct EditorEngine::Impl : public EditHost {
     bool render_setup_done_ = false;
 
     /**
-     * 编辑会话：光标解析、命令层与光标可见性。
+     * 光标与选区解析。
      */
-    EditSession edit_session_;
+    CaretResolver caret_;
+
+    /**
+     * 编辑命令层。
+     */
+    EditCommand edit_;
+
+    /**
+     * 光标是否可见。
+     */
+    bool caret_visible_ = true;
 
     /**
      * 本次呈现的窗口（见 windowFirstPage / windowPageCount）。

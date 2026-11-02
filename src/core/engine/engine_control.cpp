@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "core/doc/api/document.h"
-#include "core/engine/control_spans.h"
 #include "core/engine/api/engine.h"
+#include "core/engine/control_spans.h"
 #include "core/engine/engine_impl.h"
 
 namespace heditor {
@@ -75,7 +75,7 @@ std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
 
 EditOutcome EditorEngine::setControlSpec(int index, const ControlPatch& patch) {
     if (!impl_->loaded_) return {};
-    if (!impl_->edit_session_.edit.setControlSpec(index, patch)) return {};
+    if (!impl_->edit_.setControlSpec(index, patch)) return {};
     // 选项表变短会让内容变短，整段与后续内容都要跟着动。
     relayout();
     return {true, Present::RepaintAfterEdit, {}};
@@ -83,7 +83,7 @@ EditOutcome EditorEngine::setControlSpec(int index, const ControlPatch& patch) {
 
 EditOutcome EditorEngine::setControlValue(int index, const ControlValue& value) {
     if (!impl_->loaded_) return {};
-    if (!impl_->edit_session_.edit.setControlValue(index, value)) return {};
+    if (!impl_->edit_.setControlValue(index, value)) return {};
     // 值与显示内容同一次提交：内容长度可能变，重排之后再画。
     relayout();
     return {true, Present::RepaintAfterEdit, {}};
@@ -91,7 +91,7 @@ EditOutcome EditorEngine::setControlValue(int index, const ControlValue& value) 
 
 EditOutcome EditorEngine::toggleControl(int index, int option) {
     if (!impl_->loaded_) return {};
-    if (!impl_->edit_session_.edit.toggleControl(index, option)) return {};
+    if (!impl_->edit_.toggleControl(index, option)) return {};
     relayout();
     return {true, Present::RepaintAfterEdit, {}};
 }
@@ -107,10 +107,11 @@ int EditorEngine::controlOptionAtPos(FlowPos f) const {
     if (!impl_->loaded_ || f < 0) return -1;
     if (!impl_->flow_.has_value()) return -1;
     const std::optional<ControlSpanHit> hit = resolveInnermostControl(
-        &impl_->projection_.structure.controls, *impl_->flow_, impl_->control_node_ids_, f);
+        &impl_->structure_.controls, *impl_->flow_, impl_->control_node_ids_, f);
     if (!hit.has_value()) return -1;
     const int index = hit->control;
-    const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
+    const doc::Node* n =
+        doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
     const ControlSpec* spec = specOf(n);
     if (spec == nullptr) return -1;
     std::vector<std::pair<int, int>> spans;
