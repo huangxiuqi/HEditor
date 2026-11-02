@@ -87,6 +87,19 @@ void EditorEngine::repaint() {
     presentInternal(first, count);
 }
 
+void EditorEngine::applyPresent(Present present) {
+    switch (present) {
+        case Present::None:
+            return;
+        case Present::Repaint:
+            repaint();
+            return;
+        case Present::RepaintAfterEdit:
+            repaintAfterEdit();
+            return;
+    }
+}
+
 void EditorEngine::setViewportAnchor(int first_page, int page_count) {
     impl_->vp_first_page_ = first_page;
     impl_->vp_count_ = page_count;

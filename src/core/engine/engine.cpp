@@ -448,29 +448,37 @@ ClipCopy EditorEngine::copySelection() const {
     return out;
 }
 
-std::string EditorEngine::pasteFragment(const std::string& text) {
-    if (!impl_->session_) return "没有装载文档";
+EditOutcome EditorEngine::pasteFragment(const std::string& text) {
+    if (!impl_->session_) return {false, Present::None, "没有装载文档"};
     const doc::ClipReadResult r = doc::readFragment(text, fontReadOptions());
-    if (!r.ok) return r.error;
-    if (!impl_->edit_session_.edit.pasteNodes(r.nodes)) return "粘贴失败：落点不接受这段内容";
-    return std::string();
+    if (!r.ok) return {false, Present::None, r.error};
+    if (!impl_->edit_session_.edit.pasteNodes(r.nodes))
+        return {false, Present::None, "粘贴失败：落点不接受这段内容"};
+    // 落点是按内容重算的：整篇可能换页，所以重排，不能只画。
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-std::string EditorEngine::pastePlainText(const std::string& utf8) {
-    if (!impl_->session_) return "没有装载文档";
+EditOutcome EditorEngine::pastePlainText(const std::string& utf8) {
+    if (!impl_->session_) return {false, Present::None, "没有装载文档"};
     const std::vector<NodeSpec> nodes = nodesFromPlainText(utf8);
-    if (nodes.empty()) return "没有可粘贴的文本";
-    if (!impl_->edit_session_.edit.pasteNodes(nodes)) return "粘贴失败：落点不接受这段内容";
-    return std::string();
+    if (nodes.empty()) return {false, Present::None, "没有可粘贴的文本"};
+    if (!impl_->edit_session_.edit.pasteNodes(nodes))
+        return {false, Present::None, "粘贴失败：落点不接受这段内容"};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::deleteSelection() {
+EditOutcome EditorEngine::deleteSelection() {
     // 选中的图片优先：剪切的后一半要走同一条路（复制认了它，删除也得认）。
     if (impl_->image_sel_ != kInvalidNodeId && impl_->edit_session_.edit.eraseAtom(impl_->image_sel_)) {
         clearImageSelection();
-        return true;
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
-    return impl_->edit_session_.edit.deleteSelection();
+    if (!impl_->edit_session_.edit.deleteSelection()) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 /**
@@ -509,37 +517,19 @@ bool EditorEngine::rememberPageMetrics(Size size, const PageMargins& margins) {
     return impl_->edit_session_.edit.setSectionPaper(paper, sm);
 }
 
-std::string EditorEngine::pasteFragmentAndRender(const std::string& text) {
-    const std::string err = pasteFragment(text);
-    if (!err.empty()) return err;
-    relayout();
-    repaintAfterEdit();
-    return std::string();
-}
-
-std::string EditorEngine::pastePlainTextAndRender(const std::string& utf8) {
-    const std::string err = pastePlainText(utf8);
-    if (!err.empty()) return err;
-    relayout();
-    repaintAfterEdit();
-    return std::string();
-}
-
-bool EditorEngine::applyCharFormatAndRender(const CharFormat& patch) {
-    if (!impl_->session_) return false;
+EditOutcome EditorEngine::applyCharFormat(const CharFormat& patch) {
+    if (!impl_->session_) return {};
     // 幂等：格式没变时命令层不提交，这里也不要重排 —— 撤销栈与画面都该一动不动。
-    if (!impl_->edit_session_.edit.applyCharFormat(patch)) return false;
+    if (!impl_->edit_session_.edit.applyCharFormat(patch)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::applyParaFormatAndRender(const ParaFormatPatch& patch) {
-    if (!impl_->session_) return false;
-    if (!impl_->edit_session_.edit.applyParaFormat(patch)) return false;
+EditOutcome EditorEngine::applyParaFormat(const ParaFormatPatch& patch) {
+    if (!impl_->session_) return {};
+    if (!impl_->edit_session_.edit.applyParaFormat(patch)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 std::string EditorEngine::charFormatAtJson(bool effective) const {
@@ -677,13 +667,6 @@ std::string EditorEngine::paraFormatAtJson() const {
         j["sa"] = static_cast<double>(emuToPt(p.space_after->abs_emu));
     if (p.page_break_before) j["pbb"] = *p.page_break_before;
     return j.dump();
-}
-
-bool EditorEngine::deleteSelectionAndRender() {
-    if (!deleteSelection()) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
 }
 
 const doc::Doc& EditorEngine::document() const {
@@ -953,25 +936,19 @@ bool EditorEngine::restoreFromSession(bool redo) {
     return true;
 }
 
-bool EditorEngine::undo() { return restoreFromSession(false); }
-
-bool EditorEngine::redo() { return restoreFromSession(true); }
-
-bool EditorEngine::undoAndRender() {
-    if (!undo()) return false;
+EditOutcome EditorEngine::undo() {
+    if (!restoreFromSession(false)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
+}
+
+EditOutcome EditorEngine::redo() {
+    if (!restoreFromSession(true)) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 int EditorEngine::undoDepth() const { return impl_->session_ ? impl_->session_->undoDepth() : 0; }
-
-bool EditorEngine::redoAndRender() {
-    if (!redo()) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
 
 size_t EditorEngine::frameBytes() const {
     // 尺寸是算出来的，不是"拼出来之后数一数"。这一条是给 statsJson 用的：它每一份状态
@@ -1502,83 +1479,58 @@ bool EditorEngine::moveCaretVertical(int dir, bool extend) {
 
 void EditorEngine::showCaret(bool on) { impl_->edit_session_.caret_visible = on; }
 
-bool EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
-    if (!impl_->edit_session_.edit.insertTextAtFlow(flow, utf8)) return false;
+EditOutcome EditorEngine::insertTextAtFlow(FlowPos flow, const std::string& utf8) {
+    if (!impl_->edit_session_.edit.insertTextAtFlow(flow, utf8)) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::typeTextUtf8(const std::string& utf8) {
-    return impl_->edit_session_.edit.typeTextUtf8(utf8);
+EditOutcome EditorEngine::typeTextUtf8(const std::string& utf8) {
+    if (!impl_->edit_session_.edit.typeTextUtf8(utf8)) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::backspace() {
+EditOutcome EditorEngine::backspace() {
     // 选中的图片就是这一下的目标：点图片不落光标，所以"顺着光标删左边那一格"删的是
     //   别的正文。选中的东西是明确的编辑对象，删除先认它。
     if (impl_->image_sel_ != kInvalidNodeId && impl_->edit_session_.edit.eraseAtom(impl_->image_sel_)) {
         clearImageSelection();
-        return true;
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
-    return impl_->edit_session_.edit.backspace();
+    if (!impl_->edit_session_.edit.backspace()) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::deleteForward() {
+EditOutcome EditorEngine::deleteForward() {
     if (impl_->image_sel_ != kInvalidNodeId && impl_->edit_session_.edit.eraseAtom(impl_->image_sel_)) {
         clearImageSelection();
-        return true;
+        relayout();
+        return {true, Present::RepaintAfterEdit, {}};
     }
-    return impl_->edit_session_.edit.deleteForward();
-}
-
-bool EditorEngine::splitParagraph() { return impl_->edit_session_.edit.splitParagraph(); }
-
-bool EditorEngine::mergeWithPreviousParagraph() {
-    return impl_->edit_session_.edit.mergeWithPreviousParagraph();
-}
-
-bool EditorEngine::mergeWithNextParagraph() { return impl_->edit_session_.edit.mergeWithNextParagraph(); }
-
-bool EditorEngine::typeTextAndRender(const std::string& utf8) {
-    if (!typeTextUtf8(utf8)) return false;
+    if (!impl_->edit_session_.edit.deleteForward()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::backspaceAndRender() {
-    if (!backspace()) return false;
+EditOutcome EditorEngine::splitParagraph() {
+    if (!impl_->edit_session_.edit.splitParagraph()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::deleteForwardAndRender() {
-    if (!deleteForward()) return false;
+EditOutcome EditorEngine::mergeWithPreviousParagraph() {
+    if (!impl_->edit_session_.edit.mergeWithPreviousParagraph()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::splitParagraphAndRender() {
-    if (!splitParagraph()) return false;
+EditOutcome EditorEngine::mergeWithNextParagraph() {
+    if (!impl_->edit_session_.edit.mergeWithNextParagraph()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::mergeWithPreviousParagraphAndRender() {
-    if (!mergeWithPreviousParagraph()) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
-}
-
-bool EditorEngine::mergeWithNextParagraphAndRender() {
-    if (!mergeWithNextParagraph()) return false;
-    relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 /**
@@ -1703,22 +1655,16 @@ bool EditorEngine::focusControl(bool forward) {
     return placeCaretAtFlow(target);
 }
 
-bool EditorEngine::indent() { return impl_->edit_session_.edit.indent(); }
-
-bool EditorEngine::outdent() { return impl_->edit_session_.edit.outdent(); }
-
-bool EditorEngine::indentAndRender() {
-    if (!indent()) return false;
+EditOutcome EditorEngine::indent() {
+    if (!impl_->edit_session_.edit.indent()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
-bool EditorEngine::outdentAndRender() {
-    if (!outdent()) return false;
+EditOutcome EditorEngine::outdent() {
+    if (!impl_->edit_session_.edit.outdent()) return {};
     relayout();
-    repaintAfterEdit();
-    return true;
+    return {true, Present::RepaintAfterEdit, {}};
 }
 
 bool EditorEngine::focusControlAndRender(bool forward) {

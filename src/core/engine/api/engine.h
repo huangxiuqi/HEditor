@@ -4,7 +4,7 @@
  * 这一层就是"平台边界"：跨边界流的是大块位图（pagePixels() 逐页的 RGBA）与度量数字
  * （EngineStats / EditStats），而不是几千条绘制指令 —— 循环留在引擎内
  * （Figma 那条纪律的最小可用形态）。
- * 编辑入口成对出现：xxx 只改状态，xxxAndRender 连呈现一起收尾。宿主一次调用就拿到新的一屏。
+ * 编辑入口只改状态：返回 EditOutcome（改了没有、画面怎么收尾），呈现由调用方按它执行一次。
  * 坐标一律是"段 + 码点偏移"，不暴露任何内部指针。
  */
 #pragma once
@@ -28,6 +28,7 @@
 #include "core/doc/api/session.h"
 #include "core/doc/api/range.h"
 #include "core/engine/api/caret.h"
+#include "core/engine/api/edit_outcome.h"
 #include "core/engine/api/rejection.h"
 #include "core/engine/api/engine_config.h"
 #include "core/engine/api/engine_stats.h"
@@ -270,9 +271,9 @@ public:
      * 片段读坏了、或者落点不接受这些内容，都返回原因而不是"粘了一半"。
      *
      * @param text 片段 JSON 文本（来自 copySelection 或另一个实例的剪贴板）
-     * @return 空串 = 成功；否则是给人看的原因
+     * @return 改了没有、画面怎么收尾，以及失败原因
      */
-    std::string pasteFragment(const std::string& text);
+    EditOutcome pasteFragment(const std::string& text);
 
     /**
      * 粘贴纯文本：按 CRLF / CR / LF 切成段落，每段一个文本节点，段落之间插段落标记。
@@ -281,43 +282,65 @@ public:
      * 与输入沿用邻居格式同一条约定。
      *
      * @param utf8 纯文本
-     * @return 空串 = 成功；否则是给人看的原因
+     * @return 改了没有、画面怎么收尾，以及失败原因
      */
-    std::string pastePlainText(const std::string& utf8);
+    EditOutcome pastePlainText(const std::string& utf8);
 
     /**
-     * 粘贴片段并收尾（重排 + 呈现）。与别的编辑入口同一口径：宿主一次调用就完事。
-     * @param text 片段 JSON 文本
-     * @return 空串 = 成功；否则是给人看的原因
-     */
-    std::string pasteFragmentAndRender(const std::string& text);
-
-    /**
-     * 粘贴纯文本并收尾。
-     * @param utf8 纯文本
-     * @return 空串 = 成功；否则是给人看的原因
-     */
-    std::string pastePlainTextAndRender(const std::string& utf8);
-
-    /**
-     * 删除选区并收尾。
+     * 删除选区。
      * @return true = 删掉了
      */
-    bool deleteSelectionAndRender();
+    EditOutcome deleteSelection();
 
     /**
-     * 对选区应用字符格式并收尾。
+     * 对选区应用字符格式。
      * @param patch 只含要改的字段
      * @return true = 至少有一个文本节点的标记变了
      */
-    bool applyCharFormatAndRender(const CharFormat& patch);
+    EditOutcome applyCharFormat(const CharFormat& patch);
 
     /**
-     * 对选区覆盖的段落应用段落格式并收尾。
+     * 对选区覆盖的段落应用段落格式。
      * @param patch 只含要改的字段
      * @return true = 至少有一枚段落标记变了
      */
-    bool applyParaFormatAndRender(const ParaFormatPatch& patch);
+    EditOutcome applyParaFormat(const ParaFormatPatch& patch);
+
+    /**
+     * 在光标处插字 / 删字（删除按簇，不是按码点）。
+     *
+     * @param utf8 要插入的文本
+     * @return true = 插进去了
+     */
+    EditOutcome typeTextUtf8(const std::string& utf8);
+
+    /**
+     * 退格：删光标左边一个字簇。段首时并进前一段。
+     *
+     * @return true = 删了
+     */
+    EditOutcome backspace();
+
+    /**
+     * 前删：删光标右边一个字簇。段末时并进下一段。
+     *
+     * @return true = 删了
+     */
+    EditOutcome deleteForward();
+
+    /**
+     * 撤销一步：把上一份修订拿回来（不是反向应用逆操作）。
+     *
+     * @return true = 撤了一步
+     */
+    EditOutcome undo();
+
+    /**
+     * 重做一步：把被撤销的那份修订拿回来。
+     *
+     * @return true = 重做了一步
+     */
+    EditOutcome redo();
 
     /**
      * 光标处的字符标记（工具栏回显），JSON 文本。
@@ -347,6 +370,16 @@ public:
      * 全量：保证窗口内每页的内容新鲜，再按当前窗口导出像素。
      */
     void repaint();
+
+    /**
+     * 按命令交代的方式收尾一次。
+     *
+     * 命令只改状态，画面由这一下统一完成 —— 适配层与判据都走它，收尾方式只有一份。
+     *   它只画不排：排版是命令自己的事（页宽、行距变过之后必须重排，而重排要不要做
+     *   只有命令知道）。
+     * @param present 命令给出的呈现方式
+     */
+    void applyPresent(Present present);
 
     /**
      * 视口锚点：这一拍只保证 [first_page, first_page+page_count) 这几页是新鲜的。
@@ -661,7 +694,7 @@ public:
      * @param utf8 要插入的文本
      * @return true = 插进去了
      */
-    bool insertTextAtFlow(FlowPos flow, const std::string& utf8);
+    EditOutcome insertTextAtFlow(FlowPos flow, const std::string& utf8);
 
     /**
      * 跨段编辑。
@@ -672,67 +705,21 @@ public:
      *
      * @return true = 拆了
      */
-    bool splitParagraph();
+    EditOutcome splitParagraph();
 
     /**
      * 把这一段并进前一段（段首退格的延伸）。
      *
      * @return true = 并了
      */
-    bool mergeWithPreviousParagraph();
+    EditOutcome mergeWithPreviousParagraph();
 
     /**
      * 把下一段并进这一段（段末 Delete 的延伸）。
      *
      * @return true = 并了
      */
-    bool mergeWithNextParagraph();
-
-    /**
-     * 编辑 + 重排 + 呈现的组合入口
-     * 为什么要把三步合成一次调用：这三步之间没有任何需要宿主参与的信息。
-     * 让宿主分别调三次，就是三次跨界 + 三次对象封送 —— 那才是 WASM 的减速带。
-     * 组合在 C++ 里，宿主一次调用拿到"有没有变"和一组统计。
-     *
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool typeTextAndRender(const std::string& utf8);
-
-    /**
-     * 退格 + 重排 + 呈现。
-     *
-     * @return true = 删了
-     */
-    bool backspaceAndRender();
-
-    /**
-     * 前删 + 重排 + 呈现。
-     *
-     * @return true = 删了
-     */
-    bool deleteForwardAndRender();
-
-    /**
-     * 分段 + 重排 + 呈现。
-     *
-     * @return true = 拆了
-     */
-    bool splitParagraphAndRender();
-
-    /**
-     * 并进前一段 + 重排 + 呈现。
-     *
-     * @return true = 并了
-     */
-    bool mergeWithPreviousParagraphAndRender();
-
-    /**
-     * 并进下一段 + 重排 + 呈现。
-     *
-     * @return true = 并了
-     */
-    bool mergeWithNextParagraphAndRender();
+    EditOutcome mergeWithNextParagraph();
 
     /**
      * 按簇移动 + 收尾重绘。
@@ -943,20 +930,6 @@ public:
      * @return true = 能重做
      */
     bool canRedo() const;
-
-    /**
-     * 撤销 + 重排 + 呈现。
-     *
-     * @return true = 撤了一步
-     */
-    bool undoAndRender();
-
-    /**
-     * 重做 + 重排 + 呈现。
-     *
-     * @return true = 重做了一步
-     */
-    bool redoAndRender();
 
     /**
      * 文档坐标（磅）落在哪个控件上（取最内层）。-1 = 没有。
@@ -1753,14 +1726,14 @@ public:
      *
      * @return true = 插了
      */
-    bool indentAndRender();
+    EditOutcome indent();
 
     /**
-     * 反缩进 + 重排 + 呈现。
+     * 反缩进。
      *
      * @return true = 删了
      */
-    bool outdentAndRender();
+    EditOutcome outdent();
 
     /**
      * 诊断：把模式、控件树、每个控件的区间与矩形块数摊平。
@@ -1960,9 +1933,9 @@ private:
 
     // 内部面：宿主调不到的命令与读口。
     //
-    // 公开段只剩宿主门面：wasm 导出包装真正调到的那些。这里的方法由 *AndRender 包装、
-    // 其他成员或 EditHost 回调调用 —— 放进公开段时，判据可以绕过"重排 + 呈现"只测半截
-    // 命令，于是"编辑之后页面没更新"这类问题没有任何判据照得住。现在它们编译期就不可达。
+    // 公开段只剩宿主门面：wasm 导出包装真正调到的那些。这里的方法由公开命令、其他成员
+    // 或 EditHost 回调调用 —— 放进公开段就多一个绕过重排的入口，\"页面没更新\"这类问题
+    // 便没有任何判据照得住。
 
     /**
      * 持有中的文档。引擎只认这一条装载入口，所以它一直有效（未装载时是一份空修订）。
@@ -1970,12 +1943,6 @@ private:
      * @return 持有中的修订（未装载时是一份空修订）
      */
     const doc::Doc& document() const;
-
-    /**
-     * 删掉当前选区（剪切的后一半，也是"选中之后按 Del"的那一条）。
-     * @return true = 删掉了
-     */
-    bool deleteSelection();
 
     /**
      * 落点处实际生效的字符格式（字形真正用的那一份），JSON 文本。
@@ -2243,42 +2210,6 @@ private:
      * @return true = 位置变了
      */
     bool moveCaretToDocEnd(bool extend = false);
-
-    /**
-     * 在光标处插字 / 删字（删除按簇，不是按码点）
-     *
-     * @param utf8 要插入的文本
-     * @return true = 插进去了
-     */
-    bool typeTextUtf8(const std::string& utf8);
-
-    /**
-     * 退格：删光标左边一个字簇。段首时并进前一段。
-     *
-     * @return true = 删了
-     */
-    bool backspace();
-
-    /**
-     * 前删：删光标右边一个字簇。段末时并进下一段。
-     *
-     * @return true = 删了
-     */
-    bool deleteForward();
-
-    /**
-     * 撤销一步：把上一份修订拿回来（不是反向应用逆操作）。
-     *
-     * @return true = 撤了一步
-     */
-    bool undo();
-
-    /**
-     * 重做一步：把被撤销的那份修订拿回来。
-     *
-     * @return true = 重做了一步
-     */
-    bool redo();
 
     /**
      * 撤销栈里还有几步。宿主用它做禁用态，判据用它验"一次拖拽只留一步"。
@@ -2555,20 +2486,6 @@ private:
      * @return 不符项数（0 = 一致；没装载过时为 0）
      */
     int auditCompile() const;
-
-    /**
-     * 在光标处插入 tab_spaces 个空格（缩进）。
-     *
-     * @return true = 插了
-     */
-    bool indent();
-
-    /**
-     * 删掉光标前最多 tab_spaces 个连续空格（反缩进）。
-     *
-     * @return true = 删了
-     */
-    bool outdent();
 
     /**
      * 几何：同一份行盒几何的正反查

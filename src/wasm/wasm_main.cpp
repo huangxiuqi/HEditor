@@ -37,6 +37,19 @@ EditorEngine g_engine;
 int g_cjk_font = 0;
 
 /**
+ * 命令之后统一收尾：按它交代的方式画一次，把"改了没有"交回去。
+ *
+ * 引擎只改状态，画面归这里 —— 适配层是唯一执行 present 的地方，所以"命令自己画一次、
+ *   宿主再画一次"不可能发生。跨边界只传布尔：呈现方式不出去，宿主不需要知道。
+ * @param oc 命令的结果
+ * @return 有没有改动
+ */
+bool finish(EditOutcome oc) {
+    g_engine.applyPresent(oc.present);
+    return oc.changed;
+}
+
+/**
  * 改一项配置再推回引擎。
  *
  * 配置只有引擎那一份：宿主不记影子，读-改-写拿到的永远是夹取之后的现状 ——
@@ -439,24 +452,23 @@ std::string benchRelayoutPaint(int runs) {
  * 光标矩形随每次编辑一起返回（见 editStatsJson），因为宿主每次都要用它。
  * 让宿主"改一次、问一次"就是两次跨界，而这两次之间有依赖。
  */
-bool typeText(const std::string& utf8) { return g_engine.typeTextAndRender(utf8); }
+bool typeText(const std::string& utf8) { return finish(g_engine.typeTextUtf8(utf8)); }
 
 /**
- * 在指定流位置插入一段文本（模板填充）。与 typeText 一样自带重排与重绘，
- *   所以命令表里它的呈现归属是 'self'。
+ * 在指定流位置插入一段文本（模板填充）。与 typeText 同一条路：命令改状态，收尾交给 finish。
  */
 bool insertTextAtFlow(int flow, const std::string& utf8) {
-    return g_engine.insertTextAtFlow(static_cast<FlowPos>(flow), utf8);
+    return finish(g_engine.insertTextAtFlow(static_cast<FlowPos>(flow), utf8));
 }
-bool backspaceText() { return g_engine.backspaceAndRender(); }
-bool deleteForwardText() { return g_engine.deleteForwardAndRender(); }
+bool backspaceText() { return finish(g_engine.backspace()); }
+bool deleteForwardText() { return finish(g_engine.deleteForward()); }
 /**
  * 跨段编辑：段首退格 / 段末 Delete 已经自动走合并（见 engine.cpp 的 backspace/deleteForward），
  * 这三个是显式入口（回车分段、以及从任一方向合并）。
  */
-bool splitParagraph() { return g_engine.splitParagraphAndRender(); }
-bool mergeWithPreviousParagraph() { return g_engine.mergeWithPreviousParagraphAndRender(); }
-bool mergeWithNextParagraph() { return g_engine.mergeWithNextParagraphAndRender(); }
+bool splitParagraph() { return finish(g_engine.splitParagraph()); }
+bool mergeWithPreviousParagraph() { return finish(g_engine.mergeWithPreviousParagraph()); }
+bool mergeWithNextParagraph() { return finish(g_engine.mergeWithNextParagraph()); }
 bool moveCaret(int dcp, bool extend) { return g_engine.moveCaretAndRender(dcp, extend); }
 bool caretToLineStart(bool extend) { return g_engine.moveCaretToLineStartAndRender(extend); }
 bool caretToLineEnd(bool extend) { return g_engine.moveCaretToLineEndAndRender(extend); }
@@ -554,12 +566,12 @@ void present() { g_engine.repaint(); }
 
 /**
  * 撤销 / 重做一条事务（栈里没有可撤销的条目时返回 false）。
- * 走 AndRender 版 —— 与其它编辑入口同一口径，宿主一次调用就收尾。
+ * 与其它编辑入口同一口径：命令改状态，收尾交给 finish。
  * web 宿主的默认键位是 Ctrl/Cmd+Z 撤、Ctrl+Y 与 Ctrl+Shift+Z 重做（在 app.js 的
  *   onKeyDown 里）；这里这一层是给探针与自动化用的同一件事，不必造键盘事件。
  */
-bool undoEdit() { return g_engine.undoAndRender(); }
-bool redoEdit() { return g_engine.redoAndRender(); }
+bool undoEdit() { return finish(g_engine.undo()); }
+bool redoEdit() { return finish(g_engine.redo()); }
 
 /**
  * 引擎实时的光标流位置（直读，不经过编辑统计）。
@@ -1236,10 +1248,10 @@ std::string auditCall(std::string name, int arg) {
 
 /**
  * Tab / Shift+Tab = 缩进 / 反缩进（不是跳字段）。
- * 走 *AndRender：入口改状态就必须自己收尾，理由见 engine.cpp 里那段说明。
+ * 与其它编辑入口同一口径：命令改状态，收尾交给 finish。
  */
-bool indentText() { return g_engine.indentAndRender(); }
-bool outdentText() { return g_engine.outdentAndRender(); }
+bool indentText() { return finish(g_engine.indent()); }
+bool outdentText() { return finish(g_engine.outdent()); }
 int controlAtPoint(float x_pt, float y_pt) { return g_engine.controlAtPt(x_pt, y_pt); }
 std::string describeControls() { return g_engine.describeControls(); }
 
@@ -1544,13 +1556,19 @@ std::string copySelection() {
  * 片段是从剪贴板读回来的字符串，这一层不解释它 —— 解析、校验、建节点全在引擎里，
  *   host 只搬字节。这样"能粘成什么样"只有一个真相。
  */
-std::string pasteFragment(const std::string& text) { return g_engine.pasteFragmentAndRender(text); }
+std::string pasteFragment(const std::string& text) {
+    const EditOutcome oc = g_engine.pasteFragment(text);
+    g_engine.applyPresent(oc.present);
+    return oc.error;
+}
 
 /**
  * 粘贴纯文本：从别的应用粘过来的文字走这条（按行拆段）。
  */
 std::string pastePlainText(const std::string& text) {
-    return g_engine.pastePlainTextAndRender(text);
+    const EditOutcome oc = g_engine.pastePlainText(text);
+    g_engine.applyPresent(oc.present);
+    return oc.error;
 }
 
 /**
@@ -1628,7 +1646,9 @@ std::string applyCharFormat(const std::string& text) {
     CharFormat patch;
     std::string why = parseCharPatch(text, &patch);
     if (!why.empty()) return why;
-    if (!g_engine.applyCharFormatAndRender(patch)) return "noop";
+    const EditOutcome oc = g_engine.applyCharFormat(patch);
+    g_engine.applyPresent(oc.present);
+    if (!oc.changed) return "noop";
     return std::string();
 }
 
@@ -1654,14 +1674,16 @@ std::string applyParaFormat(const std::string& text) {
     ParaFormatPatch patch;
     std::string why = parseParaPatch(text, &patch);
     if (!why.empty()) return why;
-    if (!g_engine.applyParaFormatAndRender(patch)) return "noop";
+    const EditOutcome oc = g_engine.applyParaFormat(patch);
+    g_engine.applyPresent(oc.present);
+    if (!oc.changed) return "noop";
     return std::string();
 }
 
 /**
  * 删掉选区（剪切的后一半）。没有选区时返回 false。
  */
-bool deleteSelectionCommand() { return g_engine.deleteSelectionAndRender(); }
+bool deleteSelectionCommand() { return finish(g_engine.deleteSelection()); }
 
 /**
  * 编辑统计。这几个数字是档 1 的验收依据：
