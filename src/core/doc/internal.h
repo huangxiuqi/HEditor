@@ -1,5 +1,5 @@
 /**
- * 修订模块的内部工具：路径复制、定位、孩子表改写。
+ * 修订模块的内部工具：路径复制与孩子表改写。
  *
  * 只给本模块的另一个编译单元（步骤层）用。放在一个自有头里而不是各自复制：这些工具定义
  * "改一处等于换一条路径"的唯一做法，复制一份就会长出第二条构造路径，哈希迟早对不上。
@@ -33,13 +33,6 @@ Ref withChildren(const Ref& node, std::vector<Ref> children);
 Ref replaceNode(const Ref& node, NodeId target, const Ref& replacement, bool* found);
 
 /**
- * 一个节点在流里贡献多少个可寻址码点。段落标记与控件边界都不占码点。
- * @param n 节点
- * @return 这棵子树占几个流位置
- */
-int flowLen(const Ref& n);
-
-/**
  * 一个文本节点占几个流位置（码点数）。非文本节点按 0 计。
  *
  * 流索引与步骤应用两处都要它，而两处都在 doc 层里 —— 所以只留这一份。
@@ -54,57 +47,6 @@ int textLenOf(const Node& n);
  * @return true = 块级容器（表格 / 行 / 格 / 节）
  */
 bool isBlockContainer(NodeKind kind);
-
-/**
- * 段落内容在流里的落点。InRun 落在某个 run 内部；BeforeChild 落在两项之间
- * （段首、控件之前、段末标记之前）。容器内部不是另一种落点，只是 path 更长。
- */
-enum class SiteKind : uint8_t { InRun, BeforeChild };
-
-/**
- * (段号, 段内码点) 落在哪儿。
- *
- * path 既是递归栈也是结果：到"落点所在那一层孩子表"的下标链，空表示根的孩子表。
- * 位置可能有两种落法（上一段末尾与下一段开头是同一处边界），这里取靠前的那一个：
- * 两种落法对文本结果等价，但必须定死一种，否则同一份编辑会产出两棵不同的树。
- */
-struct Site {
-    /**
-     * 落在 run 内，还是在某一层孩子表之前。
-     */
-    SiteKind kind = SiteKind::BeforeChild;
-
-    /**
-     * 孩子表里的下标（BeforeChild 时有效）。
-     */
-    int child = -1;
-
-    /**
-     * run 内的码点偏移（InRun 时有效）。
-     */
-    int off = 0;
-};
-
-/**
- * 把 (段号, 段内码点) 落成"哪一层孩子表的哪个位置"。
- * @param kids 孩子表（从根那一层开始）
- * @param para 段号
- * @param cp 段内码点位置
- * @param path 写回落点路径
- * @param out 写回落法
- * @return true = 落得进去
- */
-bool locate(const Children& kids, int para, int cp, std::vector<int>* path, Site* out);
-
-/**
- * 第 para 段的结束标记落在哪一层：path 指到那一层，*at 是它在该层孩子表里的下标。
- * @param kids 孩子表
- * @param para 段号
- * @param path 写回落点路径
- * @param at 写回标记在孩子表里的下标
- * @return 结束标记节点；这一段还没结束标记时为 nullptr
- */
-bool markOf(const Children& kids, int para, std::vector<int>* path, int* at);
 
 /**
  * 按路径取到某一层的孩子表。路径越界时返回 nullptr。

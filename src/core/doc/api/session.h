@@ -22,67 +22,6 @@
 
 namespace heditor::doc {
 /**
- * 一步已经算好的编辑：与 doc 的原语一一对应，不带任何落点判断。
- *
- * 它刻意不是"命令"：命令层的输入是光标与选区，要决定删哪几个字、插在哪个 run；
- * 这里收到的是决定之后的结果（第几段第几个码点）。两者的分界就是"要不要看策略"——
- * 策略还在模型层（引擎的命令层），这一层只负责把结果变成新修订并记住旧值。
- *
- * 一个结构体带 kind，而不是 std::variant：它会成为宿主那边一条 JSON 的形状
- * （步 6 的 IDL），扁平结构映射起来只有一份字段表。
- */
-struct Edit {
-    enum class Kind : uint8_t {
-        InsertText,
-        EraseText,
-        SplitPara,
-        MergePara,
-        InsertControl,
-        SetHidden,
-    };
-
-    /**
-     * 这是哪一种编辑。
-     */
-    Kind kind = Kind::InsertText;
-
-    /**
-     * 段号（编辑态）。
-     */
-    int para = 0;
-
-    /**
-     * 段内码点位置。
-     */
-    int cp = 0;
-
-    /**
-     * 删掉几个码点。
-     */
-    int count = 0;
-
-    /**
-     * 插入的文本，或控件的内容。
-     */
-    std::u32string text;
-
-    /**
-     * 控件记录（InsertControl 用）。
-     */
-    ControlSpec control;
-
-    /**
-     * 被隐藏的节点（SetHidden 用）。
-     */
-    NodeId node = kInvalidNodeId;
-
-    /**
-     * 隐藏还是取消隐藏。
-     */
-    bool hidden = false;
-};
-
-/**
  * 一次提交的结果。失败时带原因，且会话状态一个字节都不动 —— "编辑被拒绝"与"编辑没产生
  * 变化"必须分得开，否则调用方会把失败当成成功继续往下走。
  */
@@ -96,11 +35,6 @@ struct Applied {
      * 失败原因（会话状态没动）。
      */
     std::string error;
-
-    /**
-     * InsertControl 造出来的控件节点号。
-     */
-    NodeId created = kInvalidNodeId;
 
     /**
      * 修订换了没有（哈希不同）；失败时为 false。
@@ -155,16 +89,6 @@ public:
      * @return 当前修订
      */
     const Doc& doc() const { return doc_; }
-
-    /**
-     * 提交一步编辑。成功时当前修订换成新的、旧值进撤销栈、重做栈清空。
-     *
-     * 重做栈清空是必须的：分支之后原先那条"未来"已经不成立了，留着它意味着一次重做会跳回
-     * 一条与当前状态无关的修订上 —— 画面看着正常，内容却是别的分支。
-     * @param edit 已经算好的那一步
-     * @return 提交结果（失败时会话状态没动）
-     */
-    Applied apply(const Edit& edit);
 
     /**
      * 提交一批步骤。一次编辑可以有多条步骤（分段后再改段落格式、删选区与插入合并），

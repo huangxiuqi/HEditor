@@ -7,7 +7,7 @@
  * 切片范围：文字、段落标记、内容控件、表格（表 / 行 / 格）、图片、公式、域、节的页面设置。
  * 页眉页脚的内容（HeaderFooter 子树）按容器下钻，本层不解释它。
  * 收窄不是留占位 —— 这一层表示不了的形状根本构造不出来，makeTextDoc 只产出前两类，
- * 控件只能经 insertControl 建出来。加新节点种类时 payload 的 variant 多一支，
+ * 控件只能经 InsertNode 步骤建出来。加新节点种类时 payload 的 variant 多一支，
  * 哈希用 std::visit 且不写默认分支，漏写一支直接编不过，不会静默算出一个不完整的哈希。
  *
  * 编辑入口认的是流位置，不看层级：控件内部的文字与顶层文字是同一段文字的两部分，所以把字打在
@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "core/doc/api/char_format.h"
+#include "core/doc/api/control_spec.h"
 #include "core/doc/api/field_spec.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/formula_spec.h"
@@ -35,7 +36,6 @@
 #include "core/doc/api/para_format.h"
 #include "core/doc/api/section_spec.h"
 #include "core/doc/api/subtree.h"
-#include "core/doc/api/control_spec.h"
 #include "core/utils/api/utf8.h"
 
 namespace heditor::doc {

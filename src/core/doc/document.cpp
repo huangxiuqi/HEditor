@@ -2,7 +2,6 @@
 
 #include "core/doc/internal.h"
 
-#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <type_traits>
@@ -11,7 +10,7 @@
 namespace heditor::doc {
 
 /**
- * 模块内部工具。用命名空间而不是匿名命名空间，是因为步骤层要复用同一份路径复制与定位：
+ * 模块内部工具。用命名空间而不是匿名命名空间，是因为步骤层要复用同一份路径复制：
  * 两处各写一份的话，"改一段"就会有两条构造路径，哈希迟早对不上。
  */
 namespace detail {
@@ -343,26 +342,6 @@ Ref replaceNode(const Ref& node, NodeId target, const Ref& replacement, bool* fo
     return withChildren(node, std::move(kids));
 }
 
-EditResult fail(std::string why) {
-    EditResult r;
-    r.ok = false;
-    r.error = std::move(why);
-    return r;
-}
-
-/**
- * 一个节点在流里贡献多少个可寻址码点。容器按内容累加，段落标记与控件边界都不占码点。
- */
-int flowLen(const Ref& n) {
-    if (n->kind == NodeKind::TextRun) {
-        return static_cast<int>(std::get<RunPayload>(n->payload).text.size());
-    }
-    if (n->kind == NodeKind::ParagraphMark) return 0;
-    int sum = 0;
-    for (const Ref& c : n->children) sum += flowLen(c);
-    return sum;
-}
-
 /**
  * 块级容器：它的内容自成段落序列，不从属于外面那一段。
  *
@@ -375,111 +354,7 @@ bool isBlockContainer(NodeKind kind) {
 }
 
 /**
- * 段落内容在流里的落点：定义在 internal.h，本体与步骤层共用。
- */
-
-bool locate(const Children& kids, int para, int cp, std::vector<int>* path, Site* out) {
-    int p = 0;
-    int off = 0;
-    for (int i = 0; i < static_cast<int>(kids.size()); ++i) {
-        const Ref& n = kids[i];
-        if (n->kind == NodeKind::ParagraphMark) {
-            if (p == para) {
-                // 段落已经结束而还没找到落点：位置只能是段末（空段也走这里）。
-                if (cp != off) return false;
-                out->kind = SiteKind::BeforeChild;
-                out->child = i;
-                out->off = 0;
-                return true;
-            }
-            ++p;
-            off = 0;
-            continue;
-        }
-        if (n->kind == NodeKind::TextRun) {
-            const int len = static_cast<int>(std::get<RunPayload>(n->payload).text.size());
-            if (p == para && cp >= off && cp <= off + len) {
-                out->kind = SiteKind::InRun;
-                out->child = i;
-                out->off = cp - off;
-                return true;
-            }
-            off += len;
-            continue;
-        }
-        // 块级容器（表格与它的行、格）自成段落边界：它们不从属于当前段，所以没有"在该段 cp 处
-        // 进入它"这种落点 —— 只有"这一段在它里面"，此时段号减掉容器的起点，码点本来就是段内
-        // 坐标。少了这一支，格里的段落会按"上一格累积了多少码点"去算偏移，永远错位。
-        if (isBlockContainer(n->kind)) {
-            const int marks = n->paras();
-            if (p <= para && para < p + marks) {
-                path->push_back(i);
-                const bool found = locate(n->children, para - p, cp, path, out);
-                if (!found) path->pop_back();
-                return found;
-            }
-            p += marks;
-            off = 0;
-            continue;
-        }
-        const int len = flowLen(n);
-        const int marks = n->paras();
-        if (p == para && cp == off) {
-            // 容器之前：cp 正好在这一项之前。这一段里已经有内容时它仍然是合法的落点。
-            out->kind = SiteKind::BeforeChild;
-            out->child = i;
-            out->off = 0;
-            return true;
-        }
-        if (p < para && para < p + marks) {
-            // 段落落在容器内部：段号减掉容器的起点，码点本来就是段内坐标。
-            path->push_back(i);
-            const bool found = locate(n->children, para - p, cp, path, out);
-            if (!found) path->pop_back();
-            return found;
-        }
-        if (p == para && cp > off && cp <= off + len) {
-            // 段号相同、码点已经进了容器的流：容器从段落中间开始，内容是这一段的延续。
-            path->push_back(i);
-            const bool found = locate(n->children, 0, cp - off, path, out);
-            if (!found) path->pop_back();
-            return found;
-        }
-        off += len;
-        p += marks;
-    }
-    return false;
-}
-
-/**
- * 第 para 段的结束标记落在哪一层：path 指到那一层，*at 是它在该层孩子表里的下标。
- */
-bool markOf(const Children& kids, int para, std::vector<int>* path, int* at) {
-    int p = 0;
-    for (int i = 0; i < static_cast<int>(kids.size()); ++i) {
-        const Ref& n = kids[i];
-        if (n->kind == NodeKind::ParagraphMark) {
-            if (p == para) {
-                *at = i;
-                return true;
-            }
-            ++p;
-            continue;
-        }
-        const int marks = n->paras();
-        if (p <= para && para < p + marks) {
-            path->push_back(i);
-            const bool found = markOf(n->children, para - p, path, at);
-            if (!found) path->pop_back();
-            return found;
-        }
-        p += marks;
-    }
-    return false;
-}
-
-/**
- * 按路径取到某一层的孩子表。路径越界时返回 nullptr：路径由同一棵树上的 locate 给出，
+ * 按路径取到某一层的孩子表。路径越界时返回 nullptr：路径由步骤层给出，
  * 越界不该发生，但这一层读的是别人的指针，宁可返回空也不越界读。
  */
 const Children* kidsAt(const Doc& doc, const std::vector<int>& path) {
@@ -533,36 +408,6 @@ Ref runNode(NodeId id, Text text, const CharFormat& marks, const std::string& st
     p.marks = marks;
     p.style = style;
     return makeNode(id, NodeKind::TextRun, std::move(p), {});
-}
-
-/**
- * 把一个 run 在 off 处切开，把 mid 插在两半之间。
- *
- * 空的那一半不建节点（切在段首时前半段是空的，切在段末时后半段是空的）。前半段沿用原节点号：
- *   它在树里的位置没变，只是短了 —— 换一个新号会让所有指向它的引用失效。
- * @param kids 这一层孩子表（就地改）
- * @param at 被切开的那个 run 在 kids 里的下标
- * @param off 切在第几个码点之前
- * @param mid 插在两半之间的那个节点
- * @param next 下一个可用节点号（后半段要一个新的，前向推进）
- */
-void insertInsideRun(std::vector<Ref>& kids, size_t at, size_t off, Ref mid, NodeId* next) {
-    const RunPayload& run = std::get<RunPayload>(kids[at]->payload);
-    std::vector<uint32_t> head(run.text.begin(), run.text.begin() + off);
-    std::vector<uint32_t> tail(run.text.begin() + off, run.text.end());
-    std::vector<Ref> repl;
-    if (!head.empty()) {
-        repl.push_back(runNode(kids[at]->id, std::move(head), run.marks, run.style));
-    }
-    repl.push_back(std::move(mid));
-    // 尾巴先判空再挪：std::vector 挪走之后是"有效但未指定"，再读 empty() 拿到的不作数，
-    //   而那一位正是"要不要多分配一个节点号"的依据（多分配会让水位高出最大号，写不出去）。
-    if (!tail.empty()) {
-        repl.push_back(runNode(*next, std::move(tail), run.marks, run.style));
-        ++(*next);
-    }
-    kids.erase(kids.begin() + static_cast<std::ptrdiff_t>(at));
-    kids.insert(kids.begin() + static_cast<std::ptrdiff_t>(at), repl.begin(), repl.end());
 }
 
 /**
@@ -796,171 +641,6 @@ std::vector<std::u32string> paraTexts(const Doc& doc) {
     return out;
 }
 
-EditResult insertText(const Doc& doc, int para, int cp, const std::u32string& text) {
-    if (!doc.root) return fail("空文档");
-    if (para < 0 || para >= paraCount(doc)) return fail("段落越界");
-    if (cp < 0) return fail("码点偏移为负");
-    if (text.empty()) return EditResult{true, doc, {}};
-
-    if (!doc.root || doc.root->children.empty()) return fail("文档没有正文");
-    std::vector<int> path;
-    Site site;
-    // 起点是根的孩子表（各节都在里面）：节是块级容器，段落号在节之间连续，
-    //   于是"第几段"与"第几节"是两件事，定位只认前者。
-    if (!locate(doc.root->children, para, cp, &path, &site)) return fail("码点偏移越界");
-    const Children* layer = kidsAt(doc, path);
-    if (layer == nullptr) return fail("落点路径失效");
-    std::vector<Ref> kids = layer->toVector();
-
-    std::vector<uint32_t> add;
-    add.reserve(text.size());
-    for (char32_t c : text) add.push_back(static_cast<uint32_t>(c));
-
-    NodeId next = doc.next_id;
-    if (site.kind == SiteKind::InRun) {
-        RunPayload run = std::get<RunPayload>(kids[site.child]->payload);
-        // 插入的文本继承插入点的字符属性：打字落在一个加粗的 run 里就该是加粗的。
-        run.text.insert(run.text.begin() + site.off, add.begin(), add.end());
-        kids[site.child] = runNode(kids[site.child]->id, std::move(run.text), run.marks, run.style);
-    } else {
-        kids.insert(kids.begin() + site.child,
-                    runNode(next++, std::move(add), CharFormat{}, std::string()));
-    }
-
-    Ref root = withLeafChildren(doc, path, std::move(kids));
-    return EditResult{true, adopt(std::move(root), next), {}};
-}
-
-EditResult eraseText(const Doc& doc, int para, int cp, int count) {
-    if (!doc.root) return fail("空文档");
-    if (para < 0 || para >= paraCount(doc)) return fail("段落越界");
-    if (cp < 0 || count < 0) return fail("偏移或长度为负");
-    if (count == 0) return EditResult{true, doc, {}};
-
-    if (!doc.root || doc.root->children.empty()) return fail("文档没有正文");
-    std::vector<int> path;
-    Site site;
-    // 起点是根的孩子表（各节都在里面）：节是块级容器，段落号在节之间连续，
-    //   于是"第几段"与"第几节"是两件事，定位只认前者。
-    if (!locate(doc.root->children, para, cp, &path, &site)) return fail("码点偏移越界");
-    const Children* layer = kidsAt(doc, path);
-    if (layer == nullptr) return fail("落点路径失效");
-    std::vector<Ref> kids = layer->toVector();
-    if (site.kind == SiteKind::BeforeChild) return fail("该位置没有可删的内容");
-
-    int remaining = count;
-    bool touched = false;
-    for (int i = site.child; i < static_cast<int>(kids.size()) && remaining > 0; ++i) {
-        if (kids[i]->kind == NodeKind::ParagraphMark) break;  // 不跨段
-        if (kids[i]->kind != NodeKind::TextRun) continue;     // 容器不在这里删
-        RunPayload run = std::get<RunPayload>(kids[i]->payload);
-        const int len = static_cast<int>(run.text.size());
-        const int start = (i == site.child) ? site.off : 0;
-        const int take = std::min(remaining, len - start);
-        if (take <= 0) continue;
-        run.text.erase(run.text.begin() + start, run.text.begin() + start + take);
-        remaining -= take;
-        touched = true;
-        if (run.text.empty()) {
-            // 零宽 run 不留在树里：它与"这里什么都没有"不可区分，留着只会让哈希与规范化
-            // 之后的形状对不上。
-            kids.erase(kids.begin() + i);
-            --i;
-        } else {
-            kids[i] = runNode(kids[i]->id, std::move(run.text), run.marks, run.style);
-        }
-    }
-    if (!touched) return fail("没有可删的内容");
-    if (remaining > 0) return fail("删除区间超出本段，未跨段删除");
-
-    Ref root = withLeafChildren(doc, path, std::move(kids));
-    return EditResult{true, adopt(std::move(root), doc.next_id), {}};
-}
-
-EditResult splitPara(const Doc& doc, int para, int cp) {
-    if (!doc.root) return fail("空文档");
-    if (para < 0 || para >= paraCount(doc)) return fail("段落越界");
-    if (cp < 0) return fail("码点偏移为负");
-
-    if (!doc.root || doc.root->children.empty()) return fail("文档没有正文");
-    std::vector<int> path;
-    Site site;
-    // 起点是根的孩子表（各节都在里面）：节是块级容器，段落号在节之间连续，
-    //   于是"第几段"与"第几节"是两件事，定位只认前者。
-    if (!locate(doc.root->children, para, cp, &path, &site)) return fail("码点偏移越界");
-    const Children* layer = kidsAt(doc, path);
-    if (layer == nullptr) return fail("落点路径失效");
-    std::vector<Ref> kids = layer->toVector();
-
-    NodeId next = doc.next_id;
-    if (site.kind == SiteKind::BeforeChild) {
-        kids.insert(kids.begin() + site.child,
-                    makeNode(next++, NodeKind::ParagraphMark, MarkPayload{}, {}));
-    } else {
-        const NodeId mark_id = next++;
-        insertInsideRun(kids, static_cast<size_t>(site.child), static_cast<size_t>(site.off),
-                        makeNode(mark_id, NodeKind::ParagraphMark, MarkPayload{}, {}), &next);
-    }
-
-    Ref root = withLeafChildren(doc, path, std::move(kids));
-    return EditResult{true, adopt(std::move(root), next), {}};
-}
-
-EditResult mergePara(const Doc& doc, int para) {
-    if (!doc.root) return fail("空文档");
-    if (para < 0 || para + 1 >= paraCount(doc)) return fail("没有下一段可合并");
-
-    if (!doc.root || doc.root->children.empty()) return fail("文档没有正文");
-    std::vector<int> path;
-    int at = -1;
-    if (!markOf(doc.root->children, para, &path, &at)) return fail("段落标记丢失");
-    const Children* layer = kidsAt(doc, path);
-    if (layer == nullptr) return fail("落点路径失效");
-    std::vector<Ref> kids = layer->toVector();
-    kids.erase(kids.begin() + at);
-
-    Ref root = withLeafChildren(doc, path, std::move(kids));
-    return EditResult{true, adopt(std::move(root), doc.next_id), {}};
-}
-
-EditResult insertControl(const Doc& doc, int para, int cp, const ControlSpec& spec,
-                         const std::u32string& label, NodeId* created) {
-    if (!doc.root) return fail("空文档");
-    if (para < 0 || para >= paraCount(doc)) return fail("段落越界");
-    if (cp < 0) return fail("码点偏移为负");
-
-    if (!doc.root || doc.root->children.empty()) return fail("文档没有正文");
-    std::vector<int> path;
-    Site site;
-    // 起点是根的孩子表（各节都在里面）：节是块级容器，段落号在节之间连续，
-    //   于是"第几段"与"第几节"是两件事，定位只认前者。
-    if (!locate(doc.root->children, para, cp, &path, &site)) return fail("码点偏移越界");
-    const Children* layer = kidsAt(doc, path);
-    if (layer == nullptr) return fail("落点路径失效");
-    std::vector<Ref> kids = layer->toVector();
-
-    NodeId next = doc.next_id;
-    std::vector<Ref> inner;
-    if (!label.empty()) {
-        std::vector<uint32_t> cps;
-        cps.reserve(label.size());
-        for (char32_t c : label) cps.push_back(static_cast<uint32_t>(c));
-        inner.push_back(runNode(next++, std::move(cps), CharFormat{}, std::string()));
-    }
-    Ref control = makeNode(next++, NodeKind::ContentControl, spec, std::move(inner));
-    if (created != nullptr) *created = control->id;
-
-    if (site.kind == SiteKind::BeforeChild) {
-        kids.insert(kids.begin() + site.child, control);
-    } else {
-        insertInsideRun(kids, static_cast<size_t>(site.child), static_cast<size_t>(site.off),
-                        std::move(control), &next);
-    }
-
-    Ref root = withLeafChildren(doc, path, std::move(kids));
-    return EditResult{true, adopt(std::move(root), next), {}};
-}
-
 bool checkSupportedLayout(const Doc& doc, std::string* why) {
     if (!doc.root) return true;
 
@@ -1025,19 +705,6 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         if (!spec->sameAs(baseline)) return fail("按节页度量尚未参与排版");
     }
     return true;
-}
-
-EditResult setHidden(const Doc& doc, NodeId id, bool hidden) {
-    if (!doc.root) return fail("空文档");
-    const Node* n = findNode(doc, id);
-    if (n == nullptr) return fail("节点不存在");
-    if (n->hidden == hidden) return EditResult{true, doc, {}};
-
-    Ref repl = makeNode(n->id, n->kind, n->payload, n->children, hidden);
-    bool found = false;
-    Ref root = replaceNode(doc.root, id, repl, &found);
-    if (!found) return fail("节点不存在");
-    return EditResult{true, adopt(std::move(root), doc.next_id), {}};
 }
 
 }  // namespace heditor::doc
