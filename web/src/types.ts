@@ -635,7 +635,8 @@ export interface SetCaretOptions {
   line?: 'first' | 'last';
 
   /**
-   * false = 夹屏障（与点击同档）；缺省 true 只挪位置，属性面板靠它停进只读字段。
+   * false = 与点击同档（表单模式下夹回可编辑字段）；缺省 true 只挪位置，
+   * 属性面板靠它停进只读字段。
    */
   plain?: boolean;
 }
@@ -2579,7 +2580,7 @@ export interface Editor {
   /**
    * 程序化定位，并把光标滚进视野。
    * @param flow 目标位置（全局流位置）
-   * @param opts 行别与是否夹屏障（折行处同一个位置压着两行）
+   * @param opts 行别与是否夹回字段（折行处同一个位置压着两行）
    */
   setCaret(flow: number, opts?: SetCaretOptions): Promise<void>;
 

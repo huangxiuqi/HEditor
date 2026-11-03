@@ -224,8 +224,8 @@ ordered_json detailJson(const ControlSpec& c) {
         if (!d->options.empty()) j["opt"] = optionsJson(d->options);
         if (!d->group.empty()) j["grp"] = d->group;
         if (d->multi) j["multi"] = true;
-        // caret_barrier 的默认是 true，只在关掉时写（默认值不写这条最容易漏）。
-        if (!d->caret_barrier) j["cb"] = false;
+        // content_locked 的默认是 true，只在关掉时写（默认值不写这条最容易漏）。
+        if (!d->content_locked) j["cb"] = false;
         return j;
     }
     if (const auto* d = dropdownOf(c)) {
@@ -750,7 +750,7 @@ bool readDetail(const Context& ctx, const ordered_json& j, ControlSpec* out) {
         }
         if (!readString(d, "grp", &c.group)) return ctx.fail("choice.grp 不是字符串");
         if (!readBool(d, "multi", &c.multi)) return ctx.fail("choice.multi 不是布尔");
-        if (!readBool(d, "cb", &c.caret_barrier)) return ctx.fail("choice.cb 不是布尔");
+        if (!readBool(d, "cb", &c.content_locked)) return ctx.fail("choice.cb 不是布尔");
         out->detail = c;
         return true;
     }

@@ -226,12 +226,13 @@ bool EditCommand::eraseAtom(NodeId id) {
 bool EditCommand::eraseWholeUnitBeside(FlowPos cur, Direction dir) {
     if (!hasFlow() || cur < 0) return false;
     const bool left = dir == Direction::Left;
-    // 三种相邻：左边那一块的右端就是我、右边那一块的左端就是我、光标本来就在某一块里
-    //   （只剩程序化摆位能造出第三种，照样按整块处理，不给"进去删字"留门）。
+    // 两种相邻：左边那一块的右端就是我、右边那一块的左端就是我。光标停在不可写的内容里
+    //   时不算相邻 —— 那里退格是"删不动"，不是"删掉整块"；只有空控件例外，它的内容
+    //   退化成一点，那一格既是里面也是两边。
     int ci = left ? controlEndingAt(cur) : controlStartingAt(cur);
     if (ci < 0) {
         const std::optional<ControlSpanHit> hit = innermostControl(cur);
-        if (hit.has_value()) ci = hit->control;
+        if (hit.has_value() && controlIsEmpty(hit->control)) ci = hit->control;
     }
     if (ci < 0 || !controlIsWholeUnit(ci)) return false;
     // 有值的下拉 / 日期：这一下先清值，再按一次才删控件。填表的人按退格想删的是
@@ -480,8 +481,8 @@ bool EditCommand::erase(Direction dir) {
     //   成立，而"那一格是原子"比"光标贴在一枚括号上"更贴近屏幕上看到的那个东西。
     if (eraseAtomBeside(caret_before, dir)) return true;
 
-    // 紧邻的是一整块屏障控件就整块删（见 eraseWholeUnitBeside）。它必须排在括号规则之前：
-    //   那四条里有"光标进到内容末尾再删那一项"，对选择类就是"进去删字"。
+    // 紧邻的是一整块内容不可写的控件就整块删（见 eraseWholeUnitBeside）。它必须排在括号
+    //   规则之前：那四条里有"光标进到内容末尾再删那一项"，对选择类就是"进去删字"。
     if (eraseWholeUnitBeside(caret_before, dir)) return true;
 
     // 控件边界上的四条规则（见 bracketErase）。这一段必须排在"段边并段"之前：控件跨段时

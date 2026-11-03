@@ -201,7 +201,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | 签名 | 备注 |
 | --- | --- |
 | `caret()` | 同步读本地镜像 |
-| `setCaret(flow, opts?)` | `{ plain?: boolean, line?: 'first'\|'last' }` —— 缺省只挪位置、不夹屏障 |
+| `setCaret(flow, opts?)` | `{ plain?: boolean, line?: 'first'\|'last' }` —— 缺省只挪位置、不夹回字段 |
 | `moveCaret(step)` | `'left'\|'right'\|'up'\|'down'\|'lineStart'\|'lineEnd'\|'docStart'\|'docEnd'`，合并 6 个 |
 | `select(anchor, focus, affinity?)` / `selectAll()` / `clearSelection()` | 两端是流位置，第三个是焦点端行别 |
 | `focus()` | 把键盘焦点交回编辑器（工具栏、菜单用完要还回来；不滚视口） |

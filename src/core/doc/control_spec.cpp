@@ -321,8 +321,8 @@ const DropdownDetail* dropdownOf(const ControlSpec& spec) {
 
 const DateDetail* dateOf(const ControlSpec& spec) { return std::get_if<DateDetail>(&spec.detail); }
 
-bool controlCaretBarrier(const ControlSpec& spec) {
-    if (const auto* c = choiceOf(spec)) return c->caret_barrier;
+bool controlContentLocked(const ControlSpec& spec) {
+    if (const auto* c = choiceOf(spec)) return c->content_locked;
     // 值是投影的两类：内容是 value 生成的显示文字，不是作者打的字。
     if (dropdownOf(spec) != nullptr || dateOf(spec) != nullptr) {
         return spec.valueShape != ValueShape::Text;

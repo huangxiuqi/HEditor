@@ -796,11 +796,11 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
 
     // 文档末那一枚段落标记：它在流里占一位，却不属于任何一块的内容（块跨度只数内容，
     //   标记夹在两块之间），按流区间求交永远选不到它 —— 末段就成了"选中了、一条高亮
-    //   都没有"。正向扩选到末位时它算被选中，与字处理软件同一条；反向选到末位时锚点
-    //   停在标记之前，不补。
+    //   都没有"。选中范围真到文末时补上它。判据只看 hi 到没到文末，不看拖的方向：
+    //   同一对端点从前往后拖与从后往前拖覆盖的是同一段内容，反白必须逐条相同。
     const LineBox* tail_line = view_.layout->lines.empty() ? nullptr : &view_.layout->lines.back();
     bool tail_mark = false;
-    if (tail_line != nullptr && !sel_.empty() && sel_.anchor.flow < sel_.focus.flow) {
+    if (tail_line != nullptr && !sel_.empty()) {
         const size_t last_block = view_.stream->entries().size() - 1;
         const FlowPos doc_end = blockEnd(static_cast<int>(last_block));
         tail_mark = hi >= doc_end;
@@ -1172,6 +1172,61 @@ bool CaretResolver::stepOutOfTable(const CellIndex& cells, int dir, bool extend)
 }
 
 /**
+ * 表外上下键：走进紧邻的那张表，落点按列位选格。
+ *
+ * 相邻那一条行盒已经给出"进哪一行"（往下是表首行、往上是表尾行），但它是格优先序里的
+ * 首格/末格；进哪一列要按横坐标另选。按下标 ±1 直接用，表下那一段按 ↑ 就跑到最后一行
+ * 的最后一列。
+ */
+bool CaretResolver::stepIntoTable(const CellIndex& cells, int dir, const LineBox& adjacent,
+                                  float goal, bool extend) {
+    if (view_.layout == nullptr) return false;
+    const CellNode* nb = cells.nodeAt(adjacent.paragraph);
+    if (nb == nullptr) return false;
+    const int table = nb->table;
+    const int target_row = nb->slot.row;
+
+    // 这一行里横坐标最近的那一格：格的横向范围取它所有行盒的并集（一格折行时首行最宽）。
+    const CellNode* target = nullptr;
+    float best_d = 0.0f;
+    for (const CellNode& c : cells.nodes) {
+        if (c.table != table || c.slot.row != target_row) continue;
+        float lo = 0.0f;
+        float hi = 0.0f;
+        bool seen = false;
+        for (int b = c.first_block; b < c.first_block + c.block_count; ++b) {
+            for (const int index : view_.layout->linesOfBlock(b)) {
+                const LineBox& lb = view_.layout->lines[static_cast<size_t>(index)];
+                lo = seen ? std::min(lo, lb.inline_origin_pt) : lb.inline_origin_pt;
+                hi = seen ? std::max(hi, lb.inline_end_pt) : lb.inline_end_pt;
+                seen = true;
+            }
+        }
+        if (!seen) continue;
+        const float d = (goal < lo) ? (lo - goal) : (goal > hi ? goal - hi : 0.0f);
+        if (target == nullptr || d < best_d) {
+            target = &c;
+            best_d = d;
+        }
+    }
+    if (target == nullptr) return false;
+    // 换格之后仍要落到"这一格朝向来路的那一头"：往下进首行，往上进末行。
+    const int block =
+        (dir < 0) ? (target->first_block + target->block_count - 1) : target->first_block;
+    const std::vector<int>& own = view_.layout->linesOfBlock(block);
+    if (own.empty()) return false;
+    const int pick = (dir < 0) ? own.back() : own.front();
+    const LineBox& dst = view_.layout->lines[static_cast<size_t>(pick)];
+    uint32_t cp = 0;
+    int side = 0;
+    hitTestInLine(dst, goal, &cp, &side);
+    const FlowPos at = flowInBlock(dst.paragraph, cp, side);
+    if (at == caretFlow()) return false;
+    setCaretAtFlow(at, !extend);
+    return true;
+}
+
+/**
  * 上下键：沿块轴走到相邻行，列位沿行内轴保持。
  *
  * 实现是"当前行盒在全局行数组里的下标 ±1 → 在目标行上按列位做一次行内命中"，不新增
@@ -1236,6 +1291,11 @@ bool CaretResolver::moveCaretVertical(int dir, bool extend) {
     if (dst_i < 0 || dst_i >= n) return false;  // 到头了：不动，列位留着
 
     const LineBox& dst = view_.layout->lines[static_cast<size_t>(dst_i)];
+    // 表外到边：走进紧邻那张表，进哪一格由列位定（见 stepIntoTable）。
+    if (view_.structure != nullptr &&
+        stepIntoTable(view_.structure->cells_index, dir, dst, goal, extend)) {
+        return true;
+    }
     uint32_t cp = 0;
     int side = 0;
     hitTestInLine(dst, goal, &cp, &side);

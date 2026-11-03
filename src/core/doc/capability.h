@@ -20,33 +20,34 @@ namespace heditor::doc {
 EditCheck canEditStep(const Doc& doc, EditMode mode, const Step& step);
 
 /**
- * 方向键普通移动一步。表单模式下若相邻位置落在可编辑集合外，就沿该方向找到最近的可编辑
- * 位置；找不到则原地不动。
+ * 方向键普通移动一步。
+ *
+ * 文档与只读模式就是相邻那一格：选择类控件的内容也可停，不跨过整块。表单模式下若相邻
+ * 位置落在可编辑集合外，就沿该方向找到最近的可编辑位置；找不到则原地不动。
  * @param doc 修订
  * @param mode 编辑模式
  * @param from 当前位置
  * @param dir 方向（负 = 向前）
- * @return 最近的可编辑位置；找不到时为原地
+ * @return 落点；表单模式下找不到可编辑位置时为原地
  */
 FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir);
 
 /**
- * 这个流位置是不是落在"光标屏障"控件的内容里。
+ * 这个流位置是不是落在"内容不归用户写"的控件里。
  *
- * 四种选择控件（单选、复选、单选组、复选组）是一整块：它们的内容是"图形 + 标签"的投影，
- * 不是可以打字的正文，所以光标不许停在里面 —— 三档模式都成立。选区不受限：端点走到屏障
- * 内部是读的需求（复制一个标签片段），与能不能写无关。
+ * 四种选择控件的内容是"图形 + 标签"的投影，不是可打字的正文，所以那里不接受编辑 ——
+ * 三档模式都成立。它不限制光标：位置照停、竖线照画，只是键入被拒；把"停不住"也写进来
+ * 会让方向键跨过整块、夹取把落点推到块外。
  *
- * 判的是内容区间 [开括号之后, 闭括号之前]，两枚括号本身不在里面：光标停在开括号之前、
- * 闭括号之后都合法，那正是"贴着这一块的前后"两个插入点。
+ * 判的是内容的严格内部，两端那两格不算：字落在那两处时进的是控件之前/之后。
  *
  * 索引必须由调用方给：流位置的口径随可见性变（表单模式摘掉隐藏子树），拿另一份索引
  * 去查等于拿两个坐标系对位。
  * @param doc 修订
  * @param idx 与调用方同一口径的流索引
  * @param pos 流位置
- * @return true = 落在屏障内容里
+ * @return true = 落在不可写的内容里
  */
-bool caretBarrierAt(const Doc& doc, const FlowIndex& idx, FlowPos pos);
+bool contentLockedAt(const Doc& doc, const FlowIndex& idx, FlowPos pos);
 
 }  // namespace heditor::doc

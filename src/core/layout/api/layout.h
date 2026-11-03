@@ -1118,35 +1118,42 @@ struct PlacedTable {
     /**
      * 找出覆盖某个网格格位的逻辑格。
      *
-     * 格是按跨度存的，网格列号要按同行的跨度累加才得到 —— 这个换算只有一处（这里），
-     * 命中、选区与绘制都读它，免得三处各自累加出三份结果。
+     * 跨行的格在它盖住的每一行里都覆盖着那个格位：合并格的下半截没有第二个格接住，
+     * 按"起点行相等"找会让它在下半截点不中。列号读 LayoutCell::col，那是编译层按结构
+     * 网格算好的唯一一份。
      * @param row 逻辑行号
      * @param col 网格列号
      * @param col_lo 写回这一格覆盖的起始列（含），可为 nullptr
      * @param col_hi 写回这一格覆盖的结束列（不含），可为 nullptr
-     * @return 覆盖这一点的格；越界或那一格被合并掉时为 nullptr
+     * @return 覆盖这一格位的格；越界时为 nullptr
      */
     const LayoutCell* cellAt(int row, int col, int* col_lo, int* col_hi) const;
 
     /**
-     * 每个格的起始网格列，次序与 cells 一致。
-     *
-     * 只能按占位推：跨行的格在它盖住的每一行里都占着列，只按本行的格累加跨度会把下面
-     * 那些行的列整体左移，合并之后右边那些格就点不中了。占位从左上往右下扫一遍，
-     * 每格取第一段在它盖住的每一行都空着的列。
-     * @return 起始网格列，与 cells 等长；放不下的格为 -1
-     */
-    std::vector<int> gridColStarts() const;
-
-    /**
      * 这一格在本行里占的起始网格列。
-     *
-     * 列号只能按"同一行、格号在前的那些格的跨度之和"得到，不能从格号直接算 —— 合并格
-     * 之后的格号与网格列不是一回事。取格框、取栅格都读这一处。
      * @param cell 逻辑格
      * @return 起始网格列；这一格不在表里时为 -1
      */
     int gridColOf(const LayoutCell& cell) const;
+
+    /**
+     * 第 row 行的第 boundary 条列边界上有没有格线。
+     *
+     * 格线是邻接关系的外化，不是网格坐标的外化：两侧是同一个格（被合并覆盖）时那里
+     * 没有线。绘制与命中必须问同一个问题，否则画面上没有的线仍然能被拖。
+     * @param row 逻辑行号
+     * @param boundary 列边界号，0 是左边框、cols 是右边框
+     * @return 这一行在这里有没有竖线
+     */
+    bool colLineAt(int row, int boundary) const;
+
+    /**
+     * 第 boundary 条行边界在第 col 列上有没有格线。
+     * @param boundary 行边界号，0 是表顶边、rows 是表底边
+     * @param col 网格列号
+     * @return 这一列在这里有没有横线
+     */
+    bool rowLineAt(int boundary, int col) const;
 
     /**
      * 这一页上盖住某个纵向位置的行。

@@ -1297,7 +1297,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     async setCaret(flow, o?: SetCaretOptions) {
       alive();
       // 位置就是流位置：没有段号与偏移要换，也没有侧别要猜 —— 每个边界各占一位。
-      //   缺省 plain（只挪位置、不夹屏障）：属性面板要能把光标停进只读字段。
+      //   缺省 plain（只挪位置、不夹回字段）：属性面板要能把光标停进只读字段。
       const args: Args = { flow: flow | 0 };
       if (o?.line) args.affinity = o.line === 'last' ? 1 : 0;
       args.plain = o?.plain === false ? 0 : 1;

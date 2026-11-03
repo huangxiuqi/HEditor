@@ -450,9 +450,9 @@ std::vector<std::pair<const char*, ControlSpec>> controlVariants() {
     {
         ControlSpec s = controlBase();
         ChoiceDetail d;
-        d.caret_barrier = false;
+        d.content_locked = false;
         s.detail = d;
-        add("detail.choice.caret_barrier", s);
+        add("detail.choice.content_locked", s);
     }
     {
         ControlSpec s = controlBase();

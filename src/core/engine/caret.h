@@ -181,12 +181,16 @@ public:
         if (sel_cell_ && cell_lo_ >= 0 && cell_hi_ > cell_lo_) {
             // 整格覆盖可能只盖住选区的一段（选区从表外拖进来、或跨过一张表），编辑范围
             //   要取并集：只回格包络会把表外那一段文字从删除范围里丢掉。
-            const FlowPos lo = std::min(sel_.anchor.flow, cell_lo_);
-            const FlowPos hi = std::max(sel_.focus.flow, cell_hi_);
+            //   并集取两端各自的极值，不按角色配对：反向拖选时锚点在文档末，拿锚点配
+            //   格的下沿、焦点配格的上沿，算出来的就是格包络本身，表外那两段整段消失。
+            const FlowPos a = sel_.anchor.flow;
+            const FlowPos f = sel_.focus.flow;
+            const FlowPos lo = std::min(std::min(a, f), cell_lo_);
+            const FlowPos hi = std::max(std::max(a, f), cell_hi_);
             // 方向跟着用户焦点走：向前拖的焦点在后，返回值也保持"anchor 在前"；
             //   向后拖则翻过来。begin / end 因此不变，而"删除之后光标落在哪一端"
             //   这类读 focus 的地方看到的仍是用户拖动的那一头。
-            return sel_.focus.flow >= sel_.anchor.flow ? Range{lo, hi} : Range{hi, lo};
+            return f >= a ? Range{lo, hi} : Range{hi, lo};
         }
         return Range{sel_.anchor.flow, sel_.focus.flow};
     }
@@ -759,6 +763,22 @@ public:
      * @return 光标动了没有
      */
     bool stepOutOfTable(const CellIndex& cells, int dir, bool extend);
+
+    /**
+     * 表外上下键：走进紧邻的那张表，落点按列位选格。
+     *
+     * 相邻那条行盒给出"进哪一行"，但它是格优先序里的首格/末格；进哪一列要按横坐标
+     * 另选 —— 直接用下标会落到首格第一行或末格最后一行。
+     *
+     * @param cells 块↔格索引
+     * @param dir 负 = 上（进表尾行），正 = 下（进表首行）
+     * @param adjacent 紧邻的那条行盒（已经在表里）
+     * @param goal 列位（页内横坐标，磅）
+     * @param extend 是否扩展选区
+     * @return 光标动了没有
+     */
+    bool stepIntoTable(const CellIndex& cells, int dir, const LineBox& adjacent, float goal,
+                       bool extend);
 
     /**
      * 按簇走 dcp 步（正 = 向后）。到文档两端时停住。

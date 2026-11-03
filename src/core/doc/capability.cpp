@@ -94,7 +94,7 @@ EditCheck editableAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
 
 }  // namespace
 
-bool caretBarrierAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
+bool contentLockedAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
     if (!doc.root) return false;
     std::vector<const Node*> all;
     collectAllControls(doc.root, &all);
@@ -106,7 +106,7 @@ bool caretBarrierAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
         if (pos <= f || pos >= e) continue;
         const ControlSpec* spec = controlOf(*c);
         if (spec == nullptr) continue;
-        if (controlCaretBarrier(*spec)) return true;
+        if (controlContentLocked(*spec)) return true;
     }
     return false;
 }
@@ -118,8 +118,8 @@ EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos) {
 
     const FlowIndex idx(doc, visibilityOf(mode));
     if (pos < 0 || pos > idx.size()) return EditCheck{false, BlockReason::OutOfRange, "位置越界"};
-    // 屏障与模式无关：选择类的内容在三档里都不是可写正文。
-    if (caretBarrierAt(doc, idx, pos)) {
+    // 与模式无关：选择类的内容在三档里都不是可写正文（光标可以停在里面）。
+    if (contentLockedAt(doc, idx, pos)) {
         return EditCheck{false, BlockReason::NotEditable, "选择类控件的内容不接受编辑"};
     }
     if (mode == EditMode::Document) return EditCheck{true};
@@ -127,9 +127,18 @@ EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos) {
 }
 
 EditCheck canEditRange(const Doc& doc, EditMode mode, Range range) {
-    if (mode == EditMode::Document) return EditCheck{true};
     if (mode == EditMode::ReadOnly)
         return EditCheck{false, BlockReason::ReadOnly, "只读模式：不接受编辑"};
+    if (mode == EditMode::Document) {
+        // 文档模式不限制位置，但控件内容不归用户写：端点落在那里面就拒绝。
+        //   整块盖住控件时两端都在外面，这条放行 —— 那是"删掉整个控件"。
+        if (!doc.root || range.empty()) return EditCheck{true};
+        const FlowIndex idx(doc, visibilityOf(mode));
+        if (contentLockedAt(doc, idx, range.begin()) || contentLockedAt(doc, idx, range.end())) {
+            return EditCheck{false, BlockReason::NotEditable, "控件内容不接受编辑"};
+        }
+        return EditCheck{true};
+    }
     if (range.empty()) return canEditAt(doc, mode, range.anchor);
     if (!doc.root) return EditCheck{false, BlockReason::EmptyDocument, "文档为空"};
 
@@ -168,10 +177,9 @@ FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir) {
     const FlowIndex idx(doc, visibilityOf(mode));
 
     if (mode != EditMode::Form) {
-        // 文档与只读模式只看屏障：方向键一步一格，撞上选择类就跨过去。
-        //   跨的是一整块（它的内容可能几十个码点），所以这里循环到出界为止。
-        FlowPos t = from + step;
-        while (t >= 0 && t <= idx.size() && caretBarrierAt(doc, idx, t)) t += step;
+        // 文档与只读模式一步一格：选择类的内容也是可停位置，不跨过去。
+        //   跨过整块会让方向键在控件两边跳，用户按不出"进到标签里"这一步。
+        const FlowPos t = from + step;
         if (t < 0) return 0;
         if (t > idx.size()) return idx.size();
         return t;

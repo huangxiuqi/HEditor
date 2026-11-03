@@ -818,6 +818,99 @@ test.describe('表格：命中与键盘', () => {
     check('光标落在下一格的起点（14），不是右邻格（9）', before.flowDown === 14,
           String(before.flowDown));
   });
+
+  test('表边上下键：末行 ↓ 走出表格，首行 ↑ 走出表格', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲\\n乙');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      // 光标进第一格（表格起点之后）
+      const t = await H.tableState();
+      const press = async (k) => {
+        IME().dispatchEvent(new KeyboardEvent('keydown',
+          { key: k, bubbles: true, cancelable: true }));
+        await H.flush();
+      };
+      // 找到表格起点：扫流位置，第一个落在表里的
+      let tf = -1;
+      for (let f = 0; f < 40 && tf < 0; ++f) {
+        await H.setCaret(f);
+        await H.flush();
+        const s = await H.tableState();
+        if (s.rows > 0) tf = f;
+      }
+      const trail = [];
+      await press('ArrowDown');
+      let st = await H.tableState();
+      trail.push({ step: 'down0', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      await press('ArrowDown');
+      st = await H.tableState();
+      trail.push({ step: 'down1', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      await press('ArrowDown');
+      st = await H.tableState();
+      trail.push({ step: 'down2', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      return { tf, trail, caret: CARET().flow };`);
+    // 2x2：down0 进第二行同列，down1 走出表格，down2 停在文档末段
+    check('前提：光标在第一格', r.tf >= 0, String(r.tf));
+    check('★ ↓ 到末行仍是同列（col 0）', r.trail[0].row === 1 && r.trail[0].col === 0,
+          JSON.stringify(r.trail[0]));
+    check('★ 末行再 ↓ 走出表格（不是跳到右邻格）', r.trail[1].inTable === false,
+          JSON.stringify(r.trail[1]));
+    check('★ 出了表格就不再回来', r.trail[2].inTable === false, JSON.stringify(r.trail[2]));
+  });
+
+  test('表外上下键：按横坐标进对应那一格，不是首格/末格', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      // 表上表下都是长段：光标横坐标取自点击处，短段会被夹到行末，列位就跟着错了。
+      await H.setText('甲甲甲甲甲甲甲甲\\n乙乙乙乙乙乙乙乙');
+      await H.flush();
+      await H.setCaret(8);
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      await D.stopBlink();
+      const q = CARET();
+      const g = await H.tableGrid(q.x / ZOOM() + 2, q.y / ZOOM() + 2);
+      const fr = FRAME().getBoundingClientRect();
+      const cv = FRAME();
+      return { g, left: fr.left, top: fr.top, zoom: ZOOM(),
+               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+    // 第二列的中线：光标落在表下那一段的这里，按 ↑ 该进第二列。
+    const x = geo.left + (geo.g.x + (geo.g.cols[1] + geo.g.cols[2]) / 2) * geo.zoom * geo.sx;
+    const below = geo.top + (geo.g.rows[1].y + geo.g.rows[1].h + 18) * geo.zoom * geo.sy;
+    const above = geo.top + (geo.g.rows[0].y - 18) * geo.zoom * geo.sy;
+    await p.page.mouse.click(x, below);
+    await p.page.waitForTimeout(60);
+    const startBelow = await p.read<any>(`return { cc: await SC.caretCell(), flow: CARET().flow };`);
+    await p.read(`
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      await H.flush();
+      return true;`);
+    const afterUp = await p.read<any>(`return await SC.caretCell();`);
+    await p.page.mouse.click(x, above);
+    await p.page.waitForTimeout(60);
+    const startAbove = await p.read<any>(`return await SC.caretCell();`);
+    await p.read(`
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      await H.flush();
+      return true;`);
+    const afterDown = await p.read<any>(`return await SC.caretCell();`);
+    check('前提：点击落在表下那一段（不在表格里）', startBelow.cc === null,
+          JSON.stringify(startBelow));
+    check('★ 表下按 ↑ 进表尾行的第 2 列', afterUp && afterUp.row === 2 && afterUp.col === 2,
+          JSON.stringify(afterUp));
+    check('前提：点击落在表上那一段（不在表格里）', startAbove === null,
+          JSON.stringify(startAbove));
+    check('★ 表上按 ↓ 进表首行的第 2 列', afterDown && afterDown.row === 1 && afterDown.col === 2,
+          JSON.stringify(afterDown));
+  });
 });
 
 // 选区跨过两张表：两端的格都要吸成整格，删除时两张表连中间那段正文一起走。
@@ -1003,57 +1096,13 @@ test.describe('表格：合并之后', () => {
     check('★ 底边两端都在', r.left === true && r.right === true,
           JSON.stringify({ left: r.left, right: r.right }));
   });
-
-  test('表边上下键：末行 ↓ 走出表格，首行 ↑ 走出表格', async ({ open }) => {
-    const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      await H.setText('甲\\n乙');
-      await H.flush();
-      await H.setCaret(2);
-      await H.flush();
-      await H.insertTable({ rows: 2, cols: 2 });
-      await H.flush();
-      // 光标进第一格（表格起点之后）
-      const t = await H.tableState();
-      const press = async (k) => {
-        IME().dispatchEvent(new KeyboardEvent('keydown',
-          { key: k, bubbles: true, cancelable: true }));
-        await H.flush();
-      };
-      // 找到表格起点：扫流位置，第一个落在表里的
-      let tf = -1;
-      for (let f = 0; f < 40 && tf < 0; ++f) {
-        await H.setCaret(f);
-        await H.flush();
-        const s = await H.tableState();
-        if (s.rows > 0) tf = f;
-      }
-      const trail = [];
-      await press('ArrowDown');
-      let st = await H.tableState();
-      trail.push({ step: 'down0', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
-      await press('ArrowDown');
-      st = await H.tableState();
-      trail.push({ step: 'down1', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
-      await press('ArrowDown');
-      st = await H.tableState();
-      trail.push({ step: 'down2', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
-      return { tf, trail, caret: CARET().flow };`);
-    // 2x2：down0 进第二行同列，down1 走出表格，down2 停在文档末段
-    check('前提：光标在第一格', r.tf >= 0, String(r.tf));
-    check('★ ↓ 到末行仍是同列（col 0）', r.trail[0].row === 1 && r.trail[0].col === 0,
-          JSON.stringify(r.trail[0]));
-    check('★ 末行再 ↓ 走出表格（不是跳到右邻格）', r.trail[1].inTable === false,
-          JSON.stringify(r.trail[1]));
-    check('★ 出了表格就不再回来', r.trail[2].inTable === false, JSON.stringify(r.trail[2]));
-  });
 });
 
 // 选区跨过表格时，表外那几段仍按文字铺。整格粒度只回答"格内行按哪种铺"，不能拿来筛
 //   正文段 —— 拿它筛的话，跨表的选区里表外那几段一条反白都没有，而空段落的唯一视觉
 //   就是那一个小方块，看起来就是"选中了空行却什么都没有"。
 test.describe('表格：选区里的正文', () => {
-  test('全选跨过表格：表格前后的两段都有反白', async ({ open }) => {
+  test('全选跨过表格：表格前后的两段都有反白，两个方向一样', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
       await H.setText('甲\\n乙');
@@ -1062,26 +1111,69 @@ test.describe('表格：选区里的正文', () => {
       await H.flush();
       await H.insertTable({ rows: 1, cols: 2 });
       await H.flush();
+      // 同一个区间两个方向各设一次：反白必须逐条相同。方向只决定焦点在哪一头，
+      //   不该改变覆盖范围 —— 按"锚点在前、焦点在后"求并集会截掉表外那一段正文。
       await H.select(0, 40);
       await H.flush();
-      const sel = SEL();
-      const st = await H.tableState();
-      const q = CARET();
-      const g = await H.tableGrid(q.x + 2, q.y + 2);
-      return { rects: sel.rects, empty: sel.empty, cells: st.rows };
-    `);
-    check('前提：选区铺出了四条矩形（2 格 + 2 段）', r.rects.length === 4,
-          JSON.stringify(r.rects));
+      const fwd = SEL();
+      await H.select(40, 0);
+      await H.flush();
+      const rev = SEL();
+      return {
+        fwd: fwd.rects, rev: rev.rects,
+        fwdEnds: [fwd.anchor, fwd.focus], revEnds: [rev.anchor, rev.focus],
+        cells: (await H.tableState()).rows,
+      };`);
+    check('前提：选区铺出了四条矩形（2 格 + 2 段）', r.fwd.length === 4,
+          JSON.stringify(r.fwd));
     // 表格两格的反白在 y 最高那一档；正文两段一上一下
-    const ys = r.rects.map((x: any) => x.y);
+    const ys = r.fwd.map((x: any) => x.y);
     const lo = Math.min(...ys);
     const hi = Math.max(...ys);
     check('★ 表格上方那一段有反白', ys.filter((y: number) => y === lo).length >= 1,
           JSON.stringify(ys));
     check('★ 表格下方那一段也有反白', ys.filter((y: number) => y === hi).length >= 1,
           JSON.stringify(ys));
-    check('★ 表外正文与格内各铺各的（矩形数 = 2 段正文 + 2 格）', r.rects.length === 4,
-          String(r.rects.length));
+    const box = (x: any) => [x.x, x.y, x.w, x.h].map((v) => Math.round(v * 2) / 2);
+    const norm = (rs: any[]) => JSON.stringify(rs.map(box).sort((a, b) => a[1] - b[1] || a[0] - b[0]));
+    check('★ 反向拖选与正向逐条相同（矩形数、位置、宽高）', norm(r.rev) === norm(r.fwd),
+          JSON.stringify({ fwd: r.fwd.map(box), rev: r.rev.map(box) }));
+    check('★ 反向时两端方向真的翻了（不是两次都正向）',
+          r.revEnds[0] > r.revEnds[1] && r.fwdEnds[0] < r.fwdEnds[1],
+          JSON.stringify({ fwd: r.fwdEnds, rev: r.revEnds }));
+  });
+
+  test('选区跨过一个空段落：空段的小方块两个方向都在', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 1, cols: 1 });
+      await H.flush();
+      // 两次回车造一个空段落，再写末段：块序是 甲 / 表 / 空段 / 乙。
+      await H.setCaret(1e9);
+      await H.flush();
+      await H.type('\\n\\n乙');
+      await H.flush();
+      await H.select(0, 60);
+      await H.flush();
+      const fwd = SEL();
+      await H.select(60, 0);
+      await H.flush();
+      const rev = SEL();
+      return { fwd: fwd.rects, rev: rev.rects };`);
+    const box = (x: any) => [x.x, x.y, x.w, x.h].map((v) => Math.round(v * 2) / 2);
+    const norm = (rs: any[]) => JSON.stringify(rs.map(box).sort((a, b) => a[1] - b[1] || a[0] - b[0]));
+    // 空段落唯一的视觉就是那条 0.35 em 的小方块：窄于两个字号的就是它。
+    const squares = (rs: any[]) => rs.filter((x: any) => x.w > 0 && x.w < 12).length;
+    check('前提：两个方向都铺出了矩形', r.fwd.length >= 3 && r.rev.length >= 3,
+          JSON.stringify({ fwd: r.fwd.length, rev: r.rev.length }));
+    check('★ 空段落的小方块在（正向）', squares(r.fwd) >= 1, JSON.stringify(r.fwd.map(box)));
+    check('★ 空段落的小方块在（反向）', squares(r.rev) >= 1, JSON.stringify(r.rev.map(box)));
+    check('★ 两个方向的矩形逐条相同', norm(r.rev) === norm(r.fwd),
+          JSON.stringify({ fwd: r.fwd.map(box), rev: r.rev.map(box) }));
   });
 });
 

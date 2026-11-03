@@ -255,7 +255,7 @@ void hashControlDetail(Hasher& h, const ControlDetail& d) {
         }
         h.str(c->group);
         h.u8(static_cast<uint8_t>(c->multi ? 1 : 0));
-        h.u8(static_cast<uint8_t>(c->caret_barrier ? 1 : 0));
+        h.u8(static_cast<uint8_t>(c->content_locked ? 1 : 0));
         return;
     }
     if (const auto* dp = std::get_if<DropdownDetail>(&d)) {

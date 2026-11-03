@@ -114,8 +114,8 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //
     //   线从"这一行的行带 x 网格列边界"来，不按格画自己的外框：纵向合并之后下面那一行
     //   会少一个格，按格逐个画就没有人负责被合并掉的那一段 —— 表现是末行尾部缺一格。
-    //   合并格内部不画线靠格自己的跨度判：横向合并跳过内部竖边界，纵向合并跳过被盖住的
-    //   那一段横线。
+    //   哪里有线由 PlacedTable::colLineAt / rowLineAt 回答：两侧是同一个格就没有线。
+    //   绘制与拖拽命中问同一个问题，画面上没有的线也不会被拖动。
     //
     //   分页处有两种断法，两种都要有那条边：一种是行被切开（cont_top / cont_bottom 记着），
     //   另一种是整行挪到下一页。后一种里"页脚最后一行"没有任何人给它画下边（下一行在
@@ -126,26 +126,6 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         for (const PlacedTable& pt : in.layout->placed_tables) {
             const int cols = std::min(pt.cols, std::max(0, static_cast<int>(pt.col_x.size()) - 1));
             if (cols <= 0 || pt.cells.empty()) continue;
-            // 这一行里盖住第 col 列的格。列号读 LayoutCell::col，不按格号数格子 ——
-            //   纵向合并之后两者不再相等。
-            auto cellAt = [&](int row, int col) -> const LayoutCell* {
-                for (const LayoutCell& lc : pt.cells) {
-                    if (lc.row != row) continue;
-                    if (col < lc.col || col >= lc.col + std::max(lc.col_span, 1)) continue;
-                    return &lc;
-                }
-                return nullptr;
-            };
-            // 有没有一个格从第 r 行之前起、跨过这条行边界，盖住第 col 列。
-            auto crosses = [&](int r, int col) {
-                for (const LayoutCell& lc : pt.cells) {
-                    if (lc.row >= r) continue;
-                    if (lc.row + std::max(lc.row_span, 1) <= r) continue;
-                    if (col < lc.col || col >= lc.col + std::max(lc.col_span, 1)) continue;
-                    return true;
-                }
-                return false;
-            };
             // 一段横线：列区间取半开，坐标先取整再画（浮点宽 1 磅会被摊成两个像素）。
             auto hline = [&](int from_col, int to_col, float y) {
                 if (to_col <= from_col) return;
@@ -177,15 +157,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                 const int yb = static_cast<int>(std::lround(bot));
                 if (yb <= yt) continue;
 
-                // 竖线：每条列边界一根，跳过横向合并格内部的那几条。
+                // 竖线：每条列边界一根，两侧是同一个格（被合并覆盖）的那几段没有线。
                 for (int c = 0; c <= cols; ++c) {
-                    bool interior = false;
-                    for (int k = 0; k < cols && !interior; ++k) {
-                        const LayoutCell* lc = cellAt(pr.row, k);
-                        if (lc == nullptr) continue;
-                        if (lc->col < c && c < lc->col + std::max(lc->col_span, 1)) interior = true;
-                    }
-                    if (interior) continue;
+                    if (!pt.colLineAt(pr.row, c)) continue;
                     const float xv = (pt.x + pt.col_x[static_cast<size_t>(c)]) * density;
                     const int xi = static_cast<int>(std::lround(xv));
                     target.fillRect(Rect{static_cast<float>(xi), static_cast<float>(yt), 1.0f,
@@ -193,15 +167,15 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                                     in.cfg->table_line);
                 }
 
-                // 横线：顶边按"被上面跨过来的格盖住的那几列"断开；底边另加上分页与表尾的条件。
+                // 横线：顶边按"上下是同一个格的那几列"断开；底边另加上分页与表尾的条件。
                 //   线一律画在边界坐标上，不往格内缩：缩了之后相邻两格的边会落在相邻像素上，
                 //   中间那几条列边界就成了两像素宽。
                 if (!(cont && pr.cont_top)) {
                     int seg = 0;
                     for (int c = 0; c < cols; ++c) {
-                        const bool covered = crosses(pr.row, c);
-                        if (covered && seg < c) hline(seg, c, static_cast<float>(yt));
-                        if (covered) seg = c + 1;
+                        const bool same = !pt.rowLineAt(pr.row, c);
+                        if (same && seg < c) hline(seg, c, static_cast<float>(yt));
+                        if (same) seg = c + 1;
                     }
                     hline(seg, cols, static_cast<float>(yt));
                 }
@@ -214,9 +188,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                     } else {
                         int seg = 0;
                         for (int c = 0; c < cols; ++c) {
-                            const bool covered = crosses(pr.row + 1, c);
-                            if (covered && seg < c) hline(seg, c, static_cast<float>(yb));
-                            if (covered) seg = c + 1;
+                            const bool same = !pt.rowLineAt(pr.row + 1, c);
+                            if (same && seg < c) hline(seg, c, static_cast<float>(yb));
+                            if (same) seg = c + 1;
                         }
                         hline(seg, cols, static_cast<float>(yb));
                     }

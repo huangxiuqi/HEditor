@@ -404,9 +404,9 @@ bool EditCommand::insertControl(const ControlSpec& spec, const std::string& labe
     // 控件是行内容器，不切断段落：落点始终在光标处。
     //
     //   光标摆哪儿分两种：可编辑的字段摆在内容末尾（"接着填这个字段"）；有屏障的
-    //   （选择类、下拉、日期）摆在整块之后 —— 它们的内容里根本停不住，摆进去等于把
+    //   （选择类、下拉、日期）摆在整块之后 —— 它们的内容打不进字，摆进去等于把
     //   光标塞进一个按不动的格子，下一次插入又会落进它的内容里，于是"连点两次"长出嵌套。
-    const bool barrier = controlCaretBarrier(s);
+    const bool barrier = controlContentLocked(s);
     const FlowPos focus = at + 1 + static_cast<FlowPos>(cps.size()) + (barrier ? 1 : 0);
     return commitInsert(at, node, focus);
 }

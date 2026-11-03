@@ -209,9 +209,6 @@ test.describe('合并单元格：结构与几何', () => {
 
 test.describe('合并单元格：格线命中', () => {
   test('合并区内部的横竖线不再是格线', async ({ open }) => {
-    // 已知缺陷：格线命中只看列边界与行带，不看合并覆盖。实测内部竖线报 gridCol=2、
-    //   内部横线报 gridRow=1 —— 宿主据此出 resize 光标，拖的是一条不存在的边。
-    test.fail(true, '已知缺陷：合并区内部仍报格线（实测 gridCol=2 / gridRow=1）');
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
       await H.setText('甲');
@@ -338,5 +335,118 @@ test.describe('合并单元格：选区与键盘', () => {
     check('前提：合并跨两行', r.rowSpan === 2, String(r.rowSpan));
     check('★ ↓ 落到被跨过的行之后（第 4 行第 1 列）',
           r.cc && r.cc.row === 4 && r.cc.col === 1, JSON.stringify(r.cc));
+  });
+
+  test('纵向合并格的反白是整块：高度等于它跨过的两条行带', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 4, cols: 2 });
+      await H.flush();
+      const d0 = await SC.docTree();
+      await H.select(d0.table(1).cell(2, 1).start, d0.table(1).cell(3, 1).end);
+      await H.flush();
+      const merged = await H.tableOp('mergeCells');
+      await H.flush();
+      const g = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
+      // 合并格与右邻格一起选中（空格单独选是空区间，吸不成整格）：两块反白里，
+      //   合并格那一块的高度必须盖住第 2、3 两条行带。
+      const d = await SC.docTree();
+      const a = d.table(1).cell(2, 1);
+      const b = d.table(1).cell(2, 2);
+      await H.select(a.start, b.end);
+      await H.flush();
+      const sel = SEL();
+      const band = g.rows[1].h + g.rows[2].h;
+      return { merged, rowSpan: a.rowSpan, band,
+               rects: sel.rects, one: g.rows[1].h };`);
+    check('前提：第 2、3 行合成一格', r.merged === true && r.rowSpan === 2, JSON.stringify(r));
+    // 矩形选区从跨两行的合并格起手，会连第 3 行右邻那格一起选中：三块反白，
+    //   合并格那一块高两条行带，另两块各一条。
+    const tall = r.rects.map((x: any) => x.h).sort((a: number, b: number) => b - a)[0];
+    check('★ 合并格的反白高度等于两条行带之和（不是只有一半）',
+          r.rects.length >= 2 && Math.abs(tall - r.band) < 1.5,
+          JSON.stringify({ rects: r.rects.map((x: any) => [x.y, x.h]), band: r.band }));
+    check('★ 其余各格仍是单条行带高（没有跟着长高）',
+          r.rects.filter((x: any) => Math.abs(x.h - r.one) < 1.5).length === r.rects.length - 1,
+          JSON.stringify({ rects: r.rects.map((x: any) => [x.y, x.h]), one: r.one }));
+  });
+});
+
+test.describe('合并单元格：格线绘制', () => {
+  test('合并区内部不画线，外框贯穿整个合并高度', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 3, cols: 5 });
+      await H.flush();
+      const d0 = await SC.docTree();
+      await H.select(d0.table(1).cell(2, 2).start, d0.table(1).cell(3, 3).end);
+      await H.flush();
+      const merged = await H.tableOp('mergeCells');
+      await H.flush();
+      await D.stopBlink();
+      const g = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
+      const Z = ZOOM();
+      const FF = await PIX();
+      // 竖着扫一条带（横坐标附近一格），返回有墨的像素行数。格几何是磅，画布是设备
+      //   像素，乘一次密度再按下标取。
+      const inkCol = (xPt, y0Pt, y1Pt) => {
+        const xi = Math.round(xPt * Z);
+        let n = 0;
+        for (let y = Math.round(y0Pt * Z); y <= Math.round(y1Pt * Z); y++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const at4 = (y * FF.w + xi + dx) * 4;
+            if (at4 + 3 < FF.data.length && FF.data[at4] < 160) { n++; break; }
+          }
+        }
+        return n;
+      };
+      // 横着扫一条带（纵坐标附近一格），返回有墨的像素列数。
+      const inkRow = (yPt, x0Pt, x1Pt) => {
+        const yi = Math.round(yPt * Z);
+        let n = 0;
+        for (let x = Math.round(x0Pt * Z); x <= Math.round(x1Pt * Z); x++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const at4 = ((yi + dy) * FF.w + x) * 4;
+            if (at4 + 3 < FF.data.length && FF.data[at4] < 160) { n++; break; }
+          }
+        }
+        return n;
+      };
+      const band1 = g.rows[1];
+      const band2 = g.rows[2];
+      const left = g.x + g.cols[1];
+      const right = g.x + g.cols[3];
+      const mid = g.x + g.cols[2];
+      const top = band1.y;
+      const bot = band2.y + band2.h;
+      return {
+        merged,
+        innerV1: inkCol(mid, top + 2, band1.y + band1.h - 2),
+        innerV2: inkCol(mid, band2.y + 2, bot - 2),
+        innerH: inkRow(band2.y, left + 3, right - 3),
+        spanV: Math.round((bot - top) * Z),
+        leftInk: inkCol(left, top + 1, bot - 1),
+        rightInk: inkCol(right, top + 1, bot - 1),
+        spanH: Math.round((right - left) * Z),
+        botInk: inkRow(bot, left + 1, right - 1),
+      };`);
+    check('前提：合并成功', r.merged === true, String(r.merged));
+    check('★ 合并区上半内部没有竖线', r.innerV1 === 0, String(r.innerV1));
+    check('★ 合并区下半内部也没有竖线', r.innerV2 === 0, String(r.innerV2));
+    check('★ 合并区内部没有横线', r.innerH === 0, String(r.innerH));
+    check('★ 左边框贯穿整个合并高度', r.leftInk >= r.spanV - 2,
+          JSON.stringify({ ink: r.leftInk, span: r.spanV }));
+    check('★ 右边框贯穿整个合并高度', r.rightInk >= r.spanV - 2,
+          JSON.stringify({ ink: r.rightInk, span: r.spanV }));
+    check('★ 底边满宽', r.botInk >= r.spanH - 2,
+          JSON.stringify({ ink: r.botInk, span: r.spanH }));
   });
 });

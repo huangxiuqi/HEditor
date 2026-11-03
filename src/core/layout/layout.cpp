@@ -1917,23 +1917,10 @@ bool FormatRun::sameFormat(const FormatRun& o) const {
            fallback_font_indices == o.fallback_font_indices;
 }
 
-std::vector<int> PlacedTable::gridColStarts() const {
-    // 列号是编译层按结构网格算好的那一份（LayoutCell::col）：这里再推一遍就多了一套
-    //   算法，纵向合并留下的空位会让两份给出不同的答案。
-    std::vector<int> starts(cells.size(), -1);
-    for (size_t i = 0; i < cells.size(); ++i) {
-        if (cells[i].row < 0 || cells[i].col < 0) continue;
-        starts[i] = cells[i].col;
-    }
-    return starts;
-}
-
 const LayoutCell* PlacedTable::cellAt(int row, int col, int* col_lo, int* col_hi) const {
     if (col < 0 || col >= cols) return nullptr;
-    const std::vector<int> starts = gridColStarts();
-    for (size_t i = 0; i < cells.size(); ++i) {
-        const LayoutCell& c = cells[i];
-        const int lo = starts[i];
+    for (const LayoutCell& c : cells) {
+        const int lo = c.col;
         if (lo < 0) continue;
         const int hi = lo + std::max(c.col_span, 1);
         if (col < lo || col >= hi) continue;
@@ -1948,17 +1935,35 @@ const LayoutCell* PlacedTable::cellAt(int row, int col, int* col_lo, int* col_hi
 }
 
 int PlacedTable::gridColOf(const LayoutCell& cell) const {
-    const std::vector<int> starts = gridColStarts();
-    for (size_t i = 0; i < cells.size(); ++i) {
-        const LayoutCell& c = cells[i];
-        if (&c == &cell) return starts[i];
-        // 同一个格也可能以副本传进来（调用方持有的是拷贝）：按行、格号与跨度认。
+    for (const LayoutCell& c : cells) {
+        if (&c == &cell) return c.col;
+    }
+    // 同一个格也可能以副本传进来（调用方持有的是拷贝）：按行、格号与跨度认。
+    for (const LayoutCell& c : cells) {
         if (c.row == cell.row && c.cell == cell.cell && c.row_span == cell.row_span &&
             c.col_span == cell.col_span) {
-            return starts[i];
+            return c.col;
         }
     }
     return -1;
+}
+
+bool PlacedTable::colLineAt(int row, int boundary) const {
+    if (boundary < 0 || boundary > cols) return false;
+    const LayoutCell* left = (boundary > 0) ? cellAt(row, boundary - 1, nullptr, nullptr) : nullptr;
+    const LayoutCell* right = (boundary < cols) ? cellAt(row, boundary, nullptr, nullptr) : nullptr;
+    // 表的两端只有一侧有格，那也是线；两侧都空说明这一行不在表里。
+    if (left == nullptr && right == nullptr) return false;
+    return left != right;
+}
+
+bool PlacedTable::rowLineAt(int boundary, int col) const {
+    if (boundary < 0 || boundary > rows) return false;
+    if (col < 0 || col >= cols) return false;
+    const LayoutCell* up = (boundary > 0) ? cellAt(boundary - 1, col, nullptr, nullptr) : nullptr;
+    const LayoutCell* down = (boundary < rows) ? cellAt(boundary, col, nullptr, nullptr) : nullptr;
+    if (up == nullptr && down == nullptr) return false;
+    return up != down;
 }
 
 int PlacedTable::rowIndexAt(int page, float y_pt, float tol_pt) const {
@@ -2029,13 +2034,25 @@ bool PlacedTable::cellBoxOnPage(const LayoutCell& cell, int page, float* x, floa
     if (col_lo < 0) return false;
     const int col_hi = col_lo + std::max(cell.col_span, 1);
     if (col_hi >= static_cast<int>(col_x.size())) return false;
+    // 纵向合并：框是它覆盖的那几条行带之和。只取起始行的话，反白只有一半高，而画出来的
+    //   外框是整块 —— 选择、命中与绘制对不上同一块区域。
     float top = 0.0f;
-    float band = 0.0f;
-    if (!rowBandOnPage(page, cell.row, &top, &band)) return false;
+    float bottom = 0.0f;
+    bool seen = false;
+    const int row_last = cell.row + std::max(cell.row_span, 1);
+    for (int r = cell.row; r < row_last; ++r) {
+        float band_top = 0.0f;
+        float band_h = 0.0f;
+        if (!rowBandOnPage(page, r, &band_top, &band_h)) continue;
+        top = seen ? std::min(top, band_top) : band_top;
+        bottom = seen ? std::max(bottom, band_top + band_h) : band_top + band_h;
+        seen = true;
+    }
+    if (!seen) return false;
     if (x) *x = this->x + col_x[static_cast<size_t>(col_lo)];
     if (w) *w = col_x[static_cast<size_t>(col_hi)] - col_x[static_cast<size_t>(col_lo)];
     if (y) *y = top;
-    if (h) *h = band;
+    if (h) *h = bottom - top;
     return true;
 }
 

@@ -988,9 +988,9 @@ test.describe('空控件的提示文字', () => {
   });
 });
 
-// 控件的两条边界：一条是"内容归谁"（只有文本控件的内容里能再放控件），一条是
-//   "光标停在哪"（屏障含两侧括号，括号位也不是可停位置）。
-test.describe('控件：嵌套白名单与屏障括号', () => {
+// 控件的两条边界：一条是"内容归谁"（只有文本控件的内容里能再放控件），一条是"哪里能写"
+//   （选择类的内容不接受键入，两枚括号位是普通位置：字落在控件之前或之后）。
+test.describe('控件：嵌套白名单与括号位', () => {
   test('数值控件里再插一个控件：被拒，文档不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
@@ -1010,39 +1010,43 @@ test.describe('控件：嵌套白名单与屏障括号', () => {
     check('★ 被拒之后控件数没变（文档没动）', r.n2 === 1, JSON.stringify(r));
   });
 
-  test('点在控件左括号上敲字：字落在控件外，不吞掉', async ({ open }) => {
+  test('左括号那一格敲字落在正文里；点进内容里敲字被拒且记账', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const r = await p.read<any>(`
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'checkBox', key: 'cb', label: '同意' });
       await H.flush();
-      await D.stopBlink();
-      const q = D.controls().items[0].rects[0];
-      const cv = FRAME();
-      const fr = cv.getBoundingClientRect();
-      return { q, left: fr.left, top: fr.top, sx: fr.width / cv.width,
-               sy: fr.height / cv.height, zoom: ZOOM(),
-               text: await H.text(), form: (await H.form())[0] };`);
-    // 左括号就在控件矩形的最左边那几磅上。
-    const x = geo.left + (geo.q.x + 1) * geo.zoom * geo.sx;
-    const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
-    await p.page.mouse.click(x, y);
-    await p.read(`await H.flush(); return true;`);
-    const caret = await p.read<number>(`return (await H.caret()).flow;`);
-    check('★ 光标被夹到控件内容之外（括号位不是可停位置）',
-          caret <= geo.form.start || caret >= geo.form.end,
-          `${caret} vs [${geo.form.start}, ${geo.form.end}]`);
-    await p.read(`await H.type('Z'); await H.flush(); return true;`);
-    const after = await p.read<any>(`
-      return { text: await H.text(), form: (await H.form())[0] };`);
-    check('前提：控件标签没被这一下改动', after.form.value.text === geo.form.value.text,
-          JSON.stringify(after.form.value));
-    check('★ 点在括号上敲的字进了正文（光标被夹到控件外，不是停在括号里）',
-          after.text.length === geo.text.length + 1, `${geo.text.length} → ${after.text.length}`);
-    check('★ 字落在控件之前（正文里），不是被吞掉', after.text.startsWith('甲乙丙丁戊Z') ||
-          after.text.includes('Z'), after.text.slice(0, 12));
+      const form0 = (await H.form())[0];
+      const text0 = await H.text();
+      const blocked0 = await D.blockedEdits();
+      // 内容起点之前一格就是左括号：那是普通位置，敲的字落在控件之前。
+      await H.setCaret(form0.start - 1);
+      await H.flush();
+      await H.type('Z');
+      await H.flush();
+      const atBracket = { text: await H.text() };
+      // 内容里（起点之后一格）：敲字被拒，标签一个字都不动，也不许静默吞掉。
+      await H.setCaret(form0.start + 1);
+      await H.flush();
+      await H.type('Y');
+      await H.flush();
+      const atContent = { text: await H.text(), blocked: await D.blockedEdits() };
+      return { text0, start: form0.start, blocked0, atBracket, atContent };`);
+    check('前提：文档里有一个复选框，标签文字进了内容',
+          r.text0.includes('同意') && r.start > 1,
+          JSON.stringify({ text: r.text0, start: r.start }));
+    check('★ 左括号那一格敲的字进了正文', r.atBracket.text.length === r.text0.length + 1,
+          r.text0.length + ' → ' + r.atBracket.text.length);
+    check('★ 字落在控件之前（不是吞掉，也不是进标签）',
+          r.atBracket.text.startsWith('甲乙丙丁Z☐'), r.atBracket.text.slice(0, 12));
+    check('★ 内容里敲字被拒：正文一个字都不变',
+          r.atContent.text === r.atBracket.text,
+          JSON.stringify({ before: r.atBracket.text.slice(0, 12),
+                           after: r.atContent.text.slice(0, 12) }));
+    check('★ 那次被拒记了账（不是静默吞掉）', r.atContent.blocked > r.blocked0,
+          r.blocked0 + ' → ' + r.atContent.blocked);
   });
 });
 
@@ -1084,11 +1088,10 @@ test.describe('控件：后缀复用', () => {
   });
 });
 
-// 选择类控件（单选 / 复选 / 组）的内容不接受光标，但"控件旁边"那两个位置是合法停点：
-//   光标停得住、打得进字，那根竖线就必须画出来。把它们一起算进屏障的话，整段没有一处
-//   可停 —— 夹取又把光标送回被挡的那两处，于是这一段一根竖线都看不见。
-test.describe('控件：屏障两侧的光标', () => {
-  test('停在控件两侧时光标可见，停在内容里时不可见', async ({ open }) => {
+// 选择类控件（单选 / 复选 / 组）的内容可停不可写：光标进得去、点哪停哪、竖线画得出来，
+//   键入与删除被拒。拿写入判据去决定画不画光标，整段就一根竖线都没有。
+test.describe('控件：内容里的光标', () => {
+  test('内容里停得住、画得出，但打不进字', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.read<any>(`
       await H.setText('甲');
@@ -1106,18 +1109,90 @@ test.describe('控件：屏障两侧的光标', () => {
       const out = [];
       out.push(await probe(c.s - 1, '开括号之前'));
       out.push(await probe(c.s, '内容起点'));
+      out.push(await probe(c.s + 1, '内容中间'));
       out.push(await probe(c.e, '内容末尾'));
       out.push(await probe(c.e + 1, '闭括号之后'));
-      return { c: { s: c.s, e: c.e }, out };`);
+      // 停在内容里敲字与退格：标签一个字都不许动。
+      const snap = async () => ({
+        text: await H.text(), n: (await D.controls()).count,
+        blocked: await D.blockedEdits(),
+      });
+      const before = await snap();
+      await H.setCaret(c.s + 1);
+      await H.flush();
+      await H.type('字');
+      await H.flush();
+      const afterType = await snap();
+      await H.setCaret(c.s + 1);
+      await H.flush();
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Backspace', bubbles: true, cancelable: true }));
+      await H.flush();
+      const afterBack = await snap();
+      return { c: { s: c.s, e: c.e }, out, before, afterType, afterBack };`);
     const by = (n: string) => r.out.find((x: any) => x.name === n);
     check('前提：控件有内容区间', r.c.e > r.c.s, JSON.stringify(r.c));
     check('★ 开括号那一格画得出来', by('开括号之前')?.visible === true,
           JSON.stringify(by('开括号之前')));
     check('★ 闭括号之后那一格也画得出来', by('闭括号之后')?.visible === true,
           JSON.stringify(by('闭括号之后')));
-    check('内容里仍然画不出来（那不是可写位置）',
-          by('内容起点')?.visible === false && by('内容末尾')?.visible === false,
+    check('★ 内容起点与末尾也画得出来（位置可停）',
+          by('内容起点')?.visible === true && by('内容末尾')?.visible === true,
           JSON.stringify([by('内容起点'), by('内容末尾')]));
+    check('★ 内容中间也画得出来，而且窄条有宽度',
+          by('内容中间')?.visible === true && by('内容中间')?.h > 0,
+          JSON.stringify(by('内容中间')));
+    check('★ 敲字打不进内容：标签与控件数都没变',
+          r.afterType.text === r.before.text && r.afterType.n === r.before.n,
+          JSON.stringify({ before: r.before, after: r.afterType }));
+    check('★ 那次输入记了账（被拒，不是静默吞掉）',
+          r.afterType.blocked > r.before.blocked,
+          r.before.blocked + ' → ' + r.afterType.blocked);
+    check('★ 内容里退格也删不动标签',
+          r.afterBack.text === r.before.text && r.afterBack.n === r.before.n,
+          JSON.stringify({ before: r.before, after: r.afterBack }));
+  });
+
+  test('内容里按左右键逐格走，走到两端再一步出控件', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.insertControl({ type: 'radioButton', label: '甲乙' });
+      await H.flush();
+      const c = (await D.controls()).items[0];
+      const n = c.e - c.s;
+      const press = async (k) => {
+        IME().dispatchEvent(new KeyboardEvent('keydown',
+          { key: k, bubbles: true, cancelable: true }));
+        await H.flush();
+        return { flow: CARET().flow, visible: CARET().visible };
+      };
+      // 从内容起点往右走 n+1 格：逐格穿过内容，最后一步出控件。
+      await H.setCaret(c.s);
+      await H.flush();
+      const right = [];
+      for (let i = 0; i <= n; i++) right.push(await press('ArrowRight'));
+      // 从内容末尾往左走 n+1 格：逐格回到起点，最后一步跨过开括号。
+      await H.setCaret(c.e);
+      await H.flush();
+      const left = [];
+      for (let i = 0; i <= n; i++) left.push(await press('ArrowLeft'));
+      return { s: c.s, e: c.e, n, text: c.text, right, left };`);
+    check('前提：内容至少一个字', r.n >= 1, JSON.stringify({ s: r.s, e: r.e, text: r.text }));
+    const rightWant = Array.from({ length: r.n + 1 }, (_: unknown, i: number) => r.s + 1 + i);
+    const leftWant = Array.from({ length: r.n + 1 }, (_: unknown, i: number) => r.e - 1 - i);
+    check('★ 右移逐格穿过内容，最后一步出控件（闭括号之后）',
+          JSON.stringify(r.right.map((x: any) => x.flow)) === JSON.stringify(rightWant),
+          JSON.stringify({ got: r.right.map((x: any) => x.flow), want: rightWant }));
+    check('★ 左移逐格回到起点，最后一步跨过开括号',
+          JSON.stringify(r.left.map((x: any) => x.flow)) === JSON.stringify(leftWant),
+          JSON.stringify({ got: r.left.map((x: any) => x.flow), want: leftWant }));
+    check('★ 每一步都画着光标（不是"走得到但看不见"）',
+          r.right.every((x: any) => x.visible === true) &&
+          r.left.every((x: any) => x.visible === true),
+          JSON.stringify({ right: r.right, left: r.left }));
   });
 });
 
@@ -1231,12 +1306,9 @@ test.describe('控件：边界文本', () => {
 });
 
 // 选择类控件的内容：位置可停、只是不能输入。
-//   这条语义是用户明确要求的（"让光标能进入，点哪光标就去哪，只是不能输入"），而屏障
-//   把整段内容排除在可停位置之外，点哪儿都被夹到控件两侧。
-//   留成预期失败：语义落地之后它会变成「意外通过」，届时去掉标注。
+//   点哪停哪、竖线画得出来；键入与删除被拒（内容不是作者打的字）。
 test.describe('控件：内容里的光标', () => {
   test('点选择类控件内容的正中与两侧：落点就在点击处且画得出来', async ({ open }) => {
-    test.fail(true, '已知缺陷：内容区间不是可停位置，点哪儿都被夹到控件两侧');
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
       await H.setText('甲');

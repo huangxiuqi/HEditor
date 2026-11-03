@@ -407,9 +407,10 @@ struct ChoiceDetail {
     bool multi = false;
 
     /**
-     * 光标不许停在内容里（三档模式都生效）。选择类的整体性靠它，默认打开。
+     * 内容不归用户写（三档模式都生效）：光标停得进去、竖线画得出来，键入被拒。
+     * 选择类的整体性靠它，默认打开。
      */
-    bool caret_barrier = true;
+    bool content_locked = true;
 
     bool operator==(const ChoiceDetail& o) const = default;
 };
@@ -510,15 +511,18 @@ const DropdownDetail* dropdownOf(const ControlSpec& spec);
 const DateDetail* dateOf(const ControlSpec& spec);
 
 /**
- * 这个控件的内容区算不算光标屏障（光标停不进去、内容不可直接编辑）。
+ * 这个控件的内容区算不算不可写（不是作者打的字，键入被拒）。
+ *
+ * 它不限制光标：位置照停、竖线照画。把"停不住"也塞进来会让方向键跨过整块、夹取把落点
+ * 推到块外，控件旁边那两格之外一处都点不进去。
  *
  * 两条来源：选择类按自己的开关（作者可以关掉）；值是投影的类型（下拉、日期）恒算 ——
- *   内容由值生成，光标停进去再敲字就是往投影里塞字，值与显示从此对不上，
- *   而且连插两个字段时第二个会落进第一个的内容里（嵌套字段）。
+ *   内容由值生成，往投影里塞字会让值与显示对不上，而且连插两个字段时第二个会落进
+ *   第一个的内容里（嵌套字段）。
  * @param spec 控件记录
- * @return true = 内容区不接受光标
+ * @return true = 内容区不接受编辑
  */
-bool controlCaretBarrier(const ControlSpec& spec);
+bool controlContentLocked(const ControlSpec& spec);
 
 /**
  * 这个控件的内容里能不能再放一个控件。

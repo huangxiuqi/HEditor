@@ -1189,9 +1189,9 @@ bool EditorEngine::setCaretAtPositionPlain(const Position& p) {
 /**
  * 把拖选按下时记下的锚端补回去（见 setCaretAtPosition）。
  *
- * 锚端与焦点端是两件事：焦点端夹不进控件，锚端可以停在控件里 —— 从选择类的标签上
- *   按下往右拖，选区就该从那个字开始，而不是从控件边界开始。
- * 待定值只在按下之后的第一次搬运用一次；它已经不在屏障里（内容被改短了）就丢掉。
+ * 锚端与焦点端是两件事：表单模式下焦点端会被夹回可编辑的字段，锚端不受这一夹 ——
+ *   从选择类的标签上按下往右拖，选区就该从那个字开始，而不是从控件边界开始。
+ * 待定值只在按下之后的第一次搬运用一次；它已经不在控件内容里（内容被改短了）就丢掉。
  */
 void EditorEngine::applyDragAnchor() {
     if (impl_->drag_anchor_ < 0) return;
@@ -1224,7 +1224,7 @@ bool EditorEngine::setCaretAtPosition(const Position& p, bool extend) {
     }
     const FlowPos pressed = caretFlowPos();
     const bool in_barrier = barrierAtFlow(pressed);
-    confineCaret(before, CaretConfine::Place);
+    confineCaret(before);
     if (in_barrier) impl_->drag_anchor_ = pressed;
     return true;
 }
@@ -1331,23 +1331,23 @@ int EditorEngine::innermostControlAt(FlowPos f) const {
 bool EditorEngine::barrierAtFlow(FlowPos f) const { return barrierSpanAt(f).has_value(); }
 
 /**
- * 某个流位置是否压在"内容不接受光标"的控件里，是的话给出它的内容区间。
+ * 某个流位置是不是压在"内容不归用户写"的控件里，是的话给出它的内容区间。
  *
- * 区间就是内容本身（两枚括号之间），不含括号：括号位是合法的停点，光标停在那里看得见，
- * 打进去的字落在这个字段之前或之后。把括号一起算进屏障会让整段都没有可停之处 ——
- * 控件前后的两个位置被挡，夹取又把光标送回这两个位置，于是那一段一根竖线都画不出来。
+ * 判的是内容的严格内部，两端那两格不算：它们既是内容的第一/最后位置，也是"字落在字段
+ * 之前/之后"的那一档（与 doc 层的 canEditAt 同一条）。把两端也算进来会让同一个位置在
+ * 两层得到两个答案 —— 引擎说打不进字，实际却打进去了。
  */
 std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
     for (int i = 0; i < static_cast<int>(impl_->control_node_ids_.size()); ++i) {
         const std::optional<FlowSpan> span = controlContentSpan(i);
         if (!span.has_value()) continue;
-        if (f < span->lo || f > span->hi) continue;
+        if (f <= span->lo || f >= span->hi) continue;
         const doc::Node* n =
             doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(i)]);
         if (n == nullptr) continue;
         const auto* spec = std::get_if<ControlSpec>(&n->payload);
         if (spec == nullptr) continue;
-        if (!controlCaretBarrier(*spec)) continue;
+        if (!controlContentLocked(*spec)) continue;
         return span;
     }
     return std::nullopt;
@@ -1363,13 +1363,24 @@ bool EditorEngine::controlContentEditable(int index) const {
 }
 
 bool EditorEngine::insertableAtFlow(FlowPos f) const {
-    // 屏障先于模式：选择类的内容三档里都不是插入点（它的"标签"不是可写正文）。
+    // 写入限制先于模式：选择类的内容三档里都不是可写正文（它的"标签"不归输入法写）。
     if (barrierAtFlow(f)) return false;
+    return stoppableAtFlow(f);
+}
+
+/**
+ * 这个位置停不停得住 —— 光标可以落在这里、竖线画得出来。
+ *
+ * 与"能不能打字"分开：选择类控件的内容可停不可写，光标进得去、看得见，键入被拒。
+ *   两条合成一条会让那一整段一处都停不进去（见 confineCaret）。
+ */
+bool EditorEngine::stoppableAtFlow(FlowPos f) const {
+    if (f < 0) return false;
     if (impl_->mode_ == EditMode::Document) return true;
     if (impl_->mode_ != EditMode::Form) return false;  // 只读（以及将来新增的模式）：一个都不认
     const int inner = innermostControlAt(f);
     if (inner < 0) return false;
-    // 可编辑性是交集：包住光标的每一层都要"值在内容里"，且都不是业务只读的。
+    // 可停性是交集：包住光标的每一层都要"值在内容里"，且都不是业务只读的。
     for (int k = inner; k >= 0;) {
         if (impl_->controls_.at(k).read_only) return false;
         if (!controlContentEditable(k)) return false;
@@ -1396,13 +1407,17 @@ bool EditorEngine::caretInsertable() const {
 }
 
 /**
- * 这一拍到底画不画光标（相位、可插入位置、图片选区三件事的交集）。
+ * 这一拍到底画不画光标（相位、可停位置、图片选区三件事的交集）。
+ *
+ * 判"停不停得住"，不判"能不能打字"：选择类控件的内容可停不可写，拿写入判据会让
+ *   那一整段一根竖线都没有（点进去看着像没反应）。
  *
  * 图片选区是对象选区，与文本光标互斥：两样同时画出来时，光标那条竖线正落在图的右边线上，
  *   正好压住右中把手 —— 那一段既看不清也点不准。
  */
 bool EditorEngine::caretShown() const {
-    return impl_->caret_visible_ && impl_->image_sel_ == kInvalidNodeId && caretInsertable();
+    return impl_->caret_visible_ && impl_->image_sel_ == kInvalidNodeId &&
+           stoppableAtFlow(caretFlowPos());
 }
 
 /**
@@ -1411,39 +1426,21 @@ bool EditorEngine::caretShown() const {
  * 目标落在控件之外时，夹回"移动之前所在控件"的内容区间 —— 视觉上就是"停在字段边界上"，
  *   而不是把光标摆到一个打不进字的地方去。夹不进去（移位之前就不在任何字段里）就整下不动。
  *
+ * 文档与只读模式不夹：那里的位置处处可停，选择类控件的标签也一样 —— 它只是打不进字
+ *   （见 canEditAt），不是停不住。把两件事合成一条，点击会被推到块外，控件旁边点哪都没反应。
+ *
  * 程序化定位（setCaret / setCaretAt）不经过这里：宿主与探针要能把光标摆到任意位置去核对
  *   策略，受限的是用户真的能点到哪、按到哪。
  *
  * @param before 这一步移动之前的流位置
- * @param why 这一步是落点还是移动（只影响被屏障挡住时贴哪一侧）
+ * @param why 这一步是落点还是移动（只影响被挡住时贴哪一侧）
  * @return true = 光标位置真的变了
  */
-bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
+bool EditorEngine::confineCaret(FlowPos before) {
     // 任何一次光标写入都让拖选的待定锚点作废；落点那一路在夹完之前重新记（见 setCaretAtSideLine）。
     impl_->drag_anchor_ = -1;
     const FlowPos now = caretFlowPos();
-    if (impl_->mode_ != EditMode::Form) {
-        // 文档与只读模式只挡屏障：目标落进选择类的内容里时跳到块外。
-        //   移动贴"来的那一侧"的对面 —— 贴回原侧会让方向键在控件边上原地不动，永远过不去。
-        //   落点贴离点击处最近的那一侧 —— 按来向取对面会让同一处点击在控件左右来回跳。
-        const std::optional<FlowSpan> barrier = barrierSpanAt(now);
-        if (!barrier.has_value()) return now != before;
-        // 落点取内容两侧的括号位：那两个位置在屏障之外，光标停得住、字也打得进去。
-        const FlowPos first = std::max<FlowPos>(0, barrier->lo - 1);
-        const FlowPos end = barrier->hi + 1;
-        FlowPos target = end;
-        if (why == CaretConfine::Place) {
-            target = ((now - first) * 2 <= (end - first)) ? first : end;
-        } else if (before >= end) {
-            target = first;
-        } else if (before <= first) {
-            target = end;
-        } else {
-            target = (now < before) ? first : end;
-        }
-        if (!impl_->caret_.setCaretAtFlow(target)) return false;
-        return target != before;
-    }
+    if (impl_->mode_ != EditMode::Form) return now != before;
     if (caretInsertable()) return now != before;
 
     std::optional<FlowSpan> inner;
@@ -1670,7 +1667,7 @@ EditOutcome EditorEngine::focusControl(bool forward) {
     std::vector<FlowPos> starts;
     for (int i = 0; i < impl_->controls_.size(); ++i) {
         const Control& c = impl_->controls_.at(i);
-        // 业务只读的不跳进去；内容只是投影的也不 —— 那里停不住光标，跳过去等于没动。
+        // 业务只读的不跳进去；内容只是投影的也不 —— 那里打不进字，跳过去等于没动。
         if (c.read_only || !controlContentEditable(i)) continue;
         if (c.range.start >= 0) starts.push_back(c.range.start);
     }
