@@ -244,7 +244,7 @@ function blitFrame(px, w) {}
   少取整就会把横笔摊成两行浅灰，看着比别的粗一档）。
   旧的 `scripts/*_probe.mjs` 与
   `scripts/verify_web.ps1` 已删除，别再按那套入口跑。
-- 两个宿主的分工（详见 `docs/正式化架构与迁移路线.md` 4.6）：wasm 是交付物，
+- 两个宿主的分工（详见 `docs/架构总览.md` 第七节）：wasm 是交付物，
   native 只做验证宿主，承担四套断言与内存布局诊断。据此有三条规则：
   **新功能不得只在 native 上实现**，否则它从宿主变成了第二个产品；
   逐像素判据只在同一构建内算数（native 与 wasm 的编译器、SIMD 与 CPU 路径不同），

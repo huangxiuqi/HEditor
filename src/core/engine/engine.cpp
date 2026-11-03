@@ -7,8 +7,8 @@
  * 排版调度在 engine_layout.cpp、呈现与光栅增量在 engine_paint.cpp、审计判据在
  * engine_audit.cpp、诊断输出在 engine_diag.cpp —— 拆开是因为它们的变更理由不同。
  *
- * 编辑入口这一段将来会搬到命令层（见 docs/正式化架构与迁移路线.md 阶段 2），
- * 所以现在不为它做进一步的职责拆分。
+ * 编辑入口这一段不再做进一步的职责拆分：它与命令层的边界按"谁持有文档"划，
+ * 而不是按文件大小划。
  */
 
 #include "core/engine/api/engine.h"

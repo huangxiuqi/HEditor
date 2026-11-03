@@ -1,7 +1,7 @@
 # 项目长期记忆（HEditor）
 
 **铁律**：git 写可用，`git stash` 禁止；不动 `.git`；`memory/` 只追加；开发期不留向后兼容。
-**索引**：`TRAPS.md`（坑，按编号）· `ARCH-NOTES.md` · `ENV.md` · `docs/`（语义权威）。
+**索引**：`docs/`（架构与语义权威，入口 `docs/README.md`）· `AGENTS.md`（硬规则）。
 这里只留"不做就会错"的那一句。
 
 ## 节奏与闸
@@ -26,14 +26,14 @@
 - 断结构读文档模型 / `paragraphs()`，断可见读 `tableGrid` / 页像素，不读 `blocks_` /
   `block_entries_` / `structure_` 这类投影派生态。
 
-## 不变量（细则见 TRAPS / docs）
+## 不变量（细则见 docs）
 
 - 数据流：修订 → `blocks_` → `layout_` → 页位图 → 画布；光标真源 `Range selection_`，
   写入口 `setCaretRel`；改帧必须是命令；块流只有一份，脏区带右端。
 - 行内簇是 `LineClusterKind`（Glyph / Bracket / Atom / Hint 的 variant）；读侧只走
   `bracketOf` / `atomOf` / `hintOf` / `slotOf` / `ownerOf`，构造点只有 `lineClusterOf`。
 - 页指纹必须含行盒的 `clip_text` / `advance_pt` / `lead_top_pt`（漏了 = 命令成功画面不动，
-  TRAPS 232）；覆盖层配色也进 `overlayRoot`。
+  覆盖层配色也进 `overlayRoot`。
 - `caret().rect` 是设备像素，`selection().rects` 与控件矩形是磅（乘 `ZOOM` = zoom×4/3×dpr，
   `stats().zoom` 只是倍数）；空段也有行盒。
 - 行距 `line_240`（240 = 单倍），JSON 的 `"lf"` 写整数；`exact` 矮于墨迹时 `clip_text` 为真，
@@ -53,7 +53,7 @@
   宿主只能 include `engine` 与 `utils` 的 api（闸 `scripts/check_layers.mjs`）。
   默认安全：新加的头不放进 `api/` 就自动是内部的。
 - 公开面只经 `core/engine/api/engine.h`（pimpl），盘点见
-  `docs/公开面盘点-2026-11-01.md`。
+  `docs/架构总览.md` 第四节。
 
 ## 评审纪律
 

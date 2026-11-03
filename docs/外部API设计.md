@@ -1,21 +1,17 @@
-# 外部 API 设计（v2，2026-10-22）
+# 外部 API 设计
 
-> v1 的四处判断被推翻，这一版改在明处：
-> 1. **`doc` / `text` 不进构造参数** —— 实例化只管"挂在哪、怎么配"，内容走 `open()` / `setText()`。
-> 2. **光标移动、键盘、快捷键、IME、拖选是库的事**，不是宿主的接线活 —— 外部不该写任何
->    `addEventListener`。这一条把"包一层"变成了"搬输入层"。
-> 3. **`change` 必须带格式**：给 `json`（惰性，见 §8）。
-> 4. vite 不是"只打包新层"，而是**库的构建与开发环境**：`build --lib` 发 npm、`dev` 起开发服务器、
->    `demo/` 直接是调试页（§13）。
->
-> v3 增补的三条（同日，见 §10–§12）：
-> 5. **类型分三层出，不搞大一统 schema**：wasm 用 `emcc --emit-tsd`、载荷用 C++ 投影出的 schema、
->    契约迁移期手写、**重写后就是 TS 源码**（`src/types.ts` 的 `export interface`，`.d.ts` 由
->    `tsc --declaration` 生成 —— 但只导出接口，不导出实现类）。tsc 进 CMake 且是**硬依赖**，
->    没有就在 configure 期报错。
-> 6. **公开面是白名单**：`createEditor()` 返回冻结的 Proxy，未知成员抛；demo 只加载库产物，
->    其余全是私有（五道闸，§11）。
-> 7. `diag` 不再是"公开但没人管"：`debug: true` 才有。
+这是 TS 库对外契约的设计说明。契约的**权威集合**是 `web/src/types.ts` 里的 `Editor` 接口，
+成员数由 `npm run check` 打印，逐条核对由 `scripts/gen_public_members.py --check` 与
+`scripts/api_check.mjs` 完成 —— 本文解释为什么长成这样，不重复抄签名；签名以类型定义为准。
+
+形状由四条判断定下来：
+
+1. **实例化只管"挂在哪、怎么配"**，内容走 `open()` / `setText()`，`doc` / `text` 不进构造参数。
+2. **光标移动、键盘、快捷键、IME、拖选是库的事**，外部不该写任何 `addEventListener`。
+3. **类型分三层出，不搞大一统 schema**：wasm 用 `emcc --emit-tsd`、载荷用 C++ 投影出的
+   schema、对外契约是 TS 源码（`src/types.ts` 的 `export interface`，`.d.ts` 由
+   `tsc --declaration` 生成，只导出接口不导出实现类）。tsc 进 CMake 且是硬依赖。
+4. **公开面是白名单**：`createEditor()` 返回冻结的 Proxy，未知成员抛；其余全是私有。
 
 ---
 
@@ -130,7 +126,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 
 ---
 
-## 5. 方法表（41 个方法 + 2 个只读属性）
+## 5. 方法表（按域分组）
 
 ### 5.1 内容
 
@@ -363,7 +359,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 2. 只留一个对外开关：`configure({ input: false })` 给"我要自己驱动"的宿主（无头探针就是这种）；
    默认 `true` —— 使用者什么都不用做；
 3. 判据：**同一串真实事件在两个宿主上必须产生逐位相同的命令序列**（抓 `post` / `read` 的调用，
-   与现在 `stress_probe` 的点击序列同构）。
+   与 `stress` spec 的点击序列同构）。
 
 `host_core.js` 已经写明"判定写在这里，像素归属留在传输"——搬迁是把这句话在代码里落实，
 不是换一套设计。
@@ -399,7 +395,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 走了多远（`moveImage` 带 `rel`）。发落点的话，图的左上角会"瞬移"到指针那儿，看起来像
 图跳了一下；而浮动图的锚点本来就不该跟着手指换（换锚点会让图在段落之间跳）。
 拖动期间图跟手，**文字也当场让开**：`previewImageMove` 把位移叠进浮动图表、整篇重排一次
-（`ImagePreview::placed`），于是 `placed_floats` 就是预览后的版面 —— 绘制、命中、选中框
+（`ImagePreview` / `FloatPreview`），于是 `placed_floats` 就是预览后的版面 —— 绘制、命中、选中框
 全读那一份，不必再叠一次位移。松手那一次 `moveImage` 只是把同一个位移落进文档。
 衬于文字下方 / 浮于文字上方不占版面，那两档仍只挪绘制位置、只标它盖住的那一页 ——
 排一次版对它们没有任何影响。浮动图不占文字流，所以拖动中不画落点竖条（`hit.drag` 为 3）；
@@ -412,7 +408,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 
 **七、一帧只该重画真的变了的那几页，请求只留最新一个。** 两件事各占一半：
 衬于下方 / 上方那种图不占版面，挪它只影响它盖住的那一页 —— 而按 `markPagesChangedFrom(p)`
-标脏是"从这一页标到末尾"，视口里每一页都会重光栅、每一页位图都回传，用 `markPageDirty`。
+标脏是"从这一页标到末尾"，视口里每一页都会重光栅、每一页位图都回传，所以用 `notePageDirty(page, rect)` 逐页标。
 另一半在输入层：指针 125 Hz 的事件比一帧还密，每个事件发一条预览就会在 Worker 前面排队 ——
 **图落后指针好几秒才跟上，是队列长度，不是单帧慢**，只留最新坐标（上一个回来再发下一个）。
 80 页 / 80 张浮动图的文档上：拖动一帧从"重画 5 页、光栅 9.2 ms"降到"重画 1 页、
@@ -555,7 +551,7 @@ interface EditorEvents {
 大文档的正确用法是 `change` 里只标脏、由宿主 debounce 后调 `await editor.save()`；
 小文档（表单、模板）直接读 `change.json` 就够。
 
-**为什么不再推那 25 个字段**：那是诊断账本（`blitPx` / `packAvgMs` / `heapMB` …）。产品只需要
+**为什么不再推那 25 个字段**：那是诊断账本（贴图字节、打包毫秒、堆占用…）。产品只需要
 "内容变了 / 选区变了 / 光标动了 / 画完了 / 出错了"。原始账本留在 `diag` 里按需读。
 
 ---
@@ -636,22 +632,16 @@ C++ 的 16 个写出函数（wasm_main / engine_audit / engine_diag / engine_pai
 
 **JS 侧校验**：`readPayload(name, text)` 用生成的键表，默认关；`?strict=1` 与探针里开。62 键一次约 4.2 µs（parse 的 +45%；朴素写法因为每次重建键表是 +203%），默认开会让每拍多 13 µs。
 
-### 10.3 契约层：迁移期手写，重写后它就是 TS 源码
+### 10.3 契约层：TS 源码就是真相
 
-**手写只是过渡。** TS 重写完成之后，契约就是 `src/types.ts` 里的一个 `export interface`，
-`dist/index.d.ts` 由 `tsc --declaration` 生成 —— 自带类型，没有人再手写第二份。
+契约是 `src/types.ts` 里的 `export interface Editor`。`dist/index.d.ts` 由
+`tsc --declaration` 生成，没有人手写第二份。
 
-| 阶段 | 契约在哪 | 谁保证实现不越界 |
+| 环节 | 在哪 | 谁保证实现不越界 |
 | --- | --- | --- |
-| 迁移期（B–C，已过） | `web/types/editor.d.ts`（手写）+ JSDoc `@typedef` | `tsc --noEmit`；实现对象的类型必须**推断**出来 |
-| 现在（D2 已落） | `web/src/types.ts` 的 `export interface Editor` | `createEditor(): Promise<Editor>` 显式返回类型 |
-| 发布 | `web/dist/index.d.ts`（`npm run build:types` 生成） | `src/index.ts` **只导出契约，不导出实现** |
-
-落地结果：`web/types/editor.d.ts` 已删除，`web/src/{editor,index,transport/inline}.ts` 的引用
-全部指向 `./types`；`gen_public_members.py` 与 `api_check.mjs` 的契约路径改成 `web/src/types.ts`。
-生成的 `web/dist/index.d.ts` 只有两行实质内容 —— `export { createEditor }` 与
-`export type * from './types'`；`web/dist/editor.d.ts` 只有 `createEditor` 的签名。
-搬前搬后公开成员集合逐条相同：`public_members.gen.ts` 仍是 34 项 + `diag`，`--check` 绿。
+| 定义 | `web/src/types.ts` 的 `export interface Editor` | `createEditor(): Promise<Editor>` 显式返回类型 |
+| 生成 | `web/dist/index.d.ts`（`npm run build:types`） | `src/index.ts` **只导出契约，不导出实现** |
+| 核对 | `public_members.gen.ts` + `api_check.mjs` | 成员集合多一个少一个都红 |
 
 **决定性的不是"手写还是生成"，是导出什么。** TypeScript 里 `export` 就是公开面：
 
@@ -670,18 +660,11 @@ export async function createEditor(o: EditorOptions): Promise<Editor> {
 三条理由说明为什么必须这么写 —— 这也正是"自带类型"最容易踩的坑：
 
 1. **导出类 = 把实现也导出去了。** `class EditorImpl` 只要 `export`，它所有非 `private` 的成员都会
-   进 `dist/index.d.ts` —— 那就是现在这 111 个成员的 TS 版。不导出，它一个都进不来。
+   进 `dist/index.d.ts` —— 那就是把实现细节变成公开契约。不导出，它一个都进不来。
 2. **`implements` 只查"至少满足"**：实测把一个多出 4 个成员的对象赋给两方法的接口，tsc 一声不响。
    真正的闸是**返回类型显式标成 `Editor`** —— 调用方拿到的只有契约，实现多出来的成员不可见。
 3. **对象字面量会查多余属性**（同一次实测）。所以最省事的实现方式是 `createEditor` 里造一个对象
    字面量并标 `: Editor`，多一个成员当场编译错；用 class 的话补 §10.3.1 那行断言。
-
-那迁移期为什么还是手写？只剩两条理由（"生成物没人 review"到终态就不成立了，那时 review 的是
-`src/types.ts`）：
-
-- **契约先于实现**：33 是拿五个用例往回推的（§1），不是数出来的。
-- **迁移期生成不出来**：`src/` 一开始是转发到旧宿主的薄壳，`--declaration` 只会产出一堆 `any`。
-  要让它有类型，就得先写注解 —— 那还是手写，只是换了个文件。
 
 ### 10.3.1 两个方向，第二个必须自己写
 
@@ -901,37 +884,28 @@ vite 不做类型检查（只擦除类型），所以 `npm run build` 之后必�
 ### 13.2 目录
 
 ```
-web/                  前端工具链全在这里，仓库根只留 CMake 与 src/ tests/ scripts/
-  package.json        exports / types / files / sideEffects / private（见 13.4）
-                      scripts: build / dev / typecheck / check（四条判据）
-  tsconfig.json       strict，noEmit（类型检查与构建分开；include 只有 src 与 types）
+web/
+  package.json        exports / types / files / sideEffects / private
+  tsconfig.json       strict，noEmit（类型检查与构建分开）
   tsconfig.build.json 声明产物：src/index.ts -> dist/*.d.ts
-  vite.lib.config.ts  build.lib -> dist/（ESM + IIFE）
+  vite.lib.config.ts  库产物 -> dist/（ESM + IIFE）
   vite.config.ts      示例页（index.html / multi.html）-> dist-app/
   vite.worker.config.ts  src/transport/worker_main.ts -> dist/heditor_worker.js
-
-（下面这些在 web/src/ 下）
-src/
-  index.ts            createEditor 与类型出口
-  editor.ts           Editor 实现（编排，不含 DOM 细节）
-  guard.ts            §11 闸 2：公开面白名单 Proxy
-  config.ts           配置表（键 / 类型 / 默认值 / 成本标签）
-  events.ts           事件总线（合批：selection/caret 每拍最多一次）
-  input/              §6 的输入层：keys.ts / pointer.ts / ime.ts / scroll.ts
-  adapter/worker.ts   传输：Worker
-  adapter/inline.ts   传输：主线程
-  diag.ts             诊断面
-types/
-  editor.d.ts         手写契约（迁移期；重写后搬进 src/types.ts，§10.3）
-  payloads.gen.d.ts   由 payloads.json 生成（§10.2）
-  wasm.gen.d.ts       emcc --emit-tsd 产出（§12，不入库）
-  wasm.shim.d.ts      八行 shim（§10.1）
-demo/
-  index.html          唯一入口是 <script src="../dist/heditor.js">
-  demo.js             只用 HEditor.createEditor 与方法（§11 闸 3 只扫这一层）
+  src/
+    index.ts          唯一出口：createEditor 与契约类型
+    editor.ts         Editor 实现（编排，不含 DOM 细节）
+    guard.ts          公开面白名单 Proxy
+    diag.ts           诊断面（debug 模式才挂上）
+    types.ts          契约
+    engine/           命令表（IDL）与 worker 通信
+    host/             DOM 骨架、画布、滚动、剪贴板、几何换算
+    input/            键盘、指针、拖选、输入法、连击
+    transport/        素材定位与 Worker 壳
 ```
 
-### 13.3 三个必须处理的坑
+目录只列到职责这一层：具体有哪些文件去 `ls`，别在这里抄一份会过期的清单。
+
+### 13.3 几条必须处理的约束
 
 1. **资源定位**。库里不能靠 `?wasm=`（那是 demo 页的约定）。`assets` 选项 + 默认
    `new URL('./heditor.wasm', import.meta.url)`（ESM 下可用；UMD 下不可用，必须显式给）。
@@ -940,22 +914,11 @@ demo/
    vite 用 `?worker&url` 拿 URL；要改 ESM 就得同时改 wasm 构建，那是另一笔。
 3. **wasm 不进 bundle**。它由 Emscripten 构建、约 1 MB 起，打进 JS 会拖慢首屏解析；作为独立
    资源随包发布，`assets.wasm` 指过去。
-4. **构建顺序**：`tsc` 生成的 `wasm.gen.d.ts` 是 `types/` 里的一等公民，而它由 **CMake 的
-   wasm 链接**产出 —— 所以 `npm run build` 之前必须先跑一次 wasm 构建，否则类型检查读不到它。
-   这条顺序写进 `package.json` 的 `prepare`（或 `build` 的第一步检查文件存在），不靠记忆。
+4. **构建顺序**：`web/types/wasm.gen.d.ts` 由 **CMake 的 wasm 链接**产出 —— 所以
+   `npm run build` 之前必须先跑一次 wasm 构建，否则类型检查读不到它。worker 壳的构建排在
+   `vite build` 之后：后者会清空 `dist/`，反过来会把 `heditor_worker.js` 擦掉。
 
-### 13.4 迁移期的自包含问题
-
-阶段 B 的库里还会**运行时加载旧的 `web/app.js` / `web/worker_host.js`**（它们太大，一次搬不完）。
-所以那个阶段的产物**不可发布** —— 靠 `package.json` 的 `"private": true` 硬拦：
-**没搬完就不许 npm publish**。这条不是洁癖：一个发布出去的包如果靠 `<script>` 注入另一个文件，
-谁装谁坏。
-
-这段过渡期正是 §11 闸 1 的压力点：内部脚本是 classic script，注入之后会挂到 `window` 上。
-处置是"用完就拆"—— 入口记下引用后 `delete`、再把同名属性改成会抛的 getter。等 `src/` 把
-它们吸收完，这一步自然消失（那时 window 上本来就什么也没有）。
-
-### 13.5 示例页的外壳：组件与图标
+### 13.4 示例页的外壳：组件与图标
 
 示例页的顶部功能区与底部状态栏拆成一件组件一个文件（`web/app/ui/`）：
 
@@ -981,103 +944,19 @@ demo/
 
 ---
 
-## 14. 迁移顺序
+## 15. 已知缺口
 
-| 步 | 做什么 | 判据 |
-| --- | --- | --- |
-| A ✅ | 契约 + 本设计（当时在 `web/types/editor.d.ts`，D2 已搬进 `src/types.ts`） | `tsc --strict` 0 错（已过） |
-| A2 ✅ | **构建与类型**：tsc 进 CMake（§12）、`--emit-tsd`、`.gitignore`、`scripts/deps_tsc.ps1` | 构建产出 `web/types/wasm.gen.d.ts`（14231 字节 / 107 个导出）；**藏起 tsc.cmd 后 configure 退出码 1**（已实测） |
-| A3 ✅ | **载荷契约**：`gen_payloads.py` + `payloads.json` + `pk::checked` 接进 16 个写出函数 | 16 份 / 176 键；`--check` 绿；改一个键 → `--check` 红（已实测）；不重生成直接跑 → 报"载荷 auditPage 的键与契约不符（第 1 个）"（已实测） |
-| B ✅ | `package.json` + vite + `web/src/`（公开层）+ `web/demo.html` | `tsc --noEmit` 0 错；`api_check.mjs` 通过；`demo_probe` 22 项全绿 |
-| C ✅ | 把 `app.js` / `worker_host.js` 的必要部分搬进 `src/`：`engine/api.ts`（命令表真源）、`input/`（键位 / 连击 / 拖选）、`host/`（DOM 骨架 / 画布 / 滚动）、`transport/`（inline + worker 壳）、`editor.ts` | `tsc --strict` 0 错；`idl_check` 绿（协议表 107 条 / wasm 导出 110 个）；`demo_probe` 22 项 × 2 传输；**新增 `input_probe` 25 项 × 2 传输，两条传输的 `TRAIL` 逐位相同**；旧页面 `edit_probe` 369 × 2、`worker_probe` 74 一字未变 |
-| D ✅ | 探针迁到 `diag`：`edit_probe --lib` 在新库的 demo 页上跑同一份 369 条断言，中间隔一层迁移垫片（`scripts/lib_adapter.js`） | inline：**368 条全绿**；worker 传输还差一段（见下） |
-| D2 ✅ | **契约搬家**：`web/types/editor.d.ts` → `web/src/types.ts`；`web/dist/index.d.ts` 改由 `npm run build:types`（`tsc --emitDeclarationOnly`）生成 | 成员集合逐条相同（`public_members.gen.ts` 34 项 + `diag`，`--check` 绿）；`dist/index.d.ts` 只有 `createEditor` 与类型重导出，`dist/editor.d.ts` 只有函数签名 |
-| E ✅ | `web/demo.html` + `demo_probe.mjs` | demo 里 `window.__heditor === undefined`；未知成员抛；`createEditor` 已被撤掉 |
-
-A2/A3 排在最前面的理由：它们**不改任何运行行为**，却决定了后面每一步的判据能不能红。
-反过来先做 B 的话，`src/` 一写出来就没有类型可依 —— 那正是"毛坯房"再来一次。
-
-B 落地时与设计有三处出入，都是被现实逼出来的：
-
-- **demo 放在 `web/demo.html`，不是 `demo/`**。旧宿主的字体与 wasm 路径都按 `new URL('../', location.href)`
-  解析（约定是"页面在 web/ 下"），搬到 `demo/` 之后所有资源都 404。等 `assets` 选项真正接管路径
-  再搬，那时页面只需要一个 `<script>`。
-- **`transport` 只接了 `'inline'`，默认值当时也是它**。Worker 那条要等 C 步把输入层搬进库；
-  现在强接只会把"消息表在两边各写一份"的老问题带进来。传 `'worker'` 会抛并指向 C 步。
-- **`facade.__api` 是内部隐藏通道**（不可枚举）。`open` / `insertText` / `geometry` 这类方法在旧门面
-  上没有对应入口，公开层要拿命令表实例。它不出现在 `Object.keys` 里、`api_check` 禁止 demo 使用，
-  C 步之后消失。
-
-两处按引擎能力修正了契约：`focusControl(dir)` 不是按序号（引擎只有"前进/后退"），
-`setControlProp(index, prop, value)` 的 prop 是数字属性号、value 目前只有布尔。
-
-`api_check.mjs` 是新判据（A2 就可以先用一个只查契约成员集合的版本）：把 `editor` 的成员集合
-与 `editor.d.ts` 逐条比，多一个少一个都红。它拦的正是"实现偷偷多长出一个方法"——这一条现在
-没有，所以 111 个成员才长得出来。
-
-C 步收尾时又改了四处，都是被"它必须真的能用"逼出来的：
-
-- **`ChangeEvent.json` 从属性改成方法**（`json(): Promise<string>`）。属性写法有两个问题：
-  `JSON.stringify(ev)` 会顺带把 2000 段 / 55 ms 的序列化算进最糟的一拍；Worker 传输里同步读
-  根本不可能（一次往返）。同一个版本仍只序列化一次（闭包缓存）。
-- **`engine_api.js` 整个收掉了**。它先是从源码变成产物（`vite.engine.config.ts` 打经典脚本，
-  给旧页面与经典 Worker 的 `importScripts`），旧页面与旧 Worker 删除之后只剩 `idl_check`
-  在读它；于是那一条也改成直接把 `web/src/engine/api.ts` 转译执行 —— 源码树里不再有
-  构建出来的 JS，`build:engine` 这一步随之取消。真源始终只有 `api.ts` 一份。
-- **引擎只跑在 Worker 里**（`createEditor` 不再有 `transport` 选项）。同线程那一档已删除：
-  它唯一的独占能力是"在 copy 事件里同步写 DataTransfer"，而 Worker 侧退化成
-  `navigator.clipboard.write` 只差一次往返；反过来，字体的真按需读盘（同步 `fread` 落到
-  OPFS）只有 Worker 能做 —— 两条都留等于永远缺一半能力，还要各自维护一套画布与贴图。
-  壳在 `web/dist/heditor_worker.js`，主线程只剩槽画布与转移。
-- **`flush()` 有了真语义**：等所有在途 do / ask 收到回话（`EngineLink.flush`）。原先
-  `await Promise.resolve()` 是空转，于是 Worker 模式下 `await flush()` 之后读到的还是上一拍的几何。
-
-D 步的 `--lib` 模式（2026-10-22）：垫片把旧门面名翻成公开面 + `diag`，**一条断言都不改**，
-（该垫片当晚已拆除：`edit` / `stress` 现在直接调公开面与 `diag`，读数摊平只剩
-`web/tests/support/readings.ts` 的前言，见 `docs/web测试工程化评估-Playwright.md` 第九节。）
-先在库页面上跑，再拿旧页面当对照物。落差从 103 红一路降到 0，中间照出六个真问题：
-
-| 症状 | 根因 |
+| 缺口 | 现状 |
 | --- | --- |
-| 表单样例装载后一个键都打不进去 | 装载器把引擎切成表单模式，而库的 `config.mode` 影子还是 document —— `configure` 按差集算成空操作 |
-| 点一个像素，落点整体右偏一格 | `diag` 改引擎 zoom 之后，宿主的 `zoom.density` 没跟着改；命中的密度折算用了旧值 |
-| 装载之后页面停在旧的滚动位置 | `scrollReset` 只有一个标记，`sendState` 打包时就清掉了，in-thread 宿主永远读到 false |
-| `setText(text, {repeat})` 只出 1 段 | 契约里有 `repeat`，实现没传 |
-| 装载命令的收尾（滚动归零 / 光标事件）不跑 | `loadBlocks` 回 `undefined`，而 `edit()` 按返回值决定要不要收尾 |
-| `diag.removeControl` 永远回 true | 硬编码，引擎拒绝了也报成功 |
+| **查找 / 替换** | 没有。定位只能靠宿主自己扫 `paragraphs()` 再 `setCaret` |
+| **多实例共享字体字节** | 每个实例各读一份字体，不共享 |
 
-剩下的缺口是 **worker 传输**（46 条），集中在三处：贴图账（`px=0`，像素在另一条线程上贴）、
-页面窗口（点第二页会把窗口拉到第 9 页）、以及若干像素取证。这三处都是"账在那边、读数在这边"，
-要按 `state` 把账推过来，而不是在本机重算。
+插入图片与公式、字符格式、运行期改页度量、双击选词都已经补齐，不再是缺口：
+`insertImage` / `insertControl`、`format` / `paragraphFormat`、`configure({ page })`、
+`selectWordAt` 分别覆盖它们。
 
-C 步抓到的两个真 bug（都不是新代码引入的，是判据缺席）：
-
-| 症状 | 根因 | 判据 |
-| --- | --- | --- |
-| 单击落得准、拖选掉到下一行 | 输入层自己除密度、拖选没除（1.33 倍） | `input_probe` 拖选那节 |
-| Worker 模式单击不落光标、拖选永远空 | `read()` 的 default 把必经命令 `hit` 吞成 `null` | 同上 |
-
-两条都是 **API 面全绿**时存在的：`e.type()` 走命令层，碰不到输入层。这也是 `input_probe`
-存在的理由 —— 它发的是真实键盘 / 鼠标 / 合成事件，不调 API。
-
----
-
-## 15. 功能缺口（不是接口问题，是实现没有）
-
-| 缺口 | 现状 | 挡住的场景 |
-| --- | --- | --- |
-| **插入图片 / 公式** | 没有 `InsertAtom` 命令，行内原子只能从文档载入 | 富文本 |
-| **字符格式**（字体/字号/颜色/粗斜下划线） | 没有"对选区应用格式"的命令；`FormatRun` 里也没有粗斜下划线 | 富文本 |
-| **查找 / 替换** | 没有 | 长文档 |
-| **运行期改页度量** | `setPageMetrics` 只在装载路径 | 套打、信纸 |
-| **多实例共享字体字节** | 每个实例各读 16.9 MB | 多实例页 |
-| **双击选词** | `clickCountOf` 只判三击（选整格），seq=2 照常落光标。旧宿主也没有 | 常规文字编辑 |
-
-前两条挡的是"这算不算编辑器"这个判断本身：**不能插图、不能加粗，就不算编辑器。**
-它们都是引擎侧的工作，与 API 层并行，别指望 API 层绕过。
-
-**剪贴板已经不是缺口了**（2026-10-22）：`copy()` / `cut()` / `paste()` 三个方法，加上
-键盘的 Ctrl+C / X / V。做法与判据见第 15.1 节。
+**剪贴板**：`copy()` / `cut()` / `paste()` 三个方法，加上键盘的 Ctrl+C / X / V。
+做法见第 15.1 节。
 
 ### 15.1 剪贴板：一份片段，两条通道
 
@@ -1105,9 +984,9 @@ C 步抓到的两个真 bug（都不是新代码引入的，是判据缺席）�
 撤销一次就回到粘贴之前。块级元素（表格）进不了段落内部，粘贴时会在它前后各补一枚段落
 标记，让它自成段 —— 已经落在段首 / 段尾时不补，免得凭空多出空段落。
 
-判据：`doc_test` [25]（22 条：控件不被摊平、纯文本投影、写两遍字节相同、读回来再写一遍
-字节相同、插进空文档后段数与文本都与来源相同、表格扩到整张表）；`clipboard` spec 9 条
-（文字、段落标记、控件保真、剪切、外部纯文本、撤销、键盘、跨实例、空选区）× 两条传输。
+判据：`doc_test` 里片段往返那一段（控件不被摊平、纯文本投影、写两遍字节相同、读回来再写一遍
+字节相同、插进空文档后段数与文本都与来源相同、表格扩到整张表）；`clipboard` spec 覆盖文字、
+段落标记、控件保真、剪切、外部纯文本、撤销、键盘、跨实例与空选区。
 
 
 ---

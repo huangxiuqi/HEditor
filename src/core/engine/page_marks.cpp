@@ -465,8 +465,8 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
  * 几何从行盒派生：位置取占位簇的 inline_pt、朝向取 bracket_side、字体与基线取行盒的
  * bracket_font 与 bracket_axis_pt —— 要画与要占位共用同一份数据，槽在就画得出。
  *
- * 画在页位图里而不是帧上：每一次变化都伴随重排或光栅签名变化（见 docs/步5-渲染层方案.md
- * 的 5D 小节），不需要"矩形出口"；跟着内容缓存反而少一份逐帧擦除的账。
+ * 画在页位图里而不是帧上：每一次变化都伴随重排或光栅签名变化，不需要"矩形出口"；
+ * 跟着内容缓存反而少一份逐帧擦除的账。
  */
 void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
                       std::optional<Band> band, float dy_px, bool spill_only) {
