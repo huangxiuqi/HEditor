@@ -39,12 +39,21 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       const closeByEsc = () =>
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // 菜单由一次引擎往返算出条目再渲染：满载时两帧不够，等它出现（上限 2 秒）。
+      //   等到点就是等渲染，不是改判据 —— 菜单始终不开时这个循环照样红。
+      const until = async (fn) => {
+        const t0 = performance.now();
+        while (performance.now() - t0 < 2000) {
+          if (fn()) return true;
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        return fn();
+      };
 
       // 一、空白处（第一页左上角，正文起点之上）：只有通用项，没有目标标题行。
       const c0 = canvases[0].getBoundingClientRect();
       rightClick(c0.left + 8, c0.top + 8);
-      await settle();
-      const blankOpen = menuOpen();
+      const blankOpen = await until(menuOpen);
       const blankItems = items();
       const blankHeading = heading();
       closeByEsc();
@@ -60,8 +69,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       const cr = cpage.getBoundingClientRect();
       rightClick(cr.left + caret.rect.x + caret.rect.w * 0.5,
                  cr.top + caret.rect.y + caret.rect.h * 0.5);
-      await settle();
-      const onControlOpen = menuOpen();
+      const onControlOpen = await until(menuOpen);
       const onControlItems = items();
       const onControlHeading = heading();
       closeByEsc();

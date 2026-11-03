@@ -607,6 +607,8 @@ public:
             if (t == nullptr) break;
             openTable(*t, flow_.y);
             if (d == 0) opened_outer = true;
+            // 更深一层要用"这一格的内容区"当可用宽度（嵌套表按格宽排）：先把这一格摆好。
+            if (d + 1 < path.size()) openCell(path[d]);
         }
         if (!path.empty() && path.size() == stack_.size()) {
             const TableFrame& f = stack_.back();
@@ -753,34 +755,40 @@ private:
     void openTable(const LayoutTable& t, float top_y) {
         TableFrame f;
         f.t = &t;
-        float w = content_w_;
+        // 可用宽度：顶层是页内容区，格内是那一格的内容宽（游标在进格时摆好）。
+        //   不能一律取游标：顶层第一次开表时游标还没摆过。
+        const bool nested = !stack_.empty();
+        const float box_x = nested ? flow_.x : content_x_;
+        const float avail = nested ? std::max(1.0f, flow_.w) : content_w_;
+        float w = avail;
         switch (t.width.kind) {
             case WidthSpec::Kind::Abs:
                 w = t.width.pt;
                 break;
             case WidthSpec::Kind::Percent:
-                w = content_w_ * t.width.ratio;
+                w = avail * t.width.ratio;
                 break;
             case WidthSpec::Kind::Auto:
                 break;
         }
-        // 上限给到"内容区 + 右边距"：拖表格的右边框就是把表加宽，Word 也允许表伸进右边距。
-        //   再往右就越过纸张右沿了，那一截画不进页位图。
-        w = std::min(std::max(w, 1.0f), content_w_ + page_.margins.right);
+        // 上限：顶层给到"内容区 + 右边距"（拖表格的右边框就是把表加宽，Word 也允许表伸进
+        //   右边距），格内不许越过这一格 —— 越过去就画在邻格上了。
+        const float limit = nested ? avail : content_w_ + page_.margins.right;
+        w = std::min(std::max(w, 1.0f), limit);
         float shift = 0.0f;
         switch (t.align) {
             case TableHAlign::Center:
-                shift = 0.5f * (content_w_ - w);
+                shift = 0.5f * (avail - w);
                 break;
             case TableHAlign::End:
-                shift = content_w_ - w;
+                shift = avail - w;
                 break;
             case TableHAlign::Start:
                 break;
         }
-        // 表比内容区还宽时居中/右对齐会把表推到左边距里：贴住内容区左边。
+        // 表比可用宽度还宽时居中/右对齐会把表推到左边距里：贴住可用区左边。
         if (shift < 0.0f) shift = 0.0f;
-        f.x = content_x_ + shift;
+        f.x = box_x + shift;
         f.w = w;
         const int cols = std::max(t.cols, 0);
         f.col_w.assign(static_cast<size_t>(cols), 0.0f);
@@ -1137,8 +1145,10 @@ private:
                 lc = &c;
                 break;
             }
-            grid_col += c.col_span;
         }
+        // 列号取格自己的网格列（编译层按结构网格算好）：按格号累加跨度在纵向合并的行里
+        //   会整体左移 —— 那几行的格号是连续的，列号却有洞。
+        if (lc != nullptr) grid_col = lc->col;
         const int span = (lc != nullptr) ? std::max(lc->col_span, 1) : 1;
         float cell_x = 0.0f;
         float cell_w = 0.0f;
@@ -1908,35 +1918,12 @@ bool FormatRun::sameFormat(const FormatRun& o) const {
 }
 
 std::vector<int> PlacedTable::gridColStarts() const {
+    // 列号是编译层按结构网格算好的那一份（LayoutCell::col）：这里再推一遍就多了一套
+    //   算法，纵向合并留下的空位会让两份给出不同的答案。
     std::vector<int> starts(cells.size(), -1);
-    if (rows <= 0 || cols <= 0) return starts;
-    const size_t width = static_cast<size_t>(cols);
-    std::vector<unsigned char> taken(static_cast<size_t>(rows) * width, 0);
     for (size_t i = 0; i < cells.size(); ++i) {
-        const LayoutCell& c = cells[i];
-        if (c.row < 0 || c.row >= rows) continue;
-        const int span = std::max(c.col_span, 1);
-        const int r_last = std::min(c.row + std::max(c.row_span, 1), rows);
-        int start = 0;
-        for (; start + span <= cols; ++start) {
-            bool free_run = true;
-            for (int r = c.row; r < r_last && free_run; ++r) {
-                for (int k = 0; k < span; ++k) {
-                    if (taken[static_cast<size_t>(r) * width + static_cast<size_t>(start + k)]) {
-                        free_run = false;
-                        break;
-                    }
-                }
-            }
-            if (free_run) break;
-        }
-        if (start + span > cols) continue;
-        starts[i] = start;
-        for (int r = c.row; r < r_last; ++r) {
-            for (int k = 0; k < span; ++k) {
-                taken[static_cast<size_t>(r) * width + static_cast<size_t>(start + k)] = 1;
-            }
-        }
+        if (cells[i].row < 0 || cells[i].col < 0) continue;
+        starts[i] = cells[i].col;
     }
     return starts;
 }

@@ -42,13 +42,6 @@ Ref replaceNode(const Ref& node, NodeId target, const Ref& replacement, bool* fo
 int textLenOf(const Node& n);
 
 /**
- * 块级容器：内容自成段落序列，不从属于外面那一段。表格与它的行、格、节都是。
- * @param kind 节点种类
- * @return true = 块级容器（表格 / 行 / 格 / 节）
- */
-bool isBlockContainer(NodeKind kind);
-
-/**
  * 按路径取到某一层的孩子表。路径越界时返回 nullptr。
  * @param doc 修订
  * @param path 孩子表路径

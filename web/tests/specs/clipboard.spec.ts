@@ -427,3 +427,134 @@ test.describe('对象选区', () => {
     check('★ 剪切一步撤销，图回来了', r.afterUndo === 1, String(r.afterUndo));
   });
 });
+
+// 格内控件的复制粒度：选中的内容在一个格里时，复制的是那一格的内容，不是整张表。
+//   按"碰到表格就整张"办的话，用户选一个控件复制，粘出来是一张嵌在格里的表 —— 表面上
+//   "粘进去了"，实际上多出一张表，画面与结构一起乱。
+test.describe('剪贴板：格内控件', () => {
+  test('复制一个单选粘到另一个格：还是一个控件，没有多出表', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      const e = ${D};
+      await e.setText('甲');
+      await e.flush();
+      await e.insertTable({ rows: 2, cols: 4 });
+      await e.flush();
+      await e.insertControl({ type: 'radioButton', key: 'r1', label: '选项甲' });
+      await e.flush();
+      const before = {
+        paras: (await e.paragraphs()).length,
+        cells: (await D.auditTables()).cells,
+        controls: (await e.form()).length,
+      };
+      const c = (await D.controls()).items[0];
+      // 选中整个控件（含两枚括号）再复制
+      await e.select(c.s - 1, c.e + 1);
+      await e.flush();
+      const copied = await e.copy();
+      // 光标挪到第一行第二格：扫流位置找 cellRow 0 / cellCol 1
+      let placed = false;
+      for (let f = 0; f < 60 && !placed; ++f) {
+        await e.setCaret(f);
+        await e.flush();
+        const st = await e.tableState();
+        if (st.rows > 0 && st.cellRow === 0 && st.cellCol === 1) placed = true;
+      }
+      const pasted = await e.paste();
+      await e.flush();
+      const after = {
+        paras: (await e.paragraphs()).length,
+        cells: (await D.auditTables()).cells,
+        controls: (await e.form()).length,
+        table: await e.tableState(),
+        text: await e.text(),
+      };
+      return { before, copied, placed, pasted, after,
+               items: (await D.controls()).items.map((x) => ({ s: x.s, e: x.e, text: x.text })) };`);
+    check('前提：一个 2x4 的表（8 格）与一个控件', r.before.cells === 8 &&
+          r.before.controls === 1, JSON.stringify(r.before));
+    check('前提：复制成功', r.copied === true, String(r.copied));
+    check('前提：光标落在第一行第二格', r.placed === true, String(r.placed));
+    check('★ 粘贴之后控件是两个', r.after.controls === 2, String(r.after.controls));
+    check('★ 表还是一张 8 格 2x4（没有把整张表粘进格子里）', r.after.cells === 8,
+          String(r.after.cells));
+    check('★ 段数没变（没有多出一串段落）', r.after.paras === r.before.paras,
+          r.before.paras + ' → ' + r.after.paras);
+    check('★ 两个控件不在同一格（第二个真的进了第二格）',
+          r.items.length === 2 && r.items[1].s - r.items[0].s > 2, JSON.stringify(r.items));
+    check('表还在，仍是 2 行 4 列', r.after.table.rows === 2 && r.after.table.cols === 4,
+          JSON.stringify({ rows: r.after.table.rows, cols: r.after.table.cols }));
+  });
+
+});
+
+
+// 把一整张表粘进单元格：内层表按那一格的内容宽排，不是按页内容区排。
+//   按页宽排的话内层表的横线会横跨外层整张表 —— 画面上像"行数变多了"，结构与格线一起乱。
+test.describe('剪贴板：表粘进格', () => {
+  test('内层表的格线只在本格宽度内，不横跨外层表', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      const e = ${D};
+      await e.setText('甲');
+      await e.flush();
+      await e.insertTable({ rows: 2, cols: 4 });
+      await e.flush();
+      // 选中第一行的两格：跨格，复制的是整张表
+      let a = -1;
+      let b = -1;
+      for (let f = 0; f < 60; ++f) {
+        await e.setCaret(f);
+        await e.flush();
+        const st = await e.tableState();
+        if (st.rows === 0) continue;
+        if (a < 0 && st.cellRow === 0 && st.cellCol === 0) a = f;
+        if (a >= 0 && st.cellRow === 0 && st.cellCol === 1) { b = f; break; }
+      }
+      await e.select(a, b);
+      await e.flush();
+      const copied = await e.copy();
+      const cells = (await D.auditTables()).cells;
+      // 光标进第一行第三格再粘
+      let placed = false;
+      for (let f = 0; f < 80 && !placed; ++f) {
+        await e.setCaret(f);
+        await e.flush();
+        const st = await e.tableState();
+        if (st.rows > 0 && st.cellRow === 0 && st.cellCol === 2) placed = true;
+      }
+      const pasted = await e.paste();
+      await e.flush();
+      await D.stopBlink();
+      const FF = await PIX();
+      const Z = ZOOM();
+      const q = CARET();
+      const g = await e.tableGrid(q.x / Z + 2, q.y / Z + 2);
+      // 外层表的宽度范围内，逐像素行找最长的连续深色段：横跨整表的那几条是外层行界线。
+      const x0 = Math.round(g.x * Z) + 2;
+      const x1 = Math.round((g.x + g.w) * Z) - 2;
+      const yTop = Math.round(g.rows[0].y * Z);
+      const yBot = Math.round((g.rows[1].y + g.rows[1].h) * Z);
+      const span = x1 - x0;
+      let full = 0;
+      for (let y = yTop; y <= yBot; ++y) {
+        let run = 0;
+        let best = 0;
+        for (let x = x0; x <= x1; ++x) {
+          const at4 = (y * FF.w + x) * 4;
+          const dark = at4 + 3 < FF.data.length && FF.data[at4] < 160;
+          run = dark ? run + 1 : 0;
+          if (run > best) best = run;
+        }
+        if (best >= span * 0.9) ++full;
+      }
+      return { copied, cellsBefore: cells, pasted, placed,
+               cellsAfter: (await D.auditTables()).cells,
+               rows: (await e.tableState()).rows, full, span };`);
+    check('前提：复制与粘贴都成功，光标在第三格',
+          r.copied === true && r.pasted === true && r.placed === true, JSON.stringify(r));
+    check('★ 多出一张内层表（16 格）', r.cellsAfter === 16, String(r.cellsAfter));
+    check('★ 横跨整表的横线只有外层那三条（内层表没有按页宽画）', r.full === 3,
+          '实测 ' + r.full + ' 条，跨度 ' + r.span);
+  });
+});

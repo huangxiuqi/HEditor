@@ -1083,3 +1083,40 @@ test.describe('控件：后缀复用', () => {
           r.relaid === 1 && r.reused >= 10, JSON.stringify(r));
   });
 });
+
+// 选择类控件（单选 / 复选 / 组）的内容不接受光标，但"控件旁边"那两个位置是合法停点：
+//   光标停得住、打得进字，那根竖线就必须画出来。把它们一起算进屏障的话，整段没有一处
+//   可停 —— 夹取又把光标送回被挡的那两处，于是这一段一根竖线都看不见。
+test.describe('控件：屏障两侧的光标', () => {
+  test('停在控件两侧时光标可见，停在内容里时不可见', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.insertControl({ type: 'radioButton', label: '选项甲' });
+      await H.flush();
+      const c = (await D.controls()).items[0];
+      const probe = async (flow, name) => {
+        await H.setCaret(flow);
+        await H.flush();
+        const k = CARET();
+        return { name, flow, visible: k.visible, w: k.w, h: k.h };
+      };
+      const out = [];
+      out.push(await probe(c.s - 1, '开括号之前'));
+      out.push(await probe(c.s, '内容起点'));
+      out.push(await probe(c.e, '内容末尾'));
+      out.push(await probe(c.e + 1, '闭括号之后'));
+      return { c: { s: c.s, e: c.e }, out };`);
+    const by = (n: string) => r.out.find((x: any) => x.name === n);
+    check('前提：控件有内容区间', r.c.e > r.c.s, JSON.stringify(r.c));
+    check('★ 开括号那一格画得出来', by('开括号之前')?.visible === true,
+          JSON.stringify(by('开括号之前')));
+    check('★ 闭括号之后那一格也画得出来', by('闭括号之后')?.visible === true,
+          JSON.stringify(by('闭括号之后')));
+    check('内容里仍然画不出来（那不是可写位置）',
+          by('内容起点')?.visible === false && by('内容末尾')?.visible === false,
+          JSON.stringify([by('内容起点'), by('内容末尾')]));
+  });
+});

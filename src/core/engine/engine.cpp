@@ -1146,14 +1146,14 @@ void EditorEngine::syncCellSelection() {
         range.table = impl_->tables_[static_cast<size_t>(ti)].handle;
         range.r0 = std::min(ca->slot.row, cb->slot.row);
         range.r1 = std::max(ca->slot.row + ca->row_span - 1, cb->slot.row + cb->row_span - 1);
-        range.c0 = std::min(ca->slot.cell, cb->slot.cell);
-        range.c1 = std::max(ca->slot.cell + ca->col_span - 1, cb->slot.cell + cb->col_span - 1);
+        range.c0 = std::min(ca->slot.col, cb->slot.col);
+        range.c1 = std::max(ca->slot.col + ca->col_span - 1, cb->slot.col + cb->col_span - 1);
         // 焦点格取自焦点端那一格，不取区间右端：反向拖选（从右下拖回左上）时右端是锚点，
         //   拿它当焦点，插入点就会落在用户起手的那一格上。
         const CellNode* cf = cells.nodeAt(focus_block);
         const CellNode* pin = (cf != nullptr && cf->table == ti) ? cf : cb;
         range.focus_row = pin->slot.row;
-        range.focus_cell = pin->slot.cell;
+        range.focus_cell = pin->slot.col;
 
         FlowPos cell_caret = -1;
         const int got = impl_->caret_.cellsInRange(range, cells, &picked, &cell_caret);
@@ -1330,21 +1330,25 @@ int EditorEngine::innermostControlAt(FlowPos f) const {
 
 bool EditorEngine::barrierAtFlow(FlowPos f) const { return barrierSpanAt(f).has_value(); }
 
+/**
+ * 某个流位置是否压在"内容不接受光标"的控件里，是的话给出它的内容区间。
+ *
+ * 区间就是内容本身（两枚括号之间），不含括号：括号位是合法的停点，光标停在那里看得见，
+ * 打进去的字落在这个字段之前或之后。把括号一起算进屏障会让整段都没有可停之处 ——
+ * 控件前后的两个位置被挡，夹取又把光标送回这两个位置，于是那一段一根竖线都画不出来。
+ */
 std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
     for (int i = 0; i < static_cast<int>(impl_->control_node_ids_.size()); ++i) {
         const std::optional<FlowSpan> span = controlContentSpan(i);
         if (!span.has_value()) continue;
-        // 屏障含两侧括号，所以包含判定必须用加宽之后的区间。拿内容区间判的话，两个括号位
-        //   是缺口：光标停得进去、字打不进去 —— 屏幕上看着"进了控件里"，按什么都没反应。
-        const FlowSpan barrier{std::max<FlowPos>(0, span->lo - 1), span->hi + 1};
-        if (f < barrier.lo || f > barrier.hi) continue;
+        if (f < span->lo || f > span->hi) continue;
         const doc::Node* n =
             doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(i)]);
         if (n == nullptr) continue;
         const auto* spec = std::get_if<ControlSpec>(&n->payload);
         if (spec == nullptr) continue;
         if (!controlCaretBarrier(*spec)) continue;
-        return barrier;
+        return span;
     }
     return std::nullopt;
 }
@@ -1424,8 +1428,9 @@ bool EditorEngine::confineCaret(FlowPos before, CaretConfine why) {
         //   落点贴离点击处最近的那一侧 —— 按来向取对面会让同一处点击在控件左右来回跳。
         const std::optional<FlowSpan> barrier = barrierSpanAt(now);
         if (!barrier.has_value()) return now != before;
-        const FlowPos first = barrier->lo;
-        const FlowPos end = barrier->hi;
+        // 落点取内容两侧的括号位：那两个位置在屏障之外，光标停得住、字也打得进去。
+        const FlowPos first = std::max<FlowPos>(0, barrier->lo - 1);
+        const FlowPos end = barrier->hi + 1;
         FlowPos target = end;
         if (why == CaretConfine::Place) {
             target = ((now - first) * 2 <= (end - first)) ? first : end;

@@ -247,6 +247,18 @@ private:
                 for (const GridCellSpan& c : spans.front()) lt.cols += c.col_span;
             }
         }
+        // 网格列：纵向合并会在下面那几行留下空位，格号与列号因此不再相等。
+        //   按行取"每一格第一次出现的列"，顺序与 walkTable 逐行逐格追加 cells 的顺序一致。
+        //   网格不成立时退回格号 —— 结构已经报过诊断，这里只保证列号有个自洽的取值。
+        if (grid.rows > 0 && grid.cols > 0) {
+            for (int r = 0; r < grid.rows; ++r) {
+                for (int c = 0; c < grid.cols; ++c) {
+                    const GridCell* g = grid.at(r, c);
+                    if (g == nullptr || g->row != r || g->col != c) continue;
+                    lt.cell_cols.push_back(c);
+                }
+            }
+        }
         lt.col_widths.assign(static_cast<size_t>(lt.cols), WidthSpec{});
         for (int i = 0; i < lt.cols && i < static_cast<int>(ts.grid_cols.size()); ++i) {
             const WidthMapping cw = mapWidth(ts.grid_cols[static_cast<size_t>(i)]);
@@ -307,15 +319,19 @@ private:
                 flushIfPending();
                 ++flow_;  // 进格
                 const CellSpec& cs = std::get<CellSpec>(cell->payload);
+                const int ci = static_cast<int>(out_.tables[ti].cells.size());
                 LayoutCell lc;
                 lc.row = row_no;
                 lc.cell = cell_no;
+                lc.col = (ci < static_cast<int>(out_.tables[ti].cell_cols.size()))
+                             ? out_.tables[ti].cell_cols[static_cast<size_t>(ci)]
+                             : cell_no;
                 lc.row_span = cs.row_span;
                 lc.col_span = cs.col_span;
                 lc.v_align = mapCellVAlign(cs.v_align);
                 lc.first_block = block_index_;
-                const int ci = static_cast<int>(out_.tables[ti].cells.size());
                 out_.tables[ti].cells.push_back(lc);
+                path_.back().col = lc.col;
                 pushContainer(cell);
                 for (const Ref& c : cell->children) walk(c);
                 flushIfPending();

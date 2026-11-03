@@ -122,10 +122,18 @@ bool collect(const Node& parent, const FlowIndex& idx, FlowPos lo, FlowPos hi,
  * 否则"选中了控件的开头到中间"会变成一个没有壳的半个控件（被切开的控件由 collect
  * 下沉成纯文字，见那里的注释）。
  *
- * 表格与它的行、格不下沉：它们是块级容器，行与格离开表格就不是可粘贴的内容，而"半张表"
- * 也没有形状可表达。碰到表格一律由外层加宽到整张表 —— 复制一张表就是复制整张表。
+ * 表格与行只是过道：它们不是复制单位（半张表、半行都没有形状可表达），但要从它们中间
+ * 穿过去找单元格。单元格是单位 —— 格里的内容是普通段落，选中格内的一个控件或一段字，
+ * 复制出来的就是那一段，不是整张表；粘进另一个格就是那一段。
+ *
+ * @param start 起始容器（文档根）
+ * @param idx 流索引
+ * @param lo 区间起点
+ * @param hi 区间终点（不含）
+ * @return 复制根
  */
 const Node* pickRoot(const Node& start, const FlowIndex& idx, FlowPos lo, FlowPos hi) {
+    const Node* best = &start;
     const Node* cur = &start;
     for (;;) {
         const Node* next = nullptr;
@@ -133,20 +141,16 @@ const Node* pickRoot(const Node& start, const FlowIndex& idx, FlowPos lo, FlowPo
             int f = 0;
             int e = 0;
             if (!idx.intervalOf(c->id, &f, &e)) continue;
-            if (!(f <= lo && hi <= e)) continue;
+            if (!(f < lo && hi < e)) continue;
             if (!isContainer(c->kind)) continue;
-            if (isShell(c->kind)) {
-                next = c.get();
-                break;
-            }
-            if (detail::isBlockContainer(c->kind)) continue;
-            if (f < lo && hi < e) {
-                next = c.get();
-                break;
-            }
+            next = c.get();
+            break;
         }
-        if (next == nullptr) return cur;
+        if (next == nullptr) return best;
         cur = next;
+        // 表与行不能当复制根（片段里出现 TableRow 就不是内容了），只当过道；
+        //   其余容器（外壳、格、域、链接）都记成根，加宽从它们的孩子里找。
+        if (next->kind != NodeKind::Table && next->kind != NodeKind::TableRow) best = next;
     }
 }
 

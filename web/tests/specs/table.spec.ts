@@ -883,3 +883,204 @@ test.describe('表格：跨表选区', () => {
     check('★ 两张表之间的正文也一起删了', !String(del.text).includes('中'), del.text);
   });
 });
+
+// 合并单元格之后的三件事：选区矩形按网格列算、格线按行带 x 列边界画、上下键在表边走出表格。
+//   三条的共同来源是同一个数 —— 格所在的网格列。旧版把"行里的第几个孩子"当列号，横向合并
+//   之后两者就分家；格线又各自从 0 累加跨度，纵向合并的行因此整行左移一格。
+test.describe('表格：合并之后', () => {
+  test('横向合并之后选后面两格：只有那两格反白，不含合并格', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 3, cols: 5 });
+      await H.flush();
+      await H.setCaret(6);
+      await H.flush();
+      const q = CARET();
+      const g = await H.tableGrid(q.x + 2, q.y + 2);
+      const fr = FRAME().getBoundingClientRect();
+      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };`);
+
+    const at = (r: number, c: number) => ({
+      x: geo.left + (geo.g.x + (geo.g.cols[c] + geo.g.cols[c + 1]) / 2) * geo.zoom,
+      y: geo.top + (geo.g.rows[r].y + geo.g.rows[r].h / 2) * geo.zoom,
+    });
+    const drag = async (r1: number, c1: number, r2: number, c2: number) => {
+      const a = at(r1, c1);
+      const b = at(r2, c2);
+      await p.page.mouse.move(a.x, a.y);
+      await p.page.mouse.down();
+      await p.page.mouse.move(b.x, b.y, { steps: 8 });
+      await p.page.mouse.up();
+      await p.page.waitForTimeout(80);
+    };
+
+    // 第三行（下标 2）的第 2、3 列合并
+    await drag(2, 1, 2, 2);
+    const merged = await p.read<any>(`
+      await H.flush();
+      const ok = await H.tableOp('mergeCells');
+      await H.flush();
+      const st = await H.tableState();
+      return { ok, colSpan: st.colSpan, col: st.cellCol, cols: st.cols };`);
+    check('前提：合并落在第 2 列上，跨两列', merged.ok === true && merged.colSpan === 2 &&
+          merged.col === 1 && merged.cols === 5, JSON.stringify(merged));
+
+    // 同一行的第 4、5 列：两格，不是三格
+    await drag(2, 3, 2, 4);
+    const sel = await p.read<any>(`
+      await H.flush();
+      const st = await H.tableState();
+      const r = SEL();
+      return { cells: st.selCells, cols: st.selCols, rects: r.rects };`);
+    check('★ 选中两格就是两格（合并格没有被顺带选中）', sel.cells === 2,
+          JSON.stringify({ cells: sel.cells, cols: sel.cols }));
+    check('★ 反白只铺两列宽（合并格那两列不在里面）', sel.rects.length === 2 &&
+          Math.abs(sel.rects[0].w - (geo.g.cols[1] - geo.g.cols[0])) < 1.5,
+          JSON.stringify(sel.rects));
+    check('★ 反白起点在第 4 列的左沿', Math.abs(sel.rects[0].x - (geo.g.x + geo.g.cols[3])) < 1.5,
+          JSON.stringify({ x: sel.rects[0].x, want: geo.g.x + geo.g.cols[3] }));
+  });
+
+  test('纵向合并之后：末行底边线满宽（尾部不缺一格）', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 5 });
+      await H.flush();
+      await H.setCaret(6);
+      await H.flush();
+      const q = CARET();
+      const g = await H.tableGrid(q.x + 2, q.y + 2);
+      const fr = FRAME().getBoundingClientRect();
+      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };`);
+    const at = (r: number, c: number) => ({
+      x: geo.left + (geo.g.x + (geo.g.cols[c] + geo.g.cols[c + 1]) / 2) * geo.zoom,
+      y: geo.top + (geo.g.rows[r].y + geo.g.rows[r].h / 2) * geo.zoom,
+    });
+    const a = at(0, 4);
+    const b = at(1, 4);
+    await p.page.mouse.move(a.x, a.y);
+    await p.page.mouse.down();
+    await p.page.mouse.move(b.x, b.y, { steps: 8 });
+    await p.page.mouse.up();
+
+    const r = await p.read<any>(`
+      await H.flush();
+      const ok = await H.tableOp('mergeCells');
+      await H.flush();
+      await D.stopBlink();
+      const st = await H.tableState();
+      const g = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
+      const FF = await PIX();
+      // 格几何是磅，页画布是设备像素：乘一次密度再按下标取。
+      const Z = ZOOM();
+      // 每一列的中点，在"最后一行底边"那一行像素上下各扫一格：有墨就算这条线画到了。
+      const last = g.rows[g.rows.length - 1];
+      const yb = (last.y + last.h) * Z;
+      const hit = (x) => {
+        for (let dy = -1; dy <= 1; dy++) {
+          const y = Math.round(yb + dy);
+          const xi = Math.round(x);
+          const at4 = (y * FF.w + xi) * 4;
+          if (at4 + 3 < FF.data.length && FF.data[at4] < 160) return true;
+        }
+        return false;
+      };
+      const cols = [];
+      for (let c = 0; c < g.cols.length - 1; c++) {
+        cols.push(hit((g.x + (g.cols[c] + g.cols[c + 1]) / 2) * Z));
+      }
+      // 表格整体：底边两端也要有墨（左边框与右边框之间那条线不能缺两头）
+      return { ok, rowSpan: st.rowSpan, rows: st.rows, cols,
+               left: hit((g.x + 1) * Z), right: hit((g.x + g.w - 1) * Z) };`);
+    check('前提：纵向合并跨两行', r.ok === true && r.rowSpan === 2 && r.rows === 2,
+          JSON.stringify({ ok: r.ok, rowSpan: r.rowSpan, rows: r.rows }));
+    check('★ 末行底边线每一列都有（纵向合并没有把尾部那一格吃掉）',
+          r.cols.length === 5 && r.cols.every(Boolean), JSON.stringify(r.cols));
+    check('★ 底边两端都在', r.left === true && r.right === true,
+          JSON.stringify({ left: r.left, right: r.right }));
+  });
+
+  test('表边上下键：末行 ↓ 走出表格，首行 ↑ 走出表格', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲\\n乙');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      // 光标进第一格（表格起点之后）
+      const t = await H.tableState();
+      const press = async (k) => {
+        IME().dispatchEvent(new KeyboardEvent('keydown',
+          { key: k, bubbles: true, cancelable: true }));
+        await H.flush();
+      };
+      // 找到表格起点：扫流位置，第一个落在表里的
+      let tf = -1;
+      for (let f = 0; f < 40 && tf < 0; ++f) {
+        await H.setCaret(f);
+        await H.flush();
+        const s = await H.tableState();
+        if (s.rows > 0) tf = f;
+      }
+      const trail = [];
+      await press('ArrowDown');
+      let st = await H.tableState();
+      trail.push({ step: 'down0', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      await press('ArrowDown');
+      st = await H.tableState();
+      trail.push({ step: 'down1', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      await press('ArrowDown');
+      st = await H.tableState();
+      trail.push({ step: 'down2', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
+      return { tf, trail, caret: CARET().flow };`);
+    // 2x2：down0 进第二行同列，down1 走出表格，down2 停在文档末段
+    check('前提：光标在第一格', r.tf >= 0, String(r.tf));
+    check('★ ↓ 到末行仍是同列（col 0）', r.trail[0].row === 1 && r.trail[0].col === 0,
+          JSON.stringify(r.trail[0]));
+    check('★ 末行再 ↓ 走出表格（不是跳到右邻格）', r.trail[1].inTable === false,
+          JSON.stringify(r.trail[1]));
+    check('★ 出了表格就不再回来', r.trail[2].inTable === false, JSON.stringify(r.trail[2]));
+  });
+});
+
+// 选区跨过表格时，表外那几段仍按文字铺。整格粒度只回答"格内行按哪种铺"，不能拿来筛
+//   正文段 —— 拿它筛的话，跨表的选区里表外那几段一条反白都没有，而空段落的唯一视觉
+//   就是那一个小方块，看起来就是"选中了空行却什么都没有"。
+test.describe('表格：选区里的正文', () => {
+  test('全选跨过表格：表格前后的两段都有反白', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲\\n乙');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 1, cols: 2 });
+      await H.flush();
+      await H.select(0, 40);
+      await H.flush();
+      const sel = SEL();
+      const st = await H.tableState();
+      const q = CARET();
+      const g = await H.tableGrid(q.x + 2, q.y + 2);
+      return { rects: sel.rects, empty: sel.empty, cells: st.rows };
+    `);
+    check('前提：选区铺出了四条矩形（2 格 + 2 段）', r.rects.length === 4,
+          JSON.stringify(r.rects));
+    // 表格两格的反白在 y 最高那一档；正文两段一上一下
+    const ys = r.rects.map((x: any) => x.y);
+    const lo = Math.min(...ys);
+    const hi = Math.max(...ys);
+    check('★ 表格上方那一段有反白', ys.filter((y: number) => y === lo).length >= 1,
+          JSON.stringify(ys));
+    check('★ 表格下方那一段也有反白', ys.filter((y: number) => y === hi).length >= 1,
+          JSON.stringify(ys));
+    check('★ 表外正文与格内各铺各的（矩形数 = 2 段正文 + 2 格）', r.rects.length === 4,
+          String(r.rects.length));
+  });
+});

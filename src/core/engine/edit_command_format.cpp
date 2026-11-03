@@ -387,6 +387,21 @@ bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
         noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
+    // 落在控件内容里时与插入控件同一条判据：只有文本控件收得住嵌套，其余控件的内容由值
+    //   整段重建，塞进去的节点下一次取值就没了 —— 而画面那一拍已经乱了。
+    if (const std::optional<ControlSpanHit> host = innermostControl(at)) {
+        const int index = host->control;
+        const doc::Node* host_node =
+            (index >= 0 && index < static_cast<int>(controlNodeIds().size()))
+                ? doc::findNode(doc(), controlNodeIds()[index])
+                : nullptr;
+        const auto* host_spec =
+            (host_node != nullptr) ? std::get_if<ControlSpec>(&host_node->payload) : nullptr;
+        if (host_spec == nullptr || !controlAllowsNested(*host_spec)) {
+            noteBlocked(doc::BlockReason::Locked, "这个控件的内容不接受粘贴");
+            return false;
+        }
+    }
     return insertNodesAtFlow(at, plan.steps, plan.before, nodes);
 }
 

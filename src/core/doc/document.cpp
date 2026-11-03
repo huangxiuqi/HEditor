@@ -350,17 +350,6 @@ Ref replaceNode(const Ref& node, NodeId target, const Ref& replacement, bool* fo
 }
 
 /**
- * 块级容器：它的内容自成段落序列，不从属于外面那一段。
- *
- * 内容控件不是（它是行内的，文字与边界都落在当前段里）；表格与它的行、格是 —— 格里的段落
- * 与表外的段落是两段，中间没有"同一段"这回事。
- */
-bool isBlockContainer(NodeKind kind) {
-    return kind == NodeKind::Table || kind == NodeKind::TableRow || kind == NodeKind::TableCell ||
-           kind == NodeKind::Section;
-}
-
-/**
  * 按路径取到某一层的孩子表。路径越界时返回 nullptr：路径由步骤层给出，
  * 越界不该发生，但这一层读的是别人的指针，宁可返回空也不越界读。
  */

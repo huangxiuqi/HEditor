@@ -527,9 +527,9 @@ int CaretResolver::cellsInRange(const CellRange& range, const CellIndex& cells,
         if (node.slot.table != range.table) continue;
         if (node.block_count <= 0 || node.first_block < 0) continue;
         const int last_row = node.slot.row + node.row_span - 1;
-        const int last_col = node.slot.cell + node.col_span - 1;
+        const int last_col = node.slot.col + node.col_span - 1;
         if (last_row < range.r0 || node.slot.row > range.r1) continue;
-        if (last_col < range.c0 || node.slot.cell > range.c1) continue;
+        if (last_col < range.c0 || node.slot.col > range.c1) continue;
         const int last_b = node.first_block + node.block_count - 1;
         if (node.first_block >= static_cast<int>(n_blocks) ||
             last_b >= static_cast<int>(n_blocks)) {
@@ -538,7 +538,7 @@ int CaretResolver::cellsInRange(const CellRange& range, const CellIndex& cells,
         out->push_back(CellBlocks{node.first_block, node.block_count});
         ++n;
         if (focus_caret != nullptr && node.slot.row == range.focus_row &&
-            node.slot.cell == range.focus_cell) {
+            node.slot.col == range.focus_cell) {
             *focus_caret = blockEnd(last_b);
         }
     }
@@ -830,12 +830,10 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
         if (para < pa_lo || para > pa_hi) continue;
         if (para < 0 || para >= n_para) continue;
 
-        // 整格选区只画选中的那几格：矩形在流里是断的，包络会多含两端行里没选中的格。
-        //   文字选区不走这条判断（它本来就按行求交）。
-        if (cell_sel && !cellCoversPara(para)) continue;
-
         // 表格里的行归上面那一趟管（整格按表的几何铺）。这一趟只剩正文的行：
         //   Ctrl+A 时正文照样要按流区间高亮，不能因为粒度是"整格"就整篇不画。
+        //   粒度只回答"格内行按哪种铺"，不能拿来筛正文段 —— 选区跨过一张表时
+        //   表外那几段仍然按文字铺（pa_lo/pa_hi 已经把它们包进来了）。
         if (cell_sel && lb.cell) continue;
 
         // 文字选区：本段落在选区里的那一段（整段被选中时就是 [0, 本段占的位数]）。
@@ -1098,12 +1096,13 @@ bool CaretResolver::moveCaretToDocEnd(bool extend) {
  * 行盒数组是按格优先排的：格内折完行，紧跟的是右邻格的第一行。按数组下标上下走，读到的
  * 就是"从上到下、从左到右"。同列换格是表内的语义，所以要按格索引与行列号另找一条。
  *
- * 返回空有两种含义，调用方按同一件事处理（退回数组下标）：不在表里，或者已经到表边。
+ * 返回空只有一个含义：这一格在那一侧没有邻居（已经到表边）。调用方据此走出表格 ——
+ * 不能退回数组下标，那是格优先序里的"左邻/右邻"，方向会从上下变成左右。
  *
  * @param cur 当前行盒
  * @param dir 负 = 上，正 = 下
  * @param cur_i 当前行盒在行数组里的下标
- * @return 目标行盒；不适用时为 nullptr
+ * @return 目标行盒；到表边时为 nullptr
  */
 const LineBox* CaretResolver::cellVerticalNeighbour(const LineBox& cur, int dir, int cur_i) const {
     if (view_.structure == nullptr || view_.layout == nullptr) return nullptr;
@@ -1125,12 +1124,12 @@ const LineBox* CaretResolver::cellVerticalNeighbour(const LineBox& cur, int dir,
     // 换格：行号跳过本格占的行，列区间与本格相交的那一格。
     const int want_row = (dir < 0) ? (here->slot.row - 1) : (here->slot.row + here->row_span);
     if (want_row < 0) return nullptr;
-    const int col_lo = here->slot.cell;
-    const int col_hi = here->slot.cell + here->col_span;
+    const int col_lo = here->slot.col;
+    const int col_hi = here->slot.col + here->col_span;
     const CellNode* target = nullptr;
     for (const CellNode& c : cells.nodes) {
         if (c.table != here->table || c.slot.row != want_row) continue;
-        if (c.slot.cell + c.col_span <= col_lo || c.slot.cell >= col_hi) continue;
+        if (c.slot.col + c.col_span <= col_lo || c.slot.col >= col_hi) continue;
         target = &c;
         break;
     }
@@ -1148,6 +1147,31 @@ const LineBox* CaretResolver::cellVerticalNeighbour(const LineBox& cur, int dir,
 }
 
 /**
+ * 表边上下键：走出这张表（最外层），落到表前那一段的末尾或表后那一段的开头。
+ *
+ * 表格是块级元素，光标可以从上下两端进出；走到文档首尾就停在原地。用块区间找目标，
+ * 不用行盒次序 —— 嵌套表的"表外"就是外层格里的那一段，块区间天然对。
+ *
+ * @param cells 块↔格索引
+ * @param dir 负 = 上，正 = 下
+ * @param extend 是否扩展选区
+ * @return 光标动了没有
+ */
+bool CaretResolver::stepOutOfTable(const CellIndex& cells, int dir, bool extend) {
+    const int ti = cells.outermostTable(caretBlock());
+    if (ti < 0 || ti >= static_cast<int>(cells.spans.size())) return false;
+    const TableSpan& span = cells.spans[static_cast<size_t>(ti)];
+    if (span.first_block < 0 || span.last_block < 0) return false;
+    const int n = static_cast<int>(view_.stream->entries().size());
+    const int target = (dir < 0) ? (span.first_block - 1) : (span.last_block + 1);
+    if (target < 0 || target >= n) return false;
+    const FlowPos at = (dir < 0) ? blockEnd(target) : blockStart(target);
+    if (at == caretFlow()) return false;
+    setCaretAtFlow(at, !extend);
+    return true;
+}
+
+/**
  * 上下键：沿块轴走到相邻行，列位沿行内轴保持。
  *
  * 实现是"当前行盒在全局行数组里的下标 ±1 → 在目标行上按列位做一次行内命中"，不新增
@@ -1155,7 +1179,7 @@ const LineBox* CaretResolver::cellVerticalNeighbour(const LineBox& cur, int dir,
  * 留着，于是"按到头上、再按回来"落的是同一个列位。
  *
  * 表内是唯一的例外：那里的数组次序是"格优先"，同列换格要按格索引找（见
- * cellVerticalNeighbour）。这一条在表格外面的行为一个字都没改。
+ * cellVerticalNeighbour）；到了表边则走出表格（见 stepOutOfTable）。
  */
 bool CaretResolver::moveCaretVertical(int dir, bool extend) {
     if (view_.layout->lines.empty() || dir == 0) return false;
@@ -1198,6 +1222,14 @@ bool CaretResolver::moveCaretVertical(int dir, bool extend) {
         vertical_goal_pt_ = goal;
         vertical_goal_valid_ = true;
         return true;
+    }
+    // 表内到边：走出表格。不许落到下面那条"数组下标 ±1"上 —— 那是格优先序里的
+    //   右邻格，方向会从上下变成左右。
+    if (view_.structure != nullptr) {
+        const CellIndex& cells = view_.structure->cells_index;
+        if (cells.nodeAt(cur_lb->paragraph) != nullptr) {
+            return stepOutOfTable(cells, dir, extend);
+        }
     }
 
     const int dst_i = cur_i + (dir < 0 ? -1 : 1);

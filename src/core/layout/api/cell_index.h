@@ -180,7 +180,7 @@ struct CellIndex {
                 n.col_span = c.col_span;
                 n.first_block = c.first_block;
                 n.block_count = c.block_count;
-                n.slot = CellSlot{t.handle, c.row, c.cell};
+                n.slot = CellSlot{t.handle, c.row, c.cell, c.col};
                 n.parent = parent;
                 n.depth = (parent < 0) ? 1 : nodes[static_cast<size_t>(parent)].depth + 1;
                 nodes.push_back(n);

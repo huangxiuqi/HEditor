@@ -741,14 +741,24 @@ public:
      * 表格里的块轴邻居：同列的上/下一格，或同一格里的相邻行。
      *
      * 行盒数组按格优先排，按数组下标上下走就是"从左到右"；表内要按格索引另找一条。
-     * 不在表里、或已经到了表边时返回空，调用方退回数组下标。
+     * 到表边时返回空，调用方据此走出表格（见 stepOutOfTable）。
      *
      * @param cur 当前行盒
      * @param dir 负 = 上，正 = 下
      * @param cur_i 当前行盒在行数组里的下标
-     * @return 目标行盒；不适用时为 nullptr
+     * @return 目标行盒；到表边时为 nullptr
      */
     const LineBox* cellVerticalNeighbour(const LineBox& cur, int dir, int cur_i) const;
+
+    /**
+     * 表边上下键：走出最外层表格，落到表前一段的末尾或表后一段的开头。
+     *
+     * @param cells 块↔格索引
+     * @param dir 负 = 上，正 = 下
+     * @param extend 是否扩展选区
+     * @return 光标动了没有
+     */
+    bool stepOutOfTable(const CellIndex& cells, int dir, bool extend);
 
     /**
      * 按簇走 dcp 步（正 = 向后）。到文档两端时停住。

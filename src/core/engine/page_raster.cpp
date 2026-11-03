@@ -111,8 +111,11 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     const bool spill = cont && page_index > 0;
 
     // 表格格线：画在页位图里（它不随光标变），在字形之前 —— 线压不到字上。
-    //   每个格只画自己的外框，于是合并格内部不会多出几条线；跨页切开的那条边要补画
-    //   （表格接着长在下一页，不是被裁掉），连页的条带切口不画（那不是页边界）。
+    //
+    //   线从"这一行的行带 x 网格列边界"来，不按格画自己的外框：纵向合并之后下面那一行
+    //   会少一个格，按格逐个画就没有人负责被合并掉的那一段 —— 表现是末行尾部缺一格。
+    //   合并格内部不画线靠格自己的跨度判：横向合并跳过内部竖边界，纵向合并跳过被盖住的
+    //   那一段横线。
     //
     //   分页处有两种断法，两种都要有那条边：一种是行被切开（cont_top / cont_bottom 记着），
     //   另一种是整行挪到下一页。后一种里"页脚最后一行"没有任何人给它画下边（下一行在
@@ -121,6 +124,44 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     auto emitTables = [&](int page, float dy, bool spill_only) {
         if (in.layout->placed_tables.empty()) return;
         for (const PlacedTable& pt : in.layout->placed_tables) {
+            const int cols = std::min(pt.cols, std::max(0, static_cast<int>(pt.col_x.size()) - 1));
+            if (cols <= 0 || pt.cells.empty()) continue;
+            // 这一行里盖住第 col 列的格。列号读 LayoutCell::col，不按格号数格子 ——
+            //   纵向合并之后两者不再相等。
+            auto cellAt = [&](int row, int col) -> const LayoutCell* {
+                for (const LayoutCell& lc : pt.cells) {
+                    if (lc.row != row) continue;
+                    if (col < lc.col || col >= lc.col + std::max(lc.col_span, 1)) continue;
+                    return &lc;
+                }
+                return nullptr;
+            };
+            // 有没有一个格从第 r 行之前起、跨过这条行边界，盖住第 col 列。
+            auto crosses = [&](int r, int col) {
+                for (const LayoutCell& lc : pt.cells) {
+                    if (lc.row >= r) continue;
+                    if (lc.row + std::max(lc.row_span, 1) <= r) continue;
+                    if (col < lc.col || col >= lc.col + std::max(lc.col_span, 1)) continue;
+                    return true;
+                }
+                return false;
+            };
+            // 一段横线：列区间取半开，坐标先取整再画（浮点宽 1 磅会被摊成两个像素）。
+            auto hline = [&](int from_col, int to_col, float y) {
+                if (to_col <= from_col) return;
+                if (from_col < 0) from_col = 0;
+                if (to_col > cols) to_col = cols;
+                if (to_col <= from_col) return;
+                const float x0 = (pt.x + pt.col_x[static_cast<size_t>(from_col)]) * density;
+                const float x1 = (pt.x + pt.col_x[static_cast<size_t>(to_col)]) * density;
+                const int xl = static_cast<int>(std::lround(x0));
+                const int xr = static_cast<int>(std::lround(x1));
+                const int yi = static_cast<int>(std::lround(y));
+                if (xr <= xl) return;
+                target.fillRect(Rect{static_cast<float>(xl), static_cast<float>(yi),
+                                     static_cast<float>(xr - xl), 1.0f},
+                                in.cfg->table_line);
+            };
             for (size_t pi = 0; pi < pt.placed.size(); ++pi) {
                 const PlacedRow& pr = pt.placed[pi];
                 if (pr.page != page) continue;
@@ -132,52 +173,53 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                 const float top = pr.y * density + dy;
                 const float bot = top + pr.h * density;
                 if (bot <= top) continue;
-                int row_seen = -1;
-                int grid_col = 0;
-                for (const LayoutCell& lc : pt.cells) {
-                    if (lc.row != pr.row) continue;
-                    if (row_seen != lc.row) {
-                        row_seen = lc.row;
-                        grid_col = 0;
+                const int yt = static_cast<int>(std::lround(top));
+                const int yb = static_cast<int>(std::lround(bot));
+                if (yb <= yt) continue;
+
+                // 竖线：每条列边界一根，跳过横向合并格内部的那几条。
+                for (int c = 0; c <= cols; ++c) {
+                    bool interior = false;
+                    for (int k = 0; k < cols && !interior; ++k) {
+                        const LayoutCell* lc = cellAt(pr.row, k);
+                        if (lc == nullptr) continue;
+                        if (lc->col < c && c < lc->col + std::max(lc->col_span, 1)) interior = true;
                     }
-                    const int c0 = grid_col;
-                    grid_col += std::max(lc.col_span, 1);
-                    const int c1 = grid_col;
-                    if (c0 >= static_cast<int>(pt.col_x.size())) continue;
-                    const int c1s = std::min(c1, static_cast<int>(pt.col_x.size()) - 1);
-                    const float left = (pt.x + pt.col_x[static_cast<size_t>(c0)]) * density;
-                    const float right = (pt.x + pt.col_x[static_cast<size_t>(c1s)]) * density;
-                    if (right <= left) continue;
-                    const int xl = static_cast<int>(std::lround(left));
-                    const int xr = static_cast<int>(std::lround(right));
-                    const int yt = static_cast<int>(std::lround(top));
-                    const int yb = static_cast<int>(std::lround(bot));
-                    if (xr <= xl || yb <= yt) continue;
-                    // 先取整再画：fillRect 按 floor/ceil 取像素范围，浮点坐标下
-                    //   "宽 1 磅"会被放大成两个像素 —— 那正是"边框比颜色更粗"的真因。
-                    const float fxl = static_cast<float>(xl);
-                    const float fyt = static_cast<float>(yt);
-                    const float fh = static_cast<float>(yb - yt);
-                    const float fw = static_cast<float>(xr - xl);
-                    // 线一律画在边界坐标上（右边界就是 xr、下边界就是 yb），不要往格内
-                    //   缩一格：缩了之后"本格的右边"与"邻格的左边"会落在相邻像素上，
-                    //   中间那几条列边界就成了 2 像素宽，而外框仍是 1 像素 ——
-                    //   看起来就是"竖线比横线粗"。
-                    target.fillRect(Rect{fxl, fyt, 1.0f, fh}, in.cfg->table_line);
-                    target.fillRect(Rect{static_cast<float>(xr), fyt, 1.0f, fh},
+                    if (interior) continue;
+                    const float xv = (pt.x + pt.col_x[static_cast<size_t>(c)]) * density;
+                    const int xi = static_cast<int>(std::lround(xv));
+                    target.fillRect(Rect{static_cast<float>(xi), static_cast<float>(yt), 1.0f,
+                                         static_cast<float>(yb - yt)},
                                     in.cfg->table_line);
-                    const bool skip_cut = cont;
-                    // 上边：每一片都画自己的上边（表的顶边、每一行的分隔线都靠它）。
-                    //   连页的条带切口不算（那里的"上边"是同一行接下去的断点）。
-                    if (!(skip_cut && pr.cont_top))
-                        target.fillRect(Rect{fxl, fyt, fw, 1.0f}, in.cfg->table_line);
-                    // 下边：切出来的片段要补；本页最后一片也要补（下一行在下一页时没人给它画）；
-                    //   表尾那一行照旧要画。
-                    const bool last_row = (pr.row == pt.rows - 1);
-                    if (!(skip_cut && pr.cont_bottom) &&
-                        (pr.cont_bottom || last_row || seam_bottom))
-                        target.fillRect(Rect{fxl, static_cast<float>(yb), fw, 1.0f},
-                                        in.cfg->table_line);
+                }
+
+                // 横线：顶边按"被上面跨过来的格盖住的那几列"断开；底边另加上分页与表尾的条件。
+                //   线一律画在边界坐标上，不往格内缩：缩了之后相邻两格的边会落在相邻像素上，
+                //   中间那几条列边界就成了两像素宽。
+                if (!(cont && pr.cont_top)) {
+                    int seg = 0;
+                    for (int c = 0; c < cols; ++c) {
+                        const bool covered = crosses(pr.row, c);
+                        if (covered && seg < c) hline(seg, c, static_cast<float>(yt));
+                        if (covered) seg = c + 1;
+                    }
+                    hline(seg, cols, static_cast<float>(yt));
+                }
+                // 下边：切出来的片段要补；本页最后一片也要补（下一行在下一页时没人给它画）；
+                //   表尾那一行照旧要画。页边界上不断开 —— 那里是格接着长在下一页。
+                const bool last_row = (pr.row == pt.rows - 1);
+                if (!(cont && pr.cont_bottom) && (pr.cont_bottom || last_row || seam_bottom)) {
+                    if (seam_bottom) {
+                        hline(0, cols, static_cast<float>(yb));
+                    } else {
+                        int seg = 0;
+                        for (int c = 0; c < cols; ++c) {
+                            const bool covered = crosses(pr.row + 1, c);
+                            if (covered && seg < c) hline(seg, c, static_cast<float>(yb));
+                            if (covered) seg = c + 1;
+                        }
+                        hline(seg, cols, static_cast<float>(yb));
+                    }
                 }
             }
         }

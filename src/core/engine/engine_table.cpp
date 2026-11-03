@@ -396,8 +396,8 @@ std::string EditorEngine::tableStateJson() const {
         ++sel_cells;
         if (!sel_any || slot.row < sel_lo_row) sel_lo_row = slot.row;
         if (!sel_any || slot.row > sel_hi_row) sel_hi_row = slot.row;
-        if (!sel_any || slot.cell < sel_lo_col) sel_lo_col = slot.cell;
-        if (!sel_any || slot.cell > sel_hi_col) sel_hi_col = slot.cell;
+        if (!sel_any || slot.col < sel_lo_col) sel_lo_col = slot.col;
+        if (!sel_any || slot.col > sel_hi_col) sel_hi_col = slot.col;
         sel_any = true;
     }
 
@@ -415,7 +415,9 @@ std::string EditorEngine::tableStateJson() const {
     o << ",\"heightPt\":" << ptOfLength(row_spec.height);
     o << ",\"heightRule\":" << static_cast<int>(row_spec.height_rule);
     o << ",\"cellRow\":" << cell->row;
-    o << ",\"cellCol\":" << cell->cell;
+    // 列号是网格列，不是"行里的第几个孩子"：横向合并之后两者不同，面板按格号显示会把
+    //   用户指到错的那一列上。
+    o << ",\"cellCol\":" << cell->col;
     o << ",\"rowSpan\":" << cell_spec.row_span;
     o << ",\"colSpan\":" << cell_spec.col_span;
     o << ",\"vAlign\":" << static_cast<int>(cell_spec.v_align);

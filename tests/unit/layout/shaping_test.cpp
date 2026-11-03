@@ -1191,6 +1191,7 @@ int main() {
                         LayoutCell lc;
                         lc.row = r;
                         lc.cell = c;
+                        lc.col = c;
                         int first = -1;
                         int count = 0;
                         for (size_t i = 0; i < where.size(); ++i) {
@@ -3141,6 +3142,7 @@ int main() {
                         LayoutCell lc;
                         lc.row = r;
                         lc.cell = c;
+                        lc.col = c;
                         int first = -1;
                         int count = 0;
                         for (size_t i = 0; i < where.size(); ++i) {
