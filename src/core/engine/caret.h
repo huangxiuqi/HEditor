@@ -179,11 +179,14 @@ public:
      */
     Range selection() const {
         if (sel_cell_ && cell_lo_ >= 0 && cell_hi_ > cell_lo_) {
+            // 整格覆盖可能只盖住选区的一段（选区从表外拖进来、或跨过一张表），编辑范围
+            //   要取并集：只回格包络会把表外那一段文字从删除范围里丢掉。
+            const FlowPos lo = std::min(sel_.anchor.flow, cell_lo_);
+            const FlowPos hi = std::max(sel_.focus.flow, cell_hi_);
             // 方向跟着用户焦点走：向前拖的焦点在后，返回值也保持"anchor 在前"；
             //   向后拖则翻过来。begin / end 因此不变，而"删除之后光标落在哪一端"
             //   这类读 focus 的地方看到的仍是用户拖动的那一头。
-            return sel_.focus.flow >= sel_.anchor.flow ? Range{cell_lo_, cell_hi_}
-                                                       : Range{cell_hi_, cell_lo_};
+            return sel_.focus.flow >= sel_.anchor.flow ? Range{lo, hi} : Range{hi, lo};
         }
         return Range{sel_.anchor.flow, sel_.focus.flow};
     }
@@ -263,13 +266,20 @@ public:
     bool selectionIsCell() const { return sel_cell_ && (!sel_.empty() || !cell_blocks_.empty()); }
 
     /**
-     * 选区是否吸附到了格边界上（跨格拖选或单格选格）。
+     * 选区是否吸附到了格边界上（整格覆盖把整个选区包住了）。
      *
-     * 与 selectionIsCell 的差别在"全选"：那一个为真，但端点没有吸附（全篇不是一格）。
+     * 与 selectionIsCell 的差别在"全选"：那一个为真，但端点没有吸附（全篇不是一格），
      * 删除要按"逐格清空"走的时候判这一个 —— 全选仍然按整篇删除。
+     *
+     * 选区从表外拖进来时不为真：那时包络只盖住表那一段，表外的文字还要按流区间删，
+     *   表本身由"整表被跨过"那一条删。判据是包含关系，不是"有没有逐格信息"。
      * @return true = 端点已经吸附到格边界
      */
-    bool hasCellRange() const { return sel_cell_ && !cell_blocks_.empty(); }
+    bool hasCellRange() const {
+        if (!sel_cell_ || cell_blocks_.empty()) return false;
+        return sel_.anchor.flow >= cell_lo_ && sel_.anchor.flow <= cell_hi_ &&
+               sel_.focus.flow >= cell_lo_ && sel_.focus.flow <= cell_hi_;
+    }
 
     /**
      * 整格选区的意图（表、行列矩形、焦点格）；没有整格选区时是空矩形（见 CellRange::empty）。
@@ -597,6 +607,35 @@ public:
     bool setCellRange(const CellRange& range, const CellIndex& cells);
 
     /**
+     * 一块矩形里有哪几格（块区间），以及焦点格的末尾。
+     *
+     * 只算不记：调用方可能要把好几张表的矩形拼成一次覆盖（选区跨过表格时就是那样），
+     *   逐块记住再合并会让"改一处忘另一处"重新长出来。
+     *
+     * @param range 矩形与焦点格
+     * @param cells 块↔格索引
+     * @param out 追加写在这里（按格序，不排序去重 —— 那一步在 setCellCoverage）
+     * @param focus_caret 写回焦点格末尾的流位置；矩形里没有焦点格时不写
+     * @return 写进去几格
+     */
+    int cellsInRange(const CellRange& range, const CellIndex& cells, std::vector<CellBlocks>* out,
+                     FlowPos* focus_caret) const;
+
+    /**
+     * 整格覆盖：一次给出一批格，可以跨表。
+     *
+     * 选区跨过表格时每张表各自贡献一批格，一次交给这里 —— 粒度是"这一批格整格反白"，
+     *   不是"某一张表的矩形"。包络、渲染用的合并区间与插入点都由它一次派生。
+     *
+     * @param picked 覆盖到的每一格（块区间，可跨表）
+     * @param focus_range 焦点那一张表的矩形（读数用；焦点在表外时传空矩形）
+     * @param caret_flow 插入点（焦点格的末尾）；-1 = 不钉住，光标留在焦点端
+     * @return true = 记下了；picked 为空时为假
+     */
+    bool setCellCoverage(std::vector<CellBlocks> picked, const CellRange& focus_range,
+                         FlowPos caret_flow);
+
+    /**
      * 取消整格吸附：退回文字选区（选区本身不动）。
      */
     void clearCellRange();
@@ -697,6 +736,19 @@ public:
      * @return 光标沿行内轴的页面坐标
      */
     float caretInlineAxisPt() const;
+
+    /**
+     * 表格里的块轴邻居：同列的上/下一格，或同一格里的相邻行。
+     *
+     * 行盒数组按格优先排，按数组下标上下走就是"从左到右"；表内要按格索引另找一条。
+     * 不在表里、或已经到了表边时返回空，调用方退回数组下标。
+     *
+     * @param cur 当前行盒
+     * @param dir 负 = 上，正 = 下
+     * @param cur_i 当前行盒在行数组里的下标
+     * @return 目标行盒；不适用时为 nullptr
+     */
+    const LineBox* cellVerticalNeighbour(const LineBox& cur, int dir, int cur_i) const;
 
     /**
      * 按簇走 dcp 步（正 = 向后）。到文档两端时停住。

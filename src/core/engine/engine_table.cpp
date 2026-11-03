@@ -29,10 +29,12 @@ float ptOfLength(const Length& len) {
 }
 
 /**
- * 拖格线时"落在格线附近"的容差（磅）。三条线都从这里取：太窄要瞄准像素、太宽会抢走
- * 贴边落光标的那几磅。
+ * 拖格线时"落在格线附近"的容差（磅）。
+ *
+ * 2 磅在 96 dpi 下约 2.7 个设备像素：格线本身占 1 像素，合起来是一条按得稳、又不会盖住
+ * 格内文字的窄带。再宽就会把"贴着列边落光标"的那几磅吃掉 —— 那里点下去该是文字光标。
  */
-constexpr float kGridLineTolPt = 6.0f;
+constexpr float kGridLineTolPt = 2.0f;
 
 }  // namespace
 
@@ -143,7 +145,25 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
     const float local_y = ref.local_pt;
     for (const PlacedTable& pt : impl_->layout_.placed_tables) {
         if (x_pt_doc < pt.x - 1.0f || x_pt_doc > pt.x + pt.w + 1.0f) continue;
-        if (!pt.hasRowsOnPage(page)) continue;
+        // 纵向只认本页的行带。不判的话整页高度都是"格线"，表格上方那段空白与页边距
+        //   也会给出拖拽光标，而按下去查几何时又找不到可拖的线 —— 鼠标能瞄、拖不动。
+        //   这一份行带同时也是"本页有没有这张表"的答案，不再另问 hasRowsOnPage。
+        float band_lo = 0.0f;
+        float band_hi = 0.0f;
+        bool band_any = false;
+        for (const PlacedRow& r : pt.placed) {
+            if (r.page != page) continue;
+            if (!band_any) {
+                band_lo = r.y;
+                band_hi = r.y + r.h;
+                band_any = true;
+            } else {
+                band_lo = std::min(band_lo, r.y);
+                band_hi = std::max(band_hi, r.y + r.h);
+            }
+        }
+        if (!band_any) continue;
+        if (local_y < band_lo - kGridLineTolPt || local_y > band_hi + kGridLineTolPt) continue;
         // 列边界取最近的一条：col_x 是含首尾的绝对边界序列，1..n 都算 —— 最后一条是
         //   表的右边框，拖它改的是最后一列（表宽跟着走）。没有它，用户只能把表往里改窄，
         //   没法加宽。
@@ -251,9 +271,8 @@ bool EditorEngine::canTableOp(TableOp op) const {
     if (!impl_->loaded_ || !impl_->session_ || !impl_->flow_.has_value()) return false;
     // 改结构是设计动作：表单模式与只读模式下表格是锁住的。
     if (impl_->mode_ != EditMode::Document) return false;
-    const int at_block = caretBlock();
     const LayoutTable* table = nullptr;
-    const LayoutCell* cell = layoutCellAt(at_block, &table);
+    const LayoutCell* cell = layoutCellAt(caretBlock(), &table);
     if (cell == nullptr || table == nullptr) return false;
 
     const doc::Doc& doc = document();
@@ -442,6 +461,12 @@ std::string EditorEngine::contextTargetJson(float x_pt_doc, float y_pt_doc) cons
     std::ostringstream o;
     o << "{\"kind\":" << kind;
     o << ",\"flow\":" << (on_text ? hit.pos : -1);
+    // 这一点在不在当前选区里。右键落在选区里时选区要留着（Word 同一条）：塌掉插入点会
+    //   把整格选区一起塌成格内光标，随后"合并/拆分"就都是灰的。判定用包络，与"选了什么"
+    //   同一把尺子（selection() 在整格时给的就是吸附到格边界的那一对）。
+    const Range sel = selection();
+    const bool in_sel = on_text && !sel.empty() && hit.pos >= sel.begin() && hit.pos <= sel.end();
+    o << ",\"sel\":" << (in_sel ? 1 : 0);
     o << ",\"cellBlock\":" << at_block;
     o << ",\"cellTable\":" << (cell != nullptr && table != nullptr ? table->handle : 0);
     o << ",\"cellRow\":" << (cell != nullptr ? cell->row : -1);

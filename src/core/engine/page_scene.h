@@ -434,6 +434,23 @@ struct SceneDiff {
 PageScene buildPageScene(const RenderInput& in, int page);
 
 /**
+ * 这一页每一行独占的块轴区间（页内磅），下标与 layout->lines 同长。
+ *
+ * 行带的分界取相邻两行的中线，首末两组只比自己的墨迹多留一档余量。于是相邻两条行带
+ * 首尾相接，分界永远落在两行之间的空隙里 —— 分带重画的范围只能取这样的边界，切在行中间
+ * 会擦掉半行字而那一行的基线又不在带内，画回来的是半行白或两层墨。
+ *
+ * 不在这一页的行、以及竖排的行给零矩形（竖排整页重画，不用分带）。
+ *
+ * @param in 绘制输入
+ * @param page 页号
+ * @param page_w 页宽（磅）
+ * @param page_h 页高（磅）
+ * @return 与 layout->lines 同长的范围表
+ */
+std::vector<Rect> lineBandsForPage(const RenderInput& in, int page, float page_w, float page_h);
+
+/**
  * 比较新旧两版场景，给出脏矩形与行带范围。
  * @param before 已画场景；nullptr 表示还没有
  * @param after 新场景

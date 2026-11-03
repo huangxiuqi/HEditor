@@ -388,6 +388,19 @@ bool EditCommand::insertControl(const ControlSpec& spec, const std::string& labe
         noteBlocked(doc::BlockReason::OutOfRange);
         return false;
     }
+    // 嵌套只对文本控件开放。其余控件的内容由值重建（见 controlAllowsNested），塞进去的
+    //   结构会在下一次取值时整段消失；而"插进数值框再插一个"是连点两下就能做出来的事，
+    //   所以在命令层挡住，不靠界面把菜单项藏起来。
+    if (const std::optional<ControlSpanHit> host = innermostControl(at); host.has_value()) {
+        const doc::Node* host_node =
+            doc::findNode(doc(), controlNodeIds()[static_cast<size_t>(host->control)]);
+        const auto* host_spec =
+            (host_node != nullptr) ? std::get_if<ControlSpec>(&host_node->payload) : nullptr;
+        if (host_spec == nullptr || !controlAllowsNested(*host_spec)) {
+            noteBlocked(doc::BlockReason::Locked, "这个控件的内容不接受嵌套控件");
+            return false;
+        }
+    }
     // 控件是行内容器，不切断段落：落点始终在光标处。
     //
     //   光标摆哪儿分两种：可编辑的字段摆在内容末尾（"接着填这个字段"）；有屏障的

@@ -138,7 +138,7 @@ bool sameField(const std::vector<T>& a, const std::vector<T>& b) {
  * 两个行盒是否逐字段相同。
  *
  * 字段表（kLineBoxFields）与绘制版本同一份：谁漏了字段，另一处也漏，不会再出现
- *   "自审说没变、画面却变了"。行槽（advance_pt / lead_top_pt）与裁剪标记（clip_text）
+ *   "自审说没变、画面却变了"。行槽（advance_pt）与裁剪标记（clip_text）
  *   也都在这张表里 —— 它们只影响绘制与光标，不进字形坐标，正是增量复用最容易漏的一项。
  */
 bool sameLine(const LineBox& a, const LineBox& b) {

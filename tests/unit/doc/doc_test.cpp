@@ -28,6 +28,7 @@
 #include "core/doc/api/session.h"
 #include "core/doc/api/step_types.h"
 #include "core/doc/api/steps.h"
+#include "core/doc/api/table_ops.h"
 #include "core/doc/textbuf.h"
 #include "core/layout/api/cell_index.h"
 
@@ -1675,6 +1676,78 @@ int main() {
                            std::get<CellSpec>(a->children[0]->children[0]->payload) ==
                                std::get<CellSpec>(b->children[0]->children[0]->payload),
                        "单元格记录逐字段相同（两个跨度、垂直对齐）");
+        }
+    });
+
+    testutil::runCase("[14b] 表格：拆分与合并的往返", [&] {
+        {
+            // 夹具第一格跨两行。先拆开、再并回去：两个方向都只改格记录与行里的格序列，
+            //   块的正文一个字都不动。合并要求"并进去的格子是空的"，拆分刚造出来的正是空格，
+            //   所以这一往返是这两个命令唯一不需要先清内容的用例。
+            const auto cellsIn = [](const doc::Node& row) {
+                std::vector<doc::Ref> out;
+                for (const doc::Ref& c : row.children) {
+                    if (c && c->kind == NodeKind::TableCell) out.push_back(c);
+                }
+                return out;
+            };
+            const doc::Doc doc =
+                makeTableDoc(Length::abs(ptToEmu(30.0)), Length::abs(ptToEmu(20.0)));
+            const doc::Children* body = doc::bodyOf(doc);
+            expectTrue(body != nullptr && body->size() > 2, "夹具里有表格");
+            if (body == nullptr || body->size() <= 2) return;
+            const doc::Ref table = (*body)[2];
+            const NodeId table_id = table->id;
+            const doc::FlowIndex flow(doc, FlowVisibility::Design);
+
+            doc::CellRef a0;
+            expectTrue(doc::cellRefAt(doc, table_id, 0, 0, &a0), "取到跨两行的第一格");
+
+            const doc::TableSteps split = doc::splitCell(doc, flow, a0);
+            expectTrue(split.ok, "拆分跨行的合并格：模型层放行（" + split.error + "）");
+            if (!split.ok) return;
+            const auto applied = applySteps(doc, split.steps, FlowVisibility::Design);
+            expectTrue(applied.ok, "拆分步骤提交成功");
+            if (!applied.ok) return;
+
+            const doc::Children* body2 = doc::bodyOf(applied.doc);
+            const doc::Ref table2 = (*body2)[2];
+            const std::vector<doc::Ref> row0 = cellsIn(*table2->children[0]);
+            const std::vector<doc::Ref> row1 = cellsIn(*table2->children[1]);
+            // 跨行的合并格拆开：第一行那一格回到 1x1，第二行补回自己那一格 —— 两行各三格。
+            expectTrue(row0.size() == 3 && row1.size() == 3,
+                       "拆完两行各三格（实际 " + std::to_string(row0.size()) + " / " +
+                           std::to_string(row1.size()) + "）");
+            bool unit = true;
+            for (const doc::Ref& n : row0) {
+                const CellSpec& cs = std::get<CellSpec>(n->payload);
+                unit = unit && cs.row_span == 1 && cs.col_span == 1;
+            }
+            expectTrue(unit, "拆出来的两格都是 1x1");
+
+            // 再并回去：拆完第二行的第一格是空的，与第一行第一格同列。
+            const doc::FlowIndex flow2(applied.doc, FlowVisibility::Design);
+            doc::CellRef top;
+            doc::CellRef below;
+            expectTrue(doc::cellRefAt(applied.doc, table_id, 0, 0, &top), "取到第一行第一格");
+            expectTrue(doc::cellRefAt(applied.doc, table_id, 1, 0, &below), "取到第二行第一格");
+            const doc::TableSteps merged = doc::mergeCells(applied.doc, flow2, {top, below});
+            expectTrue(merged.ok, "把刚拆出来的两格并回去：模型层放行（" + merged.error + "）");
+            if (!merged.ok) return;
+            const auto back = applySteps(applied.doc, merged.steps, FlowVisibility::Design);
+            expectTrue(back.ok, "合并步骤提交成功");
+            if (!back.ok) return;
+            const doc::Children* body3 = doc::bodyOf(back.doc);
+            const doc::Ref table3 = (*body3)[2];
+            const std::vector<doc::Ref> row0b = cellsIn(*table3->children[0]);
+            const std::vector<doc::Ref> row1b = cellsIn(*table3->children[1]);
+            // 并回去：第二行那一格被吞掉、行还在（它还有别的格），第一行格数不变。
+            expectTrue(row0b.size() == 3 && row1b.size() == 2,
+                       "并回去之后第一行三格、第二行两格（实际 " + std::to_string(row0b.size()) +
+                           " / " + std::to_string(row1b.size()) + "）");
+            const bool span_back =
+                !row0b.empty() && std::get<CellSpec>(row0b[0]->payload).row_span == 2;
+            expectTrue(span_back, "并回去的那一格纵向跨两行");
         }
     });
 

@@ -14,6 +14,15 @@ namespace heditor {
 namespace {
 
 /**
+ * 页位图缓存的总字节预算。
+ *
+ * 页位图的大小随缩放与屏幕像素比变：A4 在 100%、2 倍屏上一页约 14 MB，1 倍屏上 3.6 MB。
+ * 按页数留几张的话，同一份代码在两块屏上留下的内存差四倍 —— 要么小屏上白占，要么大屏上
+ * 滚动一回头就得整页重光栅（重画一页比留着它贵一个数量级）。
+ */
+constexpr std::size_t kPageCacheBudgetBytes = 96u * 1024u * 1024u;
+
+/**
  * 两个矩形相接或相交（容差一像素）。
  *
  * 容差给一像素是因为脏矩形来自浮点几何，同一块像素两次算出来可能差零点几磅：
@@ -24,12 +33,6 @@ bool rectsTouch(const Rect& a, const Rect& b) {
            b.y <= a.y + a.h + 1.0f;
 }
 
-/**
- * 两个矩形的并集（外接矩形）。
- * @param a 左矩形
- * @param b 右矩形
- * @returns 并集
- */
 }  // namespace
 
 bool PageCache::setSignature(uint64_t sig) {
@@ -67,8 +70,13 @@ void PageCache::erase(int page) {
 
 void PageCache::trim(int first_page, int count) {
     // 窗口内一页都不丢：它们是下一拍很可能还要用的，而且页位图就是导出像素的唯一来源。
-    const std::size_t cap = static_cast<std::size_t>(std::max(count + 2, 4));
-    if (slots_.size() <= cap) return;
+    //   窗口外按"离窗口多远"淘汰，另加一份字节预算（见 kPageCacheBudgetBytes）——
+    //   只按页数留的话，同一份代码在两块屏上留下的内存差四倍，而滚动回头时重画一页
+    //   比留着它贵一个数量级。
+    const std::size_t keep_min = static_cast<std::size_t>(std::max(count + 2, 4));
+    std::size_t total = 0;
+    for (const auto& kv : slots_) total += kv.second.px.byteSize();
+    if (slots_.size() <= keep_min && total <= kPageCacheBudgetBytes) return;
     std::vector<std::pair<int, int>> far;  // (距离, 页号)
     far.reserve(slots_.size());
     for (const auto& kv : slots_) {
@@ -84,7 +92,9 @@ void PageCache::trim(int first_page, int count) {
                   return a.second > b.second;
               });
     for (const auto& e : far) {
-        if (slots_.size() <= cap) break;
+        if (slots_.size() <= keep_min && total <= kPageCacheBudgetBytes) break;
+        const PageSlot* slot = find(e.second);
+        if (slot != nullptr) total -= std::min(total, slot->px.byteSize());
         erase(e.second);
     }
 }

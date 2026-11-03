@@ -311,6 +311,8 @@ bool controlCaretBarrier(const ControlSpec& spec) {
     return false;
 }
 
+bool controlAllowsNested(const ControlSpec& spec) { return spec.controlType == "text"; }
+
 const TextDetail* textOf(const ControlSpec& spec) { return std::get_if<TextDetail>(&spec.detail); }
 
 const CustomDetail* customOf(const ControlSpec& spec) {

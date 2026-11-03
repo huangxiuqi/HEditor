@@ -223,6 +223,12 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
         // 整表删：光标落回被删表的起点，不取选区起点 —— 整格选区的起点在表格内部
         //   （第一个被选中的格），那个流位置随表一起消失，后面一整段内容会顶上来，
         //   落点因此不在表格所在的那一处。
+        //
+        //   先走"按块区间覆盖"那一条：跨表选区里两张表之间的正文同样是选中的，而只删表
+        //   会把那一段留在原地（删了一半）。eraseWholeTables 连表外的空隙一起删，判据也
+        //   是块区间 —— 部分格被选中时整张表不在区间里，自然落不到这条路上。
+        plan.steps = eraseWholeTables(from, to);
+        if (!plan.steps.empty()) return plan;
         FlowPos table_at = -1;
         plan.steps = eraseTablesCoveredByCells(&table_at);
         if (!plan.steps.empty()) {
@@ -333,6 +339,26 @@ std::vector<Step> EditCommand::eraseCellContents(FlowPos from, FlowPos to) const
         const std::vector<Step> part = eraseFlowSteps(lo, hi);
         if (part.empty()) return {};  // 有一格删不动就整条拒绝，不留半截
         all.insert(all.end(), part.begin(), part.end());
+    }
+    // 两张被选中的表之间那段正文也在选区里，逐格清空碰不到它 —— 留着就是"删了一半"。
+    //   只在空隙完全落在表外（不属于任何格）时才按流区间删：格与格之间的空隙是表结构，
+    //   动它就是改表。
+    std::vector<CellSpan> ordered = inner;
+    std::sort(ordered.begin(), ordered.end(),
+              [](const CellSpan& a, const CellSpan& b) { return a.first < b.first; });
+    int prev_last = -1;
+    for (const CellSpan& sp : ordered) {
+        if (prev_last >= 0 && sp.first > prev_last + 1 &&
+            view_.structure->cellAt(prev_last + 1).table < 0) {
+            const FlowPos gap_lo = pos().blockEnd(prev_last);
+            const FlowPos gap_hi = pos().blockStart(sp.first);
+            if (gap_lo < gap_hi) {
+                const std::vector<Step> part = eraseFlowSteps(gap_lo, gap_hi);
+                if (part.empty()) return {};
+                all.insert(all.end(), part.begin(), part.end());
+            }
+        }
+        prev_last = std::max(prev_last, sp.first + sp.count - 1);
     }
     if (all.empty()) return {};  // 全是空格：没有可删的内容，交给调用方按"拒绝"处理
     // 从后往前：删右边的不会移动左边的坐标。

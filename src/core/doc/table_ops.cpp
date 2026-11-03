@@ -588,14 +588,66 @@ TableSteps mergeCells(const Doc& doc, const FlowIndex& flow, const std::vector<C
         }
     }
 
+    // 整行都被吞掉的行要连行一起删：一行的格全并进锚点之后，那一行剩零个格 —— 而
+    //   "一行零个格"不是合法的行（网格推不出来，排也排不了）。合并整行宽的 2x2 之后
+    //   既画不出也拆不开，正是这个形状。删掉行之后锚点的纵向跨度相应减掉那几行。
+    const Node* table_node = findNode(doc, table);
+    if (table_node == nullptr) {
+        out.error = "合并：找不到那张表";
+        return out;
+    }
+    std::vector<const Node*> all_rows = rowsOf(*table_node);
+    std::vector<bool> row_gone(all_rows.size(), false);
+    int rows_dropped = 0;
+    for (size_t r = 0; r < all_rows.size(); ++r) {
+        if (static_cast<int>(r) == lo_row) continue;
+        if (static_cast<int>(r) < lo_row || static_cast<int>(r) >= hi_row) continue;
+        const std::vector<const Node*> row_cells = cellsOf(*all_rows[r]);
+        bool all_removed = !row_cells.empty();
+        for (const Node* rc : row_cells) {
+            bool in_selection = false;
+            for (const CellRef& c : cells) in_selection = in_selection || c.cell == rc->id;
+            all_removed = all_removed && in_selection;
+        }
+        if (all_removed) {
+            row_gone[r] = true;
+            ++rows_dropped;
+        }
+    }
+
     const CellSpec before = cellSpecOf(*anchor_node);
     SetCellSpec s;
     s.id = anchor;
     s.spec = before;
-    s.spec.row_span = hi_row - lo_row;
+    s.spec.row_span = (hi_row - lo_row) - rows_dropped;
     s.spec.col_span = hi_col - lo_col;
     s.before = before;
     out.steps.push_back(Step{s});
+
+    for (size_t r = 0; r < all_rows.size(); ++r) {
+        if (!row_gone[r]) continue;
+        const Node* row = all_rows[r];
+        const Node* parent = parentOf(doc, row->id);
+        if (parent == nullptr) {
+            out.error = "合并：有一行找不到它所在的表";
+            return out;
+        }
+        const std::vector<const Node*> rows = rowsOf(*parent);
+        int index = -1;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i]->id == row->id) {
+                index = static_cast<int>(i);
+                break;
+            }
+        }
+        Step step;
+        const NodeSpec removed = toSpec(*row);
+        if (index < 0 || !makeRemove(flow, Pos{parent->id, index}, removed, &step)) {
+            out.error = "合并：整行的删除点不在流里";
+            return out;
+        }
+        pushMapped(&out.steps, std::move(step));
+    }
 
     for (const CellRef& c : cells) {
         if (c.cell == anchor) continue;
@@ -605,6 +657,12 @@ TableSteps mergeCells(const Doc& doc, const FlowIndex& flow, const std::vector<C
             out.error = "合并：有一格找不到它所在的行";
             return out;
         }
+        // 整行被删的那几格跟着行走，不再单独发一步。
+        bool row_removed = false;
+        for (size_t r = 0; r < all_rows.size(); ++r) {
+            if (row_gone[r] && all_rows[r]->id == row->id) row_removed = true;
+        }
+        if (row_removed) continue;
         const std::vector<const Node*> siblings = cellsOf(*row);
         int index = -1;
         for (size_t i = 0; i < siblings.size(); ++i) {

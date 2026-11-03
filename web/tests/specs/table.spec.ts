@@ -755,3 +755,131 @@ test.describe('表格拖拽', () => {
     check('格子里还是文本光标（不是全页都变成拖拽形）', textCur === 'text', textCur);
   });
 });
+
+// 表格的两条"边界"判据：一条是命中面的纵向边界（表外不算格线），一条是键盘的移动边界
+//   （表内上下键按同列换格）。两者原先都按"行盒数组的下标"办事 —— 数组是格优先排的，
+//   于是表外的整页高度都是拖拽带，表内的下一条永远是右邻格。
+test.describe('表格：命中与键盘', () => {
+  test('格线的拖拽带只在本页行带内：表格上方同一条 x 上没有列边界', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('表前');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      await H.setCaret(7);
+      await H.flush();
+      const q = CARET();
+      const Z = ZOOM();
+      const g = await H.tableGrid(q.x / Z + 4, q.y / Z + 4);
+      const lineX = g.x + g.cols[1];
+      const inside = await D.hit(lineX, g.rows[0].y + g.rows[0].h / 2);
+      // 表的上方 24 磅：同一列边界，但已经出了这一页的行带。
+      const above = await D.hit(lineX, g.rows[0].y - 24);
+      const col = (h) => (typeof h.gridCol === 'number' ? h.gridCol : 0);
+      const row = (h) => (typeof h.gridRow === 'number' ? h.gridRow : -1);
+      return { g, inside: { col: col(inside), row: row(inside) },
+               above: { col: col(above), row: row(above) } };`);
+    check('前提：行带内那条列边界认得出（col = 1）', r.inside.col === 1,
+          JSON.stringify(r.inside));
+    check('★ 表格上方同一条 x 上没有可拖的线（纵向只认本页行带）',
+          r.above.col === 0 && r.above.row < 0, JSON.stringify(r.above));
+  });
+
+  test('表格里上下键按同列换格，不按行盒数组的次序', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17（行优先）。
+    //   按数组下标走，从 6 往下是 9（右邻格）—— 那正是"从上到下、从左到右"。
+    const before = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      await H.setCaret(6);
+      await H.flush();
+      const press = async (k) => {
+        IME().dispatchEvent(new KeyboardEvent('keydown',
+          { key: k, bubbles: true, cancelable: true }));
+        await H.flush();
+      };
+      await press('ArrowDown');
+      const down = await H.tableState();
+      const atDown = CARET();
+      await press('ArrowUp');
+      const up = await H.tableState();
+      const atUp = CARET();
+      return { down: { row: down.cellRow, col: down.cellCol },
+               up: { row: up.cellRow, col: up.cellCol },
+               flowDown: atDown.flow, flowUp: atUp.flow };`);
+    check('★ 从行 0 列 0 按 ↓ 落进行 1 列 0（同列换格）',
+          before.down.row === 1 && before.down.col === 0, JSON.stringify(before.down));
+    check('★ 再按 ↑ 回到行 0 列 0', before.up.row === 0 && before.up.col === 0,
+          JSON.stringify(before.up));
+    check('光标落在下一格的起点（14），不是右邻格（9）', before.flowDown === 14,
+          String(before.flowDown));
+  });
+});
+
+// 选区跨过两张表：两端的格都要吸成整格，删除时两张表连中间那段正文一起走。
+//   判据用"扫一遍流位置"找格，不硬编码段号 —— 表格结构一变那些数就全错，
+//   而扫出来的第一段连续命中是第一张表、第二段是第二张表。
+test.describe('表格：跨表选区', () => {
+  test('从第一张表选到第二张表：整格粒度，删除连表一起删', async ({ open }) => {
+    test.setTimeout(180_000);
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 1, cols: 2 });
+      await H.flush();
+      // 光标挪到文末（第一张表之后）再写中间那段，否则字与第二张表都会落进第一格。
+      await H.moveCaret('docEnd');
+      await H.type('中');
+      await H.flush();
+      await H.insertTable({ rows: 1, cols: 2 });
+      await H.flush();
+      // 流位置比码点数多（表格结构位也占位置），扫到一个够长的上界就停。
+      const hits = [];
+      for (let f = 0; f <= 40; f++) {
+        await H.setCaret(f);
+        await H.flush();
+        const st = await H.tableState();
+        hits.push(st.rows > 0 ? { f } : null);
+      }
+      const inTable = hits.filter((h) => h);
+      // 两张表之间必须断开：首末命中之间出现过"不在表里"的位置。
+      let gaps = 0;
+      let seen = false;
+      let inside = false;
+      for (const h of hits) {
+        if (h) {
+          if (seen && !inside) ++gaps;
+          seen = true;
+          inside = true;
+        } else if (seen) {
+          inside = false;
+        }
+      }
+      return { first: inTable[0] || null, last: inTable[inTable.length - 1] || null,
+               gaps, count: inTable.length };`);
+    check('前提：扫描把两张表都扫到了（中间断开过）',
+          !!r.first && !!r.last && r.gaps >= 1, JSON.stringify(r));
+
+    const del = await p.read<any>(`
+      await H.select(${r.first.f}, ${r.last.f});
+      await H.flush();
+      const sel = await H.selection();
+      const st = await H.tableState();
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Delete', bubbles: true, cancelable: true }));
+      await H.flush();
+      const after = await H.tableState();
+      const text = await H.text();
+      return { cells: st.selCells, range: sel.cells, rows: after.rows,
+               paragraphs: D.editStats().totalParagraphs, text };`);
+    check('★ 跨表选区是整格粒度（有整格矩形，不是纯文字选区）',
+          !!del.range && del.cells >= 2, JSON.stringify({ cells: del.cells, range: del.range }));
+    check('★ 删除之后一张表都不剩（连表一起删）', del.rows === 0, JSON.stringify(del.rows));
+    check('★ 两张表之间的正文也一起删了', !String(del.text).includes('中'), del.text);
+  });
+});

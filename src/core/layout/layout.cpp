@@ -1491,11 +1491,10 @@ ReflowState layoutDocumentRangeWithTables(
                     pager.fillCell(lb.cell);
                     if (!vertical) {
                         lb.page = axis.pageOfCursor(flow.y, flow.page);
-                        lb.block_lo_pt = axis.localY(lb.page, flow.y + lb.lead_top_pt);
-                        lb.block_hi_pt = axis.localY(
-                            lb.page, flow.y + lb.lead_top_pt + (lb.ascent_pt + lb.descent_pt));
-                        lb.bracket_axis_pt =
-                            axis.localY(lb.page, flow.y + lb.lead_top_pt + lb.ascent_pt);
+                        lb.block_lo_pt = axis.localY(lb.page, flow.y);
+                        lb.block_hi_pt =
+                            axis.localY(lb.page, flow.y + (lb.ascent_pt + lb.descent_pt));
+                        lb.bracket_axis_pt = axis.localY(lb.page, flow.y + lb.ascent_pt);
                         lb.inline_origin_pt = flow.x;
                         flow.y += lb.advance_pt + b.space_after_pt;
                     } else {
@@ -1561,7 +1560,6 @@ ReflowState layoutDocumentRangeWithTables(
             if (!(natural > 0.0f)) natural = b.size_pt;
             const float ascent_eff = std::max(ascent, box_h);
             const float line_h = lineHeightFor(b.line_spacing, natural, ascent_eff + descent);
-            const float lead = lineLeadTopFor(b.line_spacing, line_h, ascent_eff + descent);
 
             LineBox lb;
             lb.paragraph = static_cast<int>(para_index);
@@ -1594,15 +1592,14 @@ ReflowState layoutDocumentRangeWithTables(
                     lb.page = axis.pageOfCursor(flow.y, flow.page);
                 }
                 lb.page = axis.pageOfCursor(flow.y, flow.page);
-                lb.lead_top_pt = lead;
-                lb.block_lo_pt = axis.localY(lb.page, flow.y + lead);
-                lb.block_hi_pt = axis.localY(lb.page, flow.y + lead + (ascent_eff + descent));
+                lb.block_lo_pt = axis.localY(lb.page, flow.y);
+                lb.block_hi_pt = axis.localY(lb.page, flow.y + (ascent_eff + descent));
                 lb.ascent_pt = ascent_eff;
                 lb.descent_pt = descent;
                 lb.advance_pt = line_h;
                 lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, descent);
                 lb.inline_origin_pt = flow.x;
-                lb.bracket_axis_pt = axis.localY(lb.page, flow.y + lead + ascent_eff);
+                lb.bracket_axis_pt = axis.localY(lb.page, flow.y + ascent_eff);
                 flow.y += line_h + b.space_after_pt;
             } else {
                 const float col_w = line_h;
@@ -2014,13 +2011,6 @@ bool PlacedTable::rowBandOnPage(int page, int row, float* y, float* h) const {
     if (y) *y = top;
     if (h) *h = bottom - top;
     return true;
-}
-
-bool PlacedTable::hasRowsOnPage(int page) const {
-    for (const PlacedRow& pr : placed) {
-        if (pr.page == page) return true;
-    }
-    return false;
 }
 
 const LayoutCell* PlacedTable::cellAtPt(int page, float x_pt, float y_pt, float tol_x_pt,

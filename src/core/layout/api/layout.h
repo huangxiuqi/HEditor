@@ -1136,13 +1136,6 @@ struct PlacedTable {
     bool rowBandOnPage(int page, int row, float* y, float* h) const;
 
     /**
-     * 这一页上有没有这一张表的行片段。
-     * @param page 页号
-     * @return 有片段时为 true
-     */
-    bool hasRowsOnPage(int page) const;
-
-    /**
      * 页内一点落在哪一格。
      *
      * 「点 → 格」只有这一处实现：点击命中与悬停取栅格都读它。
@@ -1656,14 +1649,6 @@ struct LineBox {
     float block_lo_pt = 0.0f;
 
     /**
-     * 字面盒之上、行槽之内那一段空白（磅，页面坐标方向）。多倍行距占一半、另一半在字面
-     * 盒之下（见 lineLeadTopFor）；固定值与最小值是 0，竖排也是 0。
-     *
-     * 有它，'行槽顶' 才是 block_lo - lead_top_pt，而不是 block_lo。
-     */
-    float lead_top_pt = 0.0f;
-
-    /**
      * 块轴范围的上界（页面坐标，磅）。
      */
     float block_hi_pt = 0.0f;
@@ -1861,15 +1846,13 @@ struct LineBox {
     }
 
     /**
-     * 行槽顶（块轴上的页面坐标）：字面盒顶再往上让出 lead_top_pt。
+     * 行槽顶（块轴上的页面坐标）：就是字面盒顶。
      *
-     * 插入点与反白都从这里起、盖满 slotSpanPt()，于是多倍行距下字落在反白中间。
-     * 竖排的 lead_top_pt 恒为 0（列盒本来就是行槽），这里就退回 block_lo_pt。
+     * 插入点与反白从这里起、盖满 slotSpanPt()。多倍行距多出来的空白全在字面盒之下
+     * （与 Word 一致），所以行槽顶与字面盒顶是同一个位置，没有第二个候选。
      * @return 行槽起点（磅）
      */
-    float slotLoPt() const {
-        return (advance_pt > 0.0f) ? (block_lo_pt - lead_top_pt) : block_lo_pt;
-    }
+    float slotLoPt() const { return block_lo_pt; }
 
     /**
      * 光标与选区沿块轴的高度：整条行槽，不是字身盒。
@@ -1901,17 +1884,13 @@ inline constexpr auto kSpanFields = std::tuple{&LineBox::Span::lo_pt, &LineBox::
  * 画面上留旧墨 —— 只在这一侧留余量。
  */
 inline constexpr auto kLineBoxFields = std::tuple{
-    &LineBox::paragraph,     &LineBox::line,
-    &LineBox::page,          &LineBox::vertical,
-    &LineBox::sideways,      &LineBox::size_pt,
-    &LineBox::block_lo_pt,   &LineBox::lead_top_pt,
-    &LineBox::block_hi_pt,   &LineBox::ascent_pt,
-    &LineBox::descent_pt,    &LineBox::advance_pt,
-    &LineBox::clip_text,     &LineBox::inline_origin_pt,
-    &LineBox::inline_end_pt, &LineBox::first_cp,
-    &LineBox::last_cp,       &LineBox::cell,
-    &LineBox::spans,         &LineBox::clusters,
-    &LineBox::bracket_font,  &LineBox::bracket_axis_pt,
+    &LineBox::paragraph,        &LineBox::line,          &LineBox::page,
+    &LineBox::vertical,         &LineBox::sideways,      &LineBox::size_pt,
+    &LineBox::block_lo_pt,      &LineBox::block_hi_pt,   &LineBox::ascent_pt,
+    &LineBox::descent_pt,       &LineBox::advance_pt,    &LineBox::clip_text,
+    &LineBox::inline_origin_pt, &LineBox::inline_end_pt, &LineBox::first_cp,
+    &LineBox::last_cp,          &LineBox::cell,          &LineBox::spans,
+    &LineBox::clusters,         &LineBox::bracket_font,  &LineBox::bracket_axis_pt,
 };
 
 // 增量排版（档 2）：续排状态 / 段切片 / 段级整形缓存

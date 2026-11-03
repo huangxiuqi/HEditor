@@ -110,7 +110,6 @@ uint64_t floatCaseDigest(const LayoutResult& r) {
         f(lb.size_pt);
         f(lb.block_lo_pt);
         f(lb.block_hi_pt);
-        f(lb.lead_top_pt);
         f(lb.ascent_pt);
         f(lb.descent_pt);
         f(lb.advance_pt);
@@ -1487,7 +1486,6 @@ int main() {
                     const bool same = std::fabs(f.line_h - lb.advance_pt) < 1e-4f &&
                                       std::fabs(f.ascent - lb.ascent_pt) < 1e-4f &&
                                       std::fabs(f.descent - lb.descent_pt) < 1e-4f &&
-                                      std::fabs(f.lead - lb.lead_top_pt) < 1e-4f &&
                                       f.clip == lb.clip_text;
                     if (!same) ++bad_fragment;
                 }
@@ -1496,8 +1494,7 @@ int main() {
 
             // 两份结果的差别应当只有一个平移：整篇是页内坐标，块局部以内容区左上为原点。
             const float off_x = full.lines.empty() ? 0.0f : full.lines[0].inline_origin_pt;
-            const float off_y =
-                full.lines.empty() ? 0.0f : (full.lines[0].block_lo_pt - full.lines[0].lead_top_pt);
+            const float off_y = full.lines.empty() ? 0.0f : full.lines[0].block_lo_pt;
             expectNear(off_x, page.margins.left, 1e-4, "整篇的行内起点就是左边距");
             expectNear(off_y, page.margins.top, 1e-4, "整篇的首行行顶就是上边距");
 
@@ -1510,7 +1507,6 @@ int main() {
                     same = same && std::fabs(a.ascent_pt - b.ascent_pt) < 1e-4f;
                     same = same && std::fabs(a.descent_pt - b.descent_pt) < 1e-4f;
                     same = same && std::fabs(a.advance_pt - b.advance_pt) < 1e-4f;
-                    same = same && std::fabs(a.lead_top_pt - b.lead_top_pt) < 1e-4f;
                     same = same && std::fabs(a.inline_end_pt - b.inline_end_pt) < 1e-3f;
                     same = same && std::fabs((a.block_lo_pt - off_y) - b.block_lo_pt) < 1e-3f;
                     same = same && std::fabs((a.block_hi_pt - off_y) - b.block_hi_pt) < 1e-3f;
@@ -1548,8 +1544,7 @@ int main() {
 
             // 行槽高度之和：不含段前距与段后距。
             if (!full.lines.empty()) {
-                const float last_top =
-                    full.lines.back().block_lo_pt - full.lines.back().lead_top_pt;
+                const float last_top = full.lines.back().block_lo_pt;
                 const float want_h = (last_top - off_y) + full.lines.back().advance_pt;
                 expectNear(local.height_pt, want_h, 1e-3,
                            "height_pt 等于各行行槽高度之和（不含段后距）");
@@ -1576,7 +1571,6 @@ int main() {
                     const LineBox& b = local_long.lines[i];
                     bool same = a.first_cp == b.first_cp && a.last_cp == b.last_cp &&
                                 std::fabs(a.advance_pt - b.advance_pt) < 1e-4f &&
-                                std::fabs(a.lead_top_pt - b.lead_top_pt) < 1e-4f &&
                                 std::fabs(a.ascent_pt - b.ascent_pt) < 1e-4f &&
                                 std::fabs(a.descent_pt - b.descent_pt) < 1e-4f &&
                                 a.clusters.size() == b.clusters.size();
@@ -1624,7 +1618,6 @@ int main() {
                     const bool same_metric = std::fabs(lb.advance_pt - f.line_h) < 1e-4f &&
                                              std::fabs(lb.ascent_pt - f.ascent) < 1e-4f &&
                                              std::fabs(lb.descent_pt - f.descent) < 1e-4f &&
-                                             std::fabs(lb.lead_top_pt - f.lead) < 1e-4f &&
                                              lb.clip_text == f.clip;
                     if (!same_metric) ++metric_diff;
                     if (lb.page == prev_page) continue;
@@ -1667,8 +1660,7 @@ int main() {
                         const LineBox& a = tall.lines[i];
                         const LineBox& b = full6.lines[i];
                         const bool same = a.first_cp == b.first_cp && a.last_cp == b.last_cp &&
-                                          std::fabs(a.advance_pt - b.advance_pt) < 1e-4f &&
-                                          std::fabs(a.lead_top_pt - b.lead_top_pt) < 1e-4f;
+                                          std::fabs(a.advance_pt - b.advance_pt) < 1e-4f;
                         if (!same) ++break_diff_tall;
                     }
                 }
@@ -2753,16 +2745,16 @@ int main() {
             };
 
             // 指纹取自切换前的旧循环：行盒、字形与浮动几何逐位相同才算没有改输出。
-            const uint64_t kPlainDigest = 0xa83c5f924f6e6252ull;
-            const uint64_t kAroundRightDigest = 0x476081211a78aa59ull;
-            const uint64_t kAroundMiddleDigest = 0x43ec847165b8f2afull;
-            const uint64_t kAboveDigest = 0x44d82abf84a4b6bfull;
-            const uint64_t kBehindDigest = 0x5a5b45cda77eccd6ull;
-            const uint64_t kInFrontDigest = 0xc81d49c2e908b863ull;
-            const uint64_t kAcrossDigest = 0xa25ebaa45bd6a664ull;
-            const uint64_t kShiftDigest = 0x521d737ed50bafbcull;
-            const uint64_t kReflowDigest = 0x53a5e7e76147fddbull;
-            const uint64_t kContinuousDigest = 0xaf22ded7cc6e5eedull;
+            const uint64_t kPlainDigest = 0x98a0347b5c61c82eull;
+            const uint64_t kAroundRightDigest = 0x7fcce9a3b3bdc987ull;
+            const uint64_t kAroundMiddleDigest = 0x82d66811f6f4a711ull;
+            const uint64_t kAboveDigest = 0x5bbfd35e006e3a04ull;
+            const uint64_t kBehindDigest = 0x6106573422ac71ddull;
+            const uint64_t kInFrontDigest = 0xbe204e57e0321008ull;
+            const uint64_t kAcrossDigest = 0xff38f12c6f93dcc3ull;
+            const uint64_t kShiftDigest = 0x58185b5c65ffd557ull;
+            const uint64_t kReflowDigest = 0x04a5b7649ae3170full;
+            const uint64_t kContinuousDigest = 0x512bebd1fa3a294full;
 
             const BlockSpec long_block = mkText(long_text, 0.0f);
             const LayoutResult plain = run("plain", {long_block}, page, {});
@@ -3026,7 +3018,7 @@ int main() {
             const LayoutResult square = run("vert-square", {anchor, vertical}, page,
                                             {mkFloat(0, 60.0f, 200.0f, ImageWrap::Square)});
             // 指纹取自切换前的旧竖排分支：排除带只作用于横排，竖排列与页号都不该变。
-            expectTrue(floatCaseDigest(square) == 0x8fb006d2716138d1ull,
+            expectTrue(floatCaseDigest(square) == 0x781edb73536b23f2ull,
                        "竖排块 + 四周型浮动图：整篇摘要未变");
             expectTrue(paraDigest(square, 1) == paraDigest(plain, 1),
                        "四周型排除带不改变竖排块的列盒与字形");
@@ -3046,7 +3038,7 @@ int main() {
             const LayoutResult plain_c = run("vert-cont-plain", {anchor, vertical_short}, cont, {});
             const LayoutResult square_c = run("vert-cont-square", {anchor, vertical_short}, cont,
                                               {mkFloat(0, 60.0f, 200.0f, ImageWrap::Square)});
-            expectTrue(floatCaseDigest(square_c) == 0x6ce03c7463c9fb50ull,
+            expectTrue(floatCaseDigest(square_c) == 0x7cfdee529645dd57ull,
                        "连页竖排块 + 四周型浮动图：整篇摘要未变");
             expectTrue(paraDigest(square_c, 1) == paraDigest(plain_c, 1),
                        "连页：排除带不改变竖排块的列盒、字形与条带号");
@@ -3056,7 +3048,7 @@ int main() {
             const LayoutResult plain_b = run("vert-break-plain", {anchor, breaking}, page, {});
             const LayoutResult square_b = run("vert-break-square", {anchor, breaking}, page,
                                               {mkFloat(0, 60.0f, 200.0f, ImageWrap::Square)});
-            expectTrue(floatCaseDigest(square_b) == 0x1042579eb2081375ull,
+            expectTrue(floatCaseDigest(square_b) == 0x1fe9371ba9886686ull,
                        "段前分页的竖排块 + 四周型浮动图：整篇摘要未变");
             expectTrue(paraDigest(square_b, 1) == paraDigest(plain_b, 1),
                        "段前分页：排除带不改变竖排块的列盒与字形");
@@ -3205,7 +3197,6 @@ int main() {
                     const LineBox& lb = *got[i];
                     const LineBox& bl = local.lines[i];
                     const bool same = std::fabs(lb.advance_pt - bl.advance_pt) < 1e-4f &&
-                                      std::fabs(lb.lead_top_pt - bl.lead_top_pt) < 1e-4f &&
                                       std::fabs(lb.ascent_pt - bl.ascent_pt) < 1e-4f &&
                                       std::fabs(lb.descent_pt - bl.descent_pt) < 1e-4f;
                     if (!same) ++metric_diff;
@@ -3281,22 +3272,18 @@ int main() {
                 int pages_seen = 0;
                 int stack_diff = 0;
                 int prev_page = -1;
-                bool first_line = true;
                 const float content_top = tiny.margins.top + kTableCellPadYPt;
                 float prev_slot = 0.0f;
                 for (const LineBox* lb : got) {
                     if (lb->page != prev_page) {
                         ++pages_seen;
-                        // 续排片段的内容区上沿是页面内容区加一层内边距；首片从行自己的行槽顶起。
-                        const float want_lo =
-                            first_line ? (content_top + lb->lead_top_pt) : content_top;
-                        if (std::fabs(lb->block_lo_pt - want_lo) > 1e-3f) ++page_starts;
+                        // 每一片的第一行都从续排片段的内容区上沿起（行槽顶就是字面盒顶）。
+                        if (std::fabs(lb->block_lo_pt - content_top) > 1e-3f) ++page_starts;
                         prev_page = lb->page;
                     } else if (std::fabs(lb->slotLoPt() - prev_slot) > 1e-3f) {
                         ++stack_diff;
                     }
                     prev_slot = lb->slotLoPt() + lb->advance_pt;
-                    first_line = false;
                 }
                 expectTrue(pages_seen >= 3 && page_starts == 0,
                            "每一片的第一行都从续排片段的内容区上沿起");
@@ -3331,8 +3318,7 @@ int main() {
                 for (const LineBox* lb : got) {
                     const int want_page = static_cast<int>(std::floor(abs_top / slab));
                     if (lb->page != want_page) ++fold_diff;
-                    const float want_y =
-                        abs_top + lb->lead_top_pt - static_cast<float>(want_page) * slab;
+                    const float want_y = abs_top - static_cast<float>(want_page) * slab;
                     if (std::fabs(lb->block_lo_pt - want_y) > 1e-3f) ++side_diff;
                     abs_top += lb->advance_pt;
                 }
@@ -3359,7 +3345,6 @@ int main() {
                     const LineBox& a = *got[0];
                     const LineBox& b = local.lines[0];
                     const bool same = std::fabs(a.advance_pt - b.advance_pt) < 1e-4f &&
-                                      std::fabs(a.lead_top_pt - b.lead_top_pt) < 1e-4f &&
                                       std::fabs(a.ascent_pt - b.ascent_pt) < 1e-4f &&
                                       std::fabs(a.descent_pt - b.descent_pt) < 1e-4f &&
                                       a.clip_text == b.clip_text &&
@@ -3699,8 +3684,7 @@ int main() {
                     !samePos(a.block_lo_pt, b.block_lo_pt) ||
                     !samePos(a.block_hi_pt, b.block_hi_pt) ||
                     !samePos(a.bracket_axis_pt, b.bracket_axis_pt) ||
-                    !samePos(a.advance_pt, b.advance_pt) ||
-                    !samePos(a.lead_top_pt, b.lead_top_pt) || !samePos(a.ascent_pt, b.ascent_pt) ||
+                    !samePos(a.advance_pt, b.advance_pt) || !samePos(a.ascent_pt, b.ascent_pt) ||
                     !samePos(a.descent_pt, b.descent_pt)) {
                     ++line_bad;
                 }
@@ -3761,6 +3745,68 @@ int main() {
                            vertical_copy.para_index[static_cast<size_t>(from)].state_at_start ==
                                vertical_full.para_index[static_cast<size_t>(from)].state_at_start,
                        "拒绝竖排后缀时行盒、字形与段状态都未改动");
+        }
+    });
+
+    testutil::runCase("[17] 多倍行距：余量全在字下，字面盒贴行槽顶", [&] {
+        {
+            // Word 关掉"对齐到文档网格"时，多倍行距多出来的空白全在字下 —— 字落在行槽顶部。
+            //   判据要两半都有：一是"行槽顶 == 字面盒顶"（余量不在字上），二是"字面盒仍比
+            //   行槽矮"（余量真的存在）。少了后一半，把行距压成单倍也能全绿。
+            PageMetrics page;
+            page.width_pt = 300.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+
+            auto mkSpaced = [&](float factor) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = kSize;
+                b.line_spacing.factor = factor;
+                b.language = "zh";
+                b.setText(
+                    "多倍行距的余量去哪儿：这一段要折成好几行，才看得出行槽与字面盒的差别。"
+                    "再补一句把它撑到四行以上，免得版心一变就行数不够。");
+                return b;
+            };
+            const LayoutResult single = layoutDocument(lib, {mkSpaced(1.0f)}, page);
+            const LayoutResult spaced = layoutDocument(lib, {mkSpaced(1.6f)}, page);
+            expectTrue(single.lines.size() >= 3 && spaced.lines.size() >= 3,
+                       "前提：两种行距下这一段都折成多行");
+
+            int lead_above = 0;
+            int slot_diff = 0;
+            int thin_ink = 0;
+            for (const LineBox& lb : spaced.lines) {
+                // 行槽顶就是字面盒顶：多出来的空白一点也没有落在字上。
+                if (std::fabs(lb.slotLoPt() - lb.block_lo_pt) > 1e-4f) ++lead_above;
+                // 行槽高就是行高，字面盒比它矮 —— 余量存在，且全在下方。
+                if (std::fabs(lb.slotSpanPt() - lb.advance_pt) > 1e-4f) ++slot_diff;
+                if (!(lb.advance_pt > (lb.ascent_pt + lb.descent_pt) + 0.5f)) ++thin_ink;
+            }
+            expectTrue(lead_above == 0, "整段每一行：字面盒顶与行槽顶重合（余量不在字上）");
+            expectTrue(slot_diff == 0, "整段每一行：行槽高就是行高");
+            expectTrue(thin_ink == 0, "整段每一行：行槽比墨迹高（余量确实存在，不是被压掉了）");
+
+            // 首行从内容区上沿起：余量在字下，所以字顶不能比版心顶更低。
+            expectTrue(!spaced.lines.empty() &&
+                           std::fabs(spaced.lines.front().block_lo_pt - page.margins.top) < 1e-4f,
+                       "首行的字面盒顶就是版心上沿");
+
+            // 相邻两行的行槽首尾相接，间距等于行高（余量只影响字在槽里的位置，不影响推进）。
+            int gap_diff = 0;
+            for (size_t i = 1; i < spaced.lines.size(); ++i) {
+                if (spaced.lines[i].page != spaced.lines[i - 1].page) continue;
+                const float gap = spaced.lines[i].block_lo_pt - spaced.lines[i - 1].block_lo_pt;
+                if (std::fabs(gap - spaced.lines[i - 1].advance_pt) > 1e-3f) ++gap_diff;
+            }
+            expectTrue(gap_diff == 0, "相邻行的字面盒顶相距恰好一个行高");
+
+            // 对拍单倍行距：行高变大而墨迹不变 —— 多出来的那一截就是余量。
+            expectTrue(!single.lines.empty() && !spaced.lines.empty() &&
+                           spaced.lines[0].advance_pt > single.lines[0].advance_pt + 1.0f &&
+                           std::fabs(spaced.lines[0].ascent_pt - single.lines[0].ascent_pt) < 1e-4f,
+                       "1.6 倍只把行高拉长，不改墨迹的 ascent");
         }
     });
 

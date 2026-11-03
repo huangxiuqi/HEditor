@@ -17,6 +17,7 @@ import {
   writeToSystemClipboard,
 } from './clipboard';
 import type { ContextTarget, RejectedEdit } from '../types';
+import { createCursor } from './cursor';
 import { caretBoxInPage, caretInWindow, pageStep, pageTopPx, type CaretBox } from './geometry';
 import type { SnapshotReads } from './snapshot';
 import { type CanvasStore, type ScrollGeometry } from './pages';
@@ -416,7 +417,7 @@ export function ensureMarkup(container: HTMLElement): void {
     //   整页高（改小会把位图压扁），多出来的白纸只能由这一层裁掉；顺带把绝对定位的
     //   画布挡在滚动区之外 —— 它们会撑大滚动的 overflow 区。
     `    <div class="${PART_PAGES}"` +
-      ` style="position:relative;margin:16px auto 0;overflow:hidden;cursor:text"></div>`,
+      ` style="position:relative;margin:16px auto 0;overflow:hidden"></div>`,
     // 承接层要 pointer-events: none：它按"从光标到页右、一行高"摆放，正好压住正文
     //   那一行。opacity:0 只影响像素，不影响命中 —— 图片把手落在光标处时，按下会被
     //   这块透明区域接走，画布那侧收不到，表现为"光标那个位置拖不动"。
@@ -523,6 +524,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
   if (getComputedStyle(pagesEl).position === 'static') pagesEl.style.position = 'relative';
   const zoom = createZoom();
   const pages: CanvasStore = o.canvasStore(pagesEl);
+  // 指针形状的唯一写者（见 host/cursor.ts）：模式由手势给，空闲时由命中给。
+  const cursorCtl = createCursor(pagesEl);
+  // 初始形状是默认箭头：第一帧还没命中过任何位置，写 text 等于先承诺"这里能打字"。
+  cursorCtl.leave();
 
   const own: DomState = {
     disposed: false,
@@ -1114,6 +1119,9 @@ export function createDomHost(o: DomHostOptions): DomHost {
     if (col <= 0 && row < 0) return false;
     const table = Number(h.gridTable);
     const vertical = col > 0;
+    // 整条手势期间形状由这一档定：按下之后没有 mousemove，形状不写就成了"按下去的
+    //   那一瞬间变回正文光标"（输入层收尾会先交还它自己那一档）。
+    cursorCtl.setMode('grid', vertical ? 'col-resize' : 'row-resize');
     const start = docPt(ptPx.x, ptPx.y);
     const guide = gridGuide();
     // 起手门槛（磅）：格线上点一下是"落点"，不是"改表"。
@@ -1174,6 +1182,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       stopped = true;
+      cursorCtl.clearMode('grid');
       if (shiftRaf) {
         cancelAnimationFrame(shiftRaf);
         shiftRaf = 0;
@@ -1294,9 +1303,8 @@ export function createDomHost(o: DomHostOptions): DomHost {
     hit: (xPx, yPx) => hitAt(xPx, yPx),
     docPt: (pt) => docPt(pt.x, pt.y),
     pointOf: (ev) => pointAt(ev.clientX, ev.clientY),
-    setCursor: (cursor) => {
-      pagesEl.style.cursor = cursor || 'text';
-    },
+    setPointerMode: (mode, cursor) => cursorCtl.setMode(mode, cursor),
+    clearPointerMode: (mode) => cursorCtl.clearMode(mode),
     /**
      * 把正文光标连相位一起收/放（拖动搬运时用）。
      *
@@ -1543,6 +1551,12 @@ export function createDomHost(o: DomHostOptions): DomHost {
           notify(target, { x: ev.clientX, y: ev.clientY });
           return undefined;
         }
+        // 落在选区里就什么都不搬：右键表达的是"对这一块做事"，而塌掉插入点会把整格选区
+        //   一起塌成格内光标，紧接着的合并 / 拆分就成了灰的。只有点在选区外才落点。
+        if (target.sel) {
+          notify(target, { x: ev.clientX, y: ev.clientY });
+          return undefined;
+        }
         return input.placeAt(px, undefined, { tap: false }).then(() => {
           notify(target, { x: ev.clientX, y: ev.clientY });
         });
@@ -1550,9 +1564,6 @@ export function createDomHost(o: DomHostOptions): DomHost {
     );
   };
   scroller.addEventListener('contextmenu', onContextMenu);
-  // 悬停只改光标样式，不动文档：落在图片把手上时换成对应方向的缩放光标。
-  scroller.addEventListener('mousemove', (ev) => input.onPointerMove(ev));
-  scroller.addEventListener('mouseleave', () => input.onPointerLeave());
   // 指针 id 只能从 pointerdown 上拿（mousedown 没有），而按下时要拿它去 setPointerCapture。
   scroller.addEventListener('pointerdown', (ev) => {
     // 记下指针 id：mousedown 上没有 pointerId，而按下时要拿它去 setPointerCapture。
@@ -1619,11 +1630,27 @@ export function createDomHost(o: DomHostOptions): DomHost {
   scroller.addEventListener('scroll', onScroll, { passive: true });
 
   /**
-   * 指针停在哪就换什么形状：格线上是拖列宽 / 行高，图片把手是缩放，图身上是搬走。
+   * 指针在不在纸上。页间隙（两层纸之间那条缝）与页外都不算 —— 那里点下去什么都不会
+   * 发生，显示 I 型光标是个假承诺。
+   * @param px 文档设备像素
+   * @returns true = 落在某一页的页框里
+   */
+  function overPage(px: { x: number; y: number }): boolean {
+    const g = view();
+    if (!(g.pageW > 0) || !(g.pageH > 0)) return false;
+    if (px.x < 0 || px.x >= g.pageW || px.y < 0) return false;
+    const step = g.pageH + g.gap;
+    if (!(step > 0)) return false;
+    return px.y % step < g.pageH;
+  }
+
+  /**
+   * 指针停在哪就换什么形状：格线上是拖列宽 / 行高，图片把手是缩放，其余落在纸上的是正文。
    *
    * 没有这一步，"这里能拖"完全看不出来 —— 格线只有细细一条，与正文的文字区
    *   长得一样。判定复用命中（它一次就把格线三格与图片把手带回来），按帧节流；
-   *   按键状态下不判（那时输入层已经在拖，光标由它管）。
+   *   按键状态下不判（那时输入层已经在拖，形状由它管）。形状本身由 host/cursor.ts
+   *   一处派生：这里只交命中与"在不在纸上"。
    * @param ev 鼠标移动
    */
   function onHoverCursor(ev: MouseEvent): void {
@@ -1632,34 +1659,19 @@ export function createDomHost(o: DomHostOptions): DomHost {
     if (own.hoverRaf) return;
     const px = pointAt(ev.clientX, ev.clientY);
     if (!px) return;
+    const onPaper = overPage(px);
     own.hoverRaf = requestAnimationFrame(() => {
       own.hoverRaf = 0;
-      void hitAt(px.x, px.y).then((h) => {
-        if (!h) {
-          pagesEl.style.cursor = 'text';
-          return;
-        }
-        if (typeof h.img === 'number' && h.img >= 0) {
-          // 八个把手按方位给形状：角上是斜双箭头，边上是单轴双箭头。
-          const cursors = ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize',
-                           'nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize'];
-          const k = typeof h.imgHandle === 'number' ? h.imgHandle : -1;
-          pagesEl.style.cursor = k >= 0 ? cursors[k] ?? 'default' : 'move';
-          return;
-        }
-        if (typeof h.gridCol === 'number' && h.gridCol > 0) {
-          pagesEl.style.cursor = 'col-resize';
-          return;
-        }
-        if (typeof h.gridRow === 'number' && h.gridRow >= 0) {
-          pagesEl.style.cursor = 'row-resize';
-          return;
-        }
-        pagesEl.style.cursor = 'text';
-      });
+      // 页外不必问命中：引擎对页外位置给的不是"没有命中"，而是重复计算一次同样的空白。
+      if (!onPaper) {
+        cursorCtl.hover(null, false);
+        return;
+      }
+      void hitAt(px.x, px.y).then((h) => cursorCtl.hover(h, true));
     });
   }
   pagesEl.addEventListener('mousemove', onHoverCursor, { passive: true });
+  scroller.addEventListener('mouseleave', () => cursorCtl.leave());
 
   const stopDprWatch = armDprWatch((next) => {
     if (!own.ready || own.disposed) return;

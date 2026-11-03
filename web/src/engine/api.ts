@@ -1361,6 +1361,7 @@ const READ = collect('r', {
     return {
       kind,
       flow: raw.flow !== undefined && raw.flow >= 0 ? raw.flow | 0 : null,
+      sel: raw.sel === 1,
       cell: inTable
         ? { table: raw.cellTable | 0, row: raw.cellRow | 0, col: raw.cellCol | 0 }
         : null,

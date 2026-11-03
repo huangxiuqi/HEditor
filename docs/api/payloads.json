@@ -1140,6 +1140,10 @@
           "kind": "num"
         },
         {
+          "name": "sel",
+          "kind": "num"
+        },
+        {
           "name": "cellBlock",
           "kind": "num"
         },

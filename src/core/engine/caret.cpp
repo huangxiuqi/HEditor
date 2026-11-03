@@ -510,34 +510,55 @@ bool CaretResolver::selectAll() {
  * 共用一个流位置，按流位置挑格会挑错。
  */
 bool CaretResolver::setCellRange(const CellRange& range, const CellIndex& cells) {
-    clearCellRange();
-    if (!view_.hasFlow() || view_.stream->entries().empty() || range.empty()) return false;
-    const size_t n_blocks = view_.stream->entries().size();
     std::vector<CellBlocks> picked;
-    FlowPos caret_flow = -1;
-    for (const CellNode& n : cells.nodes) {
-        if (n.slot.table != range.table) continue;
-        if (n.block_count <= 0 || n.first_block < 0) continue;
-        const int last_row = n.slot.row + n.row_span - 1;
-        const int last_col = n.slot.cell + n.col_span - 1;
-        if (last_row < range.r0 || n.slot.row > range.r1) continue;
-        if (last_col < range.c0 || n.slot.cell > range.c1) continue;
-        const int last_b = n.first_block + n.block_count - 1;
-        if (n.first_block >= static_cast<int>(n_blocks) || last_b >= static_cast<int>(n_blocks) ||
-            last_b >= static_cast<int>(view_.stream->entries().size())) {
+    FlowPos focus_caret = -1;
+    cellsInRange(range, cells, &picked, &focus_caret);
+    if (picked.empty()) return false;
+    return setCellCoverage(std::move(picked), range, focus_caret);
+}
+
+int CaretResolver::cellsInRange(const CellRange& range, const CellIndex& cells,
+                                std::vector<CellBlocks>* out, FlowPos* focus_caret) const {
+    if (out == nullptr || !view_.hasFlow() || view_.stream->entries().empty()) return 0;
+    if (range.empty()) return 0;
+    const size_t n_blocks = view_.stream->entries().size();
+    int n = 0;
+    for (const CellNode& node : cells.nodes) {
+        if (node.slot.table != range.table) continue;
+        if (node.block_count <= 0 || node.first_block < 0) continue;
+        const int last_row = node.slot.row + node.row_span - 1;
+        const int last_col = node.slot.cell + node.col_span - 1;
+        if (last_row < range.r0 || node.slot.row > range.r1) continue;
+        if (last_col < range.c0 || node.slot.cell > range.c1) continue;
+        const int last_b = node.first_block + node.block_count - 1;
+        if (node.first_block >= static_cast<int>(n_blocks) ||
+            last_b >= static_cast<int>(n_blocks)) {
             continue;
         }
-        picked.push_back(CellBlocks{n.first_block, n.block_count});
-        if (n.slot.row == range.focus_row && n.slot.cell == range.focus_cell) {
-            caret_flow = blockEnd(last_b);
+        out->push_back(CellBlocks{node.first_block, node.block_count});
+        ++n;
+        if (focus_caret != nullptr && node.slot.row == range.focus_row &&
+            node.slot.cell == range.focus_cell) {
+            *focus_caret = blockEnd(last_b);
         }
     }
-    // 一格都没展开出来说明矩形与索引对不上（表格结构刚变过），退回文字选区更安全。
-    //   只剩一格是合法的：单击格内边距带与三击选的就是单格。
-    if (picked.empty()) return false;
+    return n;
+}
+
+bool CaretResolver::setCellCoverage(std::vector<CellBlocks> picked, const CellRange& focus_range,
+                                    FlowPos caret_flow) {
+    clearCellRange();
+    if (!view_.hasFlow() || view_.stream->entries().empty() || picked.empty()) return false;
     std::sort(picked.begin(), picked.end(),
               [](const CellBlocks& a, const CellBlocks& b) { return a.first < b.first; });
-    const size_t last = n_blocks - 1;
+    // 同一格只留一条：跨表收集时外层格会把内层表的块区间再包一遍，两条都留会让
+    //   包络算两遍（结果一样，代价是每次重画多扫一遍）。
+    picked.erase(std::unique(picked.begin(), picked.end(),
+                             [](const CellBlocks& a, const CellBlocks& b) {
+                                 return a.first == b.first && a.count == b.count;
+                             }),
+                 picked.end());
+    const size_t last = view_.stream->entries().size() - 1;
     const FlowPos end = blockEnd(static_cast<int>(last));
     // 包络：每格取"首块起点 / 末块终点"，再取 min/max。空格两头相等，包络因此可能退化
     //   —— 那是合法的（"选中了一个空格"这件事照样成立，只是没有内容可删）。
@@ -561,10 +582,11 @@ bool CaretResolver::setCellRange(const CellRange& range, const CellIndex& cells)
         }
     }
     cell_blocks_ = std::move(picked);
-    cell_range_ = range;
+    cell_range_ = focus_range;
     sel_cell_ = true;
     // 插入点钉在焦点格的末尾：焦点格内怎么拖，这个位置都不逐字漂。
-    cell_caret_ = caret_flow > end ? end : caret_flow;
+    //   焦点在表外（选区从表里拖出去）时不钉 —— 光标该留在用户松手的那一处。
+    cell_caret_ = (caret_flow < 0 || caret_flow > end) ? -1 : caret_flow;
     // 整格选的插入点永远不在折行那边界上（它在格末），行别与列位都归零。
     sel_.focus.affinity = 0;
     vertical_goal_valid_ = false;
@@ -727,7 +749,6 @@ bool CaretResolver::caretBlockReversed() const {
  * 一个插入点，没有宽度可言。
  */
 std::vector<PageRect> CaretResolver::selectionRects() const { return selectionRectsIn(0, 0); }
-
 std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count) const {
     std::vector<PageRect> out;
     if (!view_.hasFlow() || view_.layout->lines.empty() || view_.stream->entries().empty())
@@ -767,8 +788,9 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
     int pa_lo = blockForFlow(lo);
     int pa_hi = blockForFlow(hi);
     if (cell_sel_span) {
-        pa_lo = cell_blocks_.front().first;
-        pa_hi = cell_blocks_.back().first + cell_blocks_.back().count - 1;
+        // 整格覆盖与文字选区取并集：选区从表外拖进来时，表外那几段也要按文字铺。
+        pa_lo = std::min(pa_lo, cell_blocks_.front().first);
+        pa_hi = std::max(pa_hi, cell_blocks_.back().first + cell_blocks_.back().count - 1);
     }
     const int n_para = static_cast<int>(view_.stream->entries().size());
 
@@ -1071,11 +1093,69 @@ bool CaretResolver::moveCaretToDocEnd(bool extend) {
 }
 
 /**
+ * 表格里的块轴邻居：同列的上/下一格，或同一格里的下一行。
+ *
+ * 行盒数组是按格优先排的：格内折完行，紧跟的是右邻格的第一行。按数组下标上下走，读到的
+ * 就是"从上到下、从左到右"。同列换格是表内的语义，所以要按格索引与行列号另找一条。
+ *
+ * 返回空有两种含义，调用方按同一件事处理（退回数组下标）：不在表里，或者已经到表边。
+ *
+ * @param cur 当前行盒
+ * @param dir 负 = 上，正 = 下
+ * @param cur_i 当前行盒在行数组里的下标
+ * @return 目标行盒；不适用时为 nullptr
+ */
+const LineBox* CaretResolver::cellVerticalNeighbour(const LineBox& cur, int dir, int cur_i) const {
+    if (view_.structure == nullptr || view_.layout == nullptr) return nullptr;
+    const CellIndex& cells = view_.structure->cells_index;
+    const CellNode* here = cells.nodeAt(cur.paragraph);
+    if (here == nullptr) return nullptr;
+    const std::vector<LineBox>& lines = view_.layout->lines;
+    const int n = static_cast<int>(lines.size());
+
+    // 同一格里还有下一行：照常走一行。
+    const int next = cur_i + (dir < 0 ? -1 : 1);
+    if (next >= 0 && next < n) {
+        const CellNode* nb = cells.nodeAt(lines[static_cast<size_t>(next)].paragraph);
+        if (nb != nullptr && nb->table == here->table && nb->cell == here->cell) {
+            return &lines[static_cast<size_t>(next)];
+        }
+    }
+
+    // 换格：行号跳过本格占的行，列区间与本格相交的那一格。
+    const int want_row = (dir < 0) ? (here->slot.row - 1) : (here->slot.row + here->row_span);
+    if (want_row < 0) return nullptr;
+    const int col_lo = here->slot.cell;
+    const int col_hi = here->slot.cell + here->col_span;
+    const CellNode* target = nullptr;
+    for (const CellNode& c : cells.nodes) {
+        if (c.table != here->table || c.slot.row != want_row) continue;
+        if (c.slot.cell + c.col_span <= col_lo || c.slot.cell >= col_hi) continue;
+        target = &c;
+        break;
+    }
+    if (target == nullptr) return nullptr;
+
+    // 往下进目标格的第一行，往上进它的最后一行。跨页由行盒自己的页号带着走 ——
+    //   目标格在下一页时这里拿到的就是下一页那一条。
+    const int block =
+        (dir < 0) ? (target->first_block + target->block_count - 1) : target->first_block;
+    const std::vector<int>& own = view_.layout->linesOfBlock(block);
+    if (own.empty()) return nullptr;
+    const int pick = (dir < 0) ? own.back() : own.front();
+    if (pick < 0 || pick >= n) return nullptr;
+    return &lines[static_cast<size_t>(pick)];
+}
+
+/**
  * 上下键：沿块轴走到相邻行，列位沿行内轴保持。
  *
  * 实现是"当前行盒在全局行数组里的下标 ±1 → 在目标行上按列位做一次行内命中"，不新增
  * 排版接口 —— 行盒数组本来就是按块轴排好的。到文档首/末时停在原地（返回假），但列位
  * 留着，于是"按到头上、再按回来"落的是同一个列位。
+ *
+ * 表内是唯一的例外：那里的数组次序是"格优先"，同列换格要按格索引找（见
+ * cellVerticalNeighbour）。这一条在表格外面的行为一个字都没改。
  */
 bool CaretResolver::moveCaretVertical(int dir, bool extend) {
     if (view_.layout->lines.empty() || dir == 0) return false;
@@ -1107,6 +1187,18 @@ bool CaretResolver::moveCaretVertical(int dir, bool extend) {
         vertical_goal_valid_ = true;
     }
     const float goal = vertical_goal_pt_;
+
+    if (const LineBox* dst = cellVerticalNeighbour(*cur_lb, dir, cur_i)) {
+        uint32_t cp = 0;
+        int side = 0;
+        hitTestInLine(*dst, goal, &cp, &side);
+        const FlowPos at = flowInBlock(dst->paragraph, cp, side);
+        if (at == caretFlow()) return false;
+        setCaretAtFlow(at, !extend);
+        vertical_goal_pt_ = goal;
+        vertical_goal_valid_ = true;
+        return true;
+    }
 
     const int dst_i = cur_i + (dir < 0 ? -1 : 1);
     if (dst_i < 0 || dst_i >= n) return false;  // 到头了：不动，列位留着

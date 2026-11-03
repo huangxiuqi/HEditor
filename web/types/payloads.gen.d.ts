@@ -323,6 +323,7 @@ export interface TableState {
 export interface ContextTarget {
   kind: number;
   flow: number;
+  sel: number;
   cellBlock: number;
   cellTable: number;
   cellRow: number;

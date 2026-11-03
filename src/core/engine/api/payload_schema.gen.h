@@ -420,6 +420,7 @@ namespace context_target {
 inline constexpr KeySpec kKeys[] = {
     {"kind", "num", false},
     {"flow", "num", false},
+    {"sel", "num", false},
     {"cellBlock", "num", false},
     {"cellTable", "num", false},
     {"cellRow", "num", false},

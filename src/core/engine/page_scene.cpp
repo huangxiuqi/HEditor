@@ -258,75 +258,6 @@ uint64_t lineVersion(const RenderInput& in, int li) {
 }
 
 /**
- * 一页各行独占的块轴区间（页内磅）。
- *
- * 行带规则：相邻两组的分界取中线（保证擦除范围不啃到相邻行的抗锯齿边）；
- *   首组与末组只比自己的墨迹多留一档余量，不从页顶/页底起 —— 页边距那一段空白
- *   不属于任何行，算进去会让"单行页"退化成整页重画。
- *
- * 新旧两拍的带由 diffPageScene 取并集，所以"行变高、旧墨在上方"那一档仍被覆盖。
- *
- * @param in 绘制输入
- * @param page 页号
- * @param page_w 页宽（磅）
- * @param page_h 页高（磅）
- * @returns 与 layout.lines 同长的范围表；不在这一页的行留空
- */
-std::vector<Rect> lineBandsForPage(const RenderInput& in, int page, float page_w, float page_h) {
-    const LayoutResult& L = *in.layout;
-    std::vector<Rect> out(L.lines.size());
-    const std::vector<int>& ids = L.linesOnPage(page);
-    if (ids.empty()) return out;
-
-    struct Item {
-        float top = 0.0f;
-        float bottom = 0.0f;
-        int line = 0;
-    };
-    struct Group {
-        float top = 0.0f;
-        float bottom = 0.0f;
-    };
-    std::vector<Item> items;
-    items.reserve(ids.size());
-    for (int k : ids) {
-        const LineBox& lb = L.lines[static_cast<size_t>(k)];
-        items.push_back(Item{lb.block_lo_pt, lb.block_hi_pt, k});
-    }
-    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
-        if (a.top != b.top) return a.top < b.top;
-        return a.line < b.line;
-    });
-    std::vector<Group> groups;
-    groups.reserve(items.size());
-    for (const Item& it : items) {
-        if (!groups.empty() && it.top < groups.back().bottom - 0.01f) {
-            groups.back().bottom = std::max(groups.back().bottom, it.bottom);
-            continue;
-        }
-        groups.push_back(Group{it.top, it.bottom});
-    }
-
-    size_t gi = 0;
-    for (const Item& it : items) {
-        while (gi + 1 < groups.size() && it.top >= groups[gi + 1].top - 0.01f) ++gi;
-        const float top_edge = (gi == 0) ? std::max(0.0f, groups[gi].top - kLineBandPadPt)
-                                         : 0.5f * (groups[gi - 1].bottom + groups[gi].top);
-        const float bottom_edge = (gi + 1 >= groups.size())
-                                      ? std::min(page_h, groups[gi].bottom + kLineBandPadPt)
-                                      : 0.5f * (groups[gi].bottom + groups[gi + 1].top);
-        const LineBox& lb = L.lines[static_cast<size_t>(it.line)];
-        if (lb.vertical) {
-            out[static_cast<size_t>(it.line)] = Rect{0.0f, 0.0f, page_w, page_h};
-        } else {
-            out[static_cast<size_t>(it.line)] =
-                Rect{0.0f, top_edge, page_w, std::max(0.0f, bottom_edge - top_edge)};
-        }
-    }
-    return out;
-}
-
-/**
  * 一行表格的版本：表的列边界、这一行的位置与切口、这一行各格的跨度。
  * @param in 绘制输入
  * @param pt 已放置的表
@@ -488,6 +419,75 @@ Rect clipRect(const Rect& r, const Rect& page) {
 }
 
 }  // namespace
+
+/**
+ * 一页各行独占的块轴区间（页内磅）。
+ *
+ * 行带规则：相邻两组的分界取中线（保证擦除范围不啃到相邻行的抗锯齿边）；
+ *   首组与末组只比自己的墨迹多留一档余量，不从页顶/页底起 —— 页边距那一段空白
+ *   不属于任何行，算进去会让"单行页"退化成整页重画。
+ *
+ * 新旧两拍的带由 diffPageScene 取并集，所以"行变高、旧墨在上方"那一档仍被覆盖。
+ *
+ * @param in 绘制输入
+ * @param page 页号
+ * @param page_w 页宽（磅）
+ * @param page_h 页高（磅）
+ * @returns 与 layout.lines 同长的范围表；不在这一页的行留空
+ */
+std::vector<Rect> lineBandsForPage(const RenderInput& in, int page, float page_w, float page_h) {
+    const LayoutResult& L = *in.layout;
+    std::vector<Rect> out(L.lines.size());
+    const std::vector<int>& ids = L.linesOnPage(page);
+    if (ids.empty()) return out;
+
+    struct Item {
+        float top = 0.0f;
+        float bottom = 0.0f;
+        int line = 0;
+    };
+    struct Group {
+        float top = 0.0f;
+        float bottom = 0.0f;
+    };
+    std::vector<Item> items;
+    items.reserve(ids.size());
+    for (int k : ids) {
+        const LineBox& lb = L.lines[static_cast<size_t>(k)];
+        items.push_back(Item{lb.block_lo_pt, lb.block_hi_pt, k});
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        if (a.top != b.top) return a.top < b.top;
+        return a.line < b.line;
+    });
+    std::vector<Group> groups;
+    groups.reserve(items.size());
+    for (const Item& it : items) {
+        if (!groups.empty() && it.top < groups.back().bottom - 0.01f) {
+            groups.back().bottom = std::max(groups.back().bottom, it.bottom);
+            continue;
+        }
+        groups.push_back(Group{it.top, it.bottom});
+    }
+
+    size_t gi = 0;
+    for (const Item& it : items) {
+        while (gi + 1 < groups.size() && it.top >= groups[gi + 1].top - 0.01f) ++gi;
+        const float top_edge = (gi == 0) ? std::max(0.0f, groups[gi].top - kLineBandPadPt)
+                                         : 0.5f * (groups[gi - 1].bottom + groups[gi].top);
+        const float bottom_edge = (gi + 1 >= groups.size())
+                                      ? std::min(page_h, groups[gi].bottom + kLineBandPadPt)
+                                      : 0.5f * (groups[gi].bottom + groups[gi + 1].top);
+        const LineBox& lb = L.lines[static_cast<size_t>(it.line)];
+        if (lb.vertical) {
+            out[static_cast<size_t>(it.line)] = Rect{0.0f, 0.0f, page_w, page_h};
+        } else {
+            out[static_cast<size_t>(it.line)] =
+                Rect{0.0f, top_edge, page_w, std::max(0.0f, bottom_edge - top_edge)};
+        }
+    }
+    return out;
+}
 
 PageScene buildPageScene(const RenderInput& in, int page) {
     PageScene scene;

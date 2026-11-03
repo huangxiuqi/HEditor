@@ -138,4 +138,28 @@ inline bool rectPtToPx(const Rect& r, float density, bool keep_min_px, Rect* out
     return true;
 }
 
+/**
+ * 细线矩形（光标条）的磅到像素换算。
+ *
+ * 与 rectPtToPx 的差别只在横向。0.5 磅在 96 dpi 下是 0.67 个像素，按"左沿 floor、右沿 ceil"
+ * 算出来的宽度在 1 与 2 之间随落点的小数部分跳 —— 同一根光标在页面上左右挪几格就粗一档。
+ * 细线只有"压在哪一个像素格上"这一个自由度：左沿取最近像素，宽度取最近的整像素数并保底
+ * 一个，纵向仍向外取整（矮一像素就是那一截没画出来）。
+ *
+ * @param r       页内磅矩形
+ * @param density 设备像素 / 磅
+ * @param out     结果
+ * @return 是否产出一个可画的矩形
+ */
+inline bool thinRectPtToPx(const Rect& r, float density, Rect* out) {
+    Rect px{};
+    px.x = std::round(r.x * density);
+    px.w = std::max(1.0f, std::round(r.w * density));
+    px.y = std::floor(r.y * density);
+    px.h = std::ceil((r.y + r.h) * density) - px.y;
+    if (!(px.h > 0.0f)) px.h = 1.0f;
+    *out = px;
+    return true;
+}
+
 }  // namespace heditor

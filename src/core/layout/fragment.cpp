@@ -295,7 +295,7 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
         // 连页下行槽顶是绝对的，行盒与字形存页内坐标；分页下两者相同。
         const float local =
             cont ? (item.top_pt - static_cast<float>(item.page) * slab) : item.top_pt;
-        const float ink_lo = local + lb.lead_top_pt;
+        const float ink_lo = local;
         const float axis = ink_lo + lb.ascent_pt;
         const float old_axis = lb.bracket_axis_pt;
         while (g < glyph_end && layout->glyphs[g].line == item.old_line) {

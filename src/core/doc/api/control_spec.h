@@ -504,6 +504,17 @@ const DateDetail* dateOf(const ControlSpec& spec);
 bool controlCaretBarrier(const ControlSpec& spec);
 
 /**
+ * 这个控件的内容里能不能再放一个控件。
+ *
+ * 只开放文本控件。其余控件的内容是值的投影（选择类画图形加标签、下拉取选中项、
+ * 日期按格式折），由 controlDisplayText 整段重建 —— 往里塞的结构在下一次取值时被整段
+ * 冲掉，而界面上的表现是"插进去了，改个值就没了"。
+ * @param spec 控件记录
+ * @return true = 可以嵌套
+ */
+bool controlAllowsNested(const ControlSpec& spec);
+
+/**
  * 取文本特有层；纯文本控件返回 nullptr。
  * @param spec 控件记录
  * @return 文本特有层

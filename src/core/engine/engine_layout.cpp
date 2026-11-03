@@ -268,17 +268,26 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     if (from < 0 || from + 1 >= n_para) return SuffixReuse::None;
 
     // 行内对象不能伸进后缀段：插入/删除会移动控件端点，而占位槽的位置由端点决定 ——
-    // 那些段的内容一个字没变、占位却变了。边界落在脏区之内的都可以搬。
-    //   判据直接看块流里的对象表，不再反查控件集合：后缀里没有对象，就一定没有占位。
-    //   从 from+1 起扫（而不是脏区的后面），偏保守：脏区自己带对象时也一并放弃复用。
+    // 那些段的内容一个字没变、占位却变了。
+    //   但不能一律拒绝：只有"起点在脏区之前"的控件才受影响（它的另一端在脏区里，
+    //   两枚括号的槽位跟着动）。整块落在后缀里的控件，段内偏移一个字都没动，照常复用。
+    //   660 个字段的文档里后者是常态，一律拒绝等于每敲一个字就从第一张表排到文末。
     //
-    //   行内原子是例外，它照常复用：原子的锚点是段内码点、几何是自己的宽高，两样都只
-    //   属于它自己那一段 —— 前面某一段的编辑既不移它的锚点，也不改它的盒宽高。把原子
-    //   也当成"端点会动"的占位，会让"每段都有一张图"的文档整篇失去后缀复用。
-    for (int p = from + 1; p < n_para; ++p) {
+    //   行内原子不参与：原子的锚点是段内码点、几何是自己的宽高，两样都只属于它自己那一段。
+    for (int p = from + m_new; p < n_para; ++p) {
         // 读的是排版输入那一份（筛过的）：被隐藏的括号不进排版，占位也就无从谈起。
         for (const InlineObject& o : impl_->stream_.objectsFor(static_cast<size_t>(p))) {
-            if (o.kind != InlineObjectKind::Atom) return SuffixReuse::None;
+            if (o.kind == InlineObjectKind::Atom) continue;
+            // 控件在流里的区间就是它的两枚括号之间：起点落在后缀里，说明这一段一个字
+            //   都没动，括号槽位也一个字都没动。
+            FlowPos ctrl_lo = 0;
+            FlowPos ctrl_end = 0;
+            if (!impl_->flow_.has_value() ||
+                !impl_->flow_->intervalOf(static_cast<NodeId>(o.owner), &ctrl_lo, &ctrl_end) ||
+                ctrl_end < ctrl_lo) {
+                return SuffixReuse::None;
+            }
+            if (impl_->caret_.blockForFlow(ctrl_lo) < from + m_new) return SuffixReuse::None;
         }
     }
 

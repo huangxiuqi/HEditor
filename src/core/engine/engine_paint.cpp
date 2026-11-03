@@ -67,6 +67,37 @@ bool overlayHas(const OverlayScene& s, OverlayLayer layer, const Rect& r) {
     return false;
 }
 
+/**
+ * 把分带范围扩到整条行带：带边界只许落在两行之间的空隙里。
+ *
+ * 差异给的范围是"变化项的外接矩形"，而浮动图那一项的范围就是图框本身 —— 图的上边或下边
+ * 可以落在某一行文字中间。带着这样的边界去擦除，被擦掉的那半行如果基线在边界外就整行
+ * 不重画（半行白）；边界下半截擦不到则旧墨与新墨叠着（看着加粗）。两种都只在"图的上下
+ * 边界压着字"时出现，正是缓慢拖动浮动图时看到的那一幕。
+ *
+ * 行带之间的分界取的是两行中线，本来就是空隙；所以把范围扩到"与它相交的每一条行带"，
+ * 带边就自动落在空隙里。没有行带相交时（变化只涉及表格线或页边）原样返回。
+ *
+ * @param in 这一拍的绘制输入
+ * @param page 页号
+ * @param band 差异给出的分带范围
+ * @return 对齐到行带之后的范围
+ */
+Band bandToLineGaps(const RenderInput& in, int page, const Band& band) {
+    const float page_w = in.cfg->page.width_pt;
+    const float page_h = in.cfg->page.height_pt;
+    const std::vector<Rect> bands = lineBandsForPage(in, page, page_w, page_h);
+    float lo = band.lo_pt;
+    float hi = band.hi_pt;
+    for (const Rect& b : bands) {
+        if (b.h <= 0.0f) continue;  // 不在这一页的行
+        if (b.y + b.h < band.lo_pt || b.y > band.hi_pt) continue;
+        lo = std::min(lo, b.y);
+        hi = std::max(hi, b.y + b.h);
+    }
+    return Band{lo, hi};
+}
+
 }  // namespace
 
 void EditorEngine::repaint() {
@@ -547,12 +578,14 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
             impl_->edit_stats_.band_y0 = 0;
             impl_->edit_stats_.band_y1 = page_px_h;
         } else if (scene_diff.band.hi_pt > scene_diff.band.lo_pt) {
-            rasterPageInto(page, scene_diff.band, nullptr);
+            // 分带边界对齐到行带空隙：差异给的范围可能切在某一行中间（浮动图的上/下边
+            //   就是那样），带着它去擦会擦掉半行、又不重画那一行。
+            const Band band = bandToLineGaps(in, page, scene_diff.band);
+            rasterPageInto(page, band, nullptr);
             // 取整口径与 notePageDirty 的取整完全一致（floor 起点 / ceil 终点）：
             //   少取一行就是"版面上留一条旧墨迹"，只在恰巧跨半像素时出现。
-            const float y0 = std::max(0.0f, scene_diff.band.lo_pt * density - 1.0f);
-            const float y1 =
-                std::min(static_cast<float>(page_px_h), scene_diff.band.hi_pt * density + 1.0f);
+            const float y0 = std::max(0.0f, band.lo_pt * density - 1.0f);
+            const float y1 = std::min(static_cast<float>(page_px_h), band.hi_pt * density + 1.0f);
             noteFrameDirty(led, page,
                            Rect{0.0f, y0, static_cast<float>(page_px_w), std::max(1.0f, y1 - y0)},
                            first_page, step);

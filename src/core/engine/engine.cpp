@@ -1000,7 +1000,9 @@ Rect EditorEngine::caretRectPx(int* page) const {
     if (page != nullptr) *page = -1;
     if (!impl_->caret_.caretRectFor(caret(), &p, &r)) return Rect{};
     Rect px;
-    rectPtToPx(r, impl_->cfg_.density, true, &px);
+    // 光标是细线：横向按最近像素格取整。走 rectPtToPx 的左 floor 右 ceil，0.5 磅会算成
+    //   1 或 2 个像素，宽度随落点的小数部分跳。
+    thinRectPtToPx(r, impl_->cfg_.density, &px);
     if (page != nullptr) *page = p;
     return px;
 }
@@ -1070,41 +1072,105 @@ bool EditorEngine::placeCaretAtFlow(FlowPos flow, bool extend, int line_aff) {
     return true;
 }
 
+/**
+ * 选区变了之后重算整格覆盖：每张被选中的表各自贡献一批格。
+ *
+ * 不能要求"两端在同一张表"：选区从表外拖进来、或一次跨过好几张表时，那一张表里的格
+ * 照样要整格反白、整表被盖住时也要连表一起删。要求同表的结果是这种选区只能按文字选，
+ * 表里那一块反白只盖住字，删除时表框留在原地。
+ *
+ * 每张表的覆盖按"两端格的行列包络"算：从表外拖进来时，与选区相交的第一格就是这一端，
+ * 于是部分覆盖也整格铺 —— 与 Word 同一条。焦点那一张表的矩形另存一份给读数用；
+ * 焦点在表外时插入点不钉住，光标留在用户松手的那一处。
+ */
 void EditorEngine::syncCellSelection() {
     const Range sel = impl_->caret_.rawSelection();
     if (sel.empty()) {
         impl_->caret_.clearCellRange();
         return;
     }
-    const LayoutTable* ta = nullptr;
-    const LayoutTable* tf = nullptr;
-    const LayoutCell* ca = layoutCellAt(impl_->caret_.blockForFlow(sel.anchor), &ta);
-    const LayoutCell* cf = layoutCellAt(impl_->caret_.blockForFlow(sel.focus), &tf);
-    if (ca == nullptr || cf == nullptr || ta != tf) {
+    const int n_blocks = static_cast<int>(blocks().size());
+    if (n_blocks <= 0) {
         impl_->caret_.clearCellRange();
         return;
     }
-    // 同一个格：两端区间一模一样（格的区间本身就是这两个端点）。
-    if (ca == cf) {
+    int lo_block = blockForFlow(sel.begin());
+    int hi_block = blockForFlow(sel.end());
+    // 反向拖选（焦点在锚点之前）时两端是倒的：区间按小在前排，焦点格另算 —— 焦点端的
+    //   位置本来就从 sel.focus 取，这里只把区间摆正，方向一点也不丢。
+    if (lo_block > hi_block) std::swap(lo_block, hi_block);
+    const CellIndex& cells = cellIndex();
+    // 末端正好压在块首时那一段一个字符都没选中：收回到上一块。
+    //   跨到另一格时不收：空格只有一个落点，指到哪一格就是哪一格，收回去会让整格选区
+    //   少一行或少一列（"选到右下角那一格"变成"选到左上角"）。
+    if (hi_block > 0 && sel.end() == blockFlowStart(hi_block)) {
+        const CellNode* last = cells.nodeAt(hi_block);
+        const CellNode* prev = cells.nodeAt(hi_block - 1);
+        const bool same_cell = (last == nullptr && prev == nullptr) ||
+                               (last != nullptr && prev != nullptr && last->table == prev->table &&
+                                last->cell == prev->cell);
+        if (same_cell) --hi_block;
+    }
+    if (lo_block < 0) lo_block = 0;
+    if (hi_block >= n_blocks) hi_block = n_blocks - 1;
+    if (hi_block < lo_block) {
         impl_->caret_.clearCellRange();
         return;
     }
-    // 矩形包络：行取两端格覆盖的行，列取两端格覆盖的列。合并格（跨度大于一）按它盖住的
-    //   整块算 —— 跨进合并格的行或列都算选到它。展开交给 setCellRange（它按格索引走），
-    //   这里只定矩形与焦点格。
-    CellRange range;
-    range.table = ta->handle;
-    range.r0 = std::min(ca->row, cf->row);
-    range.r1 = std::max(ca->row + ca->row_span - 1, cf->row + cf->row_span - 1);
-    range.c0 = std::min(ca->cell, cf->cell);
-    range.c1 = std::max(ca->cell + ca->col_span - 1, cf->cell + cf->col_span - 1);
-    range.focus_row = cf->row;
-    range.focus_cell = cf->cell;
-    // 只剩一格说明两端的格在矩形里对不上（表格结构刚变过），按文字选区算更安全。
-    //   单格选区不走这里，它由 selectCellAtFlow 直接给矩形。
-    if (!impl_->caret_.setCellRange(range, cellIndex()) || impl_->caret_.cellBlocks().size() < 2) {
+
+    const int focus_block = blockForFlow(sel.focus);
+    // 两端落在同一格里是文字选区，不是整格：格内拖选/双击选词都走这一条。
+    //   这不是"粗细两档"的退让 —— 整格是另一条操作线（见 selectionIsCell 的说明）。
+    const CellNode* na = cells.nodeAt(lo_block);
+    const CellNode* nb = cells.nodeAt(hi_block);
+    if (na != nullptr && nb != nullptr && na->table == nb->table && na->cell == nb->cell) {
         impl_->caret_.clearCellRange();
+        return;
     }
+    std::vector<CaretResolver::CellBlocks> picked;
+    CellRange focus_range;
+    FlowPos caret_flow = -1;
+    bool focus_done = false;
+
+    for (int ti = 0; ti < static_cast<int>(impl_->tables_.size()); ++ti) {
+        const TableSpan& span = cells.spans[static_cast<size_t>(ti)];
+        if (span.first_block < 0 || span.last_block < 0) continue;
+        if (span.last_block < lo_block || span.first_block > hi_block) continue;
+        const int a = std::max(lo_block, span.first_block);
+        const int b = std::min(hi_block, span.last_block);
+        const CellNode* ca = cells.nodeAt(a);
+        const CellNode* cb = cells.nodeAt(b);
+        if (ca == nullptr || cb == nullptr || ca->table != ti || cb->table != ti) continue;
+
+        CellRange range;
+        range.table = impl_->tables_[static_cast<size_t>(ti)].handle;
+        range.r0 = std::min(ca->slot.row, cb->slot.row);
+        range.r1 = std::max(ca->slot.row + ca->row_span - 1, cb->slot.row + cb->row_span - 1);
+        range.c0 = std::min(ca->slot.cell, cb->slot.cell);
+        range.c1 = std::max(ca->slot.cell + ca->col_span - 1, cb->slot.cell + cb->col_span - 1);
+        // 焦点格取自焦点端那一格，不取区间右端：反向拖选（从右下拖回左上）时右端是锚点，
+        //   拿它当焦点，插入点就会落在用户起手的那一格上。
+        const CellNode* cf = cells.nodeAt(focus_block);
+        const CellNode* pin = (cf != nullptr && cf->table == ti) ? cf : cb;
+        range.focus_row = pin->slot.row;
+        range.focus_cell = pin->slot.cell;
+
+        FlowPos cell_caret = -1;
+        const int got = impl_->caret_.cellsInRange(range, cells, &picked, &cell_caret);
+        if (got <= 0) continue;
+        if (!focus_done && focus_block >= span.first_block && focus_block <= span.last_block) {
+            focus_range = range;
+            caret_flow = cell_caret;
+            focus_done = true;
+        }
+        if (!focus_done) focus_range = range;  // 焦点在表外：读数退回最后一张被选中的表
+    }
+
+    if (picked.empty()) {
+        impl_->caret_.clearCellRange();
+        return;
+    }
+    impl_->caret_.setCellCoverage(std::move(picked), focus_range, caret_flow);
 }
 
 /**
@@ -1170,6 +1236,10 @@ TextSelection EditorEngine::selectionPositions() const {
 EditOutcome EditorEngine::setSelectionPositions(const TextSelection& s) {
     impl_->image_sel_ = kInvalidNodeId;
     if (!impl_->caret_.setSelectionPositions(s)) return {};
+    // 整格粒度与拖选同一条：端点落在格内、跨出格、跨过表，都要按新选区重算一次。
+    //   不在这里同步，公开面的 select() 就绕过了整格吸附 —— 同一份选区，拖出来是整格、
+    //   程序化设出来是文字选区，后面合并与拆分读到的就不是一回事。
+    syncCellSelection();
     return {true, Present::Repaint, {}};
 }
 
@@ -1264,15 +1334,17 @@ std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
     for (int i = 0; i < static_cast<int>(impl_->control_node_ids_.size()); ++i) {
         const std::optional<FlowSpan> span = controlContentSpan(i);
         if (!span.has_value()) continue;
-        if (f < span->lo || f > span->hi) continue;
+        // 屏障含两侧括号，所以包含判定必须用加宽之后的区间。拿内容区间判的话，两个括号位
+        //   是缺口：光标停得进去、字打不进去 —— 屏幕上看着"进了控件里"，按什么都没反应。
+        const FlowSpan barrier{std::max<FlowPos>(0, span->lo - 1), span->hi + 1};
+        if (f < barrier.lo || f > barrier.hi) continue;
         const doc::Node* n =
             doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(i)]);
         if (n == nullptr) continue;
         const auto* spec = std::get_if<ControlSpec>(&n->payload);
         if (spec == nullptr) continue;
         if (!controlCaretBarrier(*spec)) continue;
-        // 屏障向两侧各让一格：括号本身也是屏障的一部分。
-        return FlowSpan{span->lo - 1, span->hi + 1};
+        return barrier;
     }
     return std::nullopt;
 }

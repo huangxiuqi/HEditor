@@ -1314,6 +1314,14 @@ export interface ContextTarget {
   flow: number | null;
 
   /**
+   * 落点在不在当前选区里。
+   *
+   * 右键落在选区里时选区要留着（与 Word 同一条）：塌掉插入点会把整格选区一起塌成
+   * 格内光标，随后"合并 / 拆分"就都是灰的。只落在选区外时才搬插入点。
+   */
+  sel: boolean;
+
+  /**
    * 落在表格里时给出格坐标；不在表格里为 null。
    */
   cell: { table: number; row: number; col: number } | null;

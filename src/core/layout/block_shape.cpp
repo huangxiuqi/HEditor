@@ -124,6 +124,12 @@ FontInstance* bracketFontFor(const InlineObject& o, const std::vector<FormatRun>
 
 }  // namespace
 
+/**
+ * 一行的行高（竖排下的列宽）由行距规则定。
+ *
+ * 行距多出来的空白一律落在字面盒之下：行高变大只把下一行推开，字在本行里的位置不动。
+ * 与 Word 同一条（"对齐到网格"关掉时的行为），行槽顶因此就是字面盒顶。
+ */
 float lineHeightFor(const LineSpacing& sp, float natural, float content_h) {
     if (sp.usesExact()) {
         // 固定值不给下限：exact 比内容矮时就是要压行、要裁字。
@@ -135,11 +141,6 @@ float lineHeightFor(const LineSpacing& sp, float natural, float content_h) {
     const float pitch = natural * std::max(sp.factor, kMinLineFactor);
     // 原子把行撑高时行距本身要留着：多出的部分加在行距之上，而不是取 max 把行距吃掉。
     return pitch + std::max(0.0f, content_h - natural);
-}
-
-float lineLeadTopFor(const LineSpacing& sp, float line_h, float ink_h) {
-    if (sp.rule != LineSpacingRule::Auto) return 0.0f;
-    return (line_h - ink_h) * 0.5f;
 }
 
 bool clipTextFor(const LineSpacing& sp, float ascent, float descent) {
@@ -190,7 +191,6 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
     out.descent = descent;
     out.size_pt = max_size;
     out.line_h = lineHeightFor(spacing, natural, ascent + descent);
-    out.lead = lineLeadTopFor(spacing, out.line_h, ascent + descent);
     out.clip = clipTextFor(spacing, ascent, descent);
     return out;
 }
@@ -415,18 +415,16 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     float descent = 0.0f;
     float size_pt = 0.0f;
     float line_h = 0.0f;
-    float lead = 0.0f;
     bool clip = false;
     for (const LinePart& p : parts) {
         ascent = std::max(ascent, p.line.ascent);
         descent = std::max(descent, p.line.descent);
         size_pt = std::max(size_pt, p.line.size_pt);
         line_h = std::max(line_h, p.line.line_h);
-        lead = std::max(lead, p.line.lead);
         clip = clip || p.line.clip;
     }
-    // 基线 = 行槽顶 + 上半截空白 + 本行的 ascent。同一视觉行只有一条基线。
-    const float baseline = top + lead + ascent;
+    // 基线 = 行槽顶 + 本行的 ascent。同一视觉行只有一条基线。
+    const float baseline = top + ascent;
     LineBox lb;
     lb.paragraph = ident.para_index;
     lb.line = ident.line_no;
@@ -437,8 +435,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     lb.size_pt = (size_pt > 0.0f) ? size_pt : b.size_pt;
     // 行顶就是 top：写成 (top + ascent) - ascent 会多一次舍入，而行顶是增量平移唯一
     // 能逐位复现的锚点。
-    lb.lead_top_pt = lead;
-    lb.block_lo_pt = place.localY(top + lead);
+    lb.block_lo_pt = place.localY(top);
     lb.block_hi_pt = place.localY(baseline + descent);
     lb.ascent_pt = ascent;
     lb.descent_pt = descent;

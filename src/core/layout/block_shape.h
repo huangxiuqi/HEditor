@@ -216,11 +216,6 @@ struct BrokenLine {
     float line_h = 0.0f;
 
     /**
-     * 墨迹上方那一段空白（磅，见 lineLeadTopFor）。
-     */
-    float lead = 0.0f;
-
-    /**
      * 绘制这一行时是否要裁到行盒。
      */
     bool clip = false;
@@ -330,16 +325,6 @@ struct BlockShapeStats {
  * @return 这一行沿块轴推进多少（磅）
  */
 float lineHeightFor(const LineSpacing& sp, float natural, float content_h);
-
-/**
- * 一行里行槽比墨迹高的那一截，有多少落在墨迹上方。
- *
- * @param sp 行距（规则与值）
- * @param line_h 行高（lineHeightFor 的结果）
- * @param ink_h 墨迹高度（ascent 加 descent，含原子盒）
- * @return 墨迹上方那一段（磅，可为负）
- */
-float lineLeadTopFor(const LineSpacing& sp, float line_h, float ink_h);
 
 /**
  * 这一行是否需要按行盒裁字：只有固定值行距且行高比墨迹矮时成立。

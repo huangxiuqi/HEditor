@@ -19,6 +19,7 @@ import {
   type HotState,
 } from './keymap';
 import { latestOnly } from './chain';
+import { cursorOfHandle } from '../host/cursor';
 import type { ImageBox } from '../types';
 
 export interface InputEnv {
@@ -69,10 +70,17 @@ export interface InputEnv {
   pointOf(ev: { clientX: number; clientY: number }): { x: number; y: number } | null;
 
   /**
-   * 换画布光标样式（空串 = 正文的默认样式）。
-   * @param cursor CSS cursor 值
+   * 接管指针形状（手势开始）。形状的归属只有一处（宿主那一个控制器），这一层只报模式。
+   * @param mode 模式
+   * @param cursor 这一档要显示的形状；不传按模式取默认值
    */
-  setCursor?(cursor: string): void;
+  setPointerMode?(mode: 'move' | 'resize-image' | 'grid', cursor?: string): void;
+
+  /**
+   * 交还指针形状（手势结束）。只有当前就是这一档时才回到空闲。
+   * @param mode 要交还的模式
+   */
+  clearPointerMode?(mode: 'move' | 'resize-image' | 'grid'): void;
 
   /**
    * 把当前按下绑到页容器上（拖出边界也继续收）。
@@ -273,17 +281,6 @@ export interface InputLayer {
   onCompositionEnd(ev: CompositionEvent): Promise<any>;
 
   /**
-   * 鼠标悬停：落在图片把手上时把光标换成对应方向。
-   * @param ev 鼠标事件
-   */
-  onPointerMove(ev: MouseEvent): void;
-
-  /**
-   * 指针离开画布：把光标换回正文的样式。
-   */
-  onPointerLeave(): void;
-
-  /**
    * 指针按下：命中、落光标、起拖选。
    * @param ev 鼠标事件
    */
@@ -338,28 +335,12 @@ function zoomKeyOf(ev: KeyboardEvent): number | null {
 }
 
 /**
- * 图片把手序号 -> 光标。0 左上起顺时针（见 ImageHit::handle）：角上是对角缩放，
- * 四条边各管一个轴。认方向而不认具体把手，与尺寸推导用的是同一份序号约定。
+ * 图片把手序号转光标：形状的定义在宿主那一个控制器里（见 host/cursor.ts），这里只取用。
  * @param handle 把手序号（0..7）
- * @returns CSS cursor 值；不认识的序号给空串
+ * @returns CSS cursor 值
  */
-function cursorOfHandle(handle: number): string {
-  switch (handle) {
-    case 0:
-    case 4:
-      return 'nwse-resize';
-    case 2:
-    case 6:
-      return 'nesw-resize';
-    case 1:
-    case 5:
-      return 'ns-resize';
-    case 3:
-    case 7:
-      return 'ew-resize';
-    default:
-      return '';
-  }
+function handleCursor(handle: number): string {
+  return cursorOfHandle(handle) || 'default';
 }
 
 /**
@@ -394,52 +375,6 @@ export function createInput(env: InputEnv): InputLayer {
   const armDrag = (on: boolean): void => {
     if (env.drag) env.drag.arm(on);
   };
-
-  /**
-   * 悬停命中的结果落成光标。
-   * @param hit 命中结果（可能为空）
-   */
-  function applyHoverCursor(hit: Hit | null | undefined): void {
-    if (typeof env.setCursor !== 'function') return;
-    const handle = hit && typeof hit.imgHandle === 'number' ? hit.imgHandle : -1;
-    env.setCursor(handle >= 0 ? cursorOfHandle(handle) : '');
-  }
-
-  /**
-   * 悬停命中：只保留最新坐标，最多一条在途。
-   *
-   * 鼠标每秒能发上百次移动，逐次下发会把通道堵住。指针离开画布时 reset ——
-   *   在途的那一条属于离开之前的位置，回来也不该再改光标。
-   */
-  const hoverHit = latestOnly<{ x: number; y: number }, Hit | null>(
-    (p) => env.hit(p.x, p.y),
-    (hit) => applyHoverCursor(hit),
-  );
-
-  /**
-   * 鼠标悬停：图片把手上换成缩放光标，离开把手换回正文光标。
-   * @param ev 鼠标事件
-   */
-  function onPointerMove(ev: MouseEvent): void {
-    // 按着键移动（拖选、拖图片）不改光标：那一路有自己的状态，混进来会互相覆盖。
-    if (ev.buttons !== 0) return;
-    if (!env.isReady() || isBusy() || resizing) return;
-    const p = env.pointOf(ev);
-    if (!p) {
-      hoverHit.reset();
-      if (typeof env.setCursor === 'function') env.setCursor('');
-      return;
-    }
-    hoverHit.push(p);
-  }
-
-  /**
-   * 指针离开画布：光标回到正文的默认样式。
-   */
-  function onPointerLeave(): void {
-    hoverHit.reset();
-    if (typeof env.setCursor === 'function') env.setCursor('');
-  }
 
   /**
    * 图片把手的拖拽：按下时取一次起始尺寸与指针位置，之后每帧按增量算新尺寸。
@@ -498,6 +433,7 @@ export function createInput(env: InputEnv): InputLayer {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       resizing = false;
+      env.clearPointerMode?.('resize-image');
     };
     const onMove = (e: MouseEvent): void => {
       const p = env.pointOf(e);
@@ -525,6 +461,7 @@ export function createInput(env: InputEnv): InputLayer {
       );
     };
     resizing = true;
+    env.setPointerMode?.('resize-image', handleCursor(handle));
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     keep(
@@ -828,9 +765,6 @@ export function createInput(env: InputEnv): InputLayer {
     let last = start;
     let released = false;
     let settled = false;
-    const setCursor = (c: string): void => {
-      if (typeof env.setCursor === 'function') env.setCursor(c);
-    };
     let caret_muted = false;
     // 这一趟拖的是浮动图：图已经按预览跟着指针走了，收尾要撤掉那份瞬态位移。
     let previewed = false;
@@ -846,7 +780,7 @@ export function createInput(env: InputEnv): InputLayer {
     const detach = (): void => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      setCursor('');
+      env.clearPointerMode?.('move');
       // 落点竖条是"松手会插在这儿"的提示，手势一结束就收起；藏起来的那颗光标放回去。
       if (typeof env.dropMark === 'function') env.dropMark(null);
       // 还在排队的预览一律作废：手势已经结束了，再补发只会让图在松手之后再跳一下。
@@ -912,7 +846,7 @@ export function createInput(env: InputEnv): InputLayer {
         if (dx * dx + dy * dy < kMoveSlop * kMoveSlop) return;
         moved = true;
         // 真开始拖了才换成搬移光标并收起闪的那颗 —— 按下就看手形会把"点一下"也读成"拖"。
-        setCursor('move');
+        env.setPointerMode?.('move');
         if (typeof env.setCaretPhase === 'function') {
           caret_muted = true;
           env.setCaretPhase(false);
@@ -978,8 +912,6 @@ export function createInput(env: InputEnv): InputLayer {
     onCompositionStart,
     onCompositionUpdate,
     onCompositionEnd,
-    onPointerMove,
-    onPointerLeave,
     onPointerDown,
     onWheel,
     placeAt,

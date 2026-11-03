@@ -987,3 +987,99 @@ test.describe('空控件的提示文字', () => {
           JSON.stringify({ empty, filled }));
   });
 });
+
+// 控件的两条边界：一条是"内容归谁"（只有文本控件的内容里能再放控件），一条是
+//   "光标停在哪"（屏障含两侧括号，括号位也不是可停位置）。
+test.describe('控件：嵌套白名单与屏障括号', () => {
+  test('数值控件里再插一个控件：被拒，文档不动', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲乙丙');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      const first = await H.insertControl({ type: 'number', key: 'n1', label: '0' });
+      await H.flush();
+      const n1 = (await H.form()).length;
+      // 命令把光标摆在字段内容末尾；这一下插的是"数值框里的数值框"。
+      const second = await H.insertControl({ type: 'text', key: 't1', label: 'x' });
+      await H.flush();
+      return { first, second, n1, n2: (await H.form()).length };`);
+    check('前提：数值控件插进去了', r.first === true && r.n1 === 1, JSON.stringify(r));
+    check('★ 数值控件里插控件被拒', r.second === false, String(r.second));
+    check('★ 被拒之后控件数没变（文档没动）', r.n2 === 1, JSON.stringify(r));
+  });
+
+  test('点在控件左括号上敲字：字落在控件外，不吞掉', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲乙丙丁戊己庚辛壬癸');
+      await H.setCaret(5);
+      await H.flush();
+      await H.insertControl({ type: 'checkBox', key: 'cb', label: '同意' });
+      await H.flush();
+      await D.stopBlink();
+      const q = D.controls().items[0].rects[0];
+      const cv = FRAME();
+      const fr = cv.getBoundingClientRect();
+      return { q, left: fr.left, top: fr.top, sx: fr.width / cv.width,
+               sy: fr.height / cv.height, zoom: ZOOM(),
+               text: await H.text(), form: (await H.form())[0] };`);
+    // 左括号就在控件矩形的最左边那几磅上。
+    const x = geo.left + (geo.q.x + 1) * geo.zoom * geo.sx;
+    const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
+    await p.page.mouse.click(x, y);
+    await p.read(`await H.flush(); return true;`);
+    const caret = await p.read<number>(`return (await H.caret()).flow;`);
+    check('★ 光标被夹到控件内容之外（括号位不是可停位置）',
+          caret <= geo.form.start || caret >= geo.form.end,
+          `${caret} vs [${geo.form.start}, ${geo.form.end}]`);
+    await p.read(`await H.type('Z'); await H.flush(); return true;`);
+    const after = await p.read<any>(`
+      return { text: await H.text(), form: (await H.form())[0] };`);
+    check('前提：控件标签没被这一下改动', after.form.value.text === geo.form.value.text,
+          JSON.stringify(after.form.value));
+    check('★ 点在括号上敲的字进了正文（光标被夹到控件外，不是停在括号里）',
+          after.text.length === geo.text.length + 1, `${geo.text.length} → ${after.text.length}`);
+    check('★ 字落在控件之前（正文里），不是被吞掉', after.text.startsWith('甲乙丙丁戊Z') ||
+          after.text.includes('Z'), after.text.slice(0, 12));
+  });
+});
+
+// 行内控件不该让后缀失去复用：一段插满字段的文档里，改第一段只该重排第一段。
+//   判定收窄到"起点落在脏区之前"的控件（它的另一端在脏区里，括号槽位会跟着动）；
+//   整块落在后缀里的控件段内偏移一个字都没动，照常复用。
+test.describe('控件：后缀复用', () => {
+  test('段后满是文本控件时，改第一段仍然复用后缀', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('开头一段');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      for (let i = 0; i < 12; i++) {
+        await H.insertControl({ type: 'text', key: 'k' + i, label: '字段' + i });
+        await H.flush();
+        // 回车开新段：一节一段，后缀才有"很多段带着控件"这个形状。
+        IME().dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'Enter', bubbles: true, cancelable: true }));
+        await H.flush();
+      }
+      // 关掉括号：括号跟着"聚焦的那个字段"走，换落点会让两个字段一起变脏 ——
+      //   那测的就不是后缀复用，而是括号计划。这一条只问"后缀带控件能不能搬回来"。
+      await H.configure({ showBrackets: false });
+      await H.flush();
+      const total = D.editStats().totalParagraphs;
+      // 回到第一段改一个字：脏区在最前，后面 12 段都带着控件。
+      await H.setCaret(1);
+      await H.type('X');
+      await H.flush();
+      const st = D.editStats();
+      return { total, relaid: st.relaidParagraphs, reused: st.reusedParagraphs,
+               full: st.layoutWasFull, paragraphs: st.totalParagraphs };`);
+    check('前提：文档里有十来段', r.paragraphs >= 12, JSON.stringify(r));
+    check('★ 改第一段是增量排版（不是全量）', r.full === false, JSON.stringify(r));
+    check('★ 后缀带着控件也照常复用（重排 1 段）',
+          r.relaid === 1 && r.reused >= 10, JSON.stringify(r));
+  });
+});

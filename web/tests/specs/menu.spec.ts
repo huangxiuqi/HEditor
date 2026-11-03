@@ -338,3 +338,79 @@ test.describe('菜单的高亮走向', () => {
     check('二级跟着收起来了', back.subOpen === 0, JSON.stringify(back));
   });
 });
+
+// 右键落在选区里时不能把选区塌成插入点：塌掉之后整格选区退化成格内光标，
+//   紧跟着的"合并 / 拆分"全是灰的 —— 菜单弹出来了，却什么也做不了。
+test.describe('右键菜单：选区不被右键清掉', () => {
+  test('整格选区上右键：选区留着，合并单元格点得动且真的合并', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    // 四格留空：合并的前提是"并进去的格子没有内容"（见 doc::mergeCells）。
+    const geo = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      const at = async (flow) => {
+        await H.setCaret(flow);
+        await H.flush();
+        const q = CARET();
+        return { x: q.x, y: q.y, h: q.h };
+      };
+      // 空格子的内容区间：行 0 列 0 是 3..6、行 1 列 1 是 15..17（扫出来的一手数据）。
+      const a = await at(4);
+      const d = await at(16);
+      await D.stopBlink();
+      const fr = FRAME().getBoundingClientRect();
+      return { a, d, left: fr.left, top: fr.top };`);
+
+    // 从左上格拖到右下格：整格选区的四格。
+    await p.page.mouse.move(geo.left + geo.a.x + 3, geo.top + geo.a.y + geo.a.h / 2);
+    await p.page.mouse.down();
+    await p.page.mouse.move(geo.left + geo.d.x + 3, geo.top + geo.d.y + geo.d.h / 2,
+                            { steps: 10 });
+    await p.page.mouse.up();
+    const sel = await p.read<any>(`
+      await H.flush();
+      const st = await H.tableState();
+      return { cells: st.selCells, rows: st.rows, cols: st.cols, canMerge: st.canMerge };`);
+    check('前提：拖选盖住了四格', sel.cells === 4, JSON.stringify(sel));
+    check('前提：空格的整格选区上合并在引擎侧就是可用的', sel.canMerge === true,
+          JSON.stringify(sel));
+
+    // 右键落在选区里的最后一格。
+    await p.page.mouse.click(geo.left + geo.d.x + 3, geo.top + geo.d.y + geo.d.h / 2,
+                             { button: 'right' });
+    const menu = p.page.locator('.heditor-menu');
+    await expect(menu).toBeVisible();
+    const keep = await p.read<any>(`
+      await H.flush();
+      const st = await H.tableState();
+      return { cells: st.selCells };`);
+    check('★ 右键之后整格选区还在（没塌成格内光标）', keep.cells === 4,
+          JSON.stringify(keep));
+
+    const merge = menu.locator('.heditor-menu__item', { hasText: '合并单元格' });
+    check('★ 整格选区上「合并单元格」点得动',
+          (await merge.getAttribute('aria-disabled')) !== 'true',
+          String(await merge.getAttribute('aria-disabled')));
+    await merge.click();
+    const after = await p.read<any>(`
+      await H.flush();
+      const st = await H.tableState();
+      // 四格并成一格：第二行的格全被吞掉，那一行随之消失（一行零个格不是合法的行），
+      //   于是行数变成一、那一格横向跨两列。
+      return { rows: st.rows, cols: st.cols, rowSpan: st.rowSpan, colSpan: st.colSpan };`);
+    check('★ 合并真的落到文档上（四格并成一格，吞掉的那一行跟着走）',
+          after.rows === 1 && after.cols === 2 && after.rowSpan === 1 && after.colSpan === 2,
+          JSON.stringify(after));
+
+    // 拆分：同一格再拆回两格（跨的是列，补的是同一行里的格）。
+    const split = await p.read<any>(`
+      const ok = await H.tableOp('splitCell');
+      await H.flush();
+      const st = await H.tableState();
+      return { ok, rowSpan: st.rowSpan, colSpan: st.colSpan, cols: st.cols };`);
+    check('★ 拆分把合并格拆回 1x1', split.ok === true && split.rowSpan === 1 &&
+          split.colSpan === 1, JSON.stringify(split));
+  });
+});

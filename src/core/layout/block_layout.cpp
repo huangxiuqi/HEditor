@@ -218,7 +218,6 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         if (!(natural > 0.0f)) natural = block.size_pt;
         const float ascent_eff = std::max(ascent, box_h);
         const float line_h = lineHeightFor(block.line_spacing, natural, ascent_eff + descent);
-        const float lead = lineLeadTopFor(block.line_spacing, line_h, ascent_eff + descent);
 
         if (block.wm.isVertical()) {
             const ColumnBand& band = constraints.column;
@@ -269,15 +268,14 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
             ax += slotted->cluster_adv_pt[i];
         }
         lb.inline_end_pt = ax;
-        lb.lead_top_pt = lead;
-        lb.block_lo_pt = lead;
-        lb.block_hi_pt = lead + (ascent_eff + descent);
+        lb.block_lo_pt = 0.0f;
+        lb.block_hi_pt = ascent_eff + descent;
         lb.ascent_pt = ascent_eff;
         lb.descent_pt = descent;
         lb.advance_pt = line_h;
         lb.clip_text = clipTextFor(block.line_spacing, ascent_eff, descent);
         lb.inline_origin_pt = 0.0f;
-        lb.bracket_axis_pt = lead + ascent_eff;
+        lb.bracket_axis_pt = ascent_eff;
         out.lines.push_back(std::move(lb));
         out.height_pt = line_h;
         return out;
