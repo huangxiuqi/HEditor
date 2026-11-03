@@ -1717,11 +1717,9 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     cell = CellBox{};
                     pager.fillCell(cell);
                 }
-                // 连页下块轴 y 要减掉条带偏移；分页下这个位移是 0。
-                const float page_y_offset = cont ? -static_cast<float>(page) * slab : 0.0f;
-                placeHorizontalLine(b, bs, fruns, parts, top, page, page_y_offset,
-                                    static_cast<int>(para_index), line_no, cell, &res.lines,
-                                    &res.glyphs);
+                placeHorizontalLine(b, bs, fruns, parts, top, LinePage(page, cont, slab),
+                                    LineIdentity(static_cast<int>(para_index), line_no, cell),
+                                    LineSink{res.lines, res.glyphs});
             };
 
             // 本段的浮动框在段首行顶着落；段首行若被翻页推走，它们跟着平移。
@@ -1796,9 +1794,10 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     cell = CellBox{};
                     pager.fillCell(cell);
                 }
-                placeVerticalColumn(b, bs, fruns, part.line, part.x, part.line.line_h, pen_y, page,
-                                    cont, slab, static_cast<int>(para_index), line_no, cell,
-                                    &res.lines, &res.glyphs);
+                placeVerticalColumn(b, bs, fruns, part.line, part.x, part.line.line_h, pen_y,
+                                    LinePage(page, cont, slab),
+                                    LineIdentity(static_cast<int>(para_index), line_no, cell),
+                                    LineSink{res.lines, res.glyphs});
             };
 
             // 竖排块（正文与格内）：块局部排版按竖带断好列，分页只回答每条带落在哪一页。

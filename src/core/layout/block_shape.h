@@ -3,13 +3,16 @@
  *
  * 只给排版层的 layout.cpp、block_shape.cpp、block_layout.* 与直接验证块局部排版的测试
  * 使用，不是对外契约：字段与函数随排版实现变化。
- * 这里放的是块局部的那几步 —— 整形结果、括号占位、行度量、贪心断行、横排落行；
- * 页、表格与浮动图不进来，它们由 layout.cpp 的整篇循环负责。
+ * 这里放的是块局部的那几步 —— 整形结果、括号占位、行度量、贪心断行、横竖落行；
+ * 分页、表格与浮动图的决定权不在这一层：落行只接收坐标与页上下文（LinePage）。
  */
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "core/layout/api/layout.h"
@@ -458,30 +461,138 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
                                       BlockShaping* scratch, BlockShapeStats* stats);
 
 /**
+ * 一行落到版面时的页上下文：落在第几页，y 用哪一套坐标。
+ *
+ * 分页下 y 已经是页内坐标，页号是排版翻页的结果；连页下 y 是整篇累加坐标，页号（条带号）
+ * 由位置现算。两种口径收在同一个值里，调用点不必自己算"位移 = 负页号乘条带高"。
+ */
+class LinePage {
+public:
+
+    /**
+     * @param page 这一行落在第几页（连页下是条带号）
+     * @param continuous 是否连页（条带）排版
+     * @param slab_pt 连页的条带高（页高 + 页间隙，磅）；分页下不读它
+     */
+    LinePage(int page, bool continuous, float slab_pt)
+        : page_(page), continuous_(continuous), slab_pt_(slab_pt) {}
+
+    /**
+     * 这一行落在第几页。
+     * @returns 页号
+     */
+    int page() const { return page_; }
+
+    /**
+     * 折成这一行的页内 y。
+     * @param y 页内坐标（分页）或整篇累加坐标（连页），磅
+     * @returns 页内 y（磅）
+     */
+    float localY(float y) const { return localYAt(page_, y); }
+
+    /**
+     * 折成指定页的页内 y。
+     * @param page 页号
+     * @param y 页内坐标（分页）或整篇累加坐标（连页），磅
+     * @returns 页内 y（磅）
+     */
+    float localYAt(int page, float y) const {
+        return continuous_ ? y - static_cast<float>(page) * slab_pt_ : y;
+    }
+
+    /**
+     * 这个 y 落在第几页。分页下不翻页，恒为这一行的页。
+     * @param y 页内坐标（分页）或整篇累加坐标（连页），磅
+     * @returns 页号
+     */
+    int pageOf(float y) const {
+        return continuous_ ? static_cast<int>(std::floor(y / slab_pt_)) : page_;
+    }
+
+private:
+
+    /**
+     * 这一行落在第几页（连页下是条带号）。
+     */
+    int page_ = 0;
+
+    /**
+     * 是否连页（条带）排版。
+     */
+    bool continuous_ = false;
+
+    /**
+     * 连页的条带高（磅）；分页下不读它。
+     */
+    float slab_pt_ = 0.0f;
+};
+
+/**
+ * 这一行的身份：写在行盒与字形上的归属。
+ *
+ * 三项同进同出：行盒与字形都要记它们，分开传时调用点得自己记住"哪两个 int 是行号"。
+ */
+struct LineIdentity {
+    /**
+     * 块下标。
+     */
+    int para_index = 0;
+
+    /**
+     * 行号（块内序号）。
+     */
+    int line_no = 0;
+
+    /**
+     * 行所属的格；不在表格里时为空。
+     */
+    std::optional<CellBox> cell;
+
+    /**
+     * @param para 块下标
+     * @param line 行号
+     * @param in_cell 行所属的格；不在表格里时为空
+     */
+    LineIdentity(int para, int line, std::optional<CellBox> in_cell = std::nullopt)
+        : para_index(para), line_no(line), cell(std::move(in_cell)) {}
+};
+
+/**
+ * 落位的去处：行盒与字形两个数组。
+ *
+ * 两个数组同生同死（行盒的簇在后面就是它的字形），分开传就允许行盒进一个、字形进另一个。
+ */
+struct LineSink {
+    /**
+     * 追加行盒。
+     */
+    std::vector<LineBox>& lines;
+
+    /**
+     * 追加字形。
+     */
+    std::vector<PlacedGlyph>& glyphs;
+};
+
+/**
  * 落一行横排：写一个行盒与它的字形。
  *
- * 只认坐标，不决定分页：top 是行槽顶（块轴坐标），page 与 page_y_offset 把块轴 y 折算成
- * 页内 y（连页下相差页号乘条带高，分页下位移为 0）。行内位置由簇推进决定，不由字形连加
- * 推进 —— 占位簇没有字形，字形连加会在它身上原地不动。
+ * 只认坐标，不决定分页：top 是行槽顶，place 把它折成页内 y。行内位置由簇推进决定，不由
+ * 字形连加推进 —— 占位簇没有字形，字形连加会在它身上原地不动。
  *
  * @param b 块
  * @param bs 整形结果
  * @param fruns 格式 run 表
  * @param parts 本行的片段（从左到右）
- * @param top 行槽顶（块轴坐标，磅）
- * @param page 这一行落在第几页
- * @param page_y_offset 块轴 y 到页内 y 的位移（磅）
- * @param para_index 行盒与字形里记的块下标
- * @param line_no 行盒与字形里记的行号
- * @param cell 行所属的格；不在表格里时为空
- * @param lines 出参：追加行盒
- * @param glyphs 出参：追加字形
+ * @param top 行槽顶（磅）
+ * @param place 这一行的页上下文
+ * @param ident 行盒与字形里记的归属
+ * @param sink 出参：行盒与字形追加到这里
  */
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
-                         float top, int page, float page_y_offset, int para_index, int line_no,
-                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
-                         std::vector<PlacedGlyph>* glyphs);
+                         float top, const LinePage& place, const LineIdentity& ident,
+                         const LineSink& sink);
 
 /**
  * 落一列竖排：写一个列盒与它的字形。
@@ -495,22 +606,15 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
  * @param col_line 这一列的断行片段（竖排下 line_h 是列宽）
  * @param col_center 列心（页内 x，磅）
  * @param col_w 列宽（磅）
- * @param pen_y 列顶（分页下是页内 y，连页下是块轴 y，磅）
- * @param page 分页下的页号；continuous 为 true 时忽略
- * @param continuous 连页：页号由列顶与字形 y 现算
- * @param slab_pt 连页条带高（磅）；continuous 为 true 时必须为正
- * @param para_index 列盒与字形里记的块下标
- * @param line_no 列盒与字形里记的行号
- * @param cell 列所属的格；不在表格里时为空
- * @param lines 出参：追加列盒
- * @param glyphs 出参：追加字形
+ * @param pen_y 列顶（磅）
+ * @param place 这一列的页上下文
+ * @param ident 列盒与字形里记的归属
+ * @param sink 出参：列盒与字形追加到这里
  */
 void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const BrokenLine& col_line,
-                         float col_center, float col_w, float pen_y, int page, bool continuous,
-                         float slab_pt, int para_index, int line_no,
-                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
-                         std::vector<PlacedGlyph>* glyphs);
+                         float col_center, float col_w, float pen_y, const LinePage& place,
+                         const LineIdentity& ident, const LineSink& sink);
 
 /**
  * 整形结果的簇搬成行盒的簇：只搬内容字段，行内位置由调用方给。

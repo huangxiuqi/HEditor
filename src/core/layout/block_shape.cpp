@@ -402,9 +402,8 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
 
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
-                         float top, int page, float page_y_offset, int para_index, int line_no,
-                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
-                         std::vector<PlacedGlyph>* glyphs) {
+                         float top, const LinePage& place, const LineIdentity& ident,
+                         const LineSink& sink) {
     if (parts.empty()) return;
     const float usToPt = 1.0f / kFontScalePerPt;
     const uint32_t n_cp = static_cast<uint32_t>(b.cp_text.size());
@@ -428,18 +427,18 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     // 基线 = 行槽顶 + 上半截空白 + 本行的 ascent。同一视觉行只有一条基线。
     const float baseline = top + lead + ascent;
     LineBox lb;
-    lb.paragraph = para_index;
-    lb.line = line_no;
-    lb.page = page;
-    lb.cell = cell;
+    lb.paragraph = ident.para_index;
+    lb.line = ident.line_no;
+    lb.page = place.page();
+    lb.cell = ident.cell;
     lb.vertical = false;
     lb.sideways = false;
     lb.size_pt = (size_pt > 0.0f) ? size_pt : b.size_pt;
     // 行顶就是 top：写成 (top + ascent) - ascent 会多一次舍入，而行顶是增量平移唯一
     // 能逐位复现的锚点。
     lb.lead_top_pt = lead;
-    lb.block_lo_pt = top + lead + page_y_offset;
-    lb.block_hi_pt = baseline + descent + page_y_offset;
+    lb.block_lo_pt = place.localY(top + lead);
+    lb.block_hi_pt = place.localY(baseline + descent);
     lb.ascent_pt = ascent;
     lb.descent_pt = descent;
     lb.advance_pt = line_h;
@@ -449,7 +448,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     lb.inline_origin_pt = parts.front().x;
     // 括号要用块主字体画：槽宽就是按它算的，换个字体画，advance 就对不上。
     lb.bracket_font = bs.primary;
-    lb.bracket_axis_pt = baseline + page_y_offset;
+    lb.bracket_axis_pt = place.localY(baseline);
     lb.first_cp = bs.clusters[parts.front().line.begin].cp;
     lb.last_cp = lastCpOf(parts.back().line.end);
     {
@@ -473,7 +472,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
         // 单段行留空：空 spans 就是一整行都可用，选区按默认一段处理。
         if (spans.size() > 1) lb.spans = std::move(spans);
     }
-    lines->push_back(std::move(lb));
+    sink.lines.push_back(std::move(lb));
 
     for (const LinePart& p : parts) {
         float pen_x = p.x;
@@ -491,17 +490,17 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pg.font = bs.glyph_font[g];
                 // y_offset 的符号：OpenType 的 yPlacement 向上为正，进屏幕坐标要取负。
                 pg.x_pt = pen_x + sg.x_offset * usToPt;
-                pg.y_pt = pen_y - sg.y_offset * usToPt + page_y_offset;
+                pg.y_pt = place.localY(pen_y - sg.y_offset * usToPt);
                 pg.color = runColorAt(fruns, b, sg.cluster);
                 stampRunMarks(fruns, b, sg.cluster, &pg);
-                pg.page = page;
-                pg.line = line_no;
+                pg.page = place.page();
+                pg.line = ident.line_no;
                 pg.vertical = false;
                 pg.rotate_deg = 0.0f;
                 pg.advance_pt = sg.x_advance * usToPt;
                 pg.cluster = sg.cluster;
-                pg.paragraph = para_index;
-                glyphs->push_back(pg);
+                pg.paragraph = ident.para_index;
+                sink.glyphs.push_back(pg);
 
                 pen_x += sg.x_advance * usToPt;
                 pen_y += sg.y_advance * usToPt;
@@ -513,23 +512,13 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
 
 void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const BrokenLine& col_line,
-                         float col_center, float col_w, float pen_y, int page, bool continuous,
-                         float slab_pt, int para_index, int line_no,
-                         const std::optional<CellBox>& cell, std::vector<LineBox>* lines,
-                         std::vector<PlacedGlyph>* glyphs) {
+                         float col_center, float col_w, float pen_y, const LinePage& place,
+                         const LineIdentity& ident, const LineSink& sink) {
     const float usToPt = 1.0f / kFontScalePerPt;
     const uint32_t n_cp = static_cast<uint32_t>(b.cp_text.size());
     auto lastCpOf = [&](size_t slice_end) -> uint32_t {
         return (slice_end < bs.clusters.size()) ? bs.clusters[slice_end].cp : n_cp;
     };
-    // 连页下页号由位置现算；分页下就是块轴位置所在的页。
-    auto pageOf = [&](float y) -> int {
-        return continuous ? static_cast<int>(std::floor(y / slab_pt)) : page;
-    };
-    auto locY = [&](int pg, float y) -> float {
-        return continuous ? y - static_cast<float>(pg) * slab_pt : y;
-    };
-
     // 侧倒（蒙文）：横排成型 + 每个字形顺时针转 90°。
     //   局部坐标映射：横排下屏幕偏移 = (x_offset, -y_offset)；
     //   侧倒即把内容顺时针转 90°，(u, -v) ↦ (v, u)。于是
@@ -544,16 +533,16 @@ void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
     const float gx0 = sideways ? (col_center - (col_asc - col_desc) * 0.5f) : col_center;
 
     LineBox lb;
-    lb.paragraph = para_index;
-    lb.line = line_no;
-    lb.page = pageOf(pen_y);
-    lb.cell = cell;
+    lb.paragraph = ident.para_index;
+    lb.line = ident.line_no;
+    lb.page = place.pageOf(pen_y);
+    lb.cell = ident.cell;
     lb.vertical = true;
     lb.sideways = sideways;
     lb.size_pt = col_line.size_pt;
     lb.block_lo_pt = col_center - col_w * 0.5f;
     lb.block_hi_pt = col_center + col_w * 0.5f;
-    lb.inline_origin_pt = locY(lb.page, pen_y);
+    lb.inline_origin_pt = place.localYAt(lb.page, pen_y);
     // 画括号用：字体 + 竖排下的列内横轴起始笔位。
     lb.bracket_font = bs.primary;
     lb.bracket_axis_pt = gx0;
@@ -568,7 +557,7 @@ void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
         }
         lb.inline_end_pt = ay;
     }
-    lines->push_back(std::move(lb));
+    sink.lines.push_back(std::move(lb));
 
     float gx = gx0;
     float gy = pen_y;
@@ -597,17 +586,17 @@ void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
                 pg.y_pt = gy - sg.y_offset * usToPt;
                 pg.rotate_deg = 0.0f;
             }
-            const int gpage = pageOf(gy);
+            const int gpage = place.pageOf(gy);
             pg.color = runColorAt(fruns, b, sg.cluster);
             stampRunMarks(fruns, b, sg.cluster, &pg);
             pg.page = gpage;
-            pg.line = line_no;
+            pg.line = ident.line_no;
             pg.vertical = true;
             pg.cluster = sg.cluster;
-            pg.paragraph = para_index;
-            // 竖排的行内轴是 y，所以页内坐标只改 y（x 是列内横轴，不过 locY）。
-            pg.y_pt = locY(gpage, pg.y_pt);
-            glyphs->push_back(pg);
+            pg.paragraph = ident.para_index;
+            // 竖排的行内轴是 y，所以页内坐标只改 y（x 是列内横轴，不折）。
+            pg.y_pt = place.localYAt(gpage, pg.y_pt);
+            sink.glyphs.push_back(pg);
 
             if (sideways) {
                 // 行内推进量取自 hmtx 的 x_advance（横排度量），沿列向下

@@ -240,9 +240,9 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
                                                           : (band.left_pt + line_h * 0.5f);
             out.columns.push_back(column);
             placeVerticalColumn(block, *slotted, std::vector<FormatRun>{}, column.line,
-                                column.center_pt, column.width_pt, column.top_pt, column.band,
-                                band.continuous, band.slab_pt, /*para_index=*/0, /*line_no=*/0,
-                                std::nullopt, &out.lines, &out.glyphs);
+                                column.center_pt, column.width_pt, column.top_pt,
+                                LinePage(column.band, band.continuous, band.slab_pt),
+                                LineIdentity(0, 0), LineSink{out.lines, out.glyphs});
             return out;
         }
 
@@ -303,10 +303,10 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         // 块局部没有页：列盒的 page 记带号，page 内坐标就是约束里竖带的位置。
         for (size_t i = 0; i < out.columns.size(); ++i) {
             const BlockColumn& column = out.columns[i];
-            placeVerticalColumn(block, bs, fruns, column.line, column.center_pt, column.width_pt,
-                                column.top_pt, column.band, constraints.column.continuous,
-                                constraints.column.slab_pt, /*para_index=*/0, static_cast<int>(i),
-                                std::nullopt, &out.lines, &out.glyphs);
+            placeVerticalColumn(
+                block, bs, fruns, column.line, column.center_pt, column.width_pt, column.top_pt,
+                LinePage(column.band, constraints.column.continuous, constraints.column.slab_pt),
+                LineIdentity(0, static_cast<int>(i)), LineSink{out.lines, out.glyphs});
         }
         return out;
     }
@@ -321,9 +321,8 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         part.x = 0.0f;
         // 块局部排版不认识浮动图，所以一行恒为一个片段。
         const std::vector<LinePart> parts{part};
-        placeHorizontalLine(block, bs, fruns, parts, top, /*page=*/0, /*page_y_offset=*/0.0f,
-                            /*para_index=*/0, static_cast<int>(i), std::nullopt, &out.lines,
-                            &out.glyphs);
+        placeHorizontalLine(block, bs, fruns, parts, top, LinePage(0, false, 0.0f),
+                            LineIdentity(0, static_cast<int>(i)), LineSink{out.lines, out.glyphs});
         top += out.fragments[i].line_h;
     }
     return out;
