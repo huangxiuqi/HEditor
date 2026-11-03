@@ -1120,3 +1120,112 @@ test.describe('控件：屏障两侧的光标', () => {
           JSON.stringify([by('内容起点'), by('内容末尾')]));
   });
 });
+
+// 边界文本是可配的：每侧恒占一个流位，画的是任意一串字。
+//   三条一起钉：宽度跟着文本走（多字符更宽）、空串不画但位置留着、占位数不随文本长度变。
+//   只断结构看不出第二条与第三条 —— 空边界与一位边界在流里长得一模一样，只有像素能分开。
+test.describe('控件：边界文本', () => {
+  test('多字符边界更宽，空边界不画，占位始终是一位', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      // 文档里只有这一个控件：整行的墨就是"开边界 + 内容 + 闭边界"，没有别的字干扰。
+      await H.setText('');
+      await H.flush();
+      await H.setCaret(0);
+      await H.flush();
+      await H.insertControl({ type: 'text', label: '中' });
+      await H.flush();
+      // 光标挪到文档末（闭边界之后）：它在扫描带右端之外，不会把左沿读成光标位置。
+      await H.setCaret(1e9);
+      await H.flush();
+      await D.stopBlink();
+      const survey = async () => {
+        const q = D.controls().items[0].rects[0];
+        const Z = ZOOM();
+        const FF = await PIX();
+        // 只扫字面那一条：上下各收几像素，把上一段的光标竖线（它也在同一个 x 附近）
+        //   挡在带外 —— 否则"左沿"读到的是光标，而不是边界。
+        const y0 = Math.round(q.y * Z) + 4;
+        const y1 = Math.round((q.y + q.h) * Z) - 2;
+        let lo = 1e9;
+        let hi = -1;
+        // 内容左沿之前那一条带里的墨：开边界画在那儿。空边界时那里一个墨点都没有，
+        //   而"左沿 x"看不出这件事 —— 边界与内容首字可以落在同一个 x 上。
+        const x0 = Math.max(0, Math.round(q.x * Z) - 26);
+        const x1 = Math.round(q.x * Z) - 2;
+        let leftInk = 0;
+        for (let y = y0; y < y1; y++) {
+          for (let x = 0; x < FF.w; x++) {
+            const at4 = (y * FF.w + x) * 4;
+            if (at4 + 3 < FF.data.length && FF.data[at4] < 160) {
+              if (x < lo) lo = x;
+              if (x > hi) hi = x;
+              if (x >= x0 && x < x1) leftInk++;
+            }
+          }
+        }
+        const it = D.controls().items[0];
+        return { lo, hi, leftInk, qx: q.x, s: it.s, e: it.e, bo: it.bo, bc: it.bc,
+                 text: it.text };
+      };
+      const base = await survey();
+      await H.updateControl(0, { boundaryOpen: '[[[' });
+      await H.flush();
+      await D.stopBlink();
+      const wide = await survey();
+      await H.updateControl(0, { boundaryOpen: '', boundaryClose: '' });
+      await H.flush();
+      await D.stopBlink();
+      const none = await survey();
+      return { base, wide, none };`);
+    check('前提：默认边界是 [ 与 ]，内容是 中',
+          r.base.bo === '[' && r.base.bc === ']' && r.base.text === '中', JSON.stringify(r.base));
+    check('★ 三字符边界把内容推到右边（宽度跟着文本走）', r.wide.qx > r.base.qx + 2,
+          JSON.stringify({ base: r.base.qx, wide: r.wide.qx }));
+    check('★ 三字的边界画出来墨更多（不是只变宽不画）', r.wide.leftInk > r.base.leftInk,
+          JSON.stringify({ base: r.base.leftInk, wide: r.wide.leftInk }));
+    check('★ 空边界把内容退回左边（那一位的宽度也没了）', r.none.qx < r.base.qx - 2,
+          JSON.stringify({ base: r.base.qx, none: r.none.qx }));
+    check('★ 空边界不再画记号（内容左边那一条带里一个墨点都没有）',
+          r.base.leftInk > 0 && r.none.leftInk === 0,
+          JSON.stringify({ base: r.base.leftInk, none: r.none.leftInk }));
+    check('★ 三种边界下占位始终是同一格（流的起止一个数都没变）',
+          r.base.s === r.wide.s && r.base.e === r.wide.e &&
+          r.base.s === r.none.s && r.base.e === r.none.e,
+          JSON.stringify({ base: [r.base.s, r.base.e], wide: [r.wide.s, r.wide.e],
+                           none: [r.none.s, r.none.e] }));
+    check('★ 读数跟上属性（改完读回来就是新的一串）',
+          r.wide.bo === '[[[' && r.none.bo === '' && r.none.bc === '',
+          JSON.stringify({ wide: r.wide.bo, none: [r.none.bo, r.none.bc] }));
+  });
+
+  test('空边界仍点得进内容：零宽占位不是零宽可停位置', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲\\n');
+      await H.flush();
+      await H.setCaret(1e9);
+      await H.flush();
+      await H.insertControl({ type: 'text', label: '中' });
+      await H.flush();
+      const changed = await H.updateControl(0, { boundaryOpen: '', boundaryClose: '' });
+      await H.flush();
+      const it = D.controls().items[0];
+      const q = it.rects[0];
+      const fr = FRAME().getBoundingClientRect();
+      const cv = FRAME();
+      return { changed, s: it.s, e: it.e, q,
+               left: fr.left, top: fr.top, zoom: ZOOM(),
+               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+    check('前提：边界改空成功，内容区间仍是那一格', geo.changed === true && geo.e - geo.s === 1,
+          JSON.stringify({ changed: geo.changed, s: geo.s, e: geo.e }));
+    const x = geo.left + (geo.q.x + geo.q.w / 2) * geo.zoom * geo.sx;
+    const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
+    await p.page.mouse.click(x, y);
+    await p.page.waitForTimeout(80);
+    const after = await p.read<any>(`return { caret: (await H.caret()).flow };`);
+    check('★ 点内容仍然落进控件（空边界不影响命中）',
+          after.caret >= geo.s && after.caret <= geo.e,
+          JSON.stringify({ caret: after.caret, s: geo.s, e: geo.e }));
+  });
+});

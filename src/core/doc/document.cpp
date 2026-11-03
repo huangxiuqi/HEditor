@@ -108,6 +108,10 @@ void hashAppearance(Hasher& h, const Appearance& a) {
     hashColor(h, a.glyph.fill);
     h.u8(static_cast<uint8_t>(a.align));
     h.str(a.placeholder);
+    // 边界文本既改宽度也改字形，必须进载荷哈希：不进的话"改了边界"会被判成修订没变，
+    //   编辑在入口就被当成空操作丢掉，画面上永远不变。
+    h.str(a.boundaryOpen);
+    h.str(a.boundaryClose);
     h.str(a.styleRef);
     h.str(a.invalidStyleRef);
 }

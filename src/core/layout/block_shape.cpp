@@ -12,17 +12,18 @@ namespace heditor {
 namespace {
 
 /**
- * 方括号在某个字体下的 advance（磅）。返回 0 表示该字体没有方括号字形 ——
- * 那就不留位，宁可没有空隙，也不要留一个宽度却画不出东西。
+ * 边界在某个字体下能不能画出来（任一码点有字形、且有推进）。
+ *
+ * 判据取"这串文本能不能画"，不取"有没有某个固定字形"：边界文本是可配的，拿左方括号
+ * 去试探会让"边界配成圆括号、而正文 run 的字体只有圆括号没有方括号"这种情形退回主字体，
+ * 宽度按另一份字体量，字就压到内容上。
+ *
+ * @param f 字体
+ * @param text 边界文本
+ * @return true = 至少一个码点画得出来
  */
-float bracketAdvancePt(FontInstance* f) {
-    if (!f) return 0.0f;
-    hb_font_t* hbf = f->hb();
-    if (!hbf) return 0.0f;
-    hb_codepoint_t g = 0;
-    if (!hb_font_get_nominal_glyph(hbf, static_cast<hb_codepoint_t>('['), &g) || !g) return 0.0f;
-    const float pt = static_cast<float>(hb_font_get_glyph_h_advance(hbf, g)) / kFontScalePerPt;
-    return pt > 0.0f ? pt : 0.0f;
+bool boundaryDrawable(FontInstance* f, const std::string& text) {
+    return f != nullptr && hintAdvancePt(f, text) > 0.0f;
 }
 
 /**
@@ -99,7 +100,7 @@ constexpr float kMinLineFactor = 0.1f;
  * 控件边界那一侧的括号该用哪个字体。
  *
  * 开口取边界所在的那个字（内容首字），闭口取前一个字（内容末字）：括号属于内容，
- * 换字体时它跟着变。字体没有方括号字形时退回块主字体。
+ * 换字体时它跟着变。字体画不出这串边界文本时退回块主字体。
  *
  * @param o 行内对象（控件边界）
  * @param fruns 格式 run 表
@@ -118,7 +119,7 @@ FontInstance* bracketFontFor(const InlineObject& o, const std::vector<FormatRun>
     const FormatRun* r = runCovering(fruns, probe);
     if (r == nullptr) return primary;
     FontInstance* f = lib.instance(r->font_index, r->size_pt, r->weight);
-    if (f == nullptr || !(bracketAdvancePt(f) > 0.0f)) return primary;
+    if (!boundaryDrawable(f, o.boundary)) return primary;
     return f;
 }
 
@@ -233,21 +234,25 @@ const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, 
                                       float max_hint_pt) {
     if (objects.empty()) return shaped;
     const BlockShaping& src = *shaped;
-    // 槽宽 = 括号字形 advance 加间隙。间隙必须计入排版，否则字与括号会挤在一起。
-    // 字体按边界那一侧的 run 现取：同一段里换了字体，两侧括号的宽度可以不同。
+    // 槽宽 = 边界文本各码点的 advance 之和，再加间隙。间隙必须计入排版，否则字与边界
+    //   会挤在一起。字体按边界那一侧的 run 现取：同一段里换了字体，两侧的宽度可以不同。
+    //   文本是空串时宽度为 0、也不留间隙 —— 不画的记号不该在流里撑出一段空白。
     auto slotOf = [&](const InlineObject& o) {
         FontInstance* f = bracketFontFor(o, fruns, lib, n_cp, src.primary);
-        const float bw = bracketAdvancePt(f);
+        const float bw = hintAdvancePt(f, o.boundary);
         return bw > 0.0f ? bw + kControlBracketSlotGapPt : 0.0f;
     };
-    // 一个都插不进去就原样返回。原子不走这一条：它的宽度是自己给的。有提示文字的也留下：
-    // 括号画不出时那句话仍要占位，否则空控件变成零宽，点击与光标都没地方落。
+    // 一个都插不进去就原样返回。原子不走这一条：它的宽度是自己给的。
+    //
+    //   边界一律要留下，哪怕宽度为 0：流里它占一位，几何上就必须有一个簇与那一位对应。
+    //   少一个簇的表现是"光标能停在这位、行盒上却找不到它"—— 命中测试把点击算到邻座，
+    //   而选区与控件矩形各自又按别的口径补一遍。零宽的簇照样能被停靠，只是画不出东西。
     bool has_atom = false;
     bool has_slot = false;
     for (const InlineObject& o : objects) {
         if (o.kind == InlineObjectKind::Atom) {
             has_atom = true;
-        } else if (slotOf(o) > 0.0f || !o.hint.empty()) {
+        } else {
             has_slot = true;
         }
     }

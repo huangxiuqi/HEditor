@@ -735,6 +735,15 @@ export interface ControlInsertOptions {
   placeholder?: string;
 
   /**
+   * 开边界 / 闭边界画什么（默认 "[" / "]"）。
+   *
+   * 空串合法：不画，但仍占一位 —— 边界是占位不是内容，位置数不随文本长度变。
+   * 多字符也是一位：视觉宽度是各字之和，光标一次跨过整个边界。含换行会被拒绝。
+   */
+  boundaryOpen?: string;
+  boundaryClose?: string;
+
+  /**
    * 业务只读：填表的人只能看（插入之后仍然可以改回来）。
    */
   readonly?: boolean;
@@ -805,6 +814,14 @@ export interface ControlUpdateOptions {
    * 提示文字：内容为空时画在控件里的那句话（不进内容、不进值）。
    */
   placeholder?: string;
+
+  /**
+   * 开边界 / 闭边界画什么（默认 "[" / "]"）。空串 = 不画，但仍占一位。
+   *
+   * 与 placeholder 同一档：纯外观，改它不动值、不动结构，只是换画面上那两串记号。
+   */
+  boundaryOpen?: string;
+  boundaryClose?: string;
 
   /**
    * 选项表（选择类与下拉）。

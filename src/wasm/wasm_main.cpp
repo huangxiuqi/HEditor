@@ -868,6 +868,10 @@ ControlPatch controlPatchFrom(val o) {
     }
     if (!o["group"].isUndefined()) p.group = o["group"].as<std::string>();
     if (!o["ph"].isUndefined()) p.placeholder = o["ph"].as<std::string>();
+    // 边界文本：每侧恒一位，改它只换画面上那串记号。空串是合法值（不画），所以这里
+    //   判的是"给没给"而不是"空不空"。
+    if (!o["bo"].isUndefined()) p.boundary_open = o["bo"].as<std::string>();
+    if (!o["bc"].isUndefined()) p.boundary_close = o["bc"].as<std::string>();
     if (!o["free"].isUndefined()) p.free_input = o["free"].as<bool>();
     if (!o["format"].isUndefined()) p.format = o["format"].as<std::string>();
     if (!o["units"].isUndefined()) p.units = static_cast<uint16_t>(o["units"].as<int>());
@@ -1334,7 +1338,12 @@ std::string controlsJson() {
           << jsonEscape(v != nullptr ? v->group : std::string()) << "\",\"text\":\""
           << jsonEscape(v != nullptr ? v->content : std::string())
           // 提示文字：属性面板要回填它，判据要读"空控件上画的是哪一句"。
-          << "\",\"ph\":\"" << jsonEscape(v != nullptr ? v->placeholder : std::string())
+          << "\",\"ph\":\""
+          << jsonEscape(v != nullptr ? v->placeholder : std::string())
+          // 边界文本：宽度随它变，判据只能按它算期望值（像素差值说不出该多宽）。
+          //   空串是有意义的值（不画），所以不给默认值代替。
+          << "\",\"bo\":\"" << jsonEscape(v != nullptr ? v->boundary_open : std::string())
+          << "\",\"bc\":\"" << jsonEscape(v != nullptr ? v->boundary_close : std::string())
           << "\",\"ro\":" << (c.read_only ? "true" : "false") << ",\"req\":"
           << ((v != nullptr && v->required) ? "true" : "false")
           // 日期的格式与可选单位、选择类的记号色：属性面板要按现状回填，缺了就只能显示默认值

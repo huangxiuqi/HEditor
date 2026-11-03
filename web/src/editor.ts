@@ -167,6 +167,9 @@ function controlOptsFrom(o: ControlInsertOptions | ControlUpdateOptions): Record
   if (o.label !== undefined) opts.label = String(o.label);
   // 提示文字与 label 是两件事：label 进内容（文本类），提示只在内容为空时出现。
   if (o.placeholder !== undefined) opts.ph = String(o.placeholder);
+  // 边界文本：空串有意义（不画、但仍占一位），所以判"给没给"而不是"空不空"。
+  if (o.boundaryOpen !== undefined) opts.bo = String(o.boundaryOpen);
+  if (o.boundaryClose !== undefined) opts.bc = String(o.boundaryClose);
   // 选项表：值与标签分开送，值进数据、标签进纸面。
   if (o.options !== undefined) opts.options = o.options.map((x) => ({ v: x.value, l: x.label }));
   if (o.group !== undefined) opts.group = String(o.group);

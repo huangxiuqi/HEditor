@@ -433,7 +433,8 @@ bool EditCommand::eraseInsideCaretControl(FlowPos from, FlowPos to) const {
     const std::optional<FlowSpan> span =
         controlSpanOf(flowIndex(), controlNodeIds()[static_cast<size_t>(hit->control)]);
     if (!span.has_value()) return false;
-    // 内容槽是 (lo, hi)：两枚括号各占一格，删除区间只要碰到它们就已经越界。
+    // 内容槽是 (lo, hi)：每侧边界恒占一格（画什么由属性定，不按文本长度算），
+    //   删除区间只要碰到它们就已经越界。
     return from > span->lo && to < span->hi;
 }
 

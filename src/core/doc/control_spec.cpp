@@ -8,6 +8,25 @@
 
 namespace heditor {
 
+namespace {
+
+/**
+ * 把一串字节混进摘要，末尾补一个值域外的哨兵。
+ *
+ * 哨兵负责分隔：只混字节的话 ("a","b") 与 ("ab",) 折成同一个摘要，而它们是两个不同的
+ * 配置。值按"喂进去的字节"混、不按结构，也是同一条 —— 摘要只需要"不同就不同"。
+ *
+ * @param h 当前摘要
+ * @param s 要混进去的串
+ * @return 混完的摘要
+ */
+uint64_t mixBytes(uint64_t h, const std::string& s) {
+    for (const char ch : s) h = fnvMix(h, static_cast<uint64_t>(static_cast<unsigned char>(ch)));
+    return fnvMix(h, 0xFFFFull);
+}
+
+}  // namespace
+
 const char* valueShapeName(ValueShape shape) {
     switch (shape) {
         case ValueShape::Text:
@@ -371,6 +390,10 @@ uint64_t controlAppearanceDigest(const Appearance& a) {
         mixLen(b.width);
         mixColor(b.color);
     };
+    // 边界文本必须进摘要：把左方括号换成宽度相同的另一枚记号，几何一个都不动，行指纹
+    //   只看几何就会判成这一行还是新鲜的，画面上仍是旧的那一枚。与提示文字同一条理由。
+    h = mixBytes(h, a.boundaryOpen);
+    h = mixBytes(h, a.boundaryClose);
     mixLen(a.width);
     h = fnvMix(h, static_cast<uint64_t>(a.overflow));
     h = fnvMix(h, static_cast<uint64_t>(a.underline));
@@ -388,16 +411,10 @@ uint64_t controlAppearanceDigest(const Appearance& a) {
 
 uint64_t controlPaintDigest(const ControlSpec& spec) {
     uint64_t h = controlAppearanceDigest(spec.appearance);
-    // 值按"喂进去的字节"混，不按结构：flag / text / items 三个字段的分隔由 0xFFFF
-    //   这种值域外的哨兵负责，免得 ("a","b") 与 ("ab",) 折成同一个摘要。
-    const auto mixText = [&h](const std::string& s) {
-        for (const char ch : s)
-            h = fnvMix(h, static_cast<uint64_t>(static_cast<unsigned char>(ch)));
-        h = fnvMix(h, 0xFFFFull);
-    };
+    // 值按"喂进去的字节"混，不按结构；分隔由 mixBytes 的哨兵负责（见那里的注释）。
     h = fnvMix(h, spec.value.flag ? 1ull : 0ull);
-    mixText(spec.value.text);
-    for (const std::string& item : spec.value.items) mixText(item);
+    h = mixBytes(h, spec.value.text);
+    for (const std::string& item : spec.value.items) h = mixBytes(h, item);
     return h;
 }
 
@@ -516,6 +533,10 @@ bool controlOptionSpans(const ControlSpec& spec, std::vector<std::pair<int, int>
     return true;
 }
 
+bool controlBoundaryTextValid(const std::string& text) {
+    return text.find_first_of("\r\n") == std::string::npos;
+}
+
 bool applyControlPatch(ControlSpec* spec, const ControlPatch& patch, std::string* error) {
     if (error != nullptr) error->clear();
     if (spec == nullptr) return false;
@@ -531,6 +552,20 @@ bool applyControlPatch(ControlSpec* spec, const ControlPatch& patch, std::string
     if (patch.key.has_value()) spec->key = *patch.key;
     // 提示文字是纯外观，四类控件都收：它在值非空时不出现，所以不改变任何语义。
     if (patch.placeholder.has_value()) spec->appearance.placeholder = *patch.placeholder;
+    // 边界文本也收：每侧恒一位，改它只改画面上那串记号。换行整份拒绝 —— 边界容不下
+    //   第二行，而半份生效会让调用方以为配置上了。
+    if (patch.boundary_open.has_value()) {
+        if (!controlBoundaryTextValid(*patch.boundary_open)) {
+            return reject("改定义：边界文本不能含换行");
+        }
+        spec->appearance.boundaryOpen = *patch.boundary_open;
+    }
+    if (patch.boundary_close.has_value()) {
+        if (!controlBoundaryTextValid(*patch.boundary_close)) {
+            return reject("改定义：边界文本不能含换行");
+        }
+        spec->appearance.boundaryClose = *patch.boundary_close;
+    }
 
     // 特有层是变体：每一项只能落到收它的那一层。落到别处就是调用方把字段送错了控件，
     //   说出来比默默无视强 —— 后者会让调用方以为配置生效了。

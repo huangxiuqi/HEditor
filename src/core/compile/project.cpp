@@ -440,10 +440,17 @@ private:
             //   所以先记下自己在对象表里的位置，回来再补。
             const size_t start_slot = objects_.size();
             const int cp_lo = cpCount();
-            emitObject(
-                InlineObject{static_cast<uint32_t>(cpCount()), InlineObjectKind::ControlStart,
-                             owner, spec.readonly, 0.0f, 0.0f, InlineAtom::None, look},
-                n);
+            // 边界文本随对象走：成形按它量槽宽、绘制按它出字形，两处读的是同一串。
+            //   在编译层填是因为只有这里能同时看到记录与对象表；成形拿不到记录（它只认
+            //   对象表，回查文档就把排版变成了带副作用的遍历）。
+            InlineObject open_obj;
+            open_obj.cp = static_cast<uint32_t>(cpCount());
+            open_obj.kind = InlineObjectKind::ControlStart;
+            open_obj.owner = owner;
+            open_obj.read_only = spec.readonly;
+            open_obj.content_hash = look;
+            open_obj.boundary = spec.appearance.boundaryOpen;
+            emitObject(open_obj, n);
             ++flow_;  // 进控件：这一位就是上面那枚起始边界
             for (const Ref& c : n->children) walk(c);
             // 提示是哪一句由控件类型定（下拉 / 日期有内置的，文本 / 数值只认 placeholder）。
@@ -456,9 +463,14 @@ private:
             out_.controls[slot].end_block = block_index_;
             out_.controls[slot].end_cp = cpCount();
             noteFirst(n->id);
-            emitObject(InlineObject{static_cast<uint32_t>(cpCount()), InlineObjectKind::ControlEnd,
-                                    owner, spec.readonly, 0.0f, 0.0f, InlineAtom::None, look},
-                       n);
+            InlineObject close_obj;
+            close_obj.cp = static_cast<uint32_t>(cpCount());
+            close_obj.kind = InlineObjectKind::ControlEnd;
+            close_obj.owner = owner;
+            close_obj.read_only = spec.readonly;
+            close_obj.content_hash = look;
+            close_obj.boundary = spec.appearance.boundaryClose;
+            emitObject(close_obj, n);
             ++flow_;  // 出控件：结束边界
             return;
         }

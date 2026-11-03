@@ -55,6 +55,8 @@ std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
         v.readonly = spec->readonly;
         v.required = spec->required;
         v.placeholder = spec->appearance.placeholder;
+        v.boundary_open = spec->appearance.boundaryOpen;
+        v.boundary_close = spec->appearance.boundaryClose;
         if (const ChoiceDetail* c = choiceOf(*spec)) {
             v.options = c->options;
             v.multi = c->multi;

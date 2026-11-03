@@ -1414,6 +1414,19 @@ public:
         std::string placeholder;
 
         /**
+         * 开边界与闭边界的显示文本（默认 "[" / "]"；空串 = 不画，但仍占一位）。
+         *
+         * 读数是给宿主回填属性面板、给判据断言"画的是这一串"用的。没有它，改了边界
+         * 只能靠肉眼确认 —— 而宽度又与文本相关，像素断言说不出该多宽。
+         */
+        std::string boundary_open;
+
+        /**
+         * 闭边界的显示文本，口径同 boundary_open。
+         */
+        std::string boundary_close;
+
+        /**
          * 内容不可编辑。
          */
         bool readonly = false;

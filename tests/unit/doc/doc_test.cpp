@@ -365,6 +365,22 @@ std::vector<std::pair<const char*, ControlSpec>> controlVariants() {
     }
     {
         ControlSpec s = controlBase();
+        s.appearance.boundaryOpen = "[[";
+        add("appearance.boundaryOpen", s);
+    }
+    {
+        ControlSpec s = controlBase();
+        s.appearance.boundaryClose = "]]";
+        add("appearance.boundaryClose", s);
+    }
+    {
+        // 空串是"不画"，与默认的 "[" 不同 —— 落盘必须把它写出来，省略会被读回默认。
+        ControlSpec s = controlBase();
+        s.appearance.boundaryOpen = "";
+        add("appearance.boundaryOpen.empty", s);
+    }
+    {
+        ControlSpec s = controlBase();
         s.appearance.styleRef = "s1";
         add("appearance.styleRef", s);
     }
@@ -993,6 +1009,86 @@ int main() {
                 doc::project(rh.doc, sheet, doc::ViewParams{FlowVisibility::Display});
             expectTrue(pd.blocks.size() == 3 && pd.controls.empty(),
                        "呈现态：隐藏控件之后两段，控件表为空");
+        }
+    });
+
+    testutil::runCase("[8b] 控件边界：每侧恒占一位，文本可配", [&] {
+        {
+            // 占位数与文本长度无关：控件在流里恒是"内容 + 两侧各一位"。内容区间、空控件
+            //   判定、删除越界三处都按这个前提算 —— 位数一浮动就要各自加一份长度，
+            //   而每一处都是一个可能只改一半的地方。
+            auto spanWidth = [](const ControlSpec& spec) {
+                NodeId cc = kInvalidNodeId;
+                const doc::EditResult r = testedit::insertControlAt(
+                    doc::makeTextDoc({U"x"}), FlowVisibility::Design, 1, spec, U"ab", &cc);
+                const doc::FlowIndex idx(r.doc, FlowVisibility::Design);
+                int f = 0;
+                int e = 0;
+                if (!r.ok || !idx.intervalOf(cc, &f, &e)) return -1;
+                return e - f;
+            };
+            expectTrue(spanWidth(ControlSpec{}) == 4, "默认边界：两位内容 + 两侧各一位");
+            ControlSpec wide;
+            wide.appearance.boundaryOpen = "[[[[";
+            wide.appearance.boundaryClose = "]]]]";
+            expectTrue(spanWidth(wide) == 4, "★ 四字符边界仍占四位（文本长度不改占位数）");
+            ControlSpec none;
+            none.appearance.boundaryOpen = "";
+            none.appearance.boundaryClose = "";
+            expectTrue(spanWidth(none) == 4, "★ 空边界仍占四位（不画不等于不占位）");
+        }
+        {
+            // 改边界是纯外观：收下多字符，拒掉换行（行内占位容不下第二行）。
+            ControlSpec spec = controlBase();
+            const std::string before = spec.appearance.boundaryOpen;
+            ControlPatch bad;
+            bad.boundary_open = std::string("[\n");
+            std::string err;
+            expectTrue(!applyControlPatch(&spec, bad, &err) && !err.empty(),
+                       "反向：边界含换行被拒，且给出原因");
+            expectTrue(spec.appearance.boundaryOpen == before, "被拒之后记录一个字节都不动");
+            ControlPatch ok;
+            ok.boundary_open = "[[";
+            ok.boundary_close = "]]";
+            expectTrue(applyControlPatch(&spec, ok, nullptr) &&
+                           spec.appearance.boundaryOpen == "[[" &&
+                           spec.appearance.boundaryClose == "]]",
+                       "多字符边界收下");
+
+            // 摘要必须随文本变：宽度相同的两枚记号（[ 与 （）几何一样，行指纹只能靠摘要
+            //   才判得出要重画。
+            ControlSpec a = controlBase();
+            ControlSpec b = controlBase();
+            b.appearance.boundaryOpen = "（";
+            expectTrue(
+                controlAppearanceDigest(a.appearance) != controlAppearanceDigest(b.appearance),
+                "★ 边界文本进外观摘要（等宽换字也要重画）");
+        }
+        {
+            // 落盘：空的边界要写成空串 —— 省略会被读回默认的 "["，配成"不画"就丢了。
+            NodeId cc = kInvalidNodeId;
+            ControlSpec spec = controlBase();
+            spec.appearance.boundaryOpen = "";
+            spec.appearance.boundaryClose = "]]";
+            const doc::EditResult r = testedit::insertControlAt(
+                doc::makeTextDoc({U"x"}), FlowVisibility::Design, 1, spec, U"v", &cc);
+            const auto text = doc::serialize(r.doc);
+            expectTrue(text.ok && text.text.find("\"bo\":\"\"") != std::string::npos,
+                       "★ 空边界落盘写成空串");
+            Doc rt;
+            const doc::Node* n =
+                doc::deserialize(text.text, &rt).ok ? doc::findNode(rt, cc) : nullptr;
+            expectTrue(n != nullptr && n->kind == NodeKind::ContentControl &&
+                           std::get<ControlSpec>(n->payload).appearance.boundaryClose == "]]",
+                       "边界读回来与写进去的一致");
+
+            // 反向：手改的文件里塞进换行，读端必须拒绝（写端不会产出这种值）。
+            std::string injected = text.text;
+            const size_t at = injected.find("\"bc\":\"]]\"");
+            if (at != std::string::npos) injected.replace(at, 9, "\"bc\":\"]\\n\"");
+            Doc bad_doc;
+            expectTrue(at != std::string::npos && !doc::deserialize(injected, &bad_doc).ok,
+                       "反向：文件里的边界含换行被拒绝");
         }
     });
 

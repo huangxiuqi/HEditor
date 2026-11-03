@@ -238,6 +238,23 @@ struct Appearance {
     std::string placeholder;
 
     /**
+     * 开边界与闭边界的显示文本。默认是 "[" / "]"。
+     *
+     * 空串合法：不画，但仍占一位。边界是占位不是内容，位数不能随文本长度变 ——
+     * 内容区间、空控件判定、编辑越界判据全按"每侧一位"算，位数一浮动，那些算术就要
+     * 各自加一份长度，且每一处都是一个可能只改一半的地方。
+     *
+     * 多字符边界在流里仍是一位：视觉宽度是各码点 advance 之和，光标一次跨过整个边界，
+     * 不进到它内部。换行不合法（行内占位会被切成两半，两半都没有位置可落）。
+     */
+    std::string boundaryOpen = "[";
+
+    /**
+     * 闭边界的显示文本，口径同 boundaryOpen。
+     */
+    std::string boundaryClose = "]";
+
+    /**
      * 外观样式引用。
      */
     std::string styleRef;
@@ -628,6 +645,19 @@ struct ControlPatch {
     std::optional<std::string> placeholder;
 
     /**
+     * 开边界 / 闭边界的显示文本。空串 = 不画、但仍占一位（见 Appearance::boundaryOpen）。
+     *
+     * 与 placeholder 同一档：纯外观，改它不动值、不动结构、不动校验，只是画面上那两枚
+     * 记号换了样子。换行会被拒绝（行内占位容不下第二行）。
+     */
+    std::optional<std::string> boundary_open;
+
+    /**
+     * 闭边界的显示文本，口径同 boundary_open。
+     */
+    std::optional<std::string> boundary_close;
+
+    /**
      * 期望的业务类型。给了就必须与当前一致，否则整份拒绝。
      *
      * 记录里不存它 —— 它的用处只有一个：把"想换类型"的调用显式挡住。改类型不是改属性：
@@ -635,6 +665,18 @@ struct ControlPatch {
      */
     std::optional<std::string> expect_type;
 };
+
+/**
+ * 边界文本能不能用。
+ *
+ * 只挡一条：换行。边界是行内占位，流里只占一位；含换行时那串会被拆到两行，而两半都
+ * 没有自己的位置可落 —— 画面上是断开的两截，光标只能停在整体那一位上，选区也跟着错。
+ * 空串合法：不画，但仍占位（口径见 Appearance::boundaryOpen）。
+ *
+ * @param text 边界文本
+ * @return true = 可用
+ */
+bool controlBoundaryTextValid(const std::string& text);
 
 /**
  * 把补丁合并进一份记录。

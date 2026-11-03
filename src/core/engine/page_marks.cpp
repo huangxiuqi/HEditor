@@ -493,37 +493,60 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
             if (bracket == nullptr) continue;
             // 括号跟着内容 run 的字体走：排版的槽宽按同一份字体算，绘制必须用同一个，
             //   否则字形的 advance 与槽宽对不上，括号会压字或留一条空缝。
-            hb_font_t* hbf = (bracket->font != nullptr ? bracket->font : lb.bracket_font)->hb();
             const bool open = (bracket->side == BracketSide::Open);
-            hb_codepoint_t g = 0;
-            const hb_codepoint_t want = static_cast<hb_codepoint_t>(open ? '[' : ']');
-            if (!hb_font_get_nominal_glyph(hbf, want, &g) || !g) continue;
-            const float adv = hb_font_get_glyph_h_advance(hbf, g) * units_to_px;
-            if (!(adv > 0.0f)) continue;
+            // 画的是边界属性那一串，不是固定字形。文本从记录里读（与提示文字同一条路），
+            //   排版那边按同一串量过宽度，两处读同一个来源才对得上。
+            const doc::Node* owner_node = doc::findNode((*in.doc), bracket->owner);
+            const auto* owner_spec =
+                (owner_node != nullptr) ? std::get_if<ControlSpec>(&owner_node->payload) : nullptr;
+            if (owner_spec == nullptr) continue;
+            const std::string& text =
+                open ? owner_spec->appearance.boundaryOpen : owner_spec->appearance.boundaryClose;
+            if (text.empty()) continue;  // 不画：占位簇仍在（流里有那一位）
+            hb_font_t* hbf = (bracket->font != nullptr ? bracket->font : lb.bracket_font)->hb();
+            if (hbf == nullptr) continue;
 
             const Color col = bracket->read_only ? in.cfg->control_mark_ro : in.cfg->control_mark;
 
-            // 槽 = [槽首, 槽首 + 括号advance + 间隙)（槽宽由排版给，等于簇的 advance）。
-            //   字形要贴住槽里朝向内容的那一端，间隙才落在括号与内容之间：
-            //     [ 槽：内容在右 → 字形贴槽首（间隙落在括号右边）
-            //     ] 槽：内容在左 → 字形贴槽尾（间隙落在括号左边）
+            // 槽 = [槽首, 槽首 + 边界文本的 advance 之和 + 间隙)（槽宽由排版给，等于簇的 advance）。
+            //   文本要贴住槽里朝向内容的那一端，间隙才落在边界与内容之间：
+            //     开边界槽：内容在右 → 文本贴槽首（间隙落在它右边）
+            //     闭边界槽：内容在左 → 文本贴槽尾（间隙落在它左边）
             //   间隙必须和排版用同一个常数（kControlBracketSlotGapPt）。
-            //     各算各的 = 括号盖到相邻的字上，或者槽里空一条而字已经走了。
+            //     各算各的 = 边界盖到相邻的字上，或者槽里空一条而字已经走了。
             const float along_pt =
                 lb.inline_origin_pt + c.inline_pt + (open ? 0.0f : kControlBracketSlotGapPt);
 
-            if (!lb.vertical) {
-                // 横排：字形原点的 y 就是基线，行内轴是 x。
-                target.drawGlyph(hbf, g, along_pt * density, lb.bracket_axis_pt * density + dy_px,
-                                 units_to_px, col, 0.0f);
-            } else {
-                // 竖排：括号跟着转 90°（顺时针）。字形轮廓本身是横排形态，
-                //   [ 转过来开口朝下 —— 正好是"内容继续往下排"的意思。
-                //   不转的话括号会横躺在列里，开口方向与行内轴垂直（错的）。
-                //   旋转后 advance 沿 +y，所以位置分量是 (列内横轴笔位, 行内轴)。
-                target.drawGlyph(hbf, g, lb.bracket_axis_pt * density, along_pt * density + dy_px,
-                                 units_to_px, col, 90.0f);
+            // 逐码点排：多字符边界是一串字形沿行内轴推进，不是一枚。宽度按同一套换算
+            //   （raw units / kFontScalePerPt = 磅）与排版量的一致；缺字跳过，不留空。
+            std::vector<hb_codepoint_t> ids;
+            std::vector<float> xs;
+            std::vector<float> ys;
+            float pen = 0.0f;
+            for (uint32_t cp : utf8ToCodepoints(text)) {
+                hb_codepoint_t g = 0;
+                if (!hb_font_get_nominal_glyph(hbf, cp, &g) || g == 0) continue;
+                const float adv = hb_font_get_glyph_h_advance(hbf, g) / kFontScalePerPt;
+                if (!(adv > 0.0f)) continue;
+                if (!lb.vertical) {
+                    // 横排：字形原点的 y 就是基线，行内轴是 x。
+                    xs.push_back((along_pt + pen) * density);
+                    ys.push_back(lb.bracket_axis_pt * density + dy_px);
+                } else {
+                    // 竖排：边界跟着转 90°（顺时针）。字形轮廓本身是横排形态，
+                    //   [ 转过来开口朝下 —— 正好是"内容继续往下排"的意思。
+                    //   不转的话边界会横躺在列里，开口方向与行内轴垂直（错的）。
+                    //   旋转后 advance 沿 +y，所以位置分量是 (列内横轴笔位, 行内轴)。
+                    xs.push_back(lb.bracket_axis_pt * density);
+                    ys.push_back((along_pt + pen) * density + dy_px);
+                }
+                ids.push_back(g);
+                pen += adv;
             }
+            if (ids.empty()) continue;
+            target.drawGlyphs(
+                GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
+                GlyphPaint{hbf, units_to_px, col, lb.vertical ? 90.0f : 0.0f});
         }
     }
 

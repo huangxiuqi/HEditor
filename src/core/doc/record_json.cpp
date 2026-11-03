@@ -172,6 +172,10 @@ ordered_json appearanceJson(const Appearance& a, StringPool* strings) {
     if (!(a.glyph == GlyphStyle{})) j["gl"] = glyphJson(a.glyph);
     if (a.align != Align::Start) j["al"] = alignName(a.align);
     if (!a.placeholder.empty()) j["ph"] = a.placeholder;
+    // 边界文本只在偏离默认时写。空串必须写出来 —— 它与默认值 "[" / "]" 不同，省略会
+    //   被读回默认，于是"配成不画边界"在落盘之后又被读回一对默认方括号。
+    if (a.boundaryOpen != "[") j["bo"] = a.boundaryOpen;
+    if (a.boundaryClose != "]") j["bc"] = a.boundaryClose;
     if (!a.styleRef.empty()) j["sr"] = strings->add(a.styleRef);
     if (!a.invalidStyleRef.empty()) j["isr"] = strings->add(a.invalidStyleRef);
     return j;
@@ -670,6 +674,14 @@ bool readAppearance(const Context& ctx, const ordered_json& j, const char* key, 
     }
     if (!readEnum(a, "al", alignFromName, &out->align)) return ctx.fail("不认识的 align 名");
     if (!readString(a, "ph", &out->placeholder)) return ctx.fail("提示文字不是字符串");
+    if (!readString(a, "bo", &out->boundaryOpen)) return ctx.fail("开边界不是字符串");
+    if (!readString(a, "bc", &out->boundaryClose)) return ctx.fail("闭边界不是字符串");
+    // 边界每侧恒占一位，含换行的那串没有地方落第二行。写端不会产出这种值，读端仍要挡：
+    //   落盘文件是可手改的，读进来一个"占一位却画两行"的边界，后面每一层都只能猜。
+    if (!controlBoundaryTextValid(out->boundaryOpen) ||
+        !controlBoundaryTextValid(out->boundaryClose)) {
+        return ctx.fail("边界文本不能含换行");
+    }
     int index = 0;
     if (a.contains("sr")) {
         if (!readInt(a, "sr", &index)) return ctx.fail("外观样式引用不是下标");
