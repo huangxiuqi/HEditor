@@ -337,8 +337,8 @@ std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& bloc
         bool has_start = false;
         bool has_end = false;
     };
-    std::unordered_map<int, Pair> acc;
-    std::vector<int> order;
+    std::unordered_map<NodeId, Pair> acc;
+    std::vector<NodeId> order;
     for (size_t i = 0; i < blocks.size(); ++i) {
         // 块内边界序号自己数：这一侧是独立口径，不借光标解析器的换算。
         //   排在这一枚之前的对象各占一格，所以它自己的位置 = 块起点 + 码点 + 前面几枚。
@@ -365,7 +365,7 @@ std::vector<ControlRange> pairedControlRanges(const std::vector<BlockSpec>& bloc
         }
     }
     std::vector<ControlRange> out;
-    for (int owner : order) {
+    for (NodeId owner : order) {
         const Pair& p = acc[owner];
         if (!p.has_start || !p.has_end) continue;
         out.push_back(ControlRange{p.start, p.end});

@@ -611,7 +611,9 @@ bool CaretResolver::cellCoversPara(int para) const {
  */
 const LineBox* CaretResolver::findLineFor(FlowPos pos, int aff) const {
     const int at_block = blockForFlow(pos);
-    const int at_cp = cpInBlock(at_block, relForFlow(pos));
+    // 地址是 (段, 码点偏移)，恒非负；行盒的码点区间是 uint32_t。入口处落到行盒那一侧，
+    // 下面的比较就只有一个类型，不会让隐式转换把越界的偏移比成一个大数。
+    const uint32_t at_cp = static_cast<uint32_t>(cpInBlock(at_block, relForFlow(pos)));
     const LineBox* best = nullptr;
     const LineBox* first_hit = nullptr;
     const LineBox* last_hit = nullptr;

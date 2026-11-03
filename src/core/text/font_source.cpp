@@ -85,42 +85,39 @@ const SfntTable* SfntDirectory::find(uint32_t tag) const {
     return nullptr;
 }
 
-FontStorage::~FontStorage() {
-    if (file_ != nullptr) std::fclose(file_);
-}
-
 bool FontStorage::open(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    if (f == nullptr) return false;
-    if (std::fseek(f, 0, SEEK_END) != 0) {
-        std::fclose(f);
-        return false;
-    }
-    const long end = std::ftell(f);
+    file_.open(path, std::ios::binary);
+    if (!file_.is_open()) return false;
+    file_.seekg(0, std::ios::end);
+    const std::streamoff end = file_.tellg();
     if (end <= 0) {
-        std::fclose(f);
+        file_.close();
         return false;
     }
-    if (std::fseek(f, 0, SEEK_SET) != 0) {
-        std::fclose(f);
+    file_.seekg(0, std::ios::beg);
+    if (!file_) {
+        file_.close();
         return false;
     }
-    file_ = f;
     size_ = static_cast<uint64_t>(end);
     return true;
 }
 
 FontRead FontStorage::readAt(uint64_t off, void* dst, size_t len, size_t* got) const {
     if (got != nullptr) *got = 0;
-    if (file_ == nullptr || dst == nullptr) return FontRead::Error;
+    if (!file_.is_open() || dst == nullptr) return FontRead::Error;
     if (len == 0) return FontRead::Ok;
     if (off >= size_) return FontRead::Eof;  // 起点已在文件尾：零字节可读，不是错误
     // 先把请求夹到可读范围里。夹过之后还短读，就只能是文件被截断或 I/O 出错 ——
-    //   这就是"文件尾触发的 fread 读不满"不会被当成失败的原因。
+    //   这就是"文件尾触发的 read 读不满"不会被当成失败的原因。
     const bool clamped = len > size_ - off;
     const size_t want = clamped ? static_cast<size_t>(size_ - off) : len;
-    if (std::fseek(file_, static_cast<long>(off), SEEK_SET) != 0) return FontRead::Error;
-    const size_t n = std::fread(dst, 1, want, file_);
+    // 上一次读到文件尾留下的 eofbit 会让下一次 seekg 直接失败，读之前先清干净。
+    file_.clear();
+    file_.seekg(static_cast<std::streamoff>(off), std::ios::beg);
+    if (!file_) return FontRead::Error;
+    file_.read(static_cast<char*>(dst), static_cast<std::streamsize>(want));
+    const size_t n = static_cast<size_t>(file_.gcount());
     if (got != nullptr) *got = n;
     if (n != want) return FontRead::Error;
     return clamped ? FontRead::Eof : FontRead::Ok;

@@ -141,7 +141,7 @@ struct ParaFormat {
      * 固定值 / 最小值的磅值（EMU）。0 视为没设，按 auto 处理。
      * 只在 line_rule 是 exact 或 atLeast 时有意义。
      */
-    Length line_exact = Length::abs(0.0);
+    Length line_exact = Length::abs(0);
 
     /**
      * 段前距。绝对长度（EMU），默认 0 磅。

@@ -1,16 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
 project(HEditor LANGUAGES CXX C)
 
-# ─────────────────────────────────────────────────────────────
-#  一套源码，两个 target：native / wasm32
+# 一套源码，两个 target：native / wasm32
 #
-#  这不是"先写原生再移植"，而是从第一天就同时编。
-#  凡是只在原生编得过的东西，会立刻在 wasm target 上暴露出来。
-# ─────────────────────────────────────────────────────────────
+#   两套从第一天就同时编：只在原生编得过的东西会立刻在 wasm target 上暴露出来。
 
 # 头文件依赖由 CMake 自己扫 #include，不用 MSVC 的 /showIncludes。
 #   那条路的提示文字随 VS 安装语言变化（中文版是「注意: 包含文件:」），CMake 只认英文前缀，
 #   对不上时 ninja 拿到 0 条头依赖：改头文件不重编，判据读到的是旧目标，绿得毫无意义。
+#   同一处失守的另一种形态是 OBJECT_DEPENDS（把 target 目录下的头全挂到每个源文件上）：
+#   它无条件重编，改一个 core 头就要重编 37 个 TU、约 380 秒，而按真实依赖只需要 9 个；
+#   它还会把依赖扫描的故障整个盖住，通道断了它照样全绿。排查手法见 .workbuddy/memory/ENV.md。
 set(CMAKE_DEPENDS_USE_COMPILER OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -41,13 +41,12 @@ endif()
 set(HEDITOR_ASSET_DIR ${HEDITOR_ROOT}/assets)
 
 # 构建时间戳：编进 wasm/native 里，验证台把它显示出来。
-#   "改了没生效"要先能回答"页面到底跑的哪一版"。这里取的是**配置时刻**
+#   "改了没生效"要先能回答"页面到底跑的哪一版"。这里取的是配置时刻
 #   （每次 cmake --preset 都是新的；CI 里可用环境变量 HEDITOR_BUILD_STAMP 覆盖成 commit 号）。
-#   取配置时刻而不是构建时刻，是为了让"没改源码的构建"停在第 0 步 ——
-#   否则每跑一次 cmake --build 都要重编那几个引用它的 TU 并重新链接。
-#   ★ 代价：产物文件的 mtime（构建时刻）与它**不可比**，所以别拿两者相减判"旧副本"
-#   （差值等于"构建比配置晚了多久"）。页面用 heditor_wasm 的 POST_BUILD 写出的
-#   heditor.buildstamp 当旁证 —— 它与编进 wasm 的那个值同源。
+#   取配置时刻而不是构建时刻：没改源码的构建因此停在无事可做，不必重编引用它的那几个 TU。
+#   代价是产物文件的 mtime（构建时刻）与它不可比，别拿两者相减判"旧副本"——
+#   差值等于"构建比配置晚了多久"。页面用 heditor_wasm 的 POST_BUILD 写出的
+#   heditor.buildstamp 当旁证，它与编进 wasm 的那个值同源。
 if(DEFINED ENV{HEDITOR_BUILD_STAMP})
   set(HEDITOR_BUILD_STAMP "$ENV{HEDITOR_BUILD_STAMP}")
 else()
@@ -63,17 +62,14 @@ endif()
 
 option(HEDITOR_BUILD_TESTS "构建断言型单测" ON)
 
-# ─────────────────────────────────────────────────────────────
-#  Skia 光栅后端（唯一）
+# Skia 光栅后端（唯一）
 #
-#  core/render 只有一个实现 bitmap_skia.cpp：铺面积与字形都经 SkCanvas / SkFont
-#  （见 bitmap.h 顶部）。不再保留自写扫描线光栅器 —— 两套后端对同一条排版结果
-#  不可能逐像素一致，跨后端比较没有判据意义；合成一套之后 native 单测跑的就是
-#  线上那条光栅路径。
+#   core/render 只有一个实现 bitmap_skia.cpp：铺面积与字形都经 SkCanvas / SkFont
+#   （见 bitmap.h 顶部）。两套后端对同一条排版结果不可能逐像素一致，跨后端比较没有
+#   判据意义，所以只保留一套 —— native 单测跑的就是线上那条光栅路径。
 #
-#  静态库两份：wasm 由 scripts/build_skia_wasm.ps1 产出，x64 由
-#  scripts/build_skia_native.ps1 产出（gn + ninja + MSVC，见依赖文档）。
-# ─────────────────────────────────────────────────────────────
+#   静态库两份：wasm 由 scripts/build_skia_wasm.ps1 产出，x64 由
+#   scripts/build_skia_native.ps1 产出（gn + ninja + MSVC，见依赖文档）。
 set(HEDITOR_SKIA_ROOT "${HEDITOR_ROOT}/.toolchain/skia/src/skia-main" CACHE PATH "Skia 源码树")
 if(EMSCRIPTEN)
   set(HEDITOR_SKIA_LIB_DEFAULT "${HEDITOR_SKIA_ROOT}/out/wasm/libskia.wasm.a")
@@ -102,18 +98,22 @@ endif()
 
 set(HEDITOR_RENDER_SRC src/core/render/bitmap_skia.cpp)
 
-# ── 编译选项：一律按 target 下发，绝不 add_compile_options / add_compile_definitions 全局 ──
-#    （全局下发会污染 add_subdirectory 进来的第三方子工程）
+# 编译选项：一律按 target 下发，绝不 add_compile_options / add_compile_definitions 全局
+#   （全局下发会污染 add_subdirectory 进来的第三方子工程）
 function(heditor_target_flags tgt)
   if(MSVC)
     # /utf-8 是必需的：源码里有中文注释与 UTF-8 字符串字面量
     target_compile_options(${tgt} PRIVATE /utf-8 /W3 /permissive- /Zc:__cplusplus)
   elseif(EMSCRIPTEN)
-    target_compile_options(${tgt} PRIVATE -Wall -Wextra -fno-exceptions)
+    # missing-field-initializers 对聚合一律关掉：本仓库的聚合（EditCheck / ReflowState /
+    #   InlineObject 之类）靠默认成员初始化器表达"没写的那几项就是默认值"，漏写的成员
+    #   由 NSDMI 或值初始化补齐，不存在未定值。这条警告在 C++ 里指不出任何正确性问题，
+    #   MSVC 的 /W3 也没有对应项 —— 留着只会把真正的警告埋掉。
+    target_compile_options(${tgt} PRIVATE -Wall -Wextra -Wno-missing-field-initializers
+                                          -fno-exceptions)
     if(HEDITOR_WASM_DEBUG)
       # 调试档要"编译期"就带完整调试信息：source map 靠 DWARF 的行号表生成。
-      #   实测 -g2 不够 —— 编译命令里确实带了 -g2（41/42 个 TU），但映射表里 318 个
-      #   源文件仍是 emsdk 自带的那些，本工程一个 .cpp 都不在。换成 -g 才拿得到。
+      #   -g2 不够：映射表里只剩 emsdk 自带的源文件，本工程的 .cpp 一个都不在。用 -g。
       target_compile_options(${tgt} PRIVATE -g)
     endif()
   else()
@@ -121,25 +121,14 @@ function(heditor_target_flags tgt)
   endif()
 endfunction()
 
-# ─────────────────────────────────────────────────────────────
-#  头文件依赖：走 Ninja 的 /showIncludes 通道（CMake + Ninja + MSVC 的标准路径）
-#
-#  ★ 不要在这里挂 OBJECT_DEPENDS（把 target 目录下的头全挂到每个源文件上）：
-#    它无条件重编 —— 改一个 core 头要重编 37 个 TU、实测 ~380 s，而按真实依赖只需要 9 个；
-#    它还会把依赖通道的故障整个盖住（通道断了它照样全绿）。2026-10-13 撤过一次，别挂回来。
-#    这条通道的前提与排查手法记在 .workbuddy/memory/ENV.md。
-# ─────────────────────────────────────────────────────────────
-
-# ─────────────────────────────────────────────────────────────
-#  HarfBuzz（用官方聚合源 src/harfbuzz.cc：一个翻译单元装下整个库）
-#  放在两个 target 之间共享，保证原生与 wasm 用的是同一份源码、同一组宏。
-# ─────────────────────────────────────────────────────────────
+# HarfBuzz（用官方聚合源 src/harfbuzz.cc：一个翻译单元装下整个库）
+#   放在两个 target 之间共享，保证原生与 wasm 用的是同一份源码、同一组宏。
 add_library(heditor_harfbuzz STATIC ${HEDITOR_HB_ROOT}/src/harfbuzz.cc)
 target_include_directories(heditor_harfbuzz SYSTEM PUBLIC ${HEDITOR_HB_ROOT}/src)
 set_target_properties(heditor_harfbuzz PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
 # HarfBuzz 的"源文件"其实是整个 src/：harfbuzz.cc 的 69 条 include 全是 .cc，
-# 再由它们包进 .hh —— 这些边由 /showIncludes 记着（换 HarfBuzz 版本、或改它自己的头，
+# 再由它们包进 .hh —— 这些边由头依赖扫描记着（换 HarfBuzz 版本、或改它自己的头，
 # 这个聚合 TU 必须重编，否则编出来的是上一份源码）。它不 include 任何 core 头。
 
 if(EMSCRIPTEN)
@@ -154,9 +143,7 @@ if(MSVC)
   target_compile_options(heditor_harfbuzz PRIVATE /utf-8 /W0 /bigobj)
 endif()
 
-# ─────────────────────────────────────────────────────────────
-#  算法核（平台无关：原生与 wasm 共用）
-# ─────────────────────────────────────────────────────────────
+# 算法核（平台无关：原生与 wasm 共用）
 add_library(heditor_core STATIC
   src/core/utils/utf8.cpp
   src/core/doc/textbuf.cpp
@@ -232,10 +219,9 @@ add_library(heditor_core STATIC
 target_include_directories(heditor_core PUBLIC ${HEDITOR_ROOT}/src)
 target_link_libraries(heditor_core PUBLIC heditor_harfbuzz)
 
-# ── JSON（模型层序列化，1.10）────────────────────────────────────
-#   nlohmann/json 3.12.0，单头文件库、MIT。被 src/core/doc/serialize.cpp 与
-#   src/core/doc/serialize.cpp 经 record_json.h 共用，所以 include 目录仍是 PRIVATE：
-#   对外交付的头（serialize.h / doc 的 serialize.h）不出现 nlohmann 的类型。
+# JSON（模型层序列化）：nlohmann/json 3.12.0，单头文件库、MIT。
+#   使用点是 record_json.h 与 serialize.cpp。include 目录仍是 PRIVATE，因为对外交付的
+#   api 头不出现 nlohmann 的类型；wasm 壳另加一份（它的载荷读写也要它）。
 #   取回方式与校验写在 scripts/deps_init.ps1 与 docs/依赖与工具链管理.md。
 set(HEDITOR_JSON_INCLUDE ${HEDITOR_ROOT}/third_party/nlohmann/single_include)
 if(NOT EXISTS "${HEDITOR_JSON_INCLUDE}/nlohmann/json.hpp")
@@ -244,22 +230,22 @@ if(NOT EXISTS "${HEDITOR_JSON_INCLUDE}/nlohmann/json.hpp")
     "跑 scripts/deps_init.ps1 取回（见 docs/依赖与工具链管理.md）。")
 endif()
 target_include_directories(heditor_core PRIVATE ${HEDITOR_JSON_INCLUDE})
-# ★ 每个 target 都要走这个函数，漏掉它只在 MSVC 上炸：源码无 BOM，
+# 每个 target 都要走这个函数，漏掉它只在 MSVC 上出问题：源码无 BOM，
 #   少了 /utf-8 就按 cp936 读，症状是"中文注释那一行报语法错"（见函数定义处的说明）。
 heditor_target_flags(heditor_core)
 
-# ── 与 Skia 静态库对齐的编译期契约（一个都不能少）────────────────
+# 与 Skia 静态库对齐的编译期契约（一个都不能少）
 #
-# ★ 宏必须与 Skia 自己编译时**逐一对齐**：这些宏参与公共头里的类型定义
-#   （对齐方式、是否编译 SIMD 路径、YUVA 打包格式的存在性……）。
-#   漏一个不会报错，只会让两边对同一个结构体有两种理解 ——
-#   症状是运行期读到脏数据或直接 trap，而且极难定位。
+#   宏必须与 Skia 自己编译时逐一对齐：这些宏参与公共头里的类型定义（对齐方式、是否编译
+#   SIMD 路径、YUVA 打包格式的存在性等）。漏一个不会报错，只会让两边对同一个结构体有
+#   两种理解，症状是运行期读到脏数据或直接 trap，而且极难定位。
 #   两份清单分别抄自 out/wasm 与 out/win-x64 的 ninja 编译命令行，不是猜的。
-# ★ 清单里**没有** SKVX_DISABLE_SIMD：wasm 那份 libskia 是用 -msimd128 编的
-#   （见 scripts/build_skia_wasm.ps1 顶部坑 ⑤），Skia 侧不再定义它。
-#   这里若凭空补上，主程序会按标量版理解 SkVx、而库里是 SIMD 版 —— 正是上面
-#   说的"同一个结构体两种理解"，属于 ODR 违规。
-# ★ native 与 wasm 的宏集合**不同**：x64 不需要 SK_FORCE_8_BYTE_ALIGNMENT，
+#
+#   清单里没有 SKVX_DISABLE_SIMD：wasm 那份 libskia 是用 -msimd128 编的
+#   （见 scripts/build_skia_wasm.ps1），Skia 侧不再定义它。这里若凭空补上，主程序会按
+#   标量版理解 SkVx、而库里是 SIMD 版，正是上面说的"同一个结构体两种理解"，属于 ODR 违规。
+#
+#   native 与 wasm 的宏集合不同：x64 不需要 SK_FORCE_8_BYTE_ALIGNMENT，
 #   但多了 DirectWrite / GDI / AVX512 那几项。照抄另一侧会引入同样的 ODR 风险。
 if(EMSCRIPTEN)
   target_compile_definitions(heditor_core PUBLIC
@@ -293,9 +279,12 @@ elseif(MSVC)
     SK_FONTMGR_FREETYPE_EMPTY_AVAILABLE
   )
 endif()
-# Skia 的公共头是按 "include/core/xxx.h" 这种**从源码根开始**的写法互相 include 的，
+# Skia 的公共头是按 "include/core/xxx.h" 这种从源码根开始的写法互相 include 的，
 # 所以根目录必须进 include path；另外各 public 子目录也加上，方便直接 include 文件名。
-target_include_directories(heditor_core PUBLIC
+# 这份路径标 SYSTEM：头里的 C4244 与有符号性告警是 Skia 自己的写法（SkRect / SkMatrix /
+#   SkTArray），不归本仓库修，也不该混在我们的告警里。MSVC 走 /external:I、clang 走
+#   -isystem，两边都只作用于第三方头，不会盖住我们自己的警告。
+target_include_directories(heditor_core SYSTEM PUBLIC
   ${HEDITOR_SKIA_ROOT}
   ${HEDITOR_SKIA_ROOT}/include/core
   ${HEDITOR_SKIA_ROOT}/include/config
@@ -307,29 +296,27 @@ target_include_directories(heditor_core PUBLIC
 # 让使用者（宿主 target）也能拿到 HEDITOR_SKIA_LIB，链接时不用重复写路径
 target_link_libraries(heditor_core INTERFACE ${HEDITOR_SKIA_LIB})
 
-# ─────────────────────────────────────────────────────────────
-#  宿主
-# ─────────────────────────────────────────────────────────────
+# 宿主
 if(EMSCRIPTEN)
 
-  # ── tsc：wasm 层类型声明的唯一来源，硬依赖 ──
+  # tsc：wasm 层类型声明的唯一来源，硬依赖。
   #
-  # 链接时带 --emit-tsd，emcc 会调 tsc 把 106 个导出（含 Embind）写成一份 .d.ts。
+  # 链接时带 --emit-tsd，emcc 会调 tsc 把导出（含 Embind）写成一份 .d.ts。
   #   emcc 自己按这个顺序找：<emscripten>/node_modules/.bin/tsc，然后 PATH；都没有就
-  #   exit_with_error。我们按同一顺序先找一遍，只为把这件事从链接期挪到 configure 期 ——
-  #   链接期报错会留下一份**没优化完**的 heditor.wasm（实测 4.66 MB vs 4.02 MB），
-  #   文件在那儿、大小也像回事，最容易被人拿去做性能账。
+  #   exit_with_error。我们按同一顺序先找一遍，只为把这件事从链接期挪到 configure 期：
+  #   链接期报错会留下一份没优化完的 heditor.wasm，文件在那儿、大小也像回事，
+  #   最容易被人拿去做性能账。
   #
   # unset(... CACHE)：find_program 默认把结果存进缓存。删掉 tsc 之后再 configure 仍然绿，
   #   直到链接才红 —— 那正是要避免的那条路。
   unset(HEDITOR_TSC CACHE)
   # 先按路径显式取：.bin 里同时有 tsc（POSIX shell 脚本）与 tsc.cmd，而 find_program
   #   在 Windows 上会把 "tsc.cmd" 这名当成"基名 tsc + 已知扩展"，命中的可能是那个
-  #   **没有扩展名**的 shell 脚本（实测：藏掉 tsc.cmd 之后它仍然报找到了 tsc）。
+  #   没有扩展名的 shell 脚本，在 Windows 上跑不起来。
   #   所以不靠 find_program 猜，直接看文件在不在。
   set(HEDITOR_TSC "")
-  # 用 CMAKE_HOST_WIN32 而不是 WIN32：后者描述的是**目标**系统，交叉编译到 Emscripten 时
-  #   它是假的（实测），于是会去取那个 POSIX shell 脚本 `tsc`，在 Windows 上跑不起来。
+  # 用 CMAKE_HOST_WIN32 而不是 WIN32：后者描述的是目标系统，交叉编译到 Emscripten 时
+  #   它是假的，于是会去取那个 POSIX shell 脚本 tsc，在 Windows 上跑不起来。
   if(CMAKE_HOST_WIN32)
     set(HEDITOR_TSC_CANDIDATES "${EMSCRIPTEN_ROOT_PATH}/node_modules/.bin/tsc.cmd")
   else()
@@ -393,30 +380,26 @@ if(EMSCRIPTEN)
     -O3
     -sMODULARIZE=1
     -sEXPORT_NAME=CreateHEditor
-    # 环境必须把 worker 列进去：只写 web 时胶水层会把 ENVIRONMENT_IS_WORKER 判成
-    #   常数 false、并整段删掉 importScripts 相关的分支（实测那版胶水里
-    #   ENVIRONMENT_IS_WORKER=false、importScripts 出现 0 次）。那样的产物在 Worker 里
-    #   仍可能实例化成功 —— 但那是走运（web 分支恰好不碰 document，且我们显式给了
-    #   locateFile 绕过默认的脚本目录推导），不是配置对了。
+    # 环境必须把 worker 列进去：只写 web 时胶水层会把 ENVIRONMENT_IS_WORKER 判成常数
+    #   false，并整段删掉 importScripts 相关的分支。那样的产物在 Worker 里仍可能实例化
+    #   成功，但只是当前 web 分支恰好不碰 document 且我们显式给了 locateFile，不是配置对了。
     -sENVIRONMENT=web,worker
     -sALLOW_MEMORY_GROWTH=1
-    # 初始内存是**起步值**，不是上限（ALLOW_MEMORY_GROWTH=1 会按需增长）。
+    # 初始内存是起步值，不是上限（ALLOW_MEMORY_GROWTH=1 会按需增长）。
     #
-    # 为什么关心它：wasm 的内存是**每实例一份**的 —— 一个页面开 N 个编辑器就有 N 份。
-    # 实测（2026-10-14）：64MB 起点时每实例恒占 64MB；16MB 起点时，灌完 16.9MB 的
-    #   中文字体是 36.3MB（期间增长两次，且 HEAPU8 视图随增长更新正常），
-    #   两个实例同时装载并渲染互不干扰，浏览器探针 256 项全绿。
-    # 调高能少几次增长，调低能让多实例更省内存。真正的大头是字体（十几 MB 的 CJK 字体，
-    #   每实例一份）—— 要压内存先做字体子集化，比调这个数更有效。
+    # wasm 的内存每实例一份：一个页面开 N 个编辑器就有 N 份。大头是字体
+    #   （十几 MB 的 CJK 字体，每实例一份），要压内存先做字体子集化，比调这个数更有效。
+    #   调高只少几次增长，调低能让多实例更省内存。
     -sINITIAL_MEMORY=16MB
     -sSTACK_SIZE=2MB
     # 字体按需读要有文件系统：宿主把字体字节写进 MEMFS，引擎按路径按需取块。
-    #   默认的 -sFILESYSTEM=0 会让 fopen 直接失败，所以这里必须放开。
+    #   默认的 -sFILESYSTEM=0 会让文件打不开（引擎与 libc++ 的流底层走同一层 stdio），
+    #   所以这里必须放开。
     -sFORCE_FILESYSTEM=1
     -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32,FS
-    # wasm 层声明的产出点。★ 必须给**绝对路径**：emcc 里是
+    # wasm 层声明的产出点。必须给绝对路径：emcc 里是
     #   os.path.join(dirname(js_target), filename)，相对路径会落到 build/wasm/web/ 下，
-    #   而 src/ 与 tsc 要找的是源码树里的 web/types/。
+    #   而 tsc 要找的是源码树里的 web/types/。
     --emit-tsd=${CMAKE_SOURCE_DIR}/web/types/wasm.gen.d.ts
   )
 
@@ -461,10 +444,9 @@ else()
   if(HEDITOR_BUILD_TESTS)
     enable_testing()
 
-    # native 只剩两份单元判据：模型层与排版层。
+    # native 只有三份单元判据：排版、文本回退、模型层。
     #
-    #   引擎级集成测试（原 tests/edit_test.cpp / feature_test.cpp）已删。它验的是
-    #   "引擎自己算得对不对"，但用户走的是 wasm → Worker → canvas 那条路：clientX 到磅、
+    #   引擎级集成判据不在这里：用户走的是 wasm → Worker → canvas 那条路，clientX 到磅、
     #   DPR 换算、贴图合成、键盘与输入法都不在 native 里。那条路上的判据只能写在
     #   web/tests/specs/，native 绿不能替它作证。
     add_executable(heditor_tests tests/unit/layout/shaping_test.cpp)
@@ -483,7 +465,7 @@ else()
     add_test(NAME text_and_fallback COMMAND heditor_text_tests)
     set_tests_properties(text_and_fallback PROPERTIES LABELS functional)
 
-    # 不可变文档层：路径复制、结构共享、内容哈希（重构方案 D1 的第一层）。
+    # 不可变文档层：路径复制、结构共享、内容哈希。
     add_executable(heditor_doc_tests tests/unit/doc/doc_test.cpp)
     target_link_libraries(heditor_doc_tests PRIVATE heditor_core)
     # 记录级 JSON 的往返判据直接调 recjson 的读写对，那个头把 nlohmann 放进了声明里。
@@ -493,7 +475,7 @@ else()
     add_test(NAME doc_layer COMMAND heditor_doc_tests)
     set_tests_properties(doc_layer PROPERTIES LABELS functional)
 
-    # 诊断探针（**不进 ctest**）：打印 EditStats / EditorEngine 的尺寸与字段偏移。
+    # 诊断探针（不进 ctest）：打印 EditStats / EditorEngine 的尺寸与字段偏移。
     # 用途与"为什么没法自动判定"写在 tests/probe_engine_size.cpp 顶部。
     add_executable(heditor_abi_probe tests/probe_engine_size.cpp)
     target_link_libraries(heditor_abi_probe PRIVATE heditor_core)

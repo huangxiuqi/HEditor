@@ -7,7 +7,8 @@
  *   给 Skia 的 FreeType 后端一条按需流（轮廓与变体 delta 用到哪块读哪块）。
  * 两条路经过同一个块缓存，命中率与落存储的次数、字节因此可以一起统计。
  * 存储层只有一种实现：一个只读文件 —— native 上是磁盘文件，wasm 上是 MEMFS，
- * 两边都用 std::FILE，调用方不必区分。
+ * 两边都用 std::ifstream（libc++ 的流底层仍是 fopen/fread，MEMFS 一样认），
+ * 调用方不必区分。
  *
  * 这个头整体是导出面：FontSource 按值持有 FontStorage / SfntDirectory / FontBlockCache，
  * 成员类型必须在定义处完整。上层（render）只用 readAt 与 FontRead，其余通过类内私有段挡住；
@@ -17,7 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -114,12 +115,11 @@ enum class FontRead {
  * 存储层：一个只读文件。
  *
  * readAt 是同步的，因为它服务的上游（FreeType 的 FT_Stream）就是同步契约。
- * 偏移用 uint64，但底层走 std::fseek —— 字体文件不会超过 long 能表示的范围。
+ * 偏移用 uint64，但底层走 seekg —— 字体文件不会超过 streamoff 能表示的范围。
  */
 class FontStorage {
 public:
 
-    ~FontStorage();
     FontStorage() = default;
     FontStorage(const FontStorage&) = delete;
     FontStorage& operator=(const FontStorage&) = delete;
@@ -153,11 +153,15 @@ public:
      * 打开成功没有。
      * @return true = 文件可读
      */
-    bool valid() const { return file_ != nullptr; }
+    bool valid() const { return file_.is_open(); }
 
 private:
 
-    std::FILE* file_ = nullptr;
+    /**
+     * 只读文件。readAt 是 const（上游的同步契约），读位置因此是逻辑常量的一部分，
+     * 不影响对象对外可见的状态。
+     */
+    mutable std::ifstream file_;
 
     /**
      * 文件大小（打开时量一次）。

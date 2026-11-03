@@ -387,7 +387,6 @@ void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_m
  * 占位簇不产生字形、只占 advance，于是断行容量、行末位置、光标与命中测试都自动把括号
  * 算进去。哪些对象在这张表里由产生端决定，排版层不认识聚焦状态。
  *
- * @param b 块
  * @param objects 行内对象表（这一块的排版输入；与块自己的 objects 可以不同，
  *        差别是"被显示名单筛掉的括号"）
  * @param n_cp 段长（码点）
@@ -398,10 +397,10 @@ void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_m
  * @param max_hint_pt 这个容器能给提示文字的宽度上限
  * @return 插好占位的整形结果；没有对象可插时原样返回 shaped
  */
-const BlockShaping* withInlineObjects(const BlockSpec& b, const std::vector<InlineObject>& objects,
-                                      uint32_t n_cp, const BlockShaping* shaped,
-                                      BlockShaping* scratch, const std::vector<FormatRun>& fruns,
-                                      FontLibrary& lib, float max_hint_pt);
+const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, uint32_t n_cp,
+                                      const BlockShaping* shaped, BlockShaping* scratch,
+                                      const std::vector<FormatRun>& fruns, FontLibrary& lib,
+                                      float max_hint_pt);
 
 /**
  * 取一个码点所在 run 的颜色。

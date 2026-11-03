@@ -37,8 +37,10 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
     // 区间是流位置，画之前先折成"哪一块的第几个码点" —— 排版只认块内下标。
     const int start_block = caret_->blockForFlow(cr.start);
     const int end_block = caret_->blockForFlow(cr.end);
-    const int start_cp = caret_->cpAtFlow(cr.start);
-    const int end_cp = caret_->cpAtFlow(cr.end);
+    // 地址是 (段, 码点偏移)，恒非负；行盒的码点区间是 uint32_t。入口处落到行盒那一侧，
+    // 后面的区间相交与逐簇扫描就只有一个类型。
+    const uint32_t start_cp = static_cast<uint32_t>(caret_->cpAtFlow(cr.start));
+    const uint32_t end_cp = static_cast<uint32_t>(caret_->cpAtFlow(cr.end));
 
     for (const LineBox& lb : layout_->lines) {
         if (lb.paragraph < start_block || lb.paragraph > end_block) continue;
@@ -46,8 +48,8 @@ std::vector<PageRect> ControlGeometry::rects(int index) const {
         // 这一行里被区间覆盖的码点范围 [lo, hi)
         uint32_t lo = lb.first_cp;
         uint32_t hi = lb.last_cp;
-        if (lb.paragraph == start_block && start_cp > lo) lo = static_cast<uint32_t>(start_cp);
-        if (lb.paragraph == end_block && end_cp < hi) hi = static_cast<uint32_t>(end_cp);
+        if (lb.paragraph == start_block && start_cp > lo) lo = start_cp;
+        if (lb.paragraph == end_block && end_cp < hi) hi = end_cp;
         // 没有码点的空控件：几何只剩提示槽那一段（见头文件）。
         if (lo >= hi) {
             for (size_t i = 0; i < lb.clusters.size(); ++i) {

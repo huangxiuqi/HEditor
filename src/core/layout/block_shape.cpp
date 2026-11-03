@@ -227,10 +227,10 @@ void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluste
     if (line_h_pt != nullptr) *line_h_pt = h;
 }
 
-const BlockShaping* withInlineObjects(const BlockSpec& b, const std::vector<InlineObject>& objects,
-                                      uint32_t n_cp, const BlockShaping* shaped,
-                                      BlockShaping* scratch, const std::vector<FormatRun>& fruns,
-                                      FontLibrary& lib, float max_hint_pt) {
+const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, uint32_t n_cp,
+                                      const BlockShaping* shaped, BlockShaping* scratch,
+                                      const std::vector<FormatRun>& fruns, FontLibrary& lib,
+                                      float max_hint_pt) {
     if (objects.empty()) return shaped;
     const BlockShaping& src = *shaped;
     // 槽宽 = 括号字形 advance 加间隙。间隙必须计入排版，否则字与括号会挤在一起。

@@ -205,7 +205,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         empty_bs.st.vertical = block.wm.isVertical();
         empty_bs.st.sideways = block.wm.isSideways();
         BlockShaping slot_bs;
-        const BlockShaping* slotted = withInlineObjects(block, objs, 0, &empty_bs, &slot_bs,
+        const BlockShaping* slotted = withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs,
                                                         std::vector<FormatRun>{}, lib, width);
 
         float box_h = 0.0f;
@@ -292,7 +292,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
     if (!shaped) return out;
 
     const uint32_t n_cp = static_cast<uint32_t>(block.cp_text.size());
-    shaped = withInlineObjects(block, objs, n_cp, shaped, &scratch, fruns, lib, width);
+    shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, width);
     const BlockShaping& bs = *shaped;
 
     std::vector<LineMetric> cluster_metric;

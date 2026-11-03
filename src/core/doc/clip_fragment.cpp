@@ -253,7 +253,8 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
         if (!ref.postscript.empty()) add("font-family:'" + ref.postscript + "'");
     }
     if (m.size.has_value() && m.size->kind == LengthKind::Abs) {
-        const double pt = emuToPt(m.size->abs_emu);
+        // 文本形式由 floatText 定，精度也就到 float；换算本身按 double 算完再落到这一档。
+        const float pt = static_cast<float>(emuToPt(m.size->abs_emu));
         add("font-size:" + recjson::floatText(pt) + "pt");
     }
     if (m.color.has_value()) {

@@ -2,36 +2,7 @@
 
 #include <algorithm>
 
-#include "core/utils/api/utf8.h"
-
 namespace heditor {
-namespace {
-
-/**
- * 码点 → UTF-8 追加到 out。非法码点（代理区/越界）写 U+FFFD，
- * 保证输出的字节流永远是合法 UTF-8 —— 这一点很重要：这个字符串会直接被
- * wasm 边界交给 JS，一个非法序列会让 JS 侧的解码整体错位。
- */
-void appendUtf8(std::string& out, uint32_t cp) {
-    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-    if (cp < 0x80) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp < 0x800) {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    } else {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-}
-
-}  // namespace
 
 namespace textbuf {
 

@@ -295,9 +295,9 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
 
     // 节点 id → 文档顺序下标。命中只要这个映射，不必把每张图的页面矩形都算出来。
     const std::vector<NodeId>& ids = imageNodeIds();
-    auto indexOf = [&ids](int node_id) {
+    const auto indexOf = [&ids](NodeId node_id) {
         for (size_t i = 0; i < ids.size(); ++i) {
-            if (static_cast<int>(ids[i]) == node_id) return static_cast<int>(i);
+            if (ids[i] == node_id) return static_cast<int>(i);
         }
         return -1;
     };

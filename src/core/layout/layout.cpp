@@ -1548,8 +1548,8 @@ ReflowState layoutDocumentRangeWithTables(
             empty_bs.st.vertical = b.wm.isVertical();
             empty_bs.st.sideways = b.wm.isSideways();
             BlockShaping slot_bs;
-            const BlockShaping* slotted = withInlineObjects(
-                b, objs, /*n_cp=*/0, &empty_bs, &slot_bs, std::vector<FormatRun>{}, lib, flow.w);
+            const BlockShaping* slotted = withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs,
+                                                            std::vector<FormatRun>{}, lib, flow.w);
 
             float box_h = 0.0f;
             for (const BlockShaping::Cluster& c : slotted->clusters) {
@@ -1664,7 +1664,7 @@ ReflowState layoutDocumentRangeWithTables(
         //   哪些对象在这张表里，由产生端决定（引擎按模式与显示开关落成对象表），
         //   排版层不认识「聚焦」：表里有就占位。默认全部控件常显，故对象表与光标无关，
         //   光标移动不引起重排。para_cluster_starts 在此之前已生成，按约定不含占位簇。
-        shaped = withInlineObjects(b, objs, n_cp, shaped, &scratch, fruns, lib, flow.w);
+        shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, flow.w);
 
         // 从这里往下全是只读：断行、放置字形都只读整形结果。
         const BlockShaping& bs = *shaped;
