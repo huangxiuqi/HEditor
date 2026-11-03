@@ -971,6 +971,20 @@
         }
       ]
     },
+    "docTree": {
+      "cxx": "docTreeJson",
+      "file": "src/core/engine/engine_diag.cpp",
+      "keys": [
+        {
+          "name": "blocks",
+          "kind": "arr"
+        },
+        {
+          "name": "tables",
+          "kind": "arr"
+        }
+      ]
+    },
     "tableGrid": {
       "cxx": "tableGridJson",
       "file": "src/core/engine/engine_table.cpp",

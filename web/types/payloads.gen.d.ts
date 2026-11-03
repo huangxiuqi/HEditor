@@ -280,6 +280,11 @@ export interface AuditCompile {
   fullMs: number;
 }
 
+export interface DocTree {
+  blocks: unknown[];
+  tables: unknown[];
+}
+
 export interface TableGrid {
   table?: number;
   page?: number;
@@ -366,6 +371,7 @@ export interface Payloads {
   auditLayout: AuditLayout;
   auditGlyphPages: AuditGlyphPages;
   auditCompile: AuditCompile;
+  docTree: DocTree;
   tableGrid: TableGrid;
   tableState: TableState;
   contextTarget: ContextTarget;

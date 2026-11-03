@@ -1,0 +1,180 @@
+// 语义定位：用例里不再写 setCaret(7) 这种数字。
+//
+// 为什么单独一份：readings.ts 那一层管"读什么"，这一层管"指的是哪一处"。合成一份之后
+//   读数与定位会互相借名字，而两者的失效方式不同 —— 读数变了是断言口径变了，定位变了
+//   是用例压根没测到它以为测的那一处。
+//
+// 两条硬规矩：
+//   一、位置只能来自引擎。块的流起点与跨度由 docTree 快照给出，测试侧不按段落长度累加 ——
+//       有控件、图片、合并的地方一加就偏，而偏了之后断言是假绿（落在别处，恰好也满足
+//       那几个数）。
+//   二、辅助只返坐标，不产生动作。合并、输入、拖选都调公开方法（H.tableOp / H.type /
+//       H.select），这样失败时责任分得清：定位错还是产品错。
+//
+// 这一份是页面内代码，靠 probe 的 read() 拼在 PRELUDE 后面执行，所以能直接用 H / D /
+//   CARET / SEL 这些前言里的名字。
+export const SCENARIO = `
+  // 整段包进一个立即执行函数：里面声明的名字（docTree、at、outline、cpLen…）不外泄，
+  //   外层只多出一个 SC。逐一注入这些名字会与用例自己的局部量撞车 —— 撞了是整条用例
+  //   被 SyntaxError 打死（Identifier 'at' has already been declared），而不是某条断言红。
+  const SC = (() => {
+  // 文档末的流位置。给一个越界值让引擎自己夹取 —— 按段落长度累加在有行内对象时会偏。
+  const docEndFlow = async () => {
+    await H.setCaret(1e9);
+    await H.flush();
+    return CARET().flow;
+  };
+
+  // 结构快照：块流 + 每张表的格。表的编号是文档序（1 基），格是逻辑网格坐标（1 基）。
+  //   合并格被它覆盖的每个网格位置同时命中，返回的是同一个格 —— 没有"空洞"这一档。
+  const docTree = async () => {
+    const raw = (await D.docTree()) || {};
+    const blocks = raw.blocks || [];
+    const tables = raw.tables || [];
+    const flowOf = (b) => (blocks[b] ? blocks[b].flow : -1);
+    const spanOf = (b) => (blocks[b] ? blocks[b].span : 0);
+
+    const wrapCell = (t, c) => {
+      const last = c.first + c.count - 1;
+      return {
+        row: c.row + 1,
+        col: c.col + 1,
+        rowSpan: c.rowSpan,
+        colSpan: c.colSpan,
+        block: c.first,
+        start: flowOf(c.first),
+        end: flowOf(last) + spanOf(last),
+        // 格内第 k 段（1 基）的坐标。段号只在这一次快照里有效：插一段之后要重新取。
+        para(k) {
+          if (k < 1 || k > c.count) {
+            throw new Error('这一格只有 ' + c.count + ' 段，没有第 ' + k + ' 段');
+          }
+          const b = c.first + k - 1;
+          return { block: b, start: flowOf(b), end: flowOf(b) + spanOf(b) };
+        },
+      };
+    };
+
+    const table = (n) => {
+      const t = tables[n - 1];
+      if (!t) throw new Error('没有第 ' + n + ' 张表（共 ' + tables.length + ' 张）');
+      return {
+        index: n,
+        rows: t.rows,
+        cols: t.cols,
+        cell(r, c) {
+          const hit = t.cells.find(
+            (x) => r - 1 >= x.row && r - 1 < x.row + x.rowSpan &&
+                   c - 1 >= x.col && c - 1 < x.col + x.colSpan);
+          if (!hit) {
+            throw new Error('第 ' + n + ' 张表没有第 ' + r + ' 行第 ' + c + ' 列（表是 ' +
+              t.rows + 'x' + t.cols + '）');
+          }
+          return wrapCell(t, hit);
+        },
+      };
+    };
+
+    return { blocks, tables, table };
+  };
+
+  // 语义定位器：at.p(0).end()、at.doc().end()、at.control('r1').end。
+  //   段号 0 基（与 H.paragraphs 同序），只给坐标。
+  const at = {
+    doc() {
+      return { start: async () => 0, end: docEndFlow };
+    },
+    p(n) {
+      const pick = async () => {
+        const d = await docTree();
+        const b = d.blocks[n];
+        if (!b) throw new Error('没有第 ' + n + ' 段（共 ' + d.blocks.length + ' 段）');
+        return b;
+      };
+      return {
+        start: async () => (await pick()).flow,
+        end: async () => {
+          const b = await pick();
+          return b.flow + b.span;
+        },
+      };
+    },
+    control(key) {
+      const pick = async () => {
+        const items = (await D.controls()).items || [];
+        const hit = items.find((x) => x.key === key);
+        if (!hit) throw new Error('没有 key 为 ' + key + ' 的控件（现有 ' +
+          items.map((x) => x.key).join(', ') + '）');
+        return hit;
+      };
+      return {
+        start: async () => (await pick()).s,
+        end: async () => (await pick()).e,
+        index: async () => (await pick()).i,
+        rect: async () => ((await pick()).rects || [])[0],
+      };
+    },
+  };
+
+  // 状态摘要：一份能读的"文档长什么样 + 光标在哪"。
+  //   一条断言盖住段数、段落文字、表格形状与合并跨度；改坏了 diff 直接指出哪一行不对。
+  //   格内段落不逐段列（那会把一张 3x5 的表摊成十几行空段），只在表格那一段里按行列画；
+  //   合并格在左上角标跨度，被它覆盖的其余位置标 ^。
+  const outline = async () => {
+    const ps = await H.paragraphs();
+    const d = await docTree();
+    // 哪些块在格子里：格自己带着块区间，遍历一遍就够，不另算。
+    const inCell = new Set();
+    d.tables.forEach((t) => {
+      t.cells.forEach((c) => {
+        for (let k = 0; k < c.count; ++k) inCell.add(c.first + k);
+      });
+    });
+    const lines = [];
+    ps.forEach((t, i) => {
+      if (!inCell.has(i)) lines.push('p' + i + ' "' + t + '"');
+    });
+    for (let ti = 1; ti <= d.tables.length; ++ti) {
+      const t = d.table(ti);
+      lines.push('table ' + ti + ' ' + t.rows + 'x' + t.cols);
+      const seen = new Set();
+      for (let r = 1; r <= t.rows; ++r) {
+        const cells = [];
+        for (let c = 1; c <= t.cols; ++c) {
+          const cell = t.cell(r, c);
+          if (seen.has(cell.block)) {
+            cells.push('^');
+            continue;
+          }
+          seen.add(cell.block);
+          cells.push(cell.rowSpan > 1 || cell.colSpan > 1
+            ? cell.rowSpan + 'x' + cell.colSpan
+            : '.');
+        }
+        lines.push('  r' + r + '  ' + cells.join(' '));
+      }
+    }
+    const flow = CARET().flow;
+    let block = 0;
+    d.blocks.forEach((b, i) => {
+      if (flow >= b.flow) block = i;
+    });
+    // 光标落在哪一格：格区间是半开 [first, first+count)，空格的 start 与 end 重合也算在里面。
+    let where = '';
+    d.tables.forEach((t, ti) => {
+      t.cells.forEach((c) => {
+        if (block < c.first || block >= c.first + c.count) return;
+        where = ' table ' + (ti + 1) + ' r' + (c.row + 1) + 'c' + (c.col + 1) +
+          ' p' + (block - c.first + 1);
+      });
+    });
+    lines.push('caret' + (where || ' p' + block) + ' @' + flow);
+    return lines.join('\\n');
+  };
+
+  // 只暴露这一个名字：用例里已有的局部量（at、d、p、e 这些单字母）随时会与逐一注入的名字
+  //   撞上，撞了就是整条用例被 SyntaxError 打死。前缀还顺带说明了它的身份：这是脚手架，
+  //   不是产品能力。
+  return { at, docTree, outline };
+  })();
+`;

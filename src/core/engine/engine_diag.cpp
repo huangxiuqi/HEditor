@@ -6,6 +6,7 @@
  */
 
 #include "core/engine/api/engine.h"
+#include "core/engine/api/payload_schema.h"
 #include "core/engine/engine_impl.h"
 
 #include "core/utils/api/hash.h"
@@ -79,6 +80,47 @@ std::string EditorEngine::describeCaret() const {
     os << "  光标矩形(页内像素): 第 " << pg << " 页 x=" << px.x << " y=" << px.y << " w=" << px.w
        << " h=" << px.h << "\n";
     return os.str();
+}
+
+/**
+ * 结构快照：块流 + 每张表的格（含跨度与它占哪几个块）。
+ *
+ * 测试用它把"第二个表格第二行第二列"翻译成流位置。位置必须由引擎给：测试侧按段落
+ *   长度累加在有控件、图片、合并的地方都会偏，而偏了之后断言是假绿 —— 它落在别处，
+ *   只是恰好也满足那几个数。
+ *
+ * 只投影排版已经算好的三份记录，不新增概念：块流给 flow / span，LayoutTable::cells
+ *   给行列与跨度，CellIndex 给的块区间由格自己带着（first_block / block_count）。
+ *   三者本来就是同一次编译的产物，这里只做一次序列化。
+ *
+ * @return {"blocks":[{flow,span}],"tables":[{rows,cols,cells:[…]}]}
+ */
+std::string EditorEngine::docTreeJson() const {
+    const std::vector<BlockEntry>& entries = impl_->stream_.entries();
+    std::ostringstream o;
+    o << "{\"blocks\":[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i != 0) o << ",";
+        o << "{\"flow\":" << entries[i].flow << ",\"span\":" << entries[i].extent.span << "}";
+    }
+    o << "],\"tables\":[";
+    for (size_t ti = 0; ti < impl_->tables_.size(); ++ti) {
+        const LayoutTable& t = impl_->tables_[ti];
+        if (ti != 0) o << ",";
+        o << "{\"rows\":" << t.rows << ",\"cols\":" << t.cols << ",\"cells\":[";
+        for (size_t ci = 0; ci < t.cells.size(); ++ci) {
+            const LayoutCell& c = t.cells[ci];
+            if (ci != 0) o << ",";
+            // 跨度按至少 1 报：0 在结构上不成立，报出来只会让读的一侧再判一次。
+            o << "{\"row\":" << c.row << ",\"col\":" << c.col
+              << ",\"rowSpan\":" << std::max(c.row_span, 1)
+              << ",\"colSpan\":" << std::max(c.col_span, 1) << ",\"first\":" << c.first_block
+              << ",\"count\":" << c.block_count << "}";
+        }
+        o << "]}";
+    }
+    o << "]}";
+    return pk::checked(pk::doc_tree::kSpec, o.str());
 }
 
 }  // namespace heditor

@@ -390,6 +390,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['auditControls',         'r', ['auditCall'],                                           'none'],
   ['auditCompile',          'r', ['auditCall'],                                           'none'],
   ['auditGlyphPages',       'r', ['auditCall'],                                           'none'],
+  ['docTree',               'r', ['auditCall'],                                           'none'],
   ['selfCheck',             'r', ['documentText', 'editStatsJson', 'pagePxHeight', 'pagePxWidth', 'pageRgba', 'rasterBackend', 'windowFirstPage', 'windowPageCount'], 'none'],
   ['markCheck',             'r', ['controlsJson', 'showBrackets'], 'none'],
 ];
@@ -1527,6 +1528,9 @@ const READ = collect('r', {
   auditTables: () => JSON.parse(mod.auditCall('auditTables', 0)),
   auditControls: () => JSON.parse(mod.auditCall('auditControls', 0)),
   auditCompile: () => JSON.parse(mod.auditCall('auditCompile', 0)),
+  // 结构快照：块流 + 每张表的格。测试拿它把"第几张表第几行第几列"换成流位置 ——
+  //   换算必须由引擎做，测试侧自己累加在有控件与合并的地方会偏。
+  docTree: () => JSON.parse(mod.auditCall('docTree', 0)),
   auditGlyphPages: () => JSON.parse(mod.auditCall('auditGlyphPages', 0)),
   bench: (a) => JSON.parse(mod.benchRelayoutPaint(a.runs || 12)),
   heap: () => mod.HEAPU8.length / 1048576,

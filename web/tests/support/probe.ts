@@ -6,6 +6,7 @@
 import { expect, test as base, type CDPSession, type Page } from '@playwright/test';
 
 import { PRELUDE } from './readings';
+import { SCENARIO } from './scenario';
 
 // 配置里可以覆盖的探针选项。
 export type ProbeOptions = {
@@ -135,7 +136,7 @@ export class ProbePage {
   }
 
   /**
-   * 同 ev，但在前面拼上读数前言（H / D / CARET / SEL / FRAME / ZOOM / TYPE / MOVE / LOAD）。
+   * 同 ev，但拼上读数前言与语义定位器（H / D / CARET / SEL / at / outline）。
    *
    * 只有需要诊断面的判据能用：页面要带 debug=1 打开，否则公开面下的 diag 是空。
    *
@@ -143,7 +144,7 @@ export class ProbePage {
    * @returns 该片段的返回值
    */
   async read<T = any>(body: string): Promise<T> {
-    return this.run<T>('(async () => {\n' + PRELUDE + '\n' + body + '\n})()');
+    return this.run<T>('(async () => {\n' + PRELUDE + '\n' + SCENARIO + '\n' + body + '\n})()');
   }
 
   private async run<T>(src: string): Promise<T> {

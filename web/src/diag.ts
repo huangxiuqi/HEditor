@@ -63,6 +63,7 @@ export function makeDiag(
     auditTables: () => link.fresh('auditTables'),
     auditControls: () => link.fresh('auditControls'),
     auditCompile: () => link.fresh('auditCompile'),
+    docTree: () => link.fresh('docTree'),
     auditGlyphPages: () => link.fresh('auditGlyphPages'),
     selfCheck: () => link.fresh('selfCheck'),
     markCheck: () => link.fresh('markCheck'),

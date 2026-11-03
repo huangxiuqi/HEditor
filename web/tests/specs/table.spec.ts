@@ -376,7 +376,7 @@ test.describe('表格：跨页切片', () => {
     const geo = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret(3);
+      await e.setCaret(await SC.at.p(0).end());
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
@@ -424,7 +424,7 @@ test.describe('表格：跨页切片', () => {
     const r = await p.read<any>(`
       const e = ${D};
       await e.setText('首段');
-      await e.setCaret(3);
+      await e.setCaret(await SC.at.p(0).end());
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
       await e.flush();
@@ -1082,5 +1082,71 @@ test.describe('表格：选区里的正文', () => {
           JSON.stringify(ys));
     check('★ 表外正文与格内各铺各的（矩形数 = 2 段正文 + 2 格）', r.rects.length === 4,
           String(r.rects.length));
+  });
+});
+
+// 按结构快照定位：用例里不再出现 setCaret(7) 这种数字。
+//   「第二个表格第二行二列的第二段」是一条路径，位置由引擎的块流给出 —— 测试侧按段落
+//   长度累加在有控件、图片、合并的地方都会偏，偏了之后断言还是绿的（落在别处）。
+//   辅助只返坐标：合并与输入都调公开方法，失败时责任分得清。
+test.describe('表格：按结构快照定位', () => {
+  test('第二个表格第二行二列的第二段：定位、写入、读回', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(await SC.at.p(0).end());
+      await H.insertTable({ rows: 1, cols: 1 });
+      await H.flush();
+      // 第二张表插在文档末：表一之后自动补的那一段
+      await H.setCaret(await SC.at.doc().end());
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+
+      const d = await SC.docTree();
+      const target = d.table(2).cell(2, 2).para(1);
+      await H.setCaret(target.start);
+      await H.flush();
+      await H.type('第一段\\n第二段');
+      await H.flush();
+
+      const d2 = await SC.docTree();
+      const cell = d2.table(2).cell(2, 2);
+      return {
+        tables: d2.tables.length,
+        rows: d2.table(2).rows,
+        cols: d2.table(2).cols,
+        twoParas: cell.para(2).start > cell.para(1).start,
+        text: await H.text(),
+        outline: await SC.outline(),
+      };`);
+    check('前提：两张表，第二张 2x2', r.tables === 2 && r.rows === 2 && r.cols === 2,
+          JSON.stringify({ tables: r.tables, rows: r.rows, cols: r.cols }));
+    check('★ 第二行二列里有两段（段号按快照递增）', r.twoParas === true, String(r.twoParas));
+    check('★ 两段文字都落在这一格', r.text.includes('第一段') && r.text.includes('第二段'),
+          r.text);
+    check('★ outline 读得出表格形状', r.outline.includes('table 2 2x2'), r.outline);
+  });
+
+  test('越界的路径当场抛：没有第二行第三列', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(await SC.at.p(0).end());
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      const d = await SC.docTree();
+      const err = (f) => { try { f(); return ''; } catch (e) { return String(e.message || e); } };
+      return {
+        badCell: err(() => d.table(1).cell(2, 3)),
+        badTable: err(() => d.table(9)),
+        badPara: err(() => d.table(1).cell(1, 1).para(2)),
+      };`);
+    check('★ 越界的列指出是哪一张表、表多大', /第 1 张表没有第 2 行第 3 列/.test(r.badCell),
+          r.badCell);
+    check('★ 不存在的表指出总共有几张', /没有第 9 张表（共 1 张）/.test(r.badTable), r.badTable);
+    check('★ 不存在的段指出这一格有几段', /只有 1 段/.test(r.badPara), r.badPara);
   });
 });

@@ -370,6 +370,14 @@ inline constexpr KeySpec kKeys[] = {
 inline constexpr PayloadSpec kSpec{"auditCompile", kKeys, static_cast<int>(std::size(kKeys)), true};
 }  // namespace audit_compile
 
+namespace doc_tree {
+inline constexpr KeySpec kKeys[] = {
+    {"blocks", "arr", false},
+    {"tables", "arr", false},
+};
+inline constexpr PayloadSpec kSpec{"docTree", kKeys, static_cast<int>(std::size(kKeys)), false};
+}  // namespace doc_tree
+
 namespace table_grid {
 inline constexpr KeySpec kKeys[] = {
     {"table", "num", true},
