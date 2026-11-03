@@ -315,6 +315,13 @@ inline constexpr KeySpec kKeys[] = {
 inline constexpr PayloadSpec kSpec{"auditTables", kKeys, static_cast<int>(std::size(kKeys)), false};
 }  // namespace audit_tables
 
+namespace audit_controls {
+inline constexpr KeySpec kKeys[] = {
+    {"diff", "num", false},
+};
+inline constexpr PayloadSpec kSpec{"auditControls", kKeys, static_cast<int>(std::size(kKeys)), false};
+}  // namespace audit_controls
+
 namespace audit_layout {
 inline constexpr KeySpec kKeys[] = {
     {"note", "num", false},

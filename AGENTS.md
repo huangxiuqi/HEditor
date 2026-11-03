@@ -316,6 +316,21 @@ function blitFrame(px, w) {}
 拆成几段、每段只有一个调用点、名字还得靠注释解释，比原来更难读。
 函数体内部那些只做一件小事的逻辑，保持内联反而更清楚。
 
+### 动词分工
+
+删东西有五个动词，它们编码的是"哪一层、删什么"，不是同义词：
+
+| 动词 | 含义 | 出现的层 |
+| --- | --- | --- |
+| `erase` | 按范围拆；调用方保证区间合法 | 引擎的删除原语（`eraseOnTree` / `eraseFlowSteps` / `eraseCellContents`）；容器（`Text::erase` / `PageCache::erase`，与 STL 的 erase/clear 同义） |
+| `delete` | 用户看得见的删除命令 | 引擎公开面（`deleteForward` / `deleteSelection`）与 wasm 导出 |
+| `remove` | 删一个结构单元（控件、行、列、表、标记） | `doc::removeRow` 产步骤；`EditCommand::removeControl` / `removeTableRow` |
+| `clear` | 把状态或容器复位成空，不删结构 | 光标状态、脏标记、缓存 |
+| `drop` | 放掉一个登记（图片资源、拖放标记） | 宿主登记与瞬态 |
+
+新加函数先问"它在哪一层、删的是什么"再挑动词。同一层里同一个意思不要出现第二个动词；
+`removeRow`（`doc::` 产 `TableSteps`）与 `removeTableRow`（引擎命令）不是重复，是两层。
+
 ### 不留占位与伪成功
 
 不提交占位实现、空壳、或伪造的成功路径。典型形态是恒真的返回值、

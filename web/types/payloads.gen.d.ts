@@ -237,6 +237,10 @@ export interface AuditTables {
   firstCell: number;
 }
 
+export interface AuditControls {
+  diff: number;
+}
+
 export interface AuditLayout {
   note: number;
   diff: number;
@@ -357,6 +361,7 @@ export interface Payloads {
   diff: Diff;
   auditPage: AuditPage;
   auditTables: AuditTables;
+  auditControls: AuditControls;
   auditLayout: AuditLayout;
   auditGlyphPages: AuditGlyphPages;
   auditCompile: AuditCompile;

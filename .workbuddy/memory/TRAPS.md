@@ -2337,3 +2337,20 @@
      查找，于是那个文件的每一处 `LinePlacement` 都变成二义。
      ⇒ 新类型名先在 `src/` 里 grep 一遍；撞上了先问哪个名字更贴它本身（落点 vs 页上下文），
      不要给后来者留下两个"同一个词、两件事"。
+
+239. **同一族声明散在多处 ⇒ 注释里的"同上"接错人，而且读者看不出来**（2026-11-03）。
+     `engine.h` 的审计面原分三处：诊断段一批、宿主 API 中间夹一个、表格那一段之后又一批。
+     于是 `auditLayoutJson` 的"同上"接的是它上面的 `auditControls`（内容讲排版），
+     `auditCompileJson` 的"同上"接的是 `auditGlyphPagesJson`（内容讲编译耗时）—— 两句都
+     在说别人，但语法上完全通顺，闸（`check_docs_cpp.py`）只查有没有块注释与 `@return`。
+     ⇒ 一个族（自审、查询、命令）要连续排在一起，"同上"才指得准；移动声明时顺手读一遍
+     紧跟其后的那条注释指谁。
+
+240. **用 Python 改仓库文件会把 CRLF 变成 LF**（2026-11-03）。`core.autocrlf=true` 时工作区
+     是 CRLF、blob 是 LF；`io.open(..., encoding='utf-8')` 读进来已折成 `\n`，再
+     `newline=''` 写回就是纯 LF。
+     `git diff` 看不出来（比较的是规范化后的内容），只有 `git add` 时的
+     "LF will be replaced by CRLF" 警告会提示 —— 提交本身没问题，但工作区与一次新 checkout
+     的行尾不一致，下次别的工具一碰就是整文件 diff。
+     ⇒ 批量改完把改动文件转回 CRLF：`d.replace(b'\n', b'\r\n')`，转换前先确认文件里没有
+     `\r\n`（有就跳过）。

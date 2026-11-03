@@ -2207,8 +2207,6 @@ int EditorEngine::imageCount() const { return impl_->images_.count(); }
 
 size_t EditorEngine::imageBytes() const { return impl_->images_.bytes(); }
 
-int EditorEngine::auditControls() const { return impl_->controls_dropped_; }
-
 int EditorEngine::frameWidth() const { return pagePxWidth(); }
 
 const EngineStats& EditorEngine::stats() const { return impl_->stats_; }

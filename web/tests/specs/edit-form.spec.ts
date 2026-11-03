@@ -93,6 +93,13 @@ test.describe('编辑面：表单控件', () => {
     check('载入表单样例：3 个控件、已切到表单模式',
               ct.count === 3 && ct.mode === 1, `count=${ct.count} mode=${ct.mode}`);
 
+    // 控件自审：投影给出的每个控件跨度都进了控件表，没有被静默丢掉。
+    //   丢掉的表现是"字段还在文档里，但括号、可编辑判定与宿主清单里都没有它"，
+    //   而这条路径不报错 —— 所以只能靠这一条对账。
+    const auCtl = await probe.read<any>('return await D.auditControls();');
+    check('表单样例：控件导出没有被静默丢掉（diff 0）',
+              auCtl && auCtl.diff === 0, auCtl ? `丢 ${auCtl.diff} 个` : 'null');
+
     // 像素级：括号必须把画出来的字推开，而不只是把几何数字改大。
     //
     //   这条断言的存在理由（一个真实且不易察觉的缺陷）：

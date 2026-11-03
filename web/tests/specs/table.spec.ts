@@ -355,12 +355,16 @@ test.describe('表格：跨页切片', () => {
       const after = await PIXH();
       const text = await e.text();
       return { pages, digests, before, after, textLen: Array.from(text).length,
-               layoutDiff: (await D.auditLayout()).diff };`);
+               layoutDiff: (await D.auditLayout()).diff,
+               tableDiff: (await D.auditTables()).diff };`);
     check('跨页的表至少两页', r.pages >= 2, String(r.pages));
     check('每一页的位图都与从零光栅相同', r.digests.every((d: any) => d.diff === 0),
           JSON.stringify(r.digests));
     check('重配一次（同档）帧指纹不变', r.before === r.after, `${r.before} vs ${r.after}`);
     check('增量排版 == 全量', r.layoutDiff === 0, String(r.layoutDiff));
+    // 排版一致不等于结构自洽：两边吃的是同一份格→块区间，区间本身错了，
+    //   两边都排不出那一格的行盒，逐字段比对照样全绿（见 engine.h auditTablesJson）。
+    check('格声明的块区间自洽（五条不变量）', r.tableDiff === 0, String(r.tableDiff));
     check('文本没被切片改掉', r.textLen > 2000, String(r.textLen));
   });
 

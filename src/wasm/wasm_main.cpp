@@ -1220,8 +1220,8 @@ bool tabCaret(bool backward) { return finish(g_engine.tabCaret(backward)); }
  * 一条入口而不是每项一条导出：审计函数与宿主命令在导出面上平级时，看代码的人分不出
  *   哪个能进产品。名字与 engine.h 的"判据与诊断面"那一段一一对应，未登记的返回空串。
  *
- * @param name 审计名（auditFrame / auditBase / auditPage / auditLayout / auditGlyphPages /
- *             auditCompile），分工见 engine.h 里各自的块注释
+ * @param name 审计名（auditFrame / auditBase / auditPage / auditLayout / auditTables /
+ *             auditControls / auditGlyphPages / auditCompile），分工见 engine.h 里各自的块注释
  * @param arg auditPage 要的页号，其余忽略
  * @return JSON 文本；未登记的名字返回空串
  */
@@ -1230,6 +1230,8 @@ std::string auditCall(std::string name, int arg) {
     if (name == "auditBase") return g_engine.auditBaseJson();
     if (name == "auditPage") return g_engine.auditPageJson(arg);
     if (name == "auditLayout") return g_engine.auditLayoutJson();
+    if (name == "auditTables") return g_engine.auditTablesJson();
+    if (name == "auditControls") return g_engine.auditControlsJson();
     if (name == "auditGlyphPages") return g_engine.auditGlyphPagesJson();
     if (name == "auditCompile") return g_engine.auditCompileJson();
     return std::string();

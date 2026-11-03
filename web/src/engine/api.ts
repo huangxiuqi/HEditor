@@ -386,6 +386,8 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['auditBase',             'r', ['auditCall'],                                           'none'],
   ['auditPage',             'r', ['auditCall'],                                           'none'],
   ['auditLayout',           'r', ['auditCall'],                                           'none'],
+  ['auditTables',           'r', ['auditCall'],                                           'none'],
+  ['auditControls',         'r', ['auditCall'],                                           'none'],
   ['auditCompile',          'r', ['auditCall'],                                           'none'],
   ['auditGlyphPages',       'r', ['auditCall'],                                           'none'],
   ['selfCheck',             'r', ['documentText', 'editStatsJson', 'pagePxHeight', 'pagePxWidth', 'pageRgba', 'rasterBackend', 'windowFirstPage', 'windowPageCount'], 'none'],
@@ -1519,6 +1521,10 @@ const READ = collect('r', {
   //   缓存本身写错时它们照样全绿 —— 这一条是那一层的唯一参照物。
   auditPage: (a) => JSON.parse(mod.auditCall('auditPage', a.page | 0)),
   auditLayout: () => JSON.parse(mod.auditCall('auditLayout', 0)),
+  // 表格结构与控件导出的自审：判据与 auditLayout 同类，只是各自盯一种"看起来对、
+  //   其实结构已经坏了"的错法（见 engine.h 那两条）。
+  auditTables: () => JSON.parse(mod.auditCall('auditTables', 0)),
+  auditControls: () => JSON.parse(mod.auditCall('auditControls', 0)),
   auditCompile: () => JSON.parse(mod.auditCall('auditCompile', 0)),
   auditGlyphPages: () => JSON.parse(mod.auditCall('auditGlyphPages', 0)),
   bench: (a) => JSON.parse(mod.benchRelayoutPaint(a.runs || 12)),

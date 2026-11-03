@@ -539,13 +539,8 @@ std::string EditorEngine::auditPageJson(int page) {
 }
 
 /**
- * 表格结构自审：格声明的块区间是否自洽（见头文件）。
- *
- * 块的归属由这些区间反推，不存在第二份记录，所以能查的是区间本身：一格连一个块都不剩、
- *   区间越界、同表的格互相重叠、格里缺结束标记。
+ * 表格结构自审的 JSON 版（判据见头文件）：分项计数与首个出问题的格。
  */
-int EditorEngine::auditTables() const { return auditTablesDetail().total(); }
-
 std::string EditorEngine::auditTablesJson() const {
     const TableAudit a = auditTablesDetail();
     std::ostringstream o;
@@ -554,6 +549,18 @@ std::string EditorEngine::auditTablesJson() const {
       << ",\"noMark\":" << a.block_without_mark << ",\"badSpan\":" << a.bad_span
       << ",\"firstCell\":" << a.first_cell << "}";
     return pk::checked(pk::audit_tables::kSpec, o.str());
+}
+
+/**
+ * 控件导出的丢弃数（判据见头文件）。
+ *
+ * 返回 {"diff":N} 而不是裸整数：宿主与探针把每一条自审都当"diff 是否为 0"处理，
+ *   只有这一条换形状，调用侧就得多一条分支。
+ */
+std::string EditorEngine::auditControlsJson() const {
+    std::ostringstream o;
+    o << "{\"diff\":" << impl_->controls_dropped_ << "}";
+    return pk::checked(pk::audit_controls::kSpec, o.str());
 }
 
 /**

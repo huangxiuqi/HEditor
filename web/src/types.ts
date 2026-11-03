@@ -1580,6 +1580,16 @@ export interface Diag {
   auditLayout(): unknown;
 
   /**
+   * 表格结构自审：格声明的块区间是否自洽（五条不变量）。
+   */
+  auditTables(): unknown;
+
+  /**
+   * 控件自审：投影给出的控件跨度有没有被静默丢掉。
+   */
+  auditControls(): unknown;
+
+  /**
    * 模型重新编译一遍，与引擎里那一份逐字段比。
    */
   auditCompile(): unknown;

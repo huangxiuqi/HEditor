@@ -821,6 +821,16 @@
         }
       ]
     },
+    "auditControls": {
+      "cxx": "auditControlsJson",
+      "file": "src/core/engine/engine_audit.cpp",
+      "keys": [
+        {
+          "name": "diff",
+          "kind": "num"
+        }
+      ]
+    },
     "auditLayout": {
       "cxx": "auditLayoutJson",
       "file": "src/core/engine/engine_audit.cpp",

@@ -16,7 +16,8 @@
 ## 判据
 
 - **native 只写计算类**（模型 / 排版 / 编译 / 序列化）。键鼠、clientX 到磅、视口、DPR、IME
-  只认浏览器侧（native 密度恒 1.5）。native 绿不得反驳交互问题。
+  只认浏览器侧（native 密度恒 1.5）。native 绿不得反驳交互问题。审计面（`audit*`）也是
+  浏览器专用（native 0 调用）：它是"增量 == 全量"的唯一对照，不许按产物体积裁掉。
 - 浏览器读像素读**页画布**（`PIX()` / `PIXH()`）；`screenVsEngineDiffPx === 0` 是
   "画布 == 引擎输出"的证明。
 - **位置只能来自引擎**：`caret()` / `EditOutcome.caret` / `hitTestPt` 的 `pos` 加语义移动。
