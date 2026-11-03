@@ -96,7 +96,8 @@ inline std::optional<ControlSpanHit> innermostControlAtFlow(const doc::FlowIndex
                                                             FlowPos f) {
     std::optional<ControlSpanHit> best;
     for (int i = 0; i < static_cast<int>(ids.size()); ++i) {
-        const std::optional<FlowSpan> span = controlContentSpanOf(flow, ids[static_cast<size_t>(i)]);
+        const std::optional<FlowSpan> span =
+            controlContentSpanOf(flow, ids[static_cast<size_t>(i)]);
         if (!span.has_value()) continue;
         if (f < span->lo || f > span->hi) continue;
         // 起点最大者胜；同起点取跨度短者（内层包在外层里，起点可以相同）。

@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-#include "core/doc/api/length.h"
 #include "core/doc/api/control_spec.h"
+#include "core/doc/api/length.h"
 #include "core/utils/api/api_codes.h"
 
 namespace heditor {
