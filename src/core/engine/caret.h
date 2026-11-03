@@ -69,19 +69,9 @@ struct PositionView {
     const std::optional<doc::FlowIndex>* flow = nullptr;
 
     /**
-     * 编译产物里的控件集合（区间树）。
-     */
-    const ControlSet* controls = nullptr;
-
-    /**
      * 控件下标到节点号的映射。
      */
     const std::vector<NodeId>* control_node_ids = nullptr;
-
-    /**
-     * 控件区间索引；nullptr 时退回线性扫描。
-     */
-    const ControlIndex* control_index = nullptr;
 
     /**
      * 结构索引（含行内槽）；nullptr 时退回扫对象表。
@@ -103,6 +93,16 @@ struct PositionView {
      * @return true = 视图里有流索引
      */
     bool hasFlow() const { return flow != nullptr && flow->has_value(); }
+
+    /**
+     * 控件区间索引；没建结构索引时为空（调用方退回线性扫描）。
+     *
+     * 它就是结构索引里控件那一张表，不单独存指针：两个指针指向"同一份表的两个地址"时，
+     * 更新漏一处就会出现控件索引是新表、格索引是旧表，而那种错配在画面上只是"某个位置
+     * 找不到归属"。
+     * @return 控件区间索引，或 nullptr
+     */
+    const ControlIndex* controlIndex() const;
 
     /**
      * 流索引（hasFlow 为真时才可用）。

@@ -28,7 +28,6 @@
 #include "core/doc/api/control.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/edit_mode.h"
-#include "core/engine/control_spans.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/range.h"
@@ -38,6 +37,7 @@
 #include "core/engine/api/rejection.h"
 #include "core/engine/block_entry.h"
 #include "core/engine/caret.h"
+#include "core/engine/control_spans.h"
 #include "core/layout/api/layout.h"
 
 namespace heditor {
@@ -138,11 +138,6 @@ struct EditView {
     const std::vector<NodeId>* control_node_ids = nullptr;
 
     /**
-     * 控件区间索引；nullptr 时退回线性扫描。
-     */
-    const ControlIndex* control_index = nullptr;
-
-    /**
      * 编辑模式（文档 / 表单 / 只读）。
      */
     const EditMode* mode = nullptr;
@@ -167,6 +162,7 @@ struct EditView {
  */
 class EditCommand {
 public:
+
     /**
      * 删除的方向。左 = 退格，右 = 前删。
      *
@@ -856,10 +852,13 @@ private:
     ControlRef controlRef(int index) const;
 
     /**
-     * 控件区间索引；可能为空。
+     * 控件区间索引；没建结构索引时为空。
+     *
+     * 它就是结构索引里控件那一张表，不另存指针 —— 否则同一份表会有两个地址，漏更新一处
+     * 就出现控件索引是新表、格索引是旧表。
      * @returns 索引指针，可为 nullptr
      */
-    const ControlIndex* controlIndex() const { return view_.control_index; }
+    const ControlIndex* controlIndex() const;
 
     /**
      * 编辑模式（决定策略走哪一档）。
@@ -898,8 +897,7 @@ private:
         r.detail = std::move(detail);
         const bool flow_ok = hasFlow();
         r.at = flow_ok ? pos().caret() : 0;
-        const std::optional<ControlSpanHit> hit =
-            flow_ok ? innermostControl(r.at) : std::nullopt;
+        const std::optional<ControlSpanHit> hit = flow_ok ? innermostControl(r.at) : std::nullopt;
         r.control = hit.has_value() ? hit->control : -1;
         r.seq = ++view_.rejections->count;
     }

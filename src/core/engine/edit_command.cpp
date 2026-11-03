@@ -21,6 +21,10 @@ namespace heditor {
 
 using namespace detail;
 
+const ControlIndex* EditCommand::controlIndex() const {
+    return (view_.structure != nullptr) ? &view_.structure->controls : nullptr;
+}
+
 /**
  * 落点判定：走模型层的能力表（树 + 流位置）。
  * 六个编辑入口与四个光标入口都调它，免得十来处各写一遍。

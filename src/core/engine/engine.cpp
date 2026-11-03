@@ -869,6 +869,9 @@ int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
  * 视图里存的是这些容器的地址，而容器都是引擎的成员、不换对象，所以摆一次之后地址一直有效；
  * 四个收口点（init / setDocument / 重建之后 / 重排之后）各摆一次是保守做法。文档本身是
  * session_ 的成员，换修订只换内容、不换对象 —— 地址同样稳定。
+ *
+ * 每个视图声明哪些字段，就是那个组件允许读的范围：渲染只要几样，光标解析不拿写口，命令层
+ * 才有 host。内容的权威只有一份，就是引擎的这些成员，视图一个字节都不拷。
  */
 void EditorEngine::refreshViews() {
     PositionView v;
@@ -876,9 +879,7 @@ void EditorEngine::refreshViews() {
     v.blocks_full = &impl_->blocks_full_;
     v.block_entries = &impl_->block_entries_;
     v.flow = &impl_->flow_;
-    v.controls = &impl_->controls_;
     v.control_node_ids = &impl_->control_node_ids_;
-    v.control_index = &impl_->structure_.controls;
     v.structure = &impl_->structure_;
     v.owner_index = &impl_->owner_index_;
     v.layout = &impl_->layout_;
@@ -899,7 +900,6 @@ void EditorEngine::refreshViews() {
     e.controls = &impl_->controls_;
     e.structure = &impl_->structure_;
     e.control_node_ids = &impl_->control_node_ids_;
-    e.control_index = &impl_->structure_.controls;
     e.mode = &impl_->mode_;
     e.tab_spaces = &impl_->cfg_.tab_spaces;
     e.rejections = &impl_->rejections_;

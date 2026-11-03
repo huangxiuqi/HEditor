@@ -103,6 +103,10 @@ struct EditorEngine::Impl : public EditHost {
 
     /**
      * 筛选后的排版输入；名单覆盖全部控件时为空，调用方用 blocks_full_。
+     *
+     * 从这里到 structure_ 是编译产物的唯一一份。视图（PositionView / EditView /
+     * RenderInput）与排版只借这些容器的地址，内容一个字节都不拷 —— 所以没有"两处要同步"
+     * 的问题，换一轮投影只换内容、不换容器。
      */
     std::vector<BlockSpec> blocks_;
 

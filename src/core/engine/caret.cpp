@@ -27,6 +27,10 @@ int CaretResolver::controlIndexOfOwner(NodeId owner) const {
     return it == view_.owner_index->end() ? -1 : it->second;
 }
 
+const ControlIndex* PositionView::controlIndex() const {
+    return (structure != nullptr) ? &structure->controls : nullptr;
+}
+
 int CaretResolver::slotOwnerOf(int control_index) const {
     if (control_index < 0) return control_index;
     if (view_.control_node_ids == nullptr) return -1;
@@ -260,7 +264,7 @@ int CaretResolver::caretFieldHint() const {
     if (!view_.hasFlow() || view_.control_node_ids == nullptr || view_.control_node_ids->empty())
         return -1;
     const std::optional<ControlSpanHit> hit = resolveInnermostControl(
-        view_.control_index, view_.flowIndex(), *view_.control_node_ids, caretFlow());
+        view_.controlIndex(), view_.flowIndex(), *view_.control_node_ids, caretFlow());
     return hit.has_value() ? hit->control : LineBox::kInlineOffsetOuter;
 }
 
