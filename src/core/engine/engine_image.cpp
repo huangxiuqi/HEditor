@@ -611,10 +611,10 @@ int EditorEngine::dragKindAt(FlowPos p, const ImageHit& ih) const {
         // 选区只要压到表格里的块就不搬。跨格选的文字（撤销整格删除之后恢复的正是
         //   这一形态）落不到"搬家"上：搬进另一格要把表结构一起搬，搬进正文要把
         //   表格拆开 —— 两条都没有语义，命令层会拒绝，这里就不该起手。
-        for (size_t i = 0; i < impl_->blocks_full_.size() && i < impl_->block_entries_.size();
+        for (size_t i = 0; i < impl_->stream_.full().size() && i < impl_->stream_.entries().size();
              ++i) {
             if (impl_->structure_.cells_index.nodeAt(static_cast<int>(i)) == nullptr) continue;
-            const BlockEntry& e = impl_->block_entries_[i];
+            const BlockEntry& e = impl_->stream_.entries()[i];
             const FlowPos lo = e.flow;
             const FlowPos hi = lo + e.extent.span;
             if (hi > sel.begin() && lo < sel.end()) return 0;

@@ -1206,12 +1206,11 @@ ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& 
                                          out);
 }
 
-ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
-                                          const PageMetrics& page,
-                                          const std::vector<LayoutTable>& tables, int from_para,
-                                          int to_para, const ReflowState& state,
-                                          ShapingCache* cache, LayoutResult* out,
-                                          const std::vector<LayoutFloat>& floats) {
+ReflowState layoutDocumentRangeWithTables(
+    FontLibrary& lib, const std::vector<BlockSpec>& blocks, const PageMetrics& page,
+    const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
+    ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats,
+    const std::vector<std::vector<InlineObject>>* objects_override) {
     const auto t_layout0 = Clock::now();
     LayoutResult& res = *out;
 
@@ -1343,6 +1342,10 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
     for (int para_i = from_para; para_i < to_para; ++para_i) {
         const size_t para_index = static_cast<size_t>(para_i);
         const BlockSpec& b = blocks[para_index];
+        // 行内对象的排版输入：给了 override 就整篇用 override（与 blocks 同长同序），
+        //   否则用块自己的对象表。两者只该差"被显示名单筛掉的括号"。
+        const std::vector<InlineObject>& objs =
+            (objects_override != nullptr) ? (*objects_override)[para_index] : b.objects;
         ParaIndex& pi = res.para_index[para_index];
 
         // 表格上下文切换与续排锚点一起由分页器回答：锚点必须在切换之前取，从表起点
@@ -1368,7 +1371,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
 
         // 空竖排段也要用这两个前置判断：它走块局部排版，页首位置在块布局之前就要定下来。
         bool has_floating_object = false;
-        for (const InlineObject& o : b.objects) {
+        for (const InlineObject& o : objs) {
             if (o.floating) {
                 has_floating_object = true;
                 break;
@@ -1427,7 +1430,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                 constraints.column.band_step_pt = cont ? ch : 0.0f;
                 constraints.column.continuous = cont;
                 constraints.column.slab_pt = slab;
-                const BlockLayout local = layoutBlock(lib, b, constraints, cache);
+                const BlockLayout local = layoutBlock(lib, b, constraints, cache, &objs);
                 if (local.status == BlockLayoutStatus::Ok && local.lines.size() == 1 &&
                     local.columns.size() == 1) {
                     BlockPlanInput pin;
@@ -1477,7 +1480,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
                     constraints.column.continuous = cont;
                     constraints.column.slab_pt = slab;
                 }
-                const BlockLayout local = layoutBlock(lib, b, constraints, cache);
+                const BlockLayout local = layoutBlock(lib, b, constraints, cache, &objs);
                 const bool one_line =
                     local.status == BlockLayoutStatus::Ok && local.lines.size() == 1 &&
                     (vertical ? local.columns.size() == 1 : local.columns.empty());
@@ -1545,8 +1548,8 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
             empty_bs.st.vertical = b.wm.isVertical();
             empty_bs.st.sideways = b.wm.isSideways();
             BlockShaping slot_bs;
-            const BlockShaping* slotted = withInlineObjects(b, /*n_cp=*/0, &empty_bs, &slot_bs,
-                                                            std::vector<FormatRun>{}, lib, flow.w);
+            const BlockShaping* slotted = withInlineObjects(
+                b, objs, /*n_cp=*/0, &empty_bs, &slot_bs, std::vector<FormatRun>{}, lib, flow.w);
 
             float box_h = 0.0f;
             for (const BlockShaping::Cluster& c : slotted->clusters) {
@@ -1661,7 +1664,7 @@ ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<Bl
         //   哪些对象在这张表里，由产生端决定（引擎按模式与显示开关落成对象表），
         //   排版层不认识「聚焦」：表里有就占位。默认全部控件常显，故对象表与光标无关，
         //   光标移动不引起重排。para_cluster_starts 在此之前已生成，按约定不含占位簇。
-        shaped = withInlineObjects(b, n_cp, shaped, &scratch, fruns, lib, flow.w);
+        shaped = withInlineObjects(b, objs, n_cp, shaped, &scratch, fruns, lib, flow.w);
 
         // 从这里往下全是只读：断行、放置字形都只读整形结果。
         const BlockShaping& bs = *shaped;

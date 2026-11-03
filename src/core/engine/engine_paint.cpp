@@ -199,7 +199,7 @@ RenderInput EditorEngine::renderInput() {
     RenderInput in;
     in.doc = &document();
     in.layout = &impl_->layout_;
-    in.blocks = &blocks();
+    in.blocks = &impl_->stream_.full();
     in.control_node_ids = &impl_->control_node_ids_;
     in.images = &impl_->images_;
     in.controls = &impl_->controls_;

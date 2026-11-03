@@ -227,10 +227,11 @@ void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluste
     if (line_h_pt != nullptr) *line_h_pt = h;
 }
 
-const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const BlockShaping* shaped,
+const BlockShaping* withInlineObjects(const BlockSpec& b, const std::vector<InlineObject>& objects,
+                                      uint32_t n_cp, const BlockShaping* shaped,
                                       BlockShaping* scratch, const std::vector<FormatRun>& fruns,
                                       FontLibrary& lib, float max_hint_pt) {
-    if (b.objects.empty()) return shaped;
+    if (objects.empty()) return shaped;
     const BlockShaping& src = *shaped;
     // 槽宽 = 括号字形 advance 加间隙。间隙必须计入排版，否则字与括号会挤在一起。
     // 字体按边界那一侧的 run 现取：同一段里换了字体，两侧括号的宽度可以不同。
@@ -243,7 +244,7 @@ const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const B
     // 括号画不出时那句话仍要占位，否则空控件变成零宽，点击与光标都没地方落。
     bool has_atom = false;
     bool has_slot = false;
-    for (const InlineObject& o : b.objects) {
+    for (const InlineObject& o : objects) {
         if (o.kind == InlineObjectKind::Atom) {
             has_atom = true;
         } else if (slotOf(o) > 0.0f || !o.hint.empty()) {
@@ -257,9 +258,9 @@ const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const B
     std::vector<BlockShaping::Cluster> cl2;
     std::vector<float> adv2;
     std::vector<bool> brk2;
-    cl2.reserve(scratch->clusters.size() + b.objects.size());
-    adv2.reserve(scratch->clusters.size() + b.objects.size());
-    brk2.reserve(scratch->clusters.size() + b.objects.size());
+    cl2.reserve(scratch->clusters.size() + objects.size());
+    adv2.reserve(scratch->clusters.size() + objects.size());
+    brk2.reserve(scratch->clusters.size() + objects.size());
     // 槽的 cp 取它后面那个真实簇的 cp（末尾用段长哨兵）。idx 是对象表里的下标：
     // 空控件的提示文字要往后看一格，才判得出这一对边界是紧挨着的。
     auto emitSlot = [&](const InlineObject& o, size_t idx, uint32_t cp) {
@@ -292,8 +293,8 @@ const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const B
         // 空控件的提示文字排在开括号之后、闭括号之前。两个条件缺一不可：产生端只在
         // 控件一个码点都没吃进来时给 hint，这里再确认紧跟的就是它自己的结束边界；
         // 中间夹了内容或嵌套控件时那句提示没有意义。
-        if (o.hint.empty() || idx + 1 >= b.objects.size()) return;
-        const InlineObject& next = b.objects[idx + 1];
+        if (o.hint.empty() || idx + 1 >= objects.size()) return;
+        const InlineObject& next = objects[idx + 1];
         if (next.kind != InlineObjectKind::ControlEnd || next.owner != o.owner || next.cp != o.cp) {
             return;
         }
@@ -319,8 +320,8 @@ const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const B
     size_t oi = 0;
     for (size_t i = 0; i <= scratch->clusters.size(); ++i) {
         const uint32_t at = (i < scratch->clusters.size()) ? scratch->clusters[i].cp : n_cp;
-        while (oi < b.objects.size() && b.objects[oi].cp <= at) {
-            emitSlot(b.objects[oi], oi, at);
+        while (oi < objects.size() && objects[oi].cp <= at) {
+            emitSlot(objects[oi], oi, at);
             ++oi;
         }
         if (i < scratch->clusters.size()) {
@@ -331,7 +332,7 @@ const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const B
     }
     // 锚点越过段长的对象夹到段尾，而不是丢掉：丢一枚括号等于凭空少画一层，画面看着还有
     // 括号却层级不对；夹到段尾至少是可见的错误形态，也不会让后面的括号整串前移。
-    for (; oi < b.objects.size(); ++oi) emitSlot(b.objects[oi], oi, n_cp);
+    for (; oi < objects.size(); ++oi) emitSlot(objects[oi], oi, n_cp);
     scratch->clusters.swap(cl2);
     scratch->cluster_adv_pt.swap(adv2);
     scratch->break_after.swap(brk2);

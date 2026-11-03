@@ -697,32 +697,25 @@ FlowVisibility EditorEngine::flowVisibility() const {
 void EditorEngine::rebuildProjection(const doc::BlockDamage* dmg) {
     // 视图先摆好：下面这一段就要用位置解析（落基、控件导出），而它读的是视图。
     //   容器都是成员、不换对象，所以地址现在取和最后取一样。
-    // 块流换了一份：上一轮那份"筛过括号"的副本已经对不上了，先作废。
-    //   下一次排版会按新的名单重筛（见 syncInlineObjects），在那之前 blocks() 读全量那份。
-    impl_->filter_active_ = false;
+    // 块流要换内容：上一轮那份筛过的对象表已经对不上了，先作废。下一次排版会按
+    //   新的名单重筛（见 syncInlineObjects），在那之前读的都是全量那份。
+    impl_->stream_.setFilter(false);
     refreshViews();
-    // 落基读数按旧基读：下面就要把 block_entries 换成本轮投影的结果，换完旧起点就没了。
+    // 落基读数按旧基读：下面就要把块流换成本轮投影的结果，换完旧起点就没了。
     const CaretRebase rebase = readCaretRebase();
     impl_->edit_stats_.rebuild_path = 0;
     impl_->edit_stats_.rebuild_reject = 0;
     const FlowVisibility vis = flowVisibility();
     const auto t_compile0 = Clock::now();
-    // 增量投影：blocks_full_ 既是上一轮的块流、也是这一轮的输出 —— 没变的块原地不动
-    //   （不重算、不拷贝），只有损伤区间那一段被新物化的块替换。
-    doc::Projection res =
-        doc::project(document(), impl_->sheet_, doc::ViewParams{vis}, &impl_->blocks_full_,
-                     impl_->block_history_.keys.empty() ? nullptr : &impl_->block_history_, dmg);
+    // 增量投影：块流既是上一轮的块流、也是这一轮的输出 —— 没变的块原地不动
+    //   （不重算、不拷贝），只有损伤区间那一段被新物化的块替换。派生量与内容起点
+    //   由 BlockStream 在同一步里对齐（见 BlockStream::project）。
+    doc::Projection res = impl_->stream_.project(
+        document(), impl_->sheet_, doc::ViewParams{vis},
+        impl_->block_history_.keys.empty() ? nullptr : &impl_->block_history_, dmg);
     impl_->edit_stats_.rebuild_reused = res.reused;
     impl_->block_history_.style_version = res.style_version;
     impl_->block_history_.keys = std::move(res.keys);
-    // 一条记录的两半来自同一轮投影：extents 给尺寸，keys 给来源身份。
-    std::vector<doc::BlockExtent> extents = std::move(res.extents);
-    const std::vector<doc::BlockKey>& keys = impl_->block_history_.keys;
-    impl_->block_entries_.assign(extents.size(), BlockEntry{});
-    for (size_t i = 0; i < extents.size(); ++i) {
-        impl_->block_entries_[i].extent = extents[i];
-        if (i < keys.size()) impl_->block_entries_[i].src = keys[i].source;
-    }
     impl_->tables_ = std::move(res.tables);
     impl_->slots_ = std::move(res.slots);
     {
@@ -768,8 +761,7 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis, const CaretRebase
     //   （症状是"Shift 扩展之后来一次重编译，选区就没了"）。
     // 绝对位置在这里由局部量累加出来：投影给的 span（本块几位）与 gap（前面那道边界几位）。
     //   没有"第二遍算法"要调和，也就没有两处 max —— 表格的格边界是 gap=2 这个事实，
-    //   而不是"两个读数取较大值"得出的结论。
-    buildBlockFlow();
+    //   而不是"两个读数取较大值"得出的结论。（前缀和在 BlockStream::project 里算。）
     // 新基写完了才落基（见上面那段说明）。两端一起落。
     impl_->caret_.rebaseSelection(rebase.anchor_para, rebase.anchor_rel, rebase.focus_para,
                                   rebase.focus_rel);
@@ -785,22 +777,10 @@ void EditorEngine::finishRebuildProjection(FlowVisibility vis, const CaretRebase
     // 文档规模在产生处发布：它由这一轮的块流与控件集合决定，与"有没有呈现过"无关。
     //   挂在呈现上时，撤销之后不呈现就读到旧规模 —— 而这个读数正是宿主判断滚动条与
     //   页数的输入。段数按全量块流给：聚焦档下可见块更少，但它不是"文档有多少段"。
-    impl_->edit_stats_.total_paragraphs = static_cast<int>(impl_->blocks_full_.size());
+    impl_->edit_stats_.total_paragraphs = static_cast<int>(impl_->stream_.full().size());
     impl_->edit_stats_.doc_codepoints = documentCodepoints();
     impl_->edit_stats_.word_count = documentWordCount();
     impl_->edit_stats_.control_count = impl_->controls_.size();
-}
-
-void EditorEngine::buildBlockFlow() {
-    // gap 是"这一块之前那道界占几位"，所以先跨过去再记起点：普通段界一位（段落标记），
-    //   表格格边界两位（出上一格 + 进这一格），正文第一段前面则是节边界。
-    //   每个字段只写这一份：span 只在 extent 里存一次，读侧不再有第二个副本要对齐。
-    FlowPos cursor = 0;
-    for (BlockEntry& e : impl_->block_entries_) {
-        cursor += e.extent.gap;
-        e.flow = cursor;
-        cursor += e.extent.span;
-    }
 }
 
 int EditorEngine::caretSide() const { return impl_->caret_.caretSide(); }
@@ -808,13 +788,15 @@ int EditorEngine::caretSide() const { return impl_->caret_.caretSide(); }
 int EditorEngine::caretFieldHint() const { return impl_->caret_.caretFieldHint(); }
 
 FlowPos EditorEngine::blockFlowStart(int para) const {
-    if (para < 0 || para >= static_cast<int>(impl_->block_entries_.size())) return 0;
-    return impl_->block_entries_[static_cast<size_t>(para)].flow;
+    const std::vector<BlockEntry>& entries = impl_->stream_.entries();
+    if (para < 0 || para >= static_cast<int>(entries.size())) return 0;
+    return entries[static_cast<size_t>(para)].flow;
 }
 
 int EditorEngine::blockFlowSpan(int para) const {
-    if (para < 0 || para >= static_cast<int>(impl_->block_entries_.size())) return 0;
-    return impl_->block_entries_[static_cast<size_t>(para)].extent.span;
+    const std::vector<BlockEntry>& entries = impl_->stream_.entries();
+    if (para < 0 || para >= static_cast<int>(entries.size())) return 0;
+    return entries[static_cast<size_t>(para)].extent.span;
 }
 
 /**
@@ -875,9 +857,7 @@ int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
  */
 void EditorEngine::refreshViews() {
     PositionView v;
-    v.blocks = &blocks();
-    v.blocks_full = &impl_->blocks_full_;
-    v.block_entries = &impl_->block_entries_;
+    v.stream = &impl_->stream_;
     v.flow = &impl_->flow_;
     v.control_node_ids = &impl_->control_node_ids_;
     v.structure = &impl_->structure_;
@@ -893,9 +873,7 @@ void EditorEngine::refreshViews() {
     e.doc = &document();
     e.caret = &impl_->caret_;
     e.flow = &impl_->flow_;
-    e.blocks = &blocks();
-    e.blocks_full = &impl_->blocks_full_;
-    e.block_entries = &impl_->block_entries_;
+    e.stream = &impl_->stream_;
     e.tables = &impl_->tables_;
     e.controls = &impl_->controls_;
     e.structure = &impl_->structure_;
@@ -986,7 +964,7 @@ static bool isSpaceCodepoint(uint32_t cp) {
 size_t EditorEngine::documentWordCount() const {
     size_t n = 0;
     // 与 documentCodepoints 同一条口径：按全量块流数，不受聚焦档的可见块影响。
-    for (const BlockSpec& b : impl_->blocks_full_) {
+    for (const BlockSpec& b : impl_->stream_.full()) {
         for (const uint32_t cp : b.cp_text) {
             if (!isSpaceCodepoint(cp)) ++n;
         }
@@ -998,7 +976,7 @@ size_t EditorEngine::documentCodepoints() const {
     size_t n = 0;
     // 按全量块流数：这是文档的码点数，不是"当前可见的码点数"。聚焦档下 blocks()
     //   是一份筛过的副本，用它会让同一个文档在有、无聚焦时给出两个规模。
-    for (const BlockSpec& b : impl_->blocks_full_) n += b.cp_text.size();
+    for (const BlockSpec& b : impl_->stream_.full()) n += b.cp_text.size();
     return n;
 }
 
@@ -1228,7 +1206,7 @@ EditOutcome EditorEngine::selectCellAtFlow(FlowPos flow) {
     if (c == nullptr || ta == nullptr || c->block_count <= 0) return {};
     const int first = c->first_block;
     const int last_b = first + c->block_count - 1;
-    if (first < 0 || last_b >= static_cast<int>(impl_->block_entries_.size())) return {};
+    if (first < 0 || last_b >= static_cast<int>(impl_->stream_.entries().size())) return {};
     // 插入点钉在这一格的末尾（整格选区的光标不跟鼠标走）。
     const FlowPos prev_lo = blockFlowStart(first);
     const FlowPos caret_flow = impl_->caret_.blockEnd(last_b);
@@ -1332,9 +1310,8 @@ bool EditorEngine::insertableAtFlow(FlowPos f) const {
  *   表单模式只认可编辑集合内的位置（含"只读控件里嵌可编辑控件"那一档交集），只读模式
  *   一个都不认。位置本身不被改写，见 confineCaret。
  *
- * 判据不参数化任何块流：空文档的 caretRectPx 本来就给 0 宽，画不出来 —— 而块流有两份
- *   （blocks_full_ 与只筛过括号的 blocks_），从其中一份判"文档有没有内容"会在括号不显示时
- *   把光标整条判掉（见 TRAPS 228）。
+ * 判据不参数化任何块流：空文档的 caretRectPx 本来就给 0 宽，画不出来 —— 而块流只有一份
+ *   （筛选只另算对象表），从哪一份判"文档有没有内容"都是同一个答案（见 TRAPS 228）。
  */
 bool EditorEngine::caretInsertable() const {
     const FlowPos f = caretFlowPos();
@@ -1698,11 +1675,11 @@ std::optional<FlowSpan> EditorEngine::cellFlowRangeAt(int para) const {
 
 void EditorEngine::rebuildStructureIndex() {
     impl_->structure_.rebuild(impl_->flow_ ? &*impl_->flow_ : nullptr, impl_->control_node_ids_,
-                              impl_->tables_, impl_->blocks_full_.size(), impl_->slots_);
+                              impl_->tables_, impl_->stream_.full().size(), impl_->slots_);
 }
 
 bool EditorEngine::structureIndexValid() const {
-    const int blocks = static_cast<int>(impl_->blocks_full_.size());
+    const int blocks = static_cast<int>(impl_->stream_.full().size());
     const CellIndex& cells = impl_->structure_.cells_index;
     if (static_cast<int>(cells.innermost.size()) != blocks) return false;
     if (cells.spans.size() != impl_->tables_.size()) return false;
@@ -1742,7 +1719,7 @@ bool EditorEngine::structureIndexValid() const {
     }
     if (cell_cursor != static_cast<int>(cells.nodes.size())) return false;
     for (int b = 0; b < blocks; ++b) {
-        std::vector<InlineObject> objects = impl_->blocks_full_[static_cast<size_t>(b)].objects;
+        std::vector<InlineObject> objects = impl_->stream_.full()[static_cast<size_t>(b)].objects;
         std::sort(objects.begin(), objects.end(),
                   [](const InlineObject& a, const InlineObject& z) { return a.cp < z.cp; });
         const std::vector<doc::Slot>& list = impl_->structure_.slots[static_cast<size_t>(b)];
@@ -1802,7 +1779,8 @@ std::optional<FlowSpan> EditorEngine::cellFlowRangeOf(const LayoutCell& c) const
     if (c.block_count <= 0) return std::nullopt;
     const int first = c.first_block;
     const int last_b = first + c.block_count - 1;
-    if (first < 0 || last_b >= static_cast<int>(impl_->block_entries_.size())) return std::nullopt;
+    if (first < 0 || last_b >= static_cast<int>(impl_->stream_.entries().size()))
+        return std::nullopt;
     const FlowPos a = blockFlowStart(first);
     const FlowPos b = impl_->caret_.blockEnd(last_b);
     if (b <= a) return std::nullopt;
@@ -2143,9 +2121,7 @@ EditOutcome EditorEngine::insertControl(const ControlSpec& spec, const std::stri
  */
 const EngineConfig& EditorEngine::config() const { return impl_->cfg_; }
 
-const std::vector<BlockSpec>& EditorEngine::blocks() const {
-    return impl_->filter_active_ ? impl_->blocks_ : impl_->blocks_full_;
-}
+const std::vector<BlockSpec>& EditorEngine::blocks() const { return impl_->stream_.full(); }
 
 const CellIndex& EditorEngine::cellIndex() const { return impl_->structure_.cells_index; }
 

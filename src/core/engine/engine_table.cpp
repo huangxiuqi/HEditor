@@ -282,7 +282,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
             std::vector<doc::CellRef> cells;
             for (const CaretResolver::CellBlocks& cb : impl_->caret_.cellBlocks()) {
                 if (cb.empty() || cb.first < 0 ||
-                    cb.first >= static_cast<int>(impl_->blocks_full_.size())) {
+                    cb.first >= static_cast<int>(impl_->stream_.full().size())) {
                     return false;
                 }
                 const CellNode* node = impl_->structure_.cells_index.nodeAt(cb.first);
@@ -370,7 +370,7 @@ std::string EditorEngine::tableStateJson() const {
     for (const CaretResolver::CellBlocks& cb : impl_->caret_.cellBlocks()) {
         if (cb.empty()) continue;
         const int para = cb.first;
-        if (para < 0 || para >= static_cast<int>(impl_->blocks_full_.size())) continue;
+        if (para < 0 || para >= static_cast<int>(impl_->stream_.full().size())) continue;
         const CellNode* node = impl_->structure_.cells_index.nodeAt(para);
         if (node == nullptr) continue;
         const CellSlot& slot = node->slot;

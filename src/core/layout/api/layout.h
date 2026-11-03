@@ -2393,14 +2393,16 @@ ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& 
  * @param out 结果写到这里
  * @param floats 浮动图。非空时调用方必须从第 0 段整篇排（浮动框的纵向位置取决于它前面的
  *        内容，续排拿不到那个上下文）；引擎在有浮动图时禁止走增量。
+ * @param objects_override 每块的对象表（与 blocks 同长同序）；非空时它取代每块自己的
+ *        objects 成为行内对象的排版输入。这是"块 + 另一份对象表"：块流里的文本与样式
+ *        不随显示名单变，被名单筛掉的括号只在对象表这一列缺席。nullptr = 用块自己的。
  * @return 第 to_para 段开始时的续排状态
  */
-ReflowState layoutDocumentRangeWithTables(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
-                                          const PageMetrics& page,
-                                          const std::vector<LayoutTable>& tables, int from_para,
-                                          int to_para, const ReflowState& state,
-                                          ShapingCache* cache, LayoutResult* out,
-                                          const std::vector<LayoutFloat>& floats = {});
+ReflowState layoutDocumentRangeWithTables(
+    FontLibrary& lib, const std::vector<BlockSpec>& blocks, const PageMetrics& page,
+    const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
+    ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats = {},
+    const std::vector<std::vector<InlineObject>>* objects_override = nullptr);
 
 /**
  * 按 para_index 逐段求和，写回 stats 里的字面量汇总（字形数、行数、簇数、缺字、run 数）。

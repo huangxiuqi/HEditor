@@ -388,6 +388,8 @@ void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_m
  * 算进去。哪些对象在这张表里由产生端决定，排版层不认识聚焦状态。
  *
  * @param b 块
+ * @param objects 行内对象表（这一块的排版输入；与块自己的 objects 可以不同，
+ *        差别是"被显示名单筛掉的括号"）
  * @param n_cp 段长（码点）
  * @param shaped 纯整形结果；可能指向只读的缓存条目
  * @param scratch 需要可改副本时整形到这里
@@ -396,7 +398,8 @@ void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_m
  * @param max_hint_pt 这个容器能给提示文字的宽度上限
  * @return 插好占位的整形结果；没有对象可插时原样返回 shaped
  */
-const BlockShaping* withInlineObjects(const BlockSpec& b, uint32_t n_cp, const BlockShaping* shaped,
+const BlockShaping* withInlineObjects(const BlockSpec& b, const std::vector<InlineObject>& objects,
+                                      uint32_t n_cp, const BlockShaping* shaped,
                                       BlockShaping* scratch, const std::vector<FormatRun>& fruns,
                                       FontLibrary& lib, float max_hint_pt);
 

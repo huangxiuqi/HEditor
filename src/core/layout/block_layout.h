@@ -223,9 +223,12 @@ BlockLayout layoutBlockFragments(const BlockSpec& block, const BlockConstraints&
  * @param block 要排的块
  * @param constraints 宽度、书写模式与竖带；书写模式必须与 block.wm 相同
  * @param cache 整形缓存；nullptr 表示不用缓存
+ * @param objects 行内对象的排版输入（与块自己的 objects 只该差被筛掉的括号）；
+ *        nullptr = 用块自己的
  * @return 块内排版结果；不支持的输入见 status
  */
 BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
-                        const BlockConstraints& constraints, ShapingCache* cache);
+                        const BlockConstraints& constraints, ShapingCache* cache,
+                        const std::vector<InlineObject>* objects = nullptr);
 
 }  // namespace heditor

@@ -14,10 +14,12 @@ namespace {
  *
  * @param block 要排的块
  * @param constraints 宽度、书写模式与竖带
+ * @param objects 行内对象的排版输入；nullptr = 用块自己的对象表
  * @return 可以排时为 Ok
  */
 BlockLayoutStatus blockConstraintsStatus(const BlockSpec& block,
-                                         const BlockConstraints& constraints) {
+                                         const BlockConstraints& constraints,
+                                         const std::vector<InlineObject>* objects) {
     if (!(constraints.writing_mode == block.wm)) return BlockLayoutStatus::InvalidConstraints;
     if (!(constraints.width_pt > 0.0f)) return BlockLayoutStatus::InvalidConstraints;
     // 竖排的列高来自竖带：带必须有下沿，块首列顶不能高于带顶。
@@ -37,7 +39,8 @@ BlockLayoutStatus blockConstraintsStatus(const BlockSpec& block,
     // 断行输入。竖排格内块同样只依赖约束里的竖带 —— 它的列长与列位取版心而不是格框，
     // 但那是调用方传进来的页形状，块局部不需要知道表格。
     // 浮动图不占流宽，几何由 PlacedFloat 单独给出，绕排还要按行的纵向位置逐行取宽。
-    for (const InlineObject& o : block.objects) {
+    //   对象表取调用方给的排版输入（给了 override 用 override），缺省用块自己的。
+    for (const InlineObject& o : (objects != nullptr ? *objects : block.objects)) {
         if (o.floating) return BlockLayoutStatus::UnsupportedFloat;
     }
     return BlockLayoutStatus::Ok;
@@ -158,7 +161,7 @@ BlockLayout layoutBlockFragments(const BlockSpec& block, const BlockConstraints&
                                  const BlockShaping& shaped,
                                  const std::vector<LineMetric>& cluster_metric) {
     BlockLayout out;
-    out.status = blockConstraintsStatus(block, constraints);
+    out.status = blockConstraintsStatus(block, constraints, nullptr);
     if (out.status != BlockLayoutStatus::Ok) return out;
     if (shaped.clusters.empty()) {
         // 没有可断的簇：空段的行盒与空列要字体度量，由 layoutBlock 给出；这一层只报空结果。
@@ -178,9 +181,12 @@ BlockLayout layoutBlockFragments(const BlockSpec& block, const BlockConstraints&
 }
 
 BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
-                        const BlockConstraints& constraints, ShapingCache* cache) {
+                        const BlockConstraints& constraints, ShapingCache* cache,
+                        const std::vector<InlineObject>* objects) {
     BlockLayout out;
-    out.status = blockConstraintsStatus(block, constraints);
+    // 行内对象的排版输入：给了 objects 就用它（与块自己的表只该差被筛掉的括号）。
+    const std::vector<InlineObject>& objs = (objects != nullptr) ? *objects : block.objects;
+    out.status = blockConstraintsStatus(block, constraints, &objs);
     if (out.status != BlockLayoutStatus::Ok) return out;
 
     const float width = constraints.width_pt;
@@ -199,8 +205,8 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         empty_bs.st.vertical = block.wm.isVertical();
         empty_bs.st.sideways = block.wm.isSideways();
         BlockShaping slot_bs;
-        const BlockShaping* slotted =
-            withInlineObjects(block, 0, &empty_bs, &slot_bs, std::vector<FormatRun>{}, lib, width);
+        const BlockShaping* slotted = withInlineObjects(block, objs, 0, &empty_bs, &slot_bs,
+                                                        std::vector<FormatRun>{}, lib, width);
 
         float box_h = 0.0f;
         for (const BlockShaping::Cluster& c : slotted->clusters) {
@@ -286,7 +292,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
     if (!shaped) return out;
 
     const uint32_t n_cp = static_cast<uint32_t>(block.cp_text.size());
-    shaped = withInlineObjects(block, n_cp, shaped, &scratch, fruns, lib, width);
+    shaped = withInlineObjects(block, objs, n_cp, shaped, &scratch, fruns, lib, width);
     const BlockShaping& bs = *shaped;
 
     std::vector<LineMetric> cluster_metric;

@@ -164,9 +164,10 @@ void EditorEngine::relayout() {
             // 复用只到后缀里的第一张表：那张表与它之后的内容从表头续排。
             //   截断连表的旧几何一起丢（first_block >= cut），续排重新 openTable 只留一份。
             truncateLayoutAt(cut);
-            layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->tables_,
-                                          cut, n_para, cut_state, &impl_->shaping_cache_,
-                                          &impl_->layout_, floatsForLayout());
+            layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
+                                          impl_->tables_, cut, n_para, cut_state,
+                                          &impl_->shaping_cache_, &impl_->layout_,
+                                          floatsForLayout(), impl_->stream_.objectOverride());
             impl_->last_relaid_paragraphs_ = relaid_paras + (n_para - cut);
             impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count - head_line_begin;
         }
@@ -176,17 +177,19 @@ void EditorEngine::relayout() {
             impl_->layout_.para_index[static_cast<size_t>(from)].state_at_start;
         const int prefix_lines = impl_->layout_.para_index[static_cast<size_t>(from)].line_begin;
         truncateLayoutAt(from);
-        layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->tables_,
-                                      from, n_para, resume_state, &impl_->shaping_cache_,
-                                      &impl_->layout_, floatsForLayout());
+        layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
+                                      impl_->tables_, from, n_para, resume_state,
+                                      &impl_->shaping_cache_, &impl_->layout_, floatsForLayout(),
+                                      impl_->stream_.objectOverride());
         impl_->last_relaid_paragraphs_ = n_para - from;
         impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count - prefix_lines;
         impl_->last_layout_full_ = false;
     } else {
         impl_->layout_ = LayoutResult{};
-        layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->tables_, 0,
-                                      n_para, freshReflowState(impl_->cfg_.page),
-                                      &impl_->shaping_cache_, &impl_->layout_, floatsForLayout());
+        layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
+                                      impl_->tables_, 0, n_para, freshReflowState(impl_->cfg_.page),
+                                      &impl_->shaping_cache_, &impl_->layout_, floatsForLayout(),
+                                      impl_->stream_.objectOverride());
         impl_->last_relaid_paragraphs_ = n_para;
         impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count;
         impl_->last_layout_full_ = true;
@@ -273,7 +276,8 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   属于它自己那一段 —— 前面某一段的编辑既不移它的锚点，也不改它的盒宽高。把原子
     //   也当成"端点会动"的占位，会让"每段都有一张图"的文档整篇失去后缀复用。
     for (int p = from + 1; p < n_para; ++p) {
-        for (const InlineObject& o : blocks()[static_cast<size_t>(p)].objects) {
+        // 读的是排版输入那一份（筛过的）：被隐藏的括号不进排版，占位也就无从谈起。
+        for (const InlineObject& o : impl_->stream_.objectsFor(static_cast<size_t>(p))) {
             if (o.kind != InlineObjectKind::Atom) return SuffixReuse::None;
         }
     }
@@ -303,9 +307,9 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     if (cut_at <= from + m_new) return SuffixReuse::None;
 
     LayoutResult scratch;
-    const ReflowState after =
-        layoutDocumentRangeWithTables(impl_->fonts_, blocks(), impl_->cfg_.page, impl_->tables_,
-                                      from, from + m_new, resume, &impl_->shaping_cache_, &scratch);
+    const ReflowState after = layoutDocumentRangeWithTables(
+        impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page, impl_->tables_, from, from + m_new,
+        resume, &impl_->shaping_cache_, &scratch, {}, impl_->stream_.objectOverride());
 
     // 脏区新旧两版的段范围 → 行/字形范围。段在数组里是连续排列的，两端各取一次就是整段。
     const ParaIndex& old_last = impl_->layout_.para_index[static_cast<size_t>(from + m_old - 1)];
@@ -621,38 +625,18 @@ void EditorEngine::truncateLayoutAt(int para) {
 }
 
 /**
- * 把"要显示括号"这件事落成块流的行内对象表（元素流的过渡形态）。
+ * 按显示名单摆块流的行内对象表（见 engine.h 的说明）。
  *
  * 边界本身不在这里产：编译层按树的遍历顺序给每个内容控件都产一对（次序规则见
  * compile.cpp —— 同一处边界上闭括号先、开括号后，空控件的一对紧挨着，所以产出端没有
- * 排序步骤）。这里只剩筛：显示范围只有"全部或没有"两档（见 EngineConfig::show_brackets），
- * 于是要么原样吃，要么把控件边界全部去掉、只留原子。排版层从此只吃块流，
- * "要画"与"要占位"是同一条记录，分不开。
- *
- * 筛是破坏性的（对象表会被删项），所以原件留在 blocks_full_ 里 —— 名单会来回变
- * （切只读、开关括号），没有那份原件，被删掉的边界就回不来了。
+ * 排序步骤）。这里只剩筛：显示范围只有"全部或没有"两档（见 EngineConfig::show_brackets）。
+ * 筛过的对象表由 BlockStream 另算一份，排版吃"块 + 另一份对象表"：块流本身不拷 ——
+ * 文本与样式与名单无关，被筛掉的括号要能回来，靠的就是全量那份没动。
  */
 void EditorEngine::syncInlineObjects() {
-    // 全部显示：不筛。blocks_ 不存东西，排版直接吃 blocks_full_（同一份）。
-    //   这条分支现在是常态（括号常显），所以它值得放在最前面短路。
-    if (bracketsOn()) {
-        impl_->blocks_.clear();
-        impl_->filter_active_ = false;
-        return;
-    }
-    // 一个都不显示（只读、或开关关掉）：控件边界全部去掉，只留原子。
-    //   原子是内容，不随"显示括号"的开关变 —— 它要么在文档里、要么不在。
-    impl_->filter_active_ = true;
-    impl_->blocks_ = impl_->blocks_full_;
-    const size_t n = std::min(impl_->blocks_.size(), impl_->blocks_full_.size());
-    for (size_t p = 0; p < n; ++p) {
-        const std::vector<InlineObject>& src = impl_->blocks_full_[p].objects;
-        std::vector<InlineObject>& dst = impl_->blocks_[p].objects;
-        dst.clear();
-        for (const InlineObject& e : src) {
-            if (e.kind == InlineObjectKind::Atom) dst.push_back(e);
-        }
-    }
+    // 名单只有"全部或没有"两档（见 EngineConfig::show_brackets）。全部显示是常态，
+    //   setFilter(false) 只是清掉那份另算的表。
+    impl_->stream_.setFilter(!bracketsOn());
 }
 
 /**

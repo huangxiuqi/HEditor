@@ -583,7 +583,7 @@ bool EditCommand::splitParagraph() {
     s.marks = mark_marks;
     steps.push_back(Step{s});
     if (mk != nullptr && isParagraphMark(mk->kind) &&
-        blocksFull()[static_cast<size_t>(at_para)].page_break_before) {
+        blocks()[static_cast<size_t>(at_para)].page_break_before) {
         SetParaMarkFormat clear_pbb;
         clear_pbb.id = mark_a;
         clear_pbb.para = patch;

@@ -15,7 +15,7 @@
 
 #include "core/engine/api/engine.h"
 
-#include "core/engine/block_entry.h"
+#include "core/engine/block_stream.h"
 #include "core/engine/caret.h"
 #include "core/engine/control_geometry.h"
 #include "core/engine/control_spans.h"
@@ -102,23 +102,14 @@ struct EditorEngine::Impl : public EditHost {
     FontLibrary fonts_;
 
     /**
-     * 筛选后的排版输入；名单覆盖全部控件时为空，调用方用 blocks_full_。
+     * 块流与它的派生量。同长同序由 BlockStream 的收口保证：块流只能经 project 更新
+     * （投影与换账是同一步），筛过的对象表只能经 setFilter 摆。
      *
      * 从这里到 structure_ 是编译产物的唯一一份。视图（PositionView / EditView /
      * RenderInput）与排版只借这些容器的地址，内容一个字节都不拷 —— 所以没有"两处要同步"
      * 的问题，换一轮投影只换内容、不换容器。
      */
-    std::vector<BlockSpec> blocks_;
-
-    /**
-     * 未筛选的全部块。
-     */
-    std::vector<BlockSpec> blocks_full_;
-
-    /**
-     * 每块的派生量：局部尺寸、内容起点、来源身份。与 blocks_ / blocks_full_ 同长同序。
-     */
-    std::vector<BlockEntry> block_entries_;
+    BlockStream stream_;
 
     /**
      * 表格结构。
@@ -156,11 +147,6 @@ struct EditorEngine::Impl : public EditHost {
      * 编辑入口一律拒绝，审计入口报"没有可比的东西"，而不是拿一棵空树去编出 0 段来。
      */
     bool loaded_ = false;
-
-    /**
-     * 筛过括号的块流。只为"名单真的排除了某些控件"而存在，其余时候为空。
-     */
-    bool filter_active_ = false;
 
     /**
      * 浮动图的排版输入（编译产物）。非空时排版只能整篇重排 —— 浮动框的纵向位置取决于

@@ -845,4 +845,72 @@ test.describe('编辑面：表单控件', () => {
     check('前提：撤掉只读之后能打字', r.typed2 === true, String(r.typed2));
     check('★ 打得进去就不发 rejected', r.second.length === 0, '事件 ' + r.second.length);
   });
+
+  // 括号关着的时候整篇删除：控件与图片一起走，且不被安全阀整条拒掉。
+  //
+  //   showBrackets: false 把排版输入里的控件括号筛掉之后，"排版吃的那份对象表"
+  //   与"数流位置的那份"就不是同一张了。删除里原子那一步的流位置
+  //   = 段起点 + 锚点 + i，i 必须按全部对象数（含被藏起来的括号）数 ——
+  //   读成筛过的表，下标就错位：找不到原子的那一步被丢掉，步骤盖不满选区，
+  //   删除安全阀宁可整条拒绝（edit_command_erase.cpp 的 covered != to - from）。
+  //   表象是"全选删除什么都没发生"，而且连 rejected 都不一定发 ——
+  //   只有"没删掉"这一种静默。判据先证明括号开着时同一条删除路径是通的，
+  //   再关括号做整篇删除：删掉与否本身就是判据，不依赖任何内部读口。
+  test('括号关着时全选删除：控件与图片一起删掉，编辑不被拒', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      // 夹具：一段正文 + 一枚空字段 + 一张行内图。可以整份重建，
+      //   两轮删除共用同一个搭法 —— 对照才公平。
+      const build = async () => {
+        await H.setText('甲乙丙丁');
+        await H.setCaret(3);
+        await H.flush();
+        const w = 40, h = 20;
+        await H.registerImage({ id: 'p1', width: w, height: h,
+                                data: new Uint8Array(w * h * 4).fill(190) });
+        await H.insertImage({ resourceId: 'p1', pxWidth: w, pxHeight: h });
+        await H.flush();
+        await H.setCaret(1);
+        await H.flush();
+        await H.insertControl({ type: 'text', key: 'a' });
+        await H.flush();
+      };
+      const shape = async () => ({ n: (await H.paragraphs())[0].length,
+                                   images: (await H.images()).length });
+      const deleteAll = async () => {
+        await H.selectAll();
+        await H.flush();
+        try { return { ok: await H.deleteForward(), threw: null }; }
+        catch (e) { return { ok: false, threw: String(e && e.message || e) }; }
+      };
+
+      // 反向一半：括号开着（默认）时同一条整篇删除是通的 ——
+      //   下面翻红就不能归因于删除路径本身。
+      await build();
+      const on = { ...await deleteAll(), after: await shape() };
+
+      // 括号关掉：筛选生效，排版输入的对象表从此是筛过的那份。
+      await build();
+      await H.configure({ showBrackets: false });
+      await H.flush();
+      const before = await shape();
+      const seen = [];
+      const off = H.on('rejected', (e) => seen.push(e));
+      const del = await deleteAll();
+      await H.flush();
+      off();
+      return { on, before, ...del, seen, after: await shape() };
+    `);
+    check('前提：括号开着时整篇删除是通的', r.on.ok === true && r.on.threw === null,
+          'ok=' + r.on.ok + '，抛 ' + r.on.threw);
+    check('前提：括号开着时删得干净（图与正文都没了）',
+          r.on.after.images === 0 && r.on.after.n === 0, JSON.stringify(r.on.after));
+    check('前提：关括号之后文档里有正文和一张图',
+          r.before.n > 0 && r.before.images === 1, JSON.stringify(r.before));
+    check('★ 括号关着时整篇删除没有被安全阀拒掉（编辑生效）',
+          r.ok === true && r.threw === null && r.seen.length === 0,
+          'ok=' + r.ok + '，抛 ' + r.threw + '，rejected ' + r.seen.length + ' 次');
+    check('★ 图随整篇一起删掉了', r.after.images === 0, String(r.after.images));
+    check('★ 正文字一个不剩', r.after.n === 0, String(r.after.n));
+  });
 });

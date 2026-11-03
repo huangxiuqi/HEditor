@@ -102,19 +102,10 @@ struct EditView {
     const std::optional<doc::FlowIndex>* flow = nullptr;
 
     /**
-     * 段文本与筛过的行内对象表。
+     * 块流与它的派生量（全量块流、每块的起点与来源身份）。删除那路算流位置时
+     * 读全量对象表 —— 被隐藏的括号同样占流位置。
      */
-    const std::vector<BlockSpec>* blocks = nullptr;
-
-    /**
-     * 未按显示名单筛过的对象表。
-     */
-    const std::vector<BlockSpec>* blocks_full = nullptr;
-
-    /**
-     * 每块的派生量：内容起点、占几个流位置、来源身份。
-     */
-    const std::vector<BlockEntry>* block_entries = nullptr;
+    const BlockStream* stream = nullptr;
 
     /**
      * 表格的逻辑格（每格的内容块区间）。整格删除要按格清空时用它 ——
@@ -787,19 +778,15 @@ private:
     const doc::Doc& doc() const { return *view_.doc; }
 
     /**
-     * 筛过的块流（按显示名单滤掉部分括号）。
+     * 全量块流（含被显示名单藏起来的括号）。文本与样式从它读；要按对象数算流位置
+     * 的也读它 —— 隐藏的括号同样占流位置，筛过的表数出来的下标是错的。
      */
-    const std::vector<BlockSpec>& blocks() const { return *view_.blocks; }
-
-    /**
-     * 未筛过的块流。编辑要在树上落笔时读它 —— 滤过的副本里没有那些对象。
-     */
-    const std::vector<BlockSpec>& blocksFull() const { return *view_.blocks_full; }
+    const std::vector<BlockSpec>& blocks() const { return view_.stream->full(); }
 
     /**
      * 每块的派生量，按块序排列（起点、长度与来源身份在同一条记录上）。
      */
-    const std::vector<BlockEntry>& blockEntries() const { return *view_.block_entries; }
+    const std::vector<BlockEntry>& blockEntries() const { return view_.stream->entries(); }
 
     /**
      * 控件集合（区间树）。

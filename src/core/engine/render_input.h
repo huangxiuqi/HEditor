@@ -20,8 +20,8 @@
 #include "core/doc/api/edit_mode.h"
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/section_spec.h"
-#include "core/engine/control_geometry.h"
 #include "core/engine/api/engine_config.h"
+#include "core/engine/control_geometry.h"
 #include "core/engine/image_store.h"
 #include "core/layout/api/layout.h"
 #include "core/text/api/font.h"
@@ -80,7 +80,7 @@ struct RenderInput {
     const LayoutResult* layout = nullptr;
 
     /**
-     * 筛过的块流：行内对象表与控件占位簇的锚点在这里。
+     * 全量块流：页标记读段文本，行指纹混行内对象的摘要。
      */
     const std::vector<BlockSpec>* blocks = nullptr;
 

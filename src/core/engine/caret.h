@@ -25,7 +25,7 @@
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/range.h"
-#include "core/engine/block_entry.h"
+#include "core/engine/block_stream.h"
 #include "core/layout/api/layout.h"
 #include "core/utils/api/types.h"
 
@@ -46,19 +46,10 @@ struct StructureIndex;
 
 struct PositionView {
     /**
-     * 段文本与筛过的行内对象表。
+     * 块流与它的派生量（全量块流、每块的起点与来源身份）。筛过的对象表也在这里，
+     * 按用途挑：算流位置读全量，判"排版输入里有什么"读 objectsFor。
      */
-    const std::vector<BlockSpec>* blocks = nullptr;
-
-    /**
-     * 未按显示名单筛过的对象表。
-     */
-    const std::vector<BlockSpec>* blocks_full = nullptr;
-
-    /**
-     * 每块的派生量：内容起点（全局流位置）、占几个流位置、来源身份。
-     */
-    const std::vector<BlockEntry>* block_entries = nullptr;
+    const BlockStream* stream = nullptr;
 
     /**
      * 流索引（树 → 流位置）。没持树时它为空。
@@ -332,7 +323,8 @@ public:
     void rebaseSelection(int anchor_para, int anchor_rel, int focus_para, int focus_rel);
 
     /**
-     * 这一段的行内对象表（按码点升序）。侧别、流位置与括号统计都从它推出来。
+     * 这一段的全量对象表（按码点升序，含被显示名单藏起来的括号）。侧别、流位置与括号
+     * 统计都从它推出来 —— 流位置把每一枚对象都算进去，筛过的表数出来的下标是错的。
      *
      * @param para 段号（块下标）
      * @return 对象表（没有对象时为空）

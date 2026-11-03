@@ -57,7 +57,8 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
             // 只认整块落在区间里的：端点压在选区边界上时那一块是"只选中一部分"，删一半
             //   的控件再也重建不回来 —— 那种情形由 expandWholeUnits 事先把区间扩到整块。
             if (span->lo < from || span->hi > to) continue;
-            units.push_back(WholeControl{controlNodeIds()[static_cast<size_t>(i)], span->lo, span->hi});
+            units.push_back(
+                WholeControl{controlNodeIds()[static_cast<size_t>(i)], span->lo, span->hi});
         }
         // 嵌套：外层整块被覆盖时内层不必再发一步（摘掉外层，内层的节点就不在了）。
         //   按 lo 升序之后，落在前一块区间里的那几项丢掉即可。

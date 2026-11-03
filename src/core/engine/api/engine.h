@@ -168,14 +168,15 @@ public:
     int prewarmPageGlyphs(int page);
 
     /**
-     * 排版输入。名单覆盖全部控件时它就是完整的那一份（同一份，不拷贝）；
-     * 只有真的筛掉了某些括号时才有另一份。
+     * 全量块流：每段的文本、样式与全部行内对象（含被显示名单藏起来的括号）。
      *
      * 这是判据与审计面，不是宿主 API：块流是编译层的中间产物，字段随排版需要变。
      *   宿主读正文走 paragraphText / textAll；要问表格结构，native 判据直接读文档模型
      *   （doc::findNode 加 TableSpec / RowSpec / CellSpec），宿主读 tableStateJson。
+     *   排版吃"块 + 另一份对象表"（见 layoutDocumentRangeWithTables 的 objects_override），
+     *   不再为筛拷贝块流，所以这里只有全量那一份。
      *
-     * @return 块流（名单覆盖全部控件时就是唯一那一份，不拷贝）
+     * @return 全量块流
      */
     const std::vector<BlockSpec>& blocks() const;
 
@@ -2266,11 +2267,11 @@ private:
     void applyDragAnchor();
 
     /**
-     * 把控件边界写进块流的行内对象表 —— 元素流在引擎侧的落点，也是排版层唯一的
-     * 括号来源（layoutDocument 不再收控件集合）。幂等，每次 relayout 之前调用。
+     * 按显示名单摆块流的行内对象表（全部显示，或只留原子）。幂等，每次 relayout 之前调用。
      *
-     * 产出端暂时还是引擎：只有它知道编辑模式与显示开关，也就知道哪些字段要
-     * 显示括号。等编译层能把内容控件直接编成行内对象，这里就退化成一次过滤。
+     * 筛落在 BlockStream 另算的对象表上，块流本身不拷 —— 被筛掉的括号要能回来，
+     * 靠的就是全量那份没动。产出端暂时还是引擎：只有它知道编辑模式与显示开关，
+     * 也就知道哪些字段要显示括号。
      */
     void syncInlineObjects();
 
@@ -2356,14 +2357,6 @@ private:
      * @param rebase 落基读数（旧基上取的，见 readCaretRebase）
      */
     void finishRebuildProjection(FlowVisibility vis, const CaretRebase& rebase);
-
-    /**
-     * 由每条块记录的 gap 前缀和算出内容起点（flow）。
-     *
-     * 只是把局部量加起来，不做任何查询、也没有第二种说法要调和 —— 表格的格边界表现为
-     * 那一个 gap 等于 2，而不是"两个算法给出不同答案时取较大值"。
-     */
-    void buildBlockFlow();
 
     /**
      * 隐藏控件的可见性口径。编译与流索引必须同源（非编辑模式下隐藏的子树整棵摘除），

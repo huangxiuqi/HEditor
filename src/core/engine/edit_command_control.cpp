@@ -716,8 +716,7 @@ bool EditCommand::resizeImage(NodeId id, Size size, bool continue_run) {
     auto ptOf = [](const Length& len) {
         return len.kind == LengthKind::Abs ? emuToPt(len.abs_emu) : -1.0;
     };
-    if (std::fabs(ptOf(im->width) - size.w) < 0.01 &&
-        std::fabs(ptOf(im->height) - size.h) < 0.01) {
+    if (std::fabs(ptOf(im->width) - size.w) < 0.01 && std::fabs(ptOf(im->height) - size.h) < 0.01) {
         return true;
     }
 
