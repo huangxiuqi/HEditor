@@ -425,6 +425,62 @@ test.describe('插入图片', () => {
           String(r.box.h / r.box.w));
   });
 
+  test('选中图片后焦点跳转：图片取消选中，帧摘要逐位回到未选中的那一帧', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲乙丙丁');
+      await H.setCaret(2);
+      await H.flush();
+      const w = 40, h = 20;
+      await H.registerImage({ id: 'p1', width: w, height: h,
+                              data: new Uint8Array(w * h * 4).fill(190) });
+      await H.insertImage({ resourceId: 'p1', pxWidth: w, pxHeight: h });
+      await H.flush();
+      // 两个控件：焦点跳转一圈是 a 起点 → b 起点 → 绕回 a 起点，
+      //   每一跳的落点都真的动过（落点没动时引擎不落光标，选区就不会被清）。
+      await H.setCaret(8);
+      await H.flush();
+      await H.insertControl({ type: 'text', key: 'a' });
+      await H.flush();
+      await H.insertControl({ type: 'text', key: 'b' });
+      await H.flush();
+      await D.stopBlink();
+      const frame = async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return PIXH();
+      };
+      // 基准帧：未选中、光标停在第一个字段内容起点。两跳之后光标绕回同一处，
+      //   与基准帧的差异只剩选中框。
+      await H.focusControl('next');
+      await H.flush();
+      const base = await frame();
+      const caretBase = (await H.caret()).flow;
+      await H.selectImage(0);
+      const sel1 = await frame();
+      const caretSel = (await H.caret()).flow;
+      await H.focusControl('next');
+      const after1 = await frame();
+      const caret1 = (await H.caret()).flow;
+      await H.selectImage(0);
+      const sel2 = await frame();
+      await H.focusControl('next');
+      const after2 = await frame();
+      return { base, sel1, sel2, after1, after2, caretBase, caretSel, caret1 };`);
+    check('★ 选中图片：选中框与把手上帧（与未选中的基准帧不同）', r.sel1 !== r.base,
+          'base=' + r.base);
+    check('★ 选中图片不挪光标（它不是文本选区）', r.caretSel === r.caretBase,
+          r.caretSel + ' vs ' + r.caretBase);
+    check('★ 焦点跳转落了光标（取消选中走的是落光标那条路）',
+          typeof r.caret1 === 'number' && r.caret1 !== r.caretBase,
+          r.caretBase + ' → ' + r.caret1);
+    check('★ 焦点跳转之后帧逐位回到未选中的那一帧（选中框没有残留）',
+          r.after2 === r.base, 'base=' + r.base);
+    check('★ 跳到第二个字段的那一帧是另一帧（光标真的挪过了）', r.after1 !== r.base,
+          'after1=' + r.after1);
+    check('★ 再选一次：选中框回到帧上', r.sel2 !== r.base && r.sel2 !== r.after1,
+          'sel2=' + r.sel2);
+  });
+
   test('选中图片后按退格删的是图片，不是它前面的正文', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const geo = await p.read<any>(`
