@@ -1229,3 +1229,47 @@ test.describe('控件：边界文本', () => {
           JSON.stringify({ caret: after.caret, s: geo.s, e: geo.e }));
   });
 });
+
+// 选择类控件的内容：位置可停、只是不能输入。
+//   这条语义是用户明确要求的（"让光标能进入，点哪光标就去哪，只是不能输入"），而屏障
+//   把整段内容排除在可停位置之外，点哪儿都被夹到控件两侧。
+//   留成预期失败：语义落地之后它会变成「意外通过」，届时去掉标注。
+test.describe('控件：内容里的光标', () => {
+  test('点选择类控件内容的正中与两侧：落点就在点击处且画得出来', async ({ open }) => {
+    test.fail(true, '已知缺陷：内容区间不是可停位置，点哪儿都被夹到控件两侧');
+    const p = await open('index.html', { query: { debug: '1' } });
+    const geo = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertControl({ type: 'radioButton', label: '选项甲' });
+      await H.flush();
+      const it = (await D.controls()).items[0];
+      const q = it.rects[0];
+      const fr = FRAME().getBoundingClientRect();
+      const cv = FRAME();
+      return { s: it.s, e: it.e, q,
+               left: fr.left, top: fr.top, zoom: ZOOM(),
+               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+    check('前提：控件有内容区间与矩形', geo.e > geo.s && geo.q.w > 0,
+          JSON.stringify({ s: geo.s, e: geo.e, w: geo.q.w }));
+    const want = [0.15, 0.5, 0.85];
+    const got: any[] = [];
+    for (const fx of want) {
+      const x = geo.left + (geo.q.x + geo.q.w * fx) * geo.zoom * geo.sx;
+      const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
+      await p.page.mouse.click(x, y);
+      await p.page.waitForTimeout(60);
+      const k = await p.read<any>(`return CARET();`);
+      got.push({ fx, flow: k.flow, visible: k.visible, x: k.x, wantX: (x - geo.left) / geo.sx });
+    }
+    check('★ 三次点击都落在内容区间里',
+          got.every((g) => g.flow >= geo.s && g.flow <= geo.e),
+          JSON.stringify({ got, s: geo.s, e: geo.e }));
+    check('★ 三次都画出了光标', got.every((g) => g.visible === true), JSON.stringify(got));
+    check('★ 落点跟着点击位置走（不左右跳）',
+          Math.abs(got[0].x - got[2].x) > Math.abs((geo.q.w * 0.7) * geo.zoom * 0.5),
+          JSON.stringify(got.map((g) => g.x)));
+  });
+});

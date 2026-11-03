@@ -116,6 +116,29 @@ export const SCENARIO = `
     },
   };
 
+  // 光标落在哪一格（1 基，与 table(r).cell(r, c) 同一口径）。
+  //   为什么要有这一条：tableState 的 cellRow / cellCol 是 0 基，而快照的 cell(r, c) 是
+  //   1 基。两套基数摆在同一张用例里，换算错一次就是一条假绿 —— 让用例只读一套。
+  //   合并格按宿主格报：被它覆盖的位置也回同一个 (row, col)，与 cell(r, c) 一致。
+  //   不在表格里时返回 null。
+  const caretCell = async () => {
+    const flow = CARET().flow;
+    const d = await docTree();
+    let block = -1;
+    d.blocks.forEach((b, i) => {
+      if (flow >= b.flow) block = i;
+    });
+    if (block < 0) return null;
+    for (let ti = 0; ti < d.tables.length; ++ti) {
+      const t = d.tables[ti];
+      for (const c of t.cells) {
+        if (block < c.first || block >= c.first + c.count) continue;
+        return { table: ti + 1, row: c.row + 1, col: c.col + 1, para: block - c.first + 1 };
+      }
+    }
+    return null;
+  };
+
   // 状态摘要：一份能读的"文档长什么样 + 光标在哪"。
   //   一条断言盖住段数、段落文字、表格形状与合并跨度；改坏了 diff 直接指出哪一行不对。
   //   格内段落不逐段列（那会把一张 3x5 的表摊成十几行空段），只在表格那一段里按行列画；
@@ -175,6 +198,6 @@ export const SCENARIO = `
   // 只暴露这一个名字：用例里已有的局部量（at、d、p、e 这些单字母）随时会与逐一注入的名字
   //   撞上，撞了就是整条用例被 SyntaxError 打死。前缀还顺带说明了它的身份：这是脚手架，
   //   不是产品能力。
-  return { at, docTree, outline };
+  return { at, docTree, outline, caretCell };
   })();
 `;
