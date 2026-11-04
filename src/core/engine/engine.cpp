@@ -1246,6 +1246,9 @@ EditOutcome EditorEngine::setSelectionPositions(const TextSelection& s) {
 EditOutcome EditorEngine::setSelection(Range r) {
     impl_->image_sel_ = kInvalidNodeId;
     if (!impl_->caret_.setSelection(r)) return {};
+    // 整格粒度是选区的投影，不是另一份状态：任何入口改了两端都要重算一次。
+    //   撤销/重做恢复的就是这条路径，漏掉它时"整表删掉再撤销"会退回文字粒度。
+    syncCellSelection();
     return {true, Present::Repaint, {}};
 }
 

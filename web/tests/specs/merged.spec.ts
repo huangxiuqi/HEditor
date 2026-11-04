@@ -205,6 +205,64 @@ test.describe('合并单元格：结构与几何', () => {
           JSON.stringify({ caretY: r.caretY, bottom: r.tableBottom }));
     check('★ 三段字都在合并格里', r.text.includes('一') && r.text.includes('三'), r.text);
   });
+  test('纵向合并之后输入多行：内容流进下面那条行带，锚点行不被撑开', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 4, cols: 2 });
+      await H.flush();
+      const d0 = await SC.docTree();
+      await H.select(d0.table(1).cell(2, 1).start, d0.table(1).cell(3, 1).end);
+      await H.flush();
+      await H.tableOp('mergeCells');
+      await H.flush();
+      const g0 = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
+      const one = g0.rows[0].h;
+      const d = await SC.docTree();
+      await H.setCaret(d.table(1).cell(2, 1).para(1).start);
+      await H.flush();
+      // 五行：第一行落在锚点行里，其余四行必须接着往下面的行带里排。
+      await H.type('一\\n二\\n三\\n四\\n五');
+      await H.flush();
+      await D.stopBlink();
+      const g1 = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
+      const d2 = await SC.docTree();
+      // 第二段与第五段的行顶：一个证明内容越过了行带边界，一个证明它还在这块合并区里。
+      await H.setCaret(d2.table(1).cell(2, 1).para(2).start);
+      await H.flush();
+      const secondY = CARET().y / ZOOM();
+      await H.setCaret(d2.table(1).cell(2, 1).para(5).start);
+      await H.flush();
+      const lastY = CARET().y / ZOOM();
+      const cc = await SC.caretCell();
+      return {
+        one,
+        heights: g1.rows.map((x) => x.h),
+        anchorTop: g1.rows[1].y,
+        anchorH: g1.rows[1].h,
+        spanBottom: g1.rows[2].y + g1.rows[2].h,
+        secondY, lastY, cc,
+        paras: 5,
+        text: await H.text(),
+      };`);
+    check('前提：合并格吃得下五段', r.text.includes('五'), r.text);
+    // 内容记在跨度上、不记在锚点行：第一行仍是一行高，多出来的高度由最后一行兜住。
+    //   记在锚点行时第一行会被撑到五行高，下面那一条行带永远是空的。
+    check('★ 锚点行没有被合并内容撑开（仍是一行高）',
+          r.anchorH < r.one * 1.6, JSON.stringify({ anchorH: r.anchorH, one: r.one }));
+    check('★ 合并区的最后一行接住了多出来的高度',
+          r.heights[2] > r.one * 2, JSON.stringify(r.heights));
+    check('★ 第二段文字落在锚点行底边之下（内容流进了下一条行带）',
+          r.secondY > r.anchorTop + r.anchorH - 1,
+          JSON.stringify({ secondY: r.secondY, bottom: r.anchorTop + r.anchorH }));
+    check('★ 第五段仍在这块合并区里（没有溢出到下一条行带之外）',
+          r.lastY < r.spanBottom, JSON.stringify({ lastY: r.lastY, bottom: r.spanBottom }));
+    check('★ 光标仍在合并格的第一列', r.cc && r.cc.row === 2 && r.cc.col === 1,
+          JSON.stringify(r.cc));
+  });
 });
 
 test.describe('合并单元格：格线命中', () => {

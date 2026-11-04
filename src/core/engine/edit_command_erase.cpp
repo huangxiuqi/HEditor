@@ -47,18 +47,34 @@ bool EditCommand::eraseOnTree(FlowPos from, FlowPos to, bool caret_at_end) {
 std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     std::vector<Step> steps;
     if (from < 0 || to <= from) return steps;
-    // 整块覆盖的控件先挑出来：它们摘掉整个节点，剩下的区间才按文本 / 标记 / 原子发步。
-    //   不分开就会两边都发（文本步与整块摘除步各算一份长度），覆盖校验当场对不上。
+    // 控件在区间里的两种情形分开收：完整盖住的摘掉整个节点（内容与两枚边界一起走），
+    //   只压住一部分的把伸进区间的那几枚边界留出来 —— 边界是控件结构的一部分，删掉
+    //   一半再也拼不回来。正文、标记、原子照常按位删，跳过这两类占的位置。
+    //
+    //   这条规则放在这里而不是另开一条"跨控件删除"的路：任何按区间删的调用方（整表外的
+    //   空隙、两格之间的正文、选区删除）都要它，各写一遍就会漏掉某一条。
     std::vector<WholeControl> units;
+    std::vector<FlowPos> kept;
     if (hasFlow()) {
         for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
             const std::optional<FlowSpan> span = controlFlowSpan(i);
-            if (!span.has_value()) continue;
-            // 只认整块落在区间里的：端点压在选区边界上时那一块是"只选中一部分"，删一半
-            //   的控件再也重建不回来 —— 那种情形由 expandWholeUnits 事先把区间扩到整块。
-            if (span->lo < from || span->hi > to) continue;
-            units.push_back(
-                WholeControl{controlNodeIds()[static_cast<size_t>(i)], span->lo, span->hi});
+            if (!span.has_value() || span->hi <= span->lo) continue;
+            if (span->hi <= from || span->lo >= to) continue;
+            if (span->lo >= from && span->hi <= to) {
+                units.push_back(
+                    WholeControl{controlNodeIds()[static_cast<size_t>(i)], span->lo, span->hi});
+                continue;
+            }
+            if (span->lo >= from) kept.push_back(span->lo);
+            if (span->hi - 1 < to) kept.push_back(span->hi - 1);
+            // 只盖住一部分：删的是它的内容，就按"内容能不能编辑"判 —— 选择类的值不在
+            //   内容里，删内容等于把一个选项表拆散。
+            const doc::EditCheck chk =
+                doc::canEditRange(doc(), mode(), Range{span->lo + 1, span->hi - 1});
+            if (!chk.allowed) {
+                noteBlocked(chk);
+                return {};
+            }
         }
         // 嵌套：外层整块被覆盖时内层不必再发一步（摘掉外层，内层的节点就不在了）。
         //   按 lo 升序之后，落在前一块区间里的那几项丢掉即可。
@@ -70,6 +86,8 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
             outer.push_back(u);
         }
         units.swap(outer);
+        std::sort(kept.begin(), kept.end());
+        kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
     }
     // 结构操作的门与删单个控件同一把尺子：表单模式默认锁住，文档模式放行。
     for (const WholeControl& u : units) {
@@ -78,16 +96,46 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
             return {};
         }
     }
+    const auto isKept = [&kept](FlowPos f) {
+        return std::binary_search(kept.begin(), kept.end(), f);
+    };
     const auto insideUnit = [&units](FlowPos f) {
         for (const WholeControl& u : units) {
             if (f >= u.lo && f < u.hi) return true;
         }
         return false;
     };
+    // 落在区间里、但不许删的段落标记：格内最后一段的那一枚。
+    //
+    //   删标记 = 把这一块并进下一块，所以下一块必须还在同一格里。格内最后一段的下一块
+    //   在下一格（或根本没有），删掉它这一格就一个块都不剩 —— 格不能删空。文档根的块
+    //   不受这条约束：末尾那块没有标记也算一块，整篇删除本来就该把根上的标记一起收走。
+    //
+    //   这条规则要在两条路上同时挡住，所以先算成一张位置表：一条是"整段并成一条
+    //   DeleteRange"的快路，它根本不看标记在哪（删除区间里的标记会被一起带走）；另一条
+    //   是逐块发 RemoveParaMark 的慢路。只挡住慢路的话，快路照样把格删空。
+    //
+    //   只扫与区间相交的那几块（块按流位置单调）：整篇删除是 O(块数)，删一个字不是。
+    const int blocks_n = static_cast<int>(blockEntries().size());
+    const int first_block = pos().blockForFlow(from);
+    std::vector<FlowPos> frozen;
+    if (hasFlow() && view_.structure != nullptr) {
+        for (int k = first_block; k < blocks_n && pos().blockStart(k) < to; ++k) {
+            const FlowPos p = pos().blockEnd(k);
+            if (p < from || p >= to) continue;
+            if (view_.structure->cellAt(k).table < 0) continue;
+            if (k + 1 < blocks_n && sameCellBlocks(k, k + 1)) continue;
+            frozen.push_back(p);
+        }
+    }
+    const auto isFrozen = [&frozen](FlowPos f) {
+        return std::binary_search(frozen.begin(), frozen.end(), f);
+    };
     // 优先"整段并成一步"：区间里全是文本与段落标记时成立，而整篇删除与跨段删除都是这种。
     //   按节点切分要发几千步，每一步在提交时都要重建一次流索引（O(节点数)）——
-    //   2000 段整篇删除实测几秒，其中一多半在这一项上。
-    if (units.empty() && hasFlow()) {
+    //   2000 段整篇删除实测几秒，其中一多半在这一项上。区间里有删不掉的标记时不许走
+    //   这条（否则那枚标记会跟着 DeleteRange 一起没了）。
+    if (units.empty() && kept.empty() && frozen.empty() && hasFlow()) {
         steps = deleteWholeRange(doc(), flowIndex(), from, to);
         if (!steps.empty()) return steps;
     }
@@ -111,14 +159,21 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     //   它不能用 makeDeleteRange 顶替：那条按结构取区间，会把端点向外扩到控件边界
     //   （见 makeDeleteTextSteps 的说明），而这里要的正是"只删掉这一位"。
     //
-    //   位置由块表直接给出，不逐位问 posAt：标记夹在两段之间，位置就是后一段的流起点减一。
-    //   逐位问是 O(位置数 x 扇出)（posAt 要从根下降到最内层，每层线性扫孩子），
+    //   位置由块表直接给出：标记紧接在本块内容之后（blockEnd，与 auditCompile 的
+    //   "块内容末尾 == 标记起点"同一条不变式）。不能写成"下一块起点减一" —— 两块之间
+    //   不一定只有一枚段界，表格的结构位（进格、出格、表尾）也占流位置，那个写法会落到
+    //   表格边界上：标记没被删掉，覆盖校验少一格，整条区间删除当场被拒（症状是"控件后面
+    //   接着一张表，全选按删除什么都不发生"）。
+    //
+    //   逐位问 posAt 是 O(位置数 x 扇出)（posAt 要从根下降到最内层，每层线性扫孩子），
     //   2000 段文档整篇删除是亿级 —— 实测那一笔占了删除总耗时的几秒。
+    //   文档最后一块的标记落在块末，也就是选区能到的末端，天然被 p >= to 排除。
+    //   "这一枚删了会把格删空"的那几枚在 frozen 里，跳过（规则见上面 frozen 的说明）。
     if (hasFlow()) {
-        for (size_t k = 1; k < blockEntries().size(); ++k) {
-            const FlowPos p = pos().blockStart(static_cast<int>(k)) - 1;
+        for (int k = first_block; k < blocks_n && pos().blockStart(k) < to; ++k) {
+            const FlowPos p = pos().blockEnd(k);
             if (p < from || p >= to) continue;
-            if (insideUnit(p)) continue;
+            if (insideUnit(p) || isKept(p) || isFrozen(p)) continue;
             const ParaMarkBuild mb = removeMarkStep(doc(), flowIndex(), p);
             if (mb.ok) steps.push_back(mb.step);
         }
@@ -138,7 +193,7 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
                 if (objs[i].kind != InlineObjectKind::Atom) continue;
                 const FlowPos f = base + static_cast<FlowPos>(objs[i].cp) + static_cast<FlowPos>(i);
                 if (f < from || f >= to) continue;
-                if (insideUnit(f)) continue;  // 控件里的原子随子树一起走
+                if (insideUnit(f) || isKept(f)) continue;  // 控件里的原子随子树一起走
                 const NodeBuild nb = removeAtomStep(doc(), flowIndex(), f);
                 if (nb.ok) steps.push_back(nb.step);
             }
@@ -153,10 +208,10 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
     // 从后往前：删右边的不会移动左边的坐标，于是每步的坐标都是它自己那一刻的坐标。
     std::sort(steps.begin(), steps.end(),
               [](const Step& a, const Step& b) { return stepStartFlow(a) > stepStartFlow(b); });
-    // 安全阀：两批步骤加起来必须刚好覆盖整个区间。差一位都说明区间里有东西是这套可编辑
-    //   集合处理不了的（节边界、控件边界），此时宁可整条编辑被拒，也不要删掉半截区间 ——
-    //   半截区间的症状是"选中的字还剩一个没删掉"，很难归因。
-    FlowPos covered = 0;
+    // 安全阀：步骤覆盖的位置加上留下的控件边界必须刚好等于区间长。差一位都说明区间里
+    //   有东西是这套可编辑集合处理不了的（表格边界、节边界），此时宁可整条编辑被拒，
+    //   也不要删掉半截区间 —— 半截区间的症状是"选中的字还剩一个没删掉"，很难归因。
+    FlowPos covered = static_cast<FlowPos>(kept.size());
     for (const Step& s : steps) {
         if (const auto* d = std::get_if<DeleteRange>(&s)) {
             covered += d->end - d->begin;
@@ -185,6 +240,12 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
     plan.at = pos().selection().begin();
     FlowPos from = pos().selection().begin();
     FlowPos to = pos().selection().end();
+    // 两端可能落在块流之外：文档首之前、文档末的容器终点。那几格是容器的边界位，不属于
+    //   任何内容，删不掉也不必删 —— 不收进来，整条区间就会因为"少覆盖一格"被安全阀拒掉
+    //   （症状：从文档最前面选起，跨着表格按 Del 什么都不发生）。
+    const int last_block = static_cast<int>(blockEntries().size()) - 1;
+    from = std::max(from, pos().blockStart(0));
+    to = std::min(to, pos().blockEnd(last_block));
     if (from >= to) return plan;
     // 只盖住屏障控件一部分时向外扩成整块：删一半的选项表再也重建不回来。
     expandWholeUnits(&from, &to);
@@ -245,10 +306,8 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
     // 整张被覆盖的表：整张删（与上面同一个理由，只是粒度是"表"）。
     plan.steps = eraseWholeTables(from, to);
     if (!plan.steps.empty()) return plan;
-    // 跨过控件括号：按控件边界切开（完整包住的整块删，只包住一半的只删内容）。
-    //   写在按流区间删之前 —— 那一条碰到括号必然被安全阀拒掉。
-    plan.steps = eraseAcrossControls(from, to);
-    if (!plan.steps.empty()) return plan;
+    // 剩下的按流区间删：整块覆盖的控件摘节点、只压住一部分的留下边界、正文与段落标记
+    //   照位删。控件规则写在 eraseFlowSteps 里面 —— 它是所有按区间删的调用方共用的那条路。
     plan.steps = eraseFlowSteps(from, to);
     if (plan.steps.empty()) {
         noteBlocked(doc::BlockReason::ModelRefused);
@@ -451,92 +510,6 @@ std::vector<Step> EditCommand::eraseWholeTables(FlowPos from, FlowPos to) const 
         steps.insert(steps.end(), part.begin(), part.end());
     }
     // 从后往前：删右边的不会移动左边的坐标。
-    std::sort(steps.begin(), steps.end(),
-              [](const Step& a, const Step& b) { return stepStartFlow(a) > stepStartFlow(b); });
-    return steps;
-}
-
-/**
- * 选区跨过控件括号时的删除步骤（见头文件）。
- *
- * 三件事按次序做：先把"完整包住"的控件整块摘掉（内层随外层一起走），再把剩下的区间
- *   按括号位置剪开（括号那一位不许删），最后逐段走 eraseFlowSteps。任何一段删不动就
- *   整条拒绝 —— 与其它删除路径同一条"要么整段，要么不动"。
- */
-std::vector<Step> EditCommand::eraseAcrossControls(FlowPos from, FlowPos to) const {
-    std::vector<Step> steps;
-    if (!hasFlow() || from >= to || controlNodeIds().empty()) return steps;
-
-    struct Unit {
-        int index = -1;
-        FlowPos lo = 0;
-        FlowPos hi = 0;
-        bool inner = false;  // 落在另一个整块控件里：删外层时一起走
-    };
-    std::vector<Unit> wholes;
-    std::vector<FlowPos> brackets;
-    bool crossed = false;
-    for (int i = 0; i < static_cast<int>(controlNodeIds().size()); ++i) {
-        const std::optional<FlowSpan> span = controlFlowSpan(i);
-        if (!span.has_value() || span->hi <= span->lo) continue;
-        if (span->hi <= from || span->lo >= to) continue;
-        crossed = true;
-        if (span->lo >= from && span->hi <= to) {
-            wholes.push_back(Unit{i, span->lo, span->hi, false});
-            continue;
-        }
-        // 只盖住一部分的两个边：这两枚括号不能跟着区间走。
-        if (span->lo >= from) brackets.push_back(span->lo);
-        if (span->hi - 1 < to) brackets.push_back(span->hi - 1);
-    }
-    if (!crossed) return steps;
-    for (Unit& w : wholes) {
-        for (const Unit& o : wholes) {
-            if (&o == &w) continue;
-            if (o.lo <= w.lo && o.hi >= w.hi) w.inner = true;
-        }
-    }
-    std::sort(wholes.begin(), wholes.end(),
-              [](const Unit& a, const Unit& b) { return a.lo < b.lo; });
-    std::sort(brackets.begin(), brackets.end());
-    brackets.erase(std::unique(brackets.begin(), brackets.end()), brackets.end());
-
-    // 一段可删区间：先把落在它里面的括号位置挖掉，再逐段删。
-    auto emit = [&](FlowPos a, FlowPos b) -> bool {
-        FlowPos p = a;
-        for (FlowPos c : brackets) {
-            if (c < p || c >= b) continue;
-            if (c > p) {
-                const std::vector<Step> part = eraseFlowSteps(p, c);
-                if (part.empty()) return false;
-                steps.insert(steps.end(), part.begin(), part.end());
-            }
-            p = c + 1;  // 括号自己留着
-        }
-        if (b > p) {
-            const std::vector<Step> part = eraseFlowSteps(p, b);
-            if (part.empty()) return false;
-            steps.insert(steps.end(), part.begin(), part.end());
-        }
-        return true;
-    };
-
-    FlowPos cursor = from;
-    for (const Unit& w : wholes) {
-        if (w.inner) continue;
-        if (w.lo > cursor && !emit(cursor, w.lo)) return {};
-        FlowPos at = 0;
-        if (!flowIndex().intervalOf(controlNodeIds()[static_cast<size_t>(w.index)], &at, nullptr)) {
-            return {};
-        }
-        // 整块包住它必然被拒（只读、表单结构锁）：与删控件同一条口径。
-        if (!doc::canEditRange(doc(), mode(), Range{w.lo, w.hi}).allowed) return {};
-        RemoveNode r;
-        r.at_flow = at;
-        steps.push_back(Step{r});
-        cursor = std::max(cursor, w.hi);
-    }
-    if (to > cursor && !emit(cursor, to)) return {};
     std::sort(steps.begin(), steps.end(),
               [](const Step& a, const Step& b) { return stepStartFlow(a) > stepStartFlow(b); });
     return steps;

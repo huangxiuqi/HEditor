@@ -699,6 +699,41 @@ private:
         float row_content_h = 0.0f;
 
         /**
+         * 当前格跨几行（1 = 不合并）。
+         */
+        int cell_row_span = 1;
+
+        /**
+         * 纵向合并格的高度预算。
+         *
+         * 合并格的内容从锚点行行顶起一路往下排，跨过的每一行各按自己的内容定高；内容
+         * 比整个跨度还高时，多出来的那一截记在跨度的最后一行上。这样打字时行带只从
+         * 合并格下沿往下长，上面那几行不会整体跳。
+         */
+        struct SpanNeed {
+            /**
+             * 锚点行与最后一行（网格行号）。
+             */
+            int start_row = -1;
+            int end_row = -1;
+
+            /**
+             * 内容高（含上下内边距，磅）。
+             */
+            float need_h = 0.0f;
+
+            /**
+             * 跨度内已经结算过的行高之和（不含最后一行）。
+             */
+            float used = 0.0f;
+        };
+
+        /**
+         * 尚未结算完的纵向合并。
+         */
+        std::vector<SpanNeed> span_needs;
+
+        /**
          * 本行第一个行盒的下标（换页时整行平移从这里起）。
          */
         size_t line_begin = 0;
@@ -863,10 +898,18 @@ private:
     void closeCell() {
         TableFrame& f = stack_.back();
         if (f.cell >= 0) {
-            f.row_content_h =
-                std::max(f.row_content_h, flow_.y - f.row_top - kTableCellPadYPt - space_after_);
+            // 内容高不含段后距：它属于下一块之前的间隔，算进格高会让每一格都多出一截
+            //   空白。
+            const float content_h = flow_.y - f.row_top - kTableCellPadYPt - space_after_;
+            if (f.cell_row_span > 1) {
+                f.span_needs.push_back(TableFrame::SpanNeed{
+                    f.row, f.row + f.cell_row_span - 1, content_h + 2.0f * kTableCellPadYPt, 0.0f});
+            } else {
+                f.row_content_h = std::max(f.row_content_h, content_h);
+            }
         }
         f.cell = -1;
+        f.cell_row_span = 1;
     }
 
     /**
@@ -1067,6 +1110,24 @@ private:
         // 上下内边距为 0 时这条下限不能跟着变成 0：零高的行会让格线、命中与翻页判定
         //   同时退化。正常路径下每格至少有一枚段落标记，内容高不会是 0。
         if (!(row_h > 0.0f)) row_h = 1.0f;
+        // 纵向合并格：整个跨度装不下内容时，缺的那一截由跨度的最后一行兜住。缺口只落在
+        //   合并格的下沿 —— 摊给上面几行的话，每敲一个字整块行带都要重新跳一次。
+        float span_need = 0.0f;
+        for (const TableFrame::SpanNeed& s : f.span_needs) {
+            if (s.start_row == f.row) span_need = std::max(span_need, s.need_h);
+            if (s.end_row != f.row) continue;
+            row_h = std::max(row_h, s.need_h - s.used);
+        }
+        // 合并格的内容不跨页拆：一页装得下就整块挪到下一页。合并格的内容已经在这一行里
+        //   排好了，整行平移把它一起带走；留在页底硬切，切出来的上半截是空的、行带却
+        //   撑满整页，后面的行还会被挤到再下一页。
+        if (!cont_ && span_need > 0.0f) {
+            const float room = page_top_ + content_h_ - f.row_top;
+            if (span_need > room + 0.01f && span_need <= content_h_ + 0.01f &&
+                f.row_top > page_top_ + 0.01f) {
+                shiftRowDown(f);
+            }
+        }
         // 整行挪到下一页的两个条件：本页剩余空间连一行都放不下（留下一条几磅宽的
         //   碎片格线毫无意义），或者这一行不允许跨页拆开。已经在页顶时不挪 ——
         //   挪过去也放不下，那就只能溢出或者拆开。
@@ -1120,6 +1181,10 @@ private:
         }
         f.line_begin = res_.lines.size();
         f.glyph_begin = res_.glyphs.size();
+        // 跨度的账：只有还没走到最后一行的那些才累加（最后一行的缺口上面已经补过了）。
+        for (TableFrame::SpanNeed& s : f.span_needs) {
+            if (s.start_row <= f.row && f.row < s.end_row) s.used += row_h;
+        }
         f.row = -1;
         f.row_content_h = 0.0f;
     }
@@ -1157,6 +1222,7 @@ private:
             cell_w += f.col_w[static_cast<size_t>(c)];
         }
         f.cell = slot.cell;
+        f.cell_row_span = (lc != nullptr) ? std::max(lc->row_span, 1) : 1;
         f.cell_cx = f.x + cell_x + kTableCellPadXPt;
         f.cell_cw = std::max(1.0f, cell_w - 2.0f * kTableCellPadXPt);
         // 外框：格线本身的位置，跨列时按覆盖的列宽加起来。

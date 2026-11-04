@@ -917,6 +917,150 @@ test.describe('表格：命中与键盘', () => {
 //   判据用"扫一遍流位置"找格，不硬编码段号 —— 表格结构一变那些数就全错，
 //   而扫出来的第一段连续命中是第一张表、第二段是第二张表。
 test.describe('表格：跨表选区', () => {
+  test('选区从文档开头跨过表格与控件：表、正文、控件内容一起删', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      await H.setCaret(1e9);
+      await H.flush();
+      await H.insertControl({ type: 'text', key: 'k1', label: '乙' });
+      await H.flush();
+      const ctrl = await SC.at.control('k1');
+      // 起点用 0（文档首之前那一格）：那里没有内容可删，但也不能因此把整条编辑拒掉。
+      await H.select(0, await ctrl.end());
+      await H.flush();
+      const before = await SC.outline();
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Delete', bubbles: true, cancelable: true }));
+      await H.flush();
+      const controls = ((await D.controls()).items || []).map((x) => [x.key, x.text]);
+      return { before, after: await SC.outline(),
+               tables: (await SC.docTree()).tables.length, controls,
+               paragraphs: D.editStats().totalParagraphs, text: await H.text() };`);
+    check('前提：选区跨过表格与控件', /table 1 2x2/.test(r.before) && /k1|乙/.test(r.before),
+          r.before);
+    check('★ 表格整张删掉', r.tables === 0, String(r.tables));
+    check('★ 表格前的正文也删掉', !String(r.text).includes('甲'), r.text);
+    check('★ 控件内容一起删掉，控件本身留着（边界删一半拼不回来）',
+          r.controls.length === 1 && r.controls[0][1] === '', JSON.stringify(r.controls));
+    check('★ 只剩一段空段落', r.paragraphs === 1 && r.after.includes('p0 ""'),
+          JSON.stringify({ paragraphs: r.paragraphs, after: r.after }));
+  });
+
+  // 反过来的次序：先插控件、再插表格，全选按删除。
+  //
+  //   段落标记的位置原先按"下一块起点减一"算 —— 两块相邻时碰巧成立，一旦夹进表格的结构位
+  //   （进格、出格、表尾各占一位）就落到表格边界上。标记没被删掉，安全阀（覆盖必须刚好
+  //   等于区间长）少一格，整条编辑被拒：按了删除，什么都没发生。
+  test('控件在前、表格在后：全选删除把两者一起删掉', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertControl({ type: 'text', key: 'k1' });
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      const before = await SC.outline();
+      const controlsBefore = ((await D.controls()).items || []).length;
+      await H.selectAll();
+      await H.flush();
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Delete', bubbles: true, cancelable: true }));
+      await H.flush();
+      return { before, controlsBefore, after: await SC.outline(),
+               tables: (await SC.docTree()).tables.length,
+               controls: ((await D.controls()).items || []).length,
+               paragraphs: D.editStats().totalParagraphs, text: await H.text(),
+               audit: await D.auditCompile(), tableAudit: await D.auditTables() };`);
+    check('前提：控件后面跟着一张表', r.controlsBefore === 1 && /table 1 2x2/.test(r.before),
+          JSON.stringify({ controls: r.controlsBefore, before: r.before }));
+    check('★ 表格与控件都没了', r.tables === 0 && r.controls === 0,
+          JSON.stringify({ tables: r.tables, controls: r.controls }));
+    check('★ 正文也删干净', String(r.text).trim() === '', JSON.stringify(r.text));
+    check('★ 只剩一段空段落', r.paragraphs === 1 && r.after.includes('p0 ""'), r.after);
+    check('★ 删完之后结构自审无差异', r.audit.diff === 0 && r.tableAudit.diff === 0,
+          JSON.stringify({ compile: r.audit, tables: r.tableAudit }));
+  });
+
+  // 格不能被删空：删一枚段落标记 = 把这一块并进下一块，所以下一块必须还在同一格里。
+  //   格内最后一段的那枚标记因此不进可删集合 —— 区间把它包进来时整条编辑被拒，
+  //   而不是先删掉半格再让表格结构塌掉（格一个块都不剩，排版与命中同时退化）。
+  test('格内唯一一段连段落标记一起选：整条删除被拒，格不会被删空', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 2 });
+      await H.flush();
+      const d = await SC.docTree();
+      const cell = d.table(1).cell(1, 1);
+      // 格首到这一段的标记之后：把这一格唯一那段连它的段落标记一起包进选区。
+      await H.select(cell.start, cell.para(1).end + 1);
+      await H.flush();
+      const before = await SC.outline();
+      const seen = [];
+      const off = H.on('rejected', (e) => seen.push(e.reason));
+      const ok = await H.deleteForward();
+      await H.flush();
+      off();
+      const d2 = await SC.docTree();
+      return { before, after: await SC.outline(), seen, ok, sel: SEL(),
+               cells: d2.tables[0].cells.length,
+               emptyCells: (await D.auditTables()).emptyCell,
+               audit: await D.auditCompile() };`);
+    check('★ 删除被拒（不是删掉半格）', r.ok === false && r.seen.length > 0,
+          JSON.stringify({ ok: r.ok, seen: r.seen }));
+    check('★ 结构一动不动：四格都还在，没有空格',
+          r.cells === 4 && r.emptyCells === 0 && r.after === r.before,
+          JSON.stringify({ cells: r.cells, empty: r.emptyCells,
+                           before: r.before, after: r.after }));
+    check('★ 结构自审无差异', r.audit.diff === 0, JSON.stringify(r.audit));
+  });
+
+  test('整表全选删除之后撤销：整格选区跟着一起回来', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.read<any>(`
+      await H.setText('甲');
+      await H.flush();
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertTable({ rows: 2, cols: 3 });
+      await H.flush();
+      const d0 = await SC.docTree();
+      await H.select(d0.table(1).cell(1, 1).start, d0.table(1).cell(2, 3).end);
+      await H.flush();
+      const before = { outline: await SC.outline(), sel: SEL(), st: await H.tableState() };
+      IME().dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Delete', bubbles: true, cancelable: true }));
+      await H.flush();
+      const afterDelete = await SC.outline();
+      await H.undo();
+      await H.flush();
+      const d1 = await SC.docTree();
+      return { before, afterDelete, afterUndo: await SC.outline(), sel: SEL(),
+               st: await H.tableState(),
+               cellW: d1.tables.length ? (await H.tableGrid(0, 0)) : null };`);
+    check('前提：整表六格被选中', r.before.st.selCells === 6,
+          JSON.stringify(r.before.st.selCells));
+    check('前提：删除之后表不见了', !r.afterDelete.includes('table'), r.afterDelete);
+    check('★ 撤销把表格与跨行还原', r.afterUndo === r.before.outline,
+          JSON.stringify({ undo: r.afterUndo, before: r.before.outline }));
+    // 撤销恢复的是删除前那一刻的选区：整格粒度，六块满格宽的反白。
+    //   只恢复流区间而不重算粒度时，这里会退回文字粒度 —— 反白只剩标记那么宽的一条。
+    const widths = (r.sel.rects || []).map((x: any) => x.w);
+    const widest = widths.length ? Math.max(...widths) : 0;
+    check('★ 撤销之后选区仍是整格粒度（六块满格宽的反白）',
+          r.st.selCells === 6 && r.sel.rects.length === 6 && widest > 100,
+          JSON.stringify({ cells: r.st.selCells, rects: r.sel.rects }));
+    check('★ 撤销之后光标仍在原来的焦点格（第 2 行第 3 列）',
+          !!r.st.inTable && r.st.cellRow === 1 && r.st.cellCol === 2,
+          JSON.stringify({ row: r.st.cellRow, col: r.st.cellCol }));
+  });
+
   test('从第一张表选到第二张表：整格粒度，删除连表一起删', async ({ open }) => {
     test.setTimeout(180_000);
     const p = await open('index.html', { query: { debug: '1' } });

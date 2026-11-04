@@ -1435,6 +1435,126 @@ int main() {
                                "第二行表格行至少让开两行的高度");
                 }
             }
+            // 十：纵向合并格的内容按整个跨度排，不把锚点行撑开。
+            //   合并格的内容从锚点行行顶一路往下，跨进下面那一条行带；跨度装不下时缺的
+            //   那一截落在最后一行上 —— 记在锚点行的话，第一行会被撑成五行高，而下面
+            //   那条行带永远空着。
+            {
+                constexpr uint64_t kT = 16;
+                std::vector<BlockSpec> blocks = {mkCellBlock("甲", 0, 0), mkCellBlock("乙", 0, 0),
+                                                 mkCellBlock("丙", 0, 0), mkCellBlock("丁", 0, 1),
+                                                 mkCellBlock("戊", 1, 1), mkCellBlock("己", 2, 0),
+                                                 mkCellBlock("庚", 2, 1)};
+                LayoutTable t = mkTable(kT, 3, 2);
+                LayoutCell merged;
+                merged.row = 0;
+                merged.cell = 0;
+                merged.col = 0;
+                merged.row_span = 2;
+                merged.first_block = 0;
+                merged.block_count = 3;
+                LayoutCell right0;
+                right0.row = 0;
+                right0.cell = 1;
+                right0.col = 1;
+                right0.first_block = 3;
+                right0.block_count = 1;
+                LayoutCell right1;
+                right1.row = 1;
+                right1.cell = 0;
+                right1.col = 1;
+                right1.first_block = 4;
+                right1.block_count = 1;
+                LayoutCell last0;
+                last0.row = 2;
+                last0.cell = 0;
+                last0.col = 0;
+                last0.first_block = 5;
+                last0.block_count = 1;
+                LayoutCell last1;
+                last1.row = 2;
+                last1.cell = 1;
+                last1.col = 1;
+                last1.first_block = 6;
+                last1.block_count = 1;
+                t.cells = {merged, right0, right1, last0, last1};
+                const LayoutResult r = layoutDocument(lib, blocks, page, {t});
+                expectTrue(r.lines.size() == 7, "合并格三段 + 右侧两段 + 末行两段，共七行");
+                if (r.lines.size() == 7 && r.placed_tables.size() == 1) {
+                    const PlacedTable& pt = r.placed_tables[0];
+                    expectTrue(pt.placed.size() == 3, "三条行带各一片");
+                    if (pt.placed.size() == 3) {
+                        const float one = r.lines[0].advance_pt + 2.0f * kTableCellPadYPt;
+                        expectNear(pt.placed[0].h, one, 0.05,
+                                   "锚点行仍是一行高（没有被合并内容撑开）");
+                        expectTrue(pt.placed[1].h > one * 1.5f, "跨度最后一行接住了多出来的高度");
+                        expectTrue(r.lines[1].block_lo_pt > pt.placed[0].y + pt.placed[0].h - 0.01f,
+                                   "合并格第二段落在锚点行底边之下");
+                        expectTrue(r.lines[2].block_hi_pt < pt.placed[2].y + 0.01f,
+                                   "合并格最后一段仍在跨度之内");
+                        expectNear(pt.placed[2].y, pt.placed[0].y + pt.placed[0].h + pt.placed[1].h,
+                                   0.05, "跨度之后那条行带接着合并区下沿");
+                    }
+                }
+            }
+            // 十一：合并格的内容一页装得下、本页剩余放不下时，整块挪到下一页。
+            //   留在页底硬切的话，切出来的上半截是空的、行带却撑满整页。
+            {
+                constexpr uint64_t kT = 17;
+                std::vector<BlockSpec> blocks;
+                // 十二段正文把表格推到页底（内容区 280 磅，每段约 17.4）。
+                for (int i = 0; i < 12; ++i) {
+                    BlockSpec b;
+                    b.font_index = cjk;
+                    b.size_pt = kSize;
+                    b.cp_text = utf8ToCodepoints("甲");
+                    blocks.push_back(b);
+                    where.push_back({-1, -1});
+                }
+                for (int i = 0; i < 5; ++i) blocks.push_back(mkCellBlock("乙", 0, 0));
+                blocks.push_back(mkCellBlock("丙", 0, 1));
+                blocks.push_back(mkCellBlock("丁", 1, 1));
+                blocks.push_back(mkCellBlock("戊", 2, 0));
+                blocks.push_back(mkCellBlock("己", 2, 1));
+                LayoutTable t = mkTable(kT, 3, 2);
+                LayoutCell merged;
+                merged.row = 0;
+                merged.cell = 0;
+                merged.col = 0;
+                merged.row_span = 2;
+                merged.first_block = 12;
+                merged.block_count = 5;
+                LayoutCell right0 = merged;
+                right0.cell = 1;
+                right0.col = 1;
+                right0.row_span = 1;
+                right0.first_block = 17;
+                right0.block_count = 1;
+                LayoutCell right1 = right0;
+                right1.row = 1;
+                right1.first_block = 18;
+                LayoutCell last0 = right0;
+                last0.row = 2;
+                last0.col = 0;
+                last0.first_block = 19;
+                LayoutCell last1 = right0;
+                last1.row = 2;
+                last1.first_block = 20;
+                t.cells = {merged, right0, right1, last0, last1};
+                const LayoutResult r = layoutDocument(lib, blocks, page, {t});
+                expectTrue(r.placed_tables.size() == 1 && r.placed_tables[0].placed.size() == 3,
+                           "三条行带各一片");
+                if (r.placed_tables.size() == 1 && r.placed_tables[0].placed.size() == 3) {
+                    const PlacedTable& pt = r.placed_tables[0];
+                    expectTrue(pt.placed[0].page == 1, "装得下的合并内容整块挪到下一页");
+                    expectNear(pt.placed[0].y, page.margins.top, 0.05,
+                               "挪过去之后落在新页的内容区顶部");
+                    // 前十二行是正文，合并格的第一段从第 12 行起、共五段。
+                    expectTrue(
+                        r.lines.size() > 16 && r.lines[12].page == 1 && r.lines[16].page == 1,
+                        "合并格的内容跟着一起挪到新页");
+                }
+            }
         }
     });
 
