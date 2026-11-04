@@ -10,7 +10,7 @@ import { expect, test } from '../support/probe';
 test.describe('右键菜单', () => {
   test('表格：格内右键认出表格，只剩一行时删行置灰，插行动作真的落到文档', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙');
       await H.flush();
       await H.setCaret(3);
@@ -25,7 +25,7 @@ test.describe('右键菜单', () => {
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                x: c.rect.x, y: c.rect.y, h: c.rect.h };
-    `);
+    });
     // 落在格里（光标之后几个像素，避开格左边那条"选整格"的边距带）。
     const px = geo.left + (geo.x + 8) * geo.sx;
     const py = geo.top + (geo.y + geo.h / 2) * geo.sy;
@@ -47,19 +47,21 @@ test.describe('右键菜单', () => {
             .getAttribute('aria-disabled')) === 'true', 'not disabled');
 
     await menu.locator('.heditor-menu__item', { hasText: '在下方插入行' }).click();
-    const rows = await p.read<number>(`return (await H.tableState()).rows;`);
+    const rows = await p.run(async () => (await H.tableState()).rows);
     check('★ 菜单里的「插入行」真的插了一行', rows === 2, String(rows));
     check('点完动作菜单就收起来了', !(await menu.isVisible()), '菜单还开着');
 
     // 撤销要能一次回到插入之前（一个动作 = 一步撤销）。
-    const back = await p.read<number>(`await H.undo(); await H.flush();
-      return (await H.tableState()).rows;`);
+    const back = await p.run(async () => {
+      await H.undo(); await H.flush();
+            return (await H.tableState()).rows;
+    });
     check('★ 一步撤销回到一行', back === 1, String(back));
   });
 
   test('控件：右键控件出控件菜单，属性面板回填现状并改得动标签', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙');
       await H.flush();
       await H.setCaret(2);
@@ -73,7 +75,7 @@ test.describe('右键菜单', () => {
       // 控件矩形是磅；sx 是"CSS 像素 / 设备像素"，所以还要乘 ZOOM() 才到客户端坐标。
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                Z: ZOOM(), x: rect.x, y: rect.y, w: rect.w, h: rect.h };
-    `);
+    });
     const px = geo.left + (geo.x + geo.w / 2) * geo.Z * geo.sx;
     const py = geo.top + (geo.y + geo.h / 2) * geo.Z * geo.sy;
     await p.page.mouse.click(px, py, { button: 'right' });
@@ -97,12 +99,11 @@ test.describe('右键菜单', () => {
     // 提交是异步下发的：紧接着读会读到提交之前的那一份，等它落到文档上再断言。
     await expect
       .poll(async () => {
-        const now = await p.read<any[]>(
-          `return (await H.form()).map((c) => ({ label: c.label }));`);
+        const now = await p.run(async () => (await H.form()).map((c) => ({ label: c.label })));
         return now[0]?.label;
       })
       .toBe('同意条款');
-    const form = await p.read<any[]>(`return (await H.form()).map((c) => ({ label: c.label }));`);
+    const form = await p.run(async () => (await H.form()).map((c) => ({ label: c.label })));
     check('★ 面板改了标签并落到文档', form[0]?.label === '同意条款', JSON.stringify(form));
     check('面板按完就收起来了', (await p.page.locator('.heditor-props').count()) === 0,
           'panel still there');
@@ -110,7 +111,7 @@ test.describe('右键菜单', () => {
 
   test('键盘与关闭时机：方向键走项、Esc 关、点外面关', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙');
       await H.setCaret(2);
       await H.flush();
@@ -120,7 +121,7 @@ test.describe('右键菜单', () => {
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                x: c.rect.x, y: c.rect.y, h: c.rect.h };
-    `);
+    });
     const px = geo.left + (geo.x + 2) * geo.sx;
     const py = geo.top + (geo.y + geo.h / 2) * geo.sy;
     const menu = p.page.locator('.heditor-menu');
@@ -221,7 +222,7 @@ test.describe('菜单的分组与多级位置', () => {
 
   test('右键下拉控件：只出菜单，不叠一个值面板', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙');
       await H.setCaret(4);
       await H.flush();
@@ -232,7 +233,8 @@ test.describe('菜单的分组与多级位置', () => {
       const q = (await D.controls()).items[0].rects[0];
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
-      return { left: r.left, top: r.top, Z: ZOOM(), cx: q.x + q.w / 2, cy: q.y + q.h / 2 };`);
+      return { left: r.left, top: r.top, Z: ZOOM(), cx: q.x + q.w / 2, cy: q.y + q.h / 2 };
+    });
     await p.page.mouse.click(geo.left + geo.cx * geo.Z, geo.top + geo.cy * geo.Z,
                              { button: 'right' });
     await expect(p.page.locator('.heditor-menu')).toBeVisible();
@@ -244,7 +246,7 @@ test.describe('菜单的分组与多级位置', () => {
 test.describe('菜单的高亮走向', () => {
   test('悬停在置灰项上：前一项的高亮收掉', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -254,7 +256,8 @@ test.describe('菜单的高亮走向', () => {
       await D.stopBlink();
       const q = CARET();
       const fr = FRAME().getBoundingClientRect();
-      return { left: fr.left, top: fr.top, x: q.x, y: q.y, h: q.h };`);
+      return { left: fr.left, top: fr.top, x: q.x, y: q.y, h: q.h };
+    });
     await p.page.mouse.click(geo.left + geo.x + 4, geo.top + geo.y + geo.h / 2,
                              { button: 'right' });
     await expect(p.page.locator('.heditor-menu')).toBeVisible();
@@ -345,12 +348,12 @@ test.describe('右键菜单：选区不被右键清掉', () => {
   test('整格选区上右键：选区留着，合并单元格点得动且真的合并', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 四格留空：合并的前提是"并进去的格子没有内容"（见 doc::mergeCells）。
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
-      const at = async (flow) => {
+      const at = async (flow: number) => {
         await H.setCaret(flow);
         await H.flush();
         const q = CARET();
@@ -361,7 +364,8 @@ test.describe('右键菜单：选区不被右键清掉', () => {
       const d = await at(16);
       await D.stopBlink();
       const fr = FRAME().getBoundingClientRect();
-      return { a, d, left: fr.left, top: fr.top };`);
+      return { a, d, left: fr.left, top: fr.top };
+    });
 
     // 从左上格拖到右下格：整格选区的四格。
     await p.page.mouse.move(geo.left + geo.a.x + 3, geo.top + geo.a.y + geo.a.h / 2);
@@ -369,10 +373,11 @@ test.describe('右键菜单：选区不被右键清掉', () => {
     await p.page.mouse.move(geo.left + geo.d.x + 3, geo.top + geo.d.y + geo.d.h / 2,
                             { steps: 10 });
     await p.page.mouse.up();
-    const sel = await p.read<any>(`
+    const sel = await p.run(async () => {
       await H.flush();
       const st = await H.tableState();
-      return { cells: st.selCells, rows: st.rows, cols: st.cols, canMerge: st.canMerge };`);
+      return { cells: st.selCells, rows: st.rows, cols: st.cols, canMerge: st.canMerge };
+    });
     check('前提：拖选盖住了四格', sel.cells === 4, JSON.stringify(sel));
     check('前提：空格的整格选区上合并在引擎侧就是可用的', sel.canMerge === true,
           JSON.stringify(sel));
@@ -382,10 +387,11 @@ test.describe('右键菜单：选区不被右键清掉', () => {
                              { button: 'right' });
     const menu = p.page.locator('.heditor-menu');
     await expect(menu).toBeVisible();
-    const keep = await p.read<any>(`
+    const keep = await p.run(async () => {
       await H.flush();
       const st = await H.tableState();
-      return { cells: st.selCells };`);
+      return { cells: st.selCells };
+    });
     check('★ 右键之后整格选区还在（没塌成格内光标）', keep.cells === 4,
           JSON.stringify(keep));
 
@@ -394,22 +400,24 @@ test.describe('右键菜单：选区不被右键清掉', () => {
           (await merge.getAttribute('aria-disabled')) !== 'true',
           String(await merge.getAttribute('aria-disabled')));
     await merge.click();
-    const after = await p.read<any>(`
+    const after = await p.run(async () => {
       await H.flush();
       const st = await H.tableState();
       // 四格并成一格：第二行的格全被吞掉，那一行随之消失（一行零个格不是合法的行），
       //   于是行数变成一、那一格横向跨两列。
-      return { rows: st.rows, cols: st.cols, rowSpan: st.rowSpan, colSpan: st.colSpan };`);
+      return { rows: st.rows, cols: st.cols, rowSpan: st.rowSpan, colSpan: st.colSpan };
+    });
     check('★ 合并真的落到文档上（四格并成一格，吞掉的那一行跟着走）',
           after.rows === 1 && after.cols === 2 && after.rowSpan === 1 && after.colSpan === 2,
           JSON.stringify(after));
 
     // 拆分：同一格再拆回两格（跨的是列，补的是同一行里的格）。
-    const split = await p.read<any>(`
+    const split = await p.run(async () => {
       const ok = await H.tableOp('splitCell');
       await H.flush();
       const st = await H.tableState();
-      return { ok, rowSpan: st.rowSpan, colSpan: st.colSpan, cols: st.cols };`);
+      return { ok, rowSpan: st.rowSpan, colSpan: st.colSpan, cols: st.cols };
+    });
     check('★ 拆分把合并格拆回 1x1', split.ok === true && split.rowSpan === 1 &&
           split.colSpan === 1, JSON.stringify(split));
   });

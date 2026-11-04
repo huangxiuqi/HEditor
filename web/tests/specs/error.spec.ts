@@ -52,13 +52,13 @@ test.describe('错误降级', () => {
     });
 
     await test.step('第一档：正常态', async () => {
-      const r = await p.ev<Normal>(`
+      const r = await p.run(async () => {
         const h = window.__demo;
         return { ready: !!h, startError: window.__demoStartError || '',
                  entries: h ? h.diag.errors().length : -1,
                  banner: !!document.querySelector('[data-host-error="fatal"]'),
                  toast: !!document.querySelector('[data-host-error="warn"]'),
-                 marked: document.querySelectorAll('[data-host-fatal="1"]').length };`);
+                 marked: document.querySelectorAll('[data-host-fatal="1"]').length };});
       check('启动成功（前置条件）', r.ready === true, JSON.stringify(r));
       check('没有致命横幅', !r.banner && r.marked === 0);
       check('没有提示条残留', !r.toast);
@@ -68,29 +68,29 @@ test.describe('错误降级', () => {
     });
 
     await test.step('第二档：单次失败', async () => {
-      const before = await p.ev<number>('return (await window.__demo.text()).length;');
-      await p.ev(`setTimeout(() => { throw new Error('error.spec 故意抛的一次失败'); }, 0);
-        return true;`);
+      const before = await p.run(async () => (await H.text()).length);
+      await p.run(async () => {setTimeout(() => { throw new Error('error.spec 故意抛的一次失败'); }, 0);
+        return true;});
       await page.waitForTimeout(200);
-      const r = await p.ev<Degraded>(`
+      const r = await p.run(async () => {
         const h = window.__demo;
         const warn = document.querySelector('[data-host-error="warn"]');
         return { entries: h.diag.errors(),
                  toast: !!warn,
                  banner: !!document.querySelector('[data-host-error="fatal"]'),
-                 role: warn ? warn.getAttribute('role') : '' };`);
+                 role: warn ? warn.getAttribute('role') : '' };});
       check('记下了一条降级', r.entries.length >= 1,
             'entries=' + r.entries.length + '：' + (r.entries[0] || '').slice(0, 60));
       check('没有升级成致命', !r.banner);
       check('页面上有提示条', r.toast === true, 'DOM 里应存在 [data-host-error="warn"]');
-      check('提示条是无障碍可见的（role=status）', r.role === 'status', r.role);
+      check('提示条是无障碍可见的（role=status）', r.role === 'status', String(r.role));
 
       // 反向一半：失败之后编辑器必须还能用。只看"没有致命"不够 ——
       //   引擎可能已经失效而没有任何标志位反映出来。
-      const alive = await p.ev<{ pages: number; len: number }>(`
+      const alive = await p.run(async () => {
         const h = window.__demo;
         await h.type('活');
-        return { pages: (await h.geometry()).pages, len: (await h.text()).length };`);
+        return { pages: (await h.geometry()).pages, len: (await h.text()).length };});
       check('失败之后编辑器仍然可用', alive.pages >= 1 && alive.len === before + 1,
             '页 ' + alive.pages + '，字数 ' + before + ' 变 ' + alive.len);
     });
@@ -105,29 +105,29 @@ test.describe('错误降级', () => {
         return !!w.__demoStartError || !!document.querySelector('[data-host-error="fatal"]');
       }, undefined, { timeout: 20_000 });
       await page.waitForTimeout(300);
-      const r = await p.ev<Fatal>(`
+      const r = await p.run(async () => {
         const el = document.querySelector('[data-host-error="fatal"]');
         const box = el ? el.getBoundingClientRect() : null;
         const host = document.getElementById('ed');
         return { editor: !!window.__demo,
                  startError: window.__demoStartError || '',
                  hasBanner: !!el,
-                 title: el ? el.querySelector('.heditor-error__title').textContent : '',
-                 detail: el ? el.querySelector('.heditor-error__detail').textContent : '',
-                 hint: el ? el.querySelector('.heditor-error__hint').textContent : '',
+                 title: el ? (el.querySelector('.heditor-error__title')?.textContent ?? '') : '',
+                 detail: el ? (el.querySelector('.heditor-error__detail')?.textContent ?? '') : '',
+                 hint: el ? (el.querySelector('.heditor-error__hint')?.textContent ?? '') : '',
                  role: el ? el.getAttribute('role') : '',
                  rect: box ? [Math.round(box.width), Math.round(box.height)] : null,
                  style: el ? getComputedStyle(el).display : '',
                  retry: !!document.querySelector('[data-host-error="fatal"] button[data-he-retry]'),
                  marked: host ? host.getAttribute('data-host-fatal') : null,
-                 canvases: document.querySelectorAll('.heditor-pages canvas').length };`);
+                 canvases: document.querySelectorAll('.heditor-pages canvas').length };});
       check('引擎确实没起来（前置条件）', r.editor === false && !!r.startError,
             'editor=' + r.editor + ' startError=' + String(r.startError).slice(0, 60));
       check('出现致命横幅', r.hasBanner === true);
       check('横幅在 DOM 里且真的可见',
             !!r.rect && r.rect[0] > 0 && r.rect[1] > 0 && r.style !== 'none',
             'rect=' + JSON.stringify(r.rect) + ' display=' + r.style);
-      check('横幅是无障碍可见的（role=alert）', r.role === 'alert', r.role);
+      check('横幅是无障碍可见的（role=alert）', r.role === 'alert', String(r.role));
       check('横幅带失败原因', r.detail.length > 0, r.detail.slice(0, 60));
       check('横幅带下一步（提示）', r.hint.length > 0, r.hint.slice(0, 40));
       check('容器被标成不可用', r.marked === '1', String(r.marked));

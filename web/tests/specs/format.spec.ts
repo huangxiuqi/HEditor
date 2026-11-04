@@ -9,29 +9,22 @@
 import { createHash } from 'node:crypto';
 
 import { check } from '../support/check';
+import type { LineSpacing, ParaFormatPatch } from '../../src/types';
 import { test } from '../support/probe';
 
 // 页面里的公共入口。
-const D = 'window.__demo';
 
 /**
  * 帧里"有墨"的像素数：任一通道低于阈值就算画了东西。
  *
  * 水印是半透明灰，压在纸面上是浅灰 —— 阈值取 200 时它仍然算墨（纸面是 255）。
  */
-const INK = `
-  const f = (await PIX()).data;
-  let ink = 0;
-  for (let i = 0; i + 3 < f.length; i += 4) {
-    if (f[i] < 200 || f[i + 1] < 200 || f[i + 2] < 200) ++ink;
-  }
-  return ink;`;
 
 test.describe('格式', () => {
   test('字符格式：加粗落到标记上，一次撤销退掉', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
       const before = await e.formatAt();
@@ -44,7 +37,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(2);
       const undone = await e.formatAt();
-      return { before, ok, after, text, undone };`);
+      return { before, ok, after, text, undone };});
     check('加粗之前没有显式标记', r.before.bold === undefined, JSON.stringify(r.before));
     check('命令返回 true', r.ok === true, String(r.ok));
     check('★ 加粗之后该处的标记是粗的', r.after.bold === true, JSON.stringify(r.after));
@@ -54,8 +47,8 @@ test.describe('格式', () => {
 
   test('幂等：同一个值再设一遍不产生新记录', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
       const first = await e.format({ italic: true });
@@ -65,7 +58,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(2);
       const undone = await e.formatAt();
-      return { first, second, undone };`);
+      return { first, second, undone };});
     check('第一次设成功', r.first === true, String(r.first));
     check('★ 第二次返回 false（没有改动，不占撤销栈）', r.second === false, String(r.second));
     check('★ 一次撤销就到了设之前（说明没多记一条）', r.undone.italic !== true,
@@ -74,8 +67,8 @@ test.describe('格式', () => {
 
   test('斜体与下划线各自独立', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
       await e.format({ underline: true });
@@ -87,7 +80,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(2);
       const b = await e.formatAt();
-      return { a, b };`);
+      return { a, b };});
     check('下划线写进去了', r.a.underline === true, JSON.stringify(r.a));
     check('没有顺手把粗体或斜体也设上', r.a.bold === undefined && r.a.italic === undefined,
           JSON.stringify(r.a));
@@ -96,11 +89,11 @@ test.describe('格式', () => {
 
   test('字号：字符字号变大之后页数增加', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       const lines = [];
       for (let i = 0; i < 120; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
-      await e.setText(lines.join('\\n'));
+      await e.setText(lines.join('\n'));
       await e.flush();
       const before = (await e.geometry()).pages;
       await e.selectAll();
@@ -109,7 +102,7 @@ test.describe('格式', () => {
       const after = (await e.geometry()).pages;
       await e.setCaret(2);
       const mark = await e.formatAt();
-      return { before, after, ok, mark };`);
+      return { before, after, ok, mark };});
     check('命令返回 true', r.ok === true, String(r.ok));
     check('字号写进了标记', r.mark.size === 24, JSON.stringify(r.mark));
     check('★ 字号变大之后页数增加', r.after > r.before, r.before + ' → ' + r.after);
@@ -117,11 +110,11 @@ test.describe('格式', () => {
 
   test('行距：段落格式改变行高', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       const lines = [];
       for (let i = 0; i < 120; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
-      await e.setText(lines.join('\\n'));
+      await e.setText(lines.join('\n'));
       await e.flush();
       const before = (await e.geometry()).pages;
       await e.selectAll();
@@ -130,7 +123,7 @@ test.describe('格式', () => {
       const after = (await e.geometry()).pages;
       await e.setCaret(2);
       const para = await e.paragraphFormatAt();
-      return { before, after, ok, para };`);
+      return { before, after, ok, para };});
     check('命令返回 true', r.ok === true, String(r.ok));
     check('行距写进了段落格式', r.para.lineSpacing?.factor === 2, JSON.stringify(r.para));
     check('★ 行距放大之后页数增加', r.after > r.before, r.before + ' → ' + r.after);
@@ -143,7 +136,7 @@ test.describe('格式', () => {
     //   页位图的新鲜度只比指纹，而"字形坐标一个都没动、只有裁切变了"是常态
     //   （单行段落换行距规则时基线不动）。行指纹里漏了裁切，命令返回 true、读回也对，
     //   屏幕上仍是旧帧。
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(1);
       await D.stopBlink();
@@ -153,12 +146,12 @@ test.describe('格式', () => {
         // 呈现挂在 rAF 上：不等两帧读到的是上一拍的画布。
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
         const c = CARET();
-        const el = [...EL('.heditor-pages').querySelectorAll('canvas')]
-          .filter((x) => x.dataset.page === String(c.page))[0];
+        const el = QA('.heditor-pages canvas')
+          .filter((x) => x.dataset.page === String(c.page))[0] as HTMLCanvasElement;
         const t = document.createElement('canvas');
         t.width = el.width;
         t.height = el.height;
-        const g = t.getContext('2d');
+        const g = t.getContext('2d')!;
         g.drawImage(el, 0, 0);
         const d = g.getImageData(0, 0, el.width, el.height).data;
         const dens = el.width / pm.widthPt;          // 设备像素 / 磅
@@ -182,7 +175,7 @@ test.describe('格式', () => {
       await H.flush();
       const back = await depth();
       return { auto, exact8, back };
-    `);
+    });
 
     check('★ 单倍行距下墨迹落到基线以下（不是贴着行顶）',
       r.auto.depth > 9.5, `深 ${r.auto.depth.toFixed(1)} 磅 / 行槽 ${r.auto.slot.toFixed(1)}`);
@@ -199,10 +192,10 @@ test.describe('格式', () => {
   //   单倍行高与字号之比是字体度量，不是字号本身：自带的三款字体是 1.448 em，行间隙为 0。
   test('行距：0.8 倍把行高压到单倍的八成，页数跟着少', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const lines = [];
       for (let i = 0; i < 200; i++) lines.push('第' + (i + 1) + '段的文字内容，用来撑出多页。');
-      await H.setText(lines.join('\\n'));
+      await H.setText(lines.join('\n'));
       await H.flush();
       const pages1 = (await H.geometry()).pages;
       await H.selectAll();
@@ -217,7 +210,7 @@ test.describe('格式', () => {
         await H.flush();
         const rs = SEL().rects;
         return { v: rs[1].y - rs[0].y, h: rs[0].h, n: rs.length,
-                 size: (await H.paragraphFormatAt()).size };
+                 size: (await H.paragraphFormatAt()).size ?? 0 };
       };
       const one = await pitch();
       await H.selectAll();
@@ -226,7 +219,8 @@ test.describe('格式', () => {
       await H.selectAll();
       await H.paragraphFormat({ lineSpacing: { rule: 'auto', factor: 1.5 } });
       const loose = await pitch();
-      return { one, tight, loose, pages1, pages08 };`);
+      return { one, tight, loose, pages1, pages08 };
+    });
     check('前提：这一段折成两行以上，单倍行高量得出来',
               r.one.n >= 2 && r.one.v > 10, `行距 ${r.one.v} 磅，字号 ${r.one.size}`);
     check('★ 单倍行高是字体行高，不是字号（自带字体 1.448 em）',
@@ -249,11 +243,11 @@ test.describe('格式', () => {
   //   较大者。裁字只在绘制那一步：行高与字面盒各归各的，压行不改基线以上。
   test('行距：固定值与最小值按磅值排，固定值比字矮时裁掉字的底部', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.configure({ zoom: 2 });
       await H.setText('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥');
       await H.flush();
-      const band = async (spacing) => {
+      const band = async (spacing: LineSpacing) => {
         await H.selectAll();
         await H.paragraphFormat({ lineSpacing: spacing });
         await H.flush();
@@ -270,7 +264,8 @@ test.describe('格式', () => {
       const fixed20 = await band({ rule: 'exact', exact: 20 });
       const least30 = await band({ rule: 'atLeast', exact: 30 });
       const least5 = await band({ rule: 'atLeast', exact: 5 });
-      return { one, onePointThree, fixed20, least30, least5 };`);
+      return { one, onePointThree, fixed20, least30, least5 };
+    });
     check('前提：单倍行距量得出来', r.one.h > 10, `反白高 ${r.one.h}`);
     // 倍数按 1/240 行存，1.3 就是 312：读回必须还是 1.3，不能变成 1.2999999523162842。
     check('★ 1.3 倍读回还是 1.3（整数刻度，不经过浮点）',
@@ -298,12 +293,13 @@ test.describe('格式', () => {
     //   否则页位图被判成还新鲜，命令返回 true、读回也对，画布上还是旧墨。
     //   文档必须短到只有一行：多行时量到的是下一行的墨。
     const depth = async (spacing: any) => {
-      await p.read(`
+      await p.run(async (a0) => {
         await H.configure({ showMarks: 'none' });
         await H.selectAll();
-        await H.paragraphFormat({ lineSpacing: ${JSON.stringify(spacing)} });
+        await H.paragraphFormat({ lineSpacing: a0 });
         await H.flush();
-        return true;`);
+        return true;
+      }, spacing);
       // 换行距要重排重画；读帧前等两帧，否则拿到的是上一拍的位图。
       await p.page.evaluate(
         () =>
@@ -311,7 +307,7 @@ test.describe('格式', () => {
             requestAnimationFrame(() => requestAnimationFrame(() => done()));
           }),
       );
-      return p.read<any>(`
+      return p.run(async () => {
         await H.selectAll();
         await H.flush();
         const z = ZOOM();
@@ -333,11 +329,14 @@ test.describe('格式', () => {
           }
           if (n >= 3) last = top + dy;
         }
-        return { band: r.h, depth: (last - top) / z };`);
+        return { band: r.h, depth: (last - top) / z };
+      });
     };
     // 编辑标记要关掉：段落标记是另一条绘制路径，不跟着字形一起裁，留着会污染"墨到多深"。
-    const marks0 = await p.read<string>('return H.config().showMarks;');
-    await p.read(`await H.setText('甲乙丙丁戊己庚辛'); await H.flush(); return true;`);
+    const marks0 = await p.run(async () => H.config().showMarks);
+    await p.run(async () => {
+      await H.setText('甲乙丙丁戊己庚辛'); await H.flush(); return true;
+    });
     const full = await depth({ rule: 'auto', factor: 1 });
     const cut = await depth({ rule: 'exact', exact: 8 });
     const back = await depth({ rule: 'auto', factor: 1 });
@@ -345,19 +344,19 @@ test.describe('格式', () => {
     check('★ 固定值 8 磅：墨迹在行槽底停住（字的底部被裁掉）', cut.depth <= 8.6, JSON.stringify(cut));
     check('★ 改回多倍之后墨迹又落下去（改完段落格式画面跟着重画）', back.depth > 12,
           JSON.stringify(back));
-    await p.read('await H.configure({ showMarks: ' + JSON.stringify(marks0) + ' }); return true;');
+    await p.run((v) => H.configure({ showMarks: v }), marks0);
   });
 
   // 段前距与上一段的段后距相加，不折叠（CSS 相邻 margin 会折叠成 6，Word 是 12）。
   //   页顶那一段不加：分页之后段首那一截属于页边距；文档第一段照加。
   test('段前距：与上一段的段后距相加，页顶那一段不加', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.configure({ zoom: 2 });
-      await H.setText('甲\\n乙\\n丙');
+      await H.setText('甲\n乙\n丙');
       await H.flush();
       // 三段的段首各占一格：1、3、5（每段一个字加一枚段落标记）。
-      const top = async (flow) => {
+      const top = async (flow: number) => {
         await H.setCaret(flow);
         await H.flush();
         const c = CARET();
@@ -369,7 +368,7 @@ test.describe('格式', () => {
         return { v: (b.y - a.y - a.h) / ZOOM(), a };
       };
       // 段落格式挂在段末那枚标记上：选区要盖到下一段开头，那枚标记才在范围内。
-      const setPara1 = async (patch) => {
+      const setPara1 = async (patch: ParaFormatPatch) => {
         await H.select(3, 5);
         return H.paragraphFormat(patch);
       };
@@ -388,7 +387,8 @@ test.describe('格式', () => {
       const ok4 = await setPara1({ spaceBefore: 0 });
       const pagedNo = await top(3);
       return { before, after, kept, undone, cleared, first, paged, pagedNo, z: ZOOM(),
-               ok: [ok1, ok2, ok3, ok4] };`);
+               ok: [ok1, ok2, ok3, ok4] };
+    });
     check('四条命令都返回 true', r.ok.every((v: boolean) => v === true), JSON.stringify(r.ok));
     check('前提：段间只有上一段的段后距（6 磅）',
               Math.abs(r.before.v - 6) < 0.8, `量得 ${r.before.v}`);
@@ -410,17 +410,17 @@ test.describe('格式', () => {
 
   test('选区中间加粗：只有选中的那几个字变，别处不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁戊己庚辛');
       await e.select(3, 6);
       const ok = await e.format({ bold: true });
       await e.flush();
-      const at = async (o) => {
+      const at = async (o: number) => {
         await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
-      return { ok, text: await e.text(), head: await at(0), in: await at(3), tail: await at(7) };`);
+      return { ok, text: await e.text(), head: await at(0), in: await at(3), tail: await at(7) };});
     check('命令返回 true', r.ok === true, String(r.ok));
     check('文本一个字没变', r.text === '甲乙丙丁戊己庚辛', r.text);
     check('★ 选区之后的那一段之前是普通字', r.head === false, String(r.head));
@@ -430,8 +430,8 @@ test.describe('格式', () => {
 
   test('回显：有选区时报"共同的标记"，混合选区不点亮', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁戊己庚辛');
       await e.select(3, 6);
       await e.format({ bold: true });
@@ -445,7 +445,7 @@ test.describe('格式', () => {
       // 完全落在普通字里
       await e.select(1, 3);
       const outside = await e.formatAt();
-      return { inside, mixed, outside };`);
+      return { inside, mixed, outside };});
     check('★ 整段都在粗体里：报粗', r.inside.bold === true, JSON.stringify(r.inside));
     check('★ 混合选区：不报粗（没有统一值）', r.mixed.bold !== true, JSON.stringify(r.mixed));
     check('★ 全在普通字里：报不粗', r.outside.bold !== true, JSON.stringify(r.outside));
@@ -453,9 +453,9 @@ test.describe('格式', () => {
 
   test('工具条：连点两下增大字号走两档', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
-      const btn = document.querySelector('.heditor-ribbon__button[data-act="grow"]');
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      const btn = Q('.heditor-ribbon__button[data-act="grow"]');
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
       await e.format({ size: 14 });
@@ -466,14 +466,14 @@ test.describe('格式', () => {
       await new Promise((r) => setTimeout(r, 800));
       await e.setCaret(2);
       const mark = await e.formatAt();
-      return { mark };`);
+      return { mark };});
     check('★ 两下就是两档（14 → 16 → 18）', r.mark.size === 18, JSON.stringify(r.mark));
   });
 
   test('撤销：一次撤销把切开的正文合回去', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁戊己庚辛');
       await e.select(3, 6);
       await e.format({ bold: true });
@@ -482,7 +482,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(4);
       const mark = await e.formatAt();
-      return { text: await e.text(), mark };`);
+      return { text: await e.text(), mark };});
     check('文本还是那八个字', r.text === '甲乙丙丁戊己庚辛', r.text);
     check('★ 一次撤销就把加粗退掉', r.mark.bold !== true, JSON.stringify(r.mark));
   });
@@ -492,14 +492,14 @@ test.describe('格式', () => {
     //   整形缓存若把字重漏在指纹之外，就会拿旧字形的排版结果接着用。自审是唯一能当场
     //   看见这件事的判据（它拿运行时排版跟一次全量重排逐字形比）。
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       const t = '整段对照文字 ABCD';
-      await e.setText([t, t, t].join('\\n'));
+      await e.setText([t, t, t].join('\n'));
       await e.flush();
       const audit = async () => ({
-        compile: (await e.diag.auditCompile()).diff,
-        layout: (await e.diag.auditLayout()).diff,
+        compile: (await D.auditCompile()).diff,
+        layout: (await D.auditLayout()).diff,
       });
       const start = await audit();
       // 整段选中：文本与 run 边界都不变，只有标记变。
@@ -515,7 +515,7 @@ test.describe('格式', () => {
       await e.format({ underline: true, size: 20 });
       await e.flush();
       const both = await audit();
-      return { start, bold, italic, both };`);
+      return { start, bold, italic, both };});
     check('起点就干净', r.start.compile === 0 && r.start.layout === 0, JSON.stringify(r.start));
     check('★ 整段加粗之后：编译与排版都跟上', r.bold.compile === 0 && r.bold.layout === 0,
           JSON.stringify(r.bold));
@@ -528,19 +528,19 @@ test.describe('格式', () => {
     // 一行一个字：这三类改动都不会让任何字形的 x/y 移动（合成倾斜不改推进，下划线是另
     //   画一条线，单字也不动位置），所以"画出来不一样"只能靠标记本身进页指纹。指纹漏了
     //   它们，就是"命令成功、读回也对、画面停在旧帧"。
-    await p.ev(`const e = ${D};
-      await e.setText('甲\\n乙\\n丙');
+    await p.run(async () => {const e = window.__demo;
+      await e.setText('甲\n乙\n丙');
       // 光标是瞬态、会闪：设成全透明，截图里只剩内容像素。
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
       await e.setCaret(1);
-      await e.flush();`);
+      await e.flush();});
 
-    const clip = await p.ev<any>(`
-      const e = ${D};
+    const clip = await p.run(async () => {
+      const e = window.__demo;
       const r = (await e.caret()).rect;
-      const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
+      const pg = EL('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
-      return { x: pg.left + r.x / d - 8, y: pg.top + r.y / d - 10, width: 160, height: 120 };`);
+      return { x: pg.left + r.x / d - 8, y: pg.top + r.y / d - 10, width: 160, height: 120 };});
 
     /**
      * 拍一张并算摘要：判据只关心"这一拍和上一拍是不是同一张"，不比绝对像素。
@@ -558,14 +558,15 @@ test.describe('格式', () => {
      * @returns 这一拍与上一拍的两张摘要
      */
     const apply = async (flow: number, key: string): Promise<{ before: string; after: string }> => {
-      await p.ev(`const e = ${D}; await e.setCaret(${flow}); await e.flush();`);
+      await p.run(async (f) => { await H.setCaret(f); await H.flush(); }, flow);
       await p.page.waitForTimeout(300);
       const before = await shot();
-      await p.ev(`const e = ${D};
-        await e.select(${flow}, ${flow + 1});
-        await e.format({ ${key}: true });
-        await e.setCaret(${flow});
-        await e.flush();`);
+      await p.run(async (a) => {
+        await H.select(a.flow, a.flow + 1);
+        await H.format({ [a.key]: true });
+        await H.setCaret(a.flow);
+        await H.flush();
+      }, { flow, key });
       await p.page.waitForTimeout(500);
       return { before, after: await shot() };
     };
@@ -580,15 +581,15 @@ test.describe('格式', () => {
 
   test('敲字继承：段落末尾接字沿用前一个字的格式，已有的字不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       // 一段「甲乙丙丁」：块起点 1，第 o 个字前面那一格是 o + 1。
-      const bold = async (n) => {
+      const bold = async (n: number) => {
         await e.select(1, n + 1);
         await e.format({ bold: true });
         await e.flush();
       };
-      const read = async (o) => {
+      const read = async (o: number) => {
         await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
@@ -610,7 +611,7 @@ test.describe('格式', () => {
       await e.insertText(1, '丙');
       await e.flush();
       const head = { text: await e.text(), 0: await read(0), 2: await read(2) };
-      return { tail, head };`);
+      return { tail, head };});
     check('正文没丢没乱', r.tail.text === '甲乙丙丁戊己', r.tail.text);
     check('原来的字还是粗的', r.tail[0] === true && r.tail[3] === true,
           JSON.stringify(r.tail));
@@ -622,8 +623,8 @@ test.describe('格式', () => {
 
   test('落点继承：格式段左边取左边、右边取它自己', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       // 一段里只有一个字改了格式：左右两边界各敲一次，答案必须落在各自左边那一段上。
       await e.setText('甲乙丙丁');
       await e.select(2, 3);
@@ -637,19 +638,19 @@ test.describe('格式', () => {
       await e.insertText(4, 'Y');
       await e.flush();
       // 逐字读（单字选区报的就是那个字自己的标记）。
-      const mark = async (o) => {
+      const mark = async (o: number) => {
         await e.select(o + 1, o + 2);
         return (await e.formatAt()).bold === true;
       };
       const chars = [];
       for (let i = 0; i < 6; ++i) chars.push(await mark(i));
       // 工具栏回显：空选区落在哪一侧就报哪一侧 —— 与敲字同一个口径。
-      const show = async (o) => {
+      const show = async (o: number) => {
         await e.setCaret(o + 1);
         return (await e.formatAt()).bold === true;
       };
       const caret = { afterLeft: await show(2), afterBold: await show(3) };
-      return { text: await e.text(), chars, caret };`);
+      return { text: await e.text(), chars, caret };});
     check('文本接在两侧', r.text === '甲X乙Y丙丁', r.text);
     check('原来的字没被带跑', r.chars[0] === false && r.chars[2] === true && r.chars[4] === false,
           JSON.stringify(r.chars));
@@ -661,8 +662,8 @@ test.describe('格式', () => {
 
   test('空选区：字符格式不动任何文字', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(3);
       await e.clearSelection();
@@ -670,7 +671,7 @@ test.describe('格式', () => {
       await e.flush();
       await e.setCaret(2);
       const mark = await e.formatAt();
-      return { ok, mark };`);
+      return { ok, mark };});
     check('空选区返回 false（没有可改的字符）', r.ok === false, String(r.ok));
     check('附近的文字没被改粗', r.mark.bold !== true, JSON.stringify(r.mark));
   });
@@ -679,19 +680,21 @@ test.describe('格式', () => {
 test.describe('文档水印', () => {
   test('水印：设上去画得出来，关掉就回去，一步撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    await p.read<any>(`
+    await p.run(async () => {
       await H.setText('正文一二三四五六七八九十');
       await H.flush();
-      await D.stopBlink();`);
-    const before = await p.read<any>(`return { st: await H.watermark(), ink: await (async () => {${INK}})() };`);
+      await D.stopBlink();
+    });
+    const before = await p.run(async () => ({ st: await H.watermark(), ink: (await inkStats()).ink }));
     check('前置：还没有水印', before.st.enabled === false, JSON.stringify(before.st));
 
-    await p.read<any>(`
+    await p.run(async () => {
       await H.setWatermark({ enabled: true, text: '内部资料', sizePt: 48 });
       await H.flush();
       await D.stopBlink();
-      return true;`);
-    const after = await p.read<any>(`return { st: await H.watermark(), ink: await (async () => {${INK}})() };`);
+      return true;
+    });
+    const after = await p.run(async () => ({ st: await H.watermark(), ink: (await inkStats()).ink }));
     check('★ 水印设上去了，读回文字与开关',
           after.st.enabled === true && after.st.text === '内部资料',
           JSON.stringify(after.st));
@@ -699,22 +702,24 @@ test.describe('文档水印', () => {
           `无 ${before.ink} → 有 ${after.ink}`);
 
     // 关掉：墨迹回落到原位（±60 容许抗锯齿与光标相位的差别）。
-    await p.read<any>(`
+    await p.run(async () => {
       await H.setWatermark({ enabled: false });
       await H.flush();
       await D.stopBlink();
-      return true;`);
-    const off = await p.read<any>(`return { st: await H.watermark(), ink: await (async () => {${INK}})() };`);
+      return true;
+    });
+    const off = await p.run(async () => ({ st: await H.watermark(), ink: (await inkStats()).ink }));
     check('关掉之后水印不画了', off.st.enabled === false, JSON.stringify(off.st));
     check('★ 关掉之后墨迹回到原样（差 ' + String(Number(off.ink) - Number(before.ink)) + '）',
           Math.abs(Number(off.ink) - Number(before.ink)) < 60,
           `${before.ink} → ${off.ink}`);
 
     // 一步撤销：回到"开着"。
-    const undone = await p.read<any>(`
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
-      return await H.watermark();`);
+      return await H.watermark();
+    });
     check('★ 一步撤销把水印开回来', undone.enabled === true && undone.text === '内部资料',
           JSON.stringify(undone));
   });

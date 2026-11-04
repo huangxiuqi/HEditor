@@ -1,12 +1,17 @@
 // 探针的场地：Playwright 负责浏览器生命周期，这一层只补探针自己的三件事。
 //
-// 三件事都不该由每个 spec 重复一遍：打开示例页并等到就绪、把一段代码包成异步 IIFE
-// 再求值（并拼上读数前言）、求值之后等宿主排空。第三条是 Worker 传输的必要条件：
+// 三件事都不该由每个 spec 重复一遍：打开示例页并等到就绪（注入页面侧门面）、
+// 求值一个页面函数、求值之后等宿主排空。第三条是 Worker 传输的必要条件：
 //   门面是异步的，不排空就拿到上一拍的快照，断言会拿旧值判定，看起来只是某条莫名红了。
+import { fileURLToPath } from 'node:url';
+
 import { expect, test as base, type CDPSession, type Page } from '@playwright/test';
 
-import { PRELUDE } from './readings';
-import { SCENARIO } from './scenario';
+// 只为拿到 window.__demo / window.__T 的全局声明，不执行页面侧代码。
+import type {} from '../page/facade';
+
+// 页面侧门面的构建产物：由 npm run build:testapi 生成，内容是 tests/page/facade.ts。
+const TESTAPI = fileURLToPath(new URL('../../dist/testapi.js', import.meta.url));
 
 // 配置里可以覆盖的探针选项。
 export type ProbeOptions = {
@@ -34,6 +39,44 @@ type BootWindow = Window & {
   __demoReady?: boolean;
   __demoStartError?: string;
 };
+
+// 每个探针页都装的两个查询器：找不到就抛，判据不拿 null 做断言。
+//
+// 与门面分开装：没有诊断面的页面（multi 页、错误面）也要能用 —— 判据片段里
+//   写 Q('.heditor-menu') 不该因为页面没带 debug=1 就报未定义。
+const DOM_HELPERS = `(function () {
+  window.Q = function (sel) {
+    var el = document.querySelector(sel);
+    if (!el) throw new Error('页面上没有这个元素：' + sel);
+    return el;
+  };
+  window.QA = function (sel) {
+    return Array.prototype.slice.call(document.querySelectorAll(sel));
+  };
+  // 下拉不是原生 select：值是触发器上的字，选项在浮层里，两项都要自己点。
+  //   它是纯 DOM 工具，与诊断面无关，所以和 Q / QA 一起常驻。
+  window.SELECT = {
+    selected: function (act) {
+      var t = document.querySelector('.heditor-select[data-act="' + act + '"] .heditor-select__text');
+      return t ? t.textContent : '';
+    },
+    value: function (act) {
+      var el = document.querySelector('.heditor-select[data-act="' + act + '"]');
+      return el ? (el.dataset.value || '') : '';
+    },
+    pick: function (act, value) {
+      var trig = document.querySelector('.heditor-select[data-act="' + act + '"]');
+      if (!trig) throw new Error('没有这个下拉：' + act);
+      trig.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      var item = document.querySelector(
+        '.heditor-select__item[data-value="' + String(value).replace(/"/g, '\\\\"') + '"]',
+      );
+      if (!item) throw new Error('下拉里没有这一项：' + act + ' = ' + value);
+      item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      return true;
+    },
+  };
+})();`;
 
 // 求值后的排空表达式：把页面上所有编辑器实例的待发消息推完。
 const DRAIN = `(async () => {
@@ -118,39 +161,56 @@ export class ProbePage {
 
     const failed = await page.evaluate(() => (window as BootWindow).__demoStartError);
     if (failed) throw new Error('页面启动失败：' + failed);
+    await page.addScriptTag({ content: DOM_HELPERS });
+    // 门面只在有诊断面的页面上装：multi 页挂的是 __demoA / __demoB，错误面可能压根没起来，
+    //   而没带 debug=1 的页面访问 diag 会抛（那是产品守卫，不是缺陷）——先探一次再决定装不装。
+    const hasDiag = await page.evaluate(() => {
+      const w = window as unknown as { __demo?: { diag?: unknown } };
+      try {
+        return !!(w.__demo && w.__demo.diag);
+      } catch {
+        return false;
+      }
+    });
+    if (hasDiag) await page.addScriptTag({ path: TESTAPI });
     return new ProbePage(page, url);
   }
 
   /**
-   * 在页面里求值，求完把宿主的待发消息推完。
+   * 在页面里求值一个函数，函数体内直接用 window.__T 与 window.__demo。
    *
-   * 代码片段用 return 交回结果，包进异步 IIFE 之后 await 与 return 都能直接写。
-   * 这一条不拼读数前言：公开面契约的判据（demo）与错误面判据要在"没有诊断面"的
-   *   页面上跑，前言会去读公开面下的 diag，那就当场抛。
+   * 判据与页面之间只有这一条边界：函数体由 tsc 检查，参数走 evaluate 的第二实参
+   *   （值不拼进源码），返回值类型从函数签名推出。页面侧代码用全局名而不是解构别名，
+   *   因为函数体会被序列化后在页面里重建，外部作用域一概不可见。
    *
-   * @param body 函数体源码，按旧探针的写法
-   * @returns 该片段的返回值
+   * 没有 debug=1 的页面不注入门面，那里的函数体只能碰 window.__demo 与 Q / QA。
+   *
+   * @param fn 页面函数，可带一个可序列化参数
+   * @param arg 传给页面函数的参数
+   * @returns 该函数的返回值
    */
-  async ev<T = any>(body: string): Promise<T> {
-    return this.run<T>('(async () => {\n' + body + '\n})()');
+  async run<T, A = void>(fn: (arg: A) => T | Promise<T>, arg?: A): Promise<T> {
+    // 两处 cast 只在这一层出现：Playwright 的 PageFunction 要求参数与返回可序列化，
+    //   而判据的读数形状由 tests/page 的类型钉住，不在这里再描述一遍。
+    const out = await this.page.evaluate(fn as never, arg as never) as T;
+    await this.page.evaluate(DRAIN);
+    return out;
   }
 
   /**
-   * 同 ev，但拼上读数前言与语义定位器（H / D / CARET / SEL / at / outline）。
+   * 往真实 textarea 派一条 keydown（走页面的 onKeyDown，不是引擎 API）。
    *
-   * 只有需要诊断面的判据能用：页面要带 debug=1 打开，否则公开面下的 diag 是空。
+   * 修饰键用对象给，不拼源码：拼字符串时一个引号写错就是整条判据被 SyntaxError 打死。
    *
-   * @param body 函数体源码
-   * @returns 该片段的返回值
+   * @param k key 字段
+   * @param mods 修饰键，例如 { ctrlKey: true }
    */
-  async read<T = any>(body: string): Promise<T> {
-    return this.run<T>('(async () => {\n' + PRELUDE + '\n' + SCENARIO + '\n' + body + '\n})()');
-  }
-
-  private async run<T>(src: string): Promise<T> {
-    const out = (await this.page.evaluate(src)) as T;
-    await this.page.evaluate(DRAIN);
-    return out;
+  async key(k: string, mods: Record<string, boolean> = {}): Promise<void> {
+    await this.run((s) => {
+      window.__T.IME().dispatchEvent(new KeyboardEvent('keydown', {
+        key: s.k, bubbles: true, cancelable: true, ...s.mods,
+      }));
+    }, { k, mods });
   }
 
   /**

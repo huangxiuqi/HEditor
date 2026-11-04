@@ -5,7 +5,7 @@
 
 import { check } from '../support/check';
 import { test } from '../support/probe';
-import { openEdit, finishEdit, key, ZOOM } from '../support/edit-helpers';
+import { openEdit, finishEdit, ZOOM } from '../support/edit-helpers';
 
 test.describe('编辑面：长文档与跨段编辑', () => {
   test('长文档只重排脏段之后的后缀，跨段编辑与撤销都按契约工作', async ({ open }) => {
@@ -31,8 +31,8 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     const DIRTY = 150;
     // 前面几节装过表单样例，模式停在表单：这一份长文档没有控件，表单模式下打不进字。
     //   这一节量的是增量排版的账，先回编辑模式。
-    await probe.read('return await SET_MODE(0);');
-    const base = await probe.read('return await LOAD.long(1.0);');
+    await probe.run(async () => await SET_MODE(0));
+    const base = await probe.run(async () => await LOAD.long(1.0));
     check('长文档载入（段数 ≥ 200）', base.totalParagraphs >= 200,
               `${base.totalParagraphs} 段 / ${base.totalLines} 行`);
     check('首次排版是全量（整篇都脏）', base.layoutWasFull === true);
@@ -41,21 +41,25 @@ test.describe('编辑面：长文档与跨段编辑', () => {
 
     // 先停闪烁：它每半拍 present 一次，而编辑账里的脏页数、以及帧与整帧重画的对账
     //   都是"这一拍"的账 —— 读完再闪一下，脏页数就归零、帧里也换了一次光标相位。
-    await probe.read('return await D.stopBlink();');
+    await probe.run(async () => await D.stopBlink());
 
     // 在脏段中间敲一个字（走真实键盘路径）
-    await probe.read(`return await H.setCaret(2706);`);
-    const cps_before = await probe.read<number>('const s = D.editStats(); return s.docCodepoints;');
-    await probe.read(key('测'));
+    await probe.run(async () => await H.setCaret(2706));
+    const cps_before = await probe.run(async () => {
+      const s = D.editStats(); return s.docCodepoints;
+    });
+    await probe.key('测');
     // 等这一下真的落地再读账。两件事叠在一起让"只 flush 一次"不够：
     //   一是键事件由浏览器派发，evaluate 返回时按键可能还没进输入层；
     //   二是 flush 只排空"已经入队"的消息，队列空着它当场就回。
     //   于是按"文档码点数真的 +1"来等（最多四轮），读到的才是这一拍的账。
     let st: any = null;
     for (let i = 0; i < 4; i++) {
-      st = await probe.read('return D.editStats();');
+      st = await probe.run(async () => D.editStats());
       if (st && st.docCodepoints > cps_before) break;
-      await probe.read('await H.flush();');
+      await probe.run(async () => {
+        await H.flush();
+      });
       await probe.page.waitForTimeout(30);
     }
     check('★ 敲字后是增量排版（不是全量）', st.layoutWasFull === false,
@@ -77,18 +81,18 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   单独放在 tests/perf/edit-perf.spec.ts，跑的时候独占一个 worker。
 
     // 排版自审：增量结果与"不用缓存的全量重排"逐字段比 —— 必须完全相同
-    const au = await probe.read('return await D.auditLayout();');
+    const au = await probe.run(async () => await D.auditLayout());
     check('★★ 增量结果与全量重排逐字段一致（auditLayout diff 0）',
               !!au && au.diff === 0,
               au ? `diff ${au.diff}（字形 ${au.glyphDiff}、行 ${au.lineDiff}、段 ${au.paraDiff}、` +
                 `簇表 ${au.startsDiff}、统计 ${au.statsSame ? '同' : '不同'}）` : '返回 null');
 
     // 上屏与帧自审：长文档里编辑之后，屏幕 == 引擎帧，且引擎帧 == 整帧重画
-    const sc = await probe.read('return await D.selfCheck();');
+    const sc = await probe.run(async () => await D.selfCheck());
     check('长文档编辑后：屏幕 == 引擎帧', sc.screenVsEngineDiffPx === 0,
               `差 ${sc.screenVsEngineDiffPx} px`);
-    const af = await probe.read('return await D.auditFrame();');
-    check('长文档编辑后：引擎帧 == 整帧重画', af && af.diff === 0,
+    const af = await probe.run(async () => await D.auditFrame());
+    check('长文档编辑后：引擎帧 == 整帧重画', !!af && af.diff === 0,
               af ? `差 ${af.diff} px` : 'null');
 
     // 页数跟着长：演示长文档不可能只有一页 —— 否则上面那些"重排行数"没有意义
@@ -98,8 +102,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //
     // 40 个汉字足以撑出至少一行。走 type()（直连引擎）而不是键盘逐字派发：
     //   键盘路径上面已经验过，这里要的是"一次插入 40 个字"把行结构撑变。
-    const widened = await probe.read(
-      `return await TYPE(${JSON.stringify('测'.repeat(40))});`);
+    const widened = await probe.run(async (a0) => await TYPE(a0), '测'.repeat(40));
     check('★ 撑出一行 → 后缀整体平移复用（重排 1 段）',
               !!widened && widened.suffixShifted === true && widened.relaidParagraphs === 1,
               widened ? `重排 ${widened.relaidParagraphs} 段 / 复用 ${widened.reusedParagraphs} 段 / ` +
@@ -109,12 +112,12 @@ test.describe('编辑面：长文档与跨段编辑', () => {
                 widened.totalParagraphs - 150,
               widened ? `${widened.relaidParagraphs} + ${widened.reusedParagraphs} = ` +
                 `${widened.totalParagraphs} - 150` : 'null');
-    const auShift = await probe.read('return await D.auditLayout();');
+    const auShift = await probe.run(async () => await D.auditLayout());
     check('★★ 平移复用的排版与全量逐字段一致（auditLayout diff 0）',
               !!auShift && auShift.diff === 0,
               auShift ? `diff ${auShift.diff}（字形 ${auShift.glyphDiff}、行 ${auShift.lineDiff}、` +
                 `段 ${auShift.paraDiff}）` : 'null');
-    const scShift = await probe.read('return await D.selfCheck();');
+    const scShift = await probe.run(async () => await D.selfCheck());
     check('平移之后屏幕 == 引擎帧', scShift.screenVsEngineDiffPx === 0,
               `差 ${scShift.screenVsEngineDiffPx} px`);
 
@@ -127,8 +130,8 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   这一格坏在"caretY 是窗口帧内的 y"被当成了页内 y —— 页偏移算了两遍，
     //   光标坐标落到下一页去，屏幕跟着往下冲，随后窗口重算又滚一次。
     //   取点选在"光标当前所在的那一行"：它一定看得见，所以根本不该把页面挪走。
-    const clickP2 = await probe.read(`
-      const stage = EL('.heditor-stage');
+    const clickP2 = await probe.run(async () => {
+      const stage = EL('.heditor-stage')!;
       const dpr = window.devicePixelRatio || 1;
       // 挑一个真的落在第二页及以后的段：文档内容换了不该让这条判据退化成"在首页上验不乱滚"。
       //   段首那几格按"每段文本 + 一枚段落标记"从文首数出来。
@@ -157,7 +160,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
                wf: D.editStats().windowFirstPage, caretY: cr0.y,
                frameDiff: sc2.screenVsEngineDiffPx, box: sc2.screenVsEngineDiffBox,
                caretNow: CARET(), blit: D.blitStats() };
-    `);
+    });
     check('★ 点第二页光标所在那一行：页不变、滚动量小于半页（不乱滚）',
               clickP2.pageBefore >= 1 && clickP2.pageAfter === clickP2.pageBefore &&
                 Math.abs(clickP2.after - clickP2.before) <= clickP2.stepCss / 2,
@@ -174,9 +177,9 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   用户把屏幕滚到别处之后窗口仍锁在光标那几页：可见页没进窗口 ⇒ 一片空白，
     //   而且算出的锚点与上一轮相同 ⇒ applyWindow 返回 false、连 present 都不做。
     //   症状正是"滚动时下面的画布不生成，点一下才出来"（点击把光标带到那一页）。
-    const scrollWin = JSON.parse(await probe.read(`
+    const scrollWin = JSON.parse(await probe.run(async () => {
       return (async function () {
-        const stage = EL('.heditor-stage');
+        const stage = EL('.heditor-stage')!;
         const dpr = window.devicePixelRatio || 1;
         const step = (D.pagePx().h + D.pagePx().gap) / dpr;
         const wait = () => new Promise((r) => requestAnimationFrame(
@@ -218,7 +221,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
         }
         return JSON.stringify({ rows, shiftSteps });
       })();
-    `));
+    }));
     for (const r of scrollWin.rows) {
       const covered = r.first <= r.visFirst && r.visLast <= r.first + r.count - 1;
       check(` 滚到第 ${r.want} 页：窗口跟着可见页走（${r.first}+${r.count}）`,
@@ -246,16 +249,16 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   最容易错的三种：搬错行、上一帧的光标/标记/选区跟着搬走变成幽灵、指纹没重新对齐。
     //   为什么不能用 auditFrame 顶替：那一条比的是帧，而帧是从底图搬的 ——
     //   底图整个错了，帧与"整帧重贴"照样一致，两条都绿而画面是错的。
-    const abScroll = await probe.read('return await D.auditBase();');
+    const abScroll = await probe.run(async () => await D.auditBase());
     check('★★ 滚动换窗之后底图 == 从零全建（逐字节）',
               !!abScroll && abScroll.diff === 0,
               abScroll ? `差 ${abScroll.diff} px` +
                 (abScroll.diff > 0 ? `（框 ${JSON.stringify(abScroll.box)}）` : '') : 'null');
-    const afScroll = await probe.read('return await D.auditFrame();');
+    const afScroll = await probe.run(async () => await D.auditFrame());
     check('★★ 滚动换窗之后引擎帧 == 整帧重画（逐字节）',
               !!afScroll && afScroll.diff === 0,
               afScroll ? `差 ${afScroll.diff} px` : 'null');
-    const scScroll = await probe.read('return await D.selfCheck();');
+    const scScroll = await probe.run(async () => await D.selfCheck());
     check('滚动换窗之后屏幕 == 引擎帧', scScroll.screenVsEngineDiffPx === 0,
               `差 ${scScroll.screenVsEngineDiffPx} px`);
   }
@@ -264,16 +267,16 @@ test.describe('编辑面：长文档与跨段编辑', () => {
   {
     // 用真实的 Enter 按键走一遍（不是直接调引擎）—— 键盘路径与引擎路径是两处接线，
     //   只测引擎会漏掉"宿主没把 Enter 接上"这类问题。
-    await probe.read('return await LOAD.short(1.0);');
-    await probe.read('return await D.stopBlink();');
-    const before = await probe.read('return D.editStats();');
-    const textBefore = await probe.read('return await H.text();');
-    await probe.read('return await H.setCaret(6);');
-    await probe.read(key('Enter'));
+    await probe.run(async () => await LOAD.short(1.0));
+    await probe.run(async () => await D.stopBlink());
+    const before = await probe.run(async () => D.editStats());
+    const textBefore = await probe.run(async () => await H.text());
+    await probe.run(async () => await H.setCaret(6));
+    await probe.key('Enter');
 
-    const after = await probe.read('return D.editStats();');
-    const afterFlow = await probe.read<number>('return (await H.caret()).flow;');
-    const textAfter = await probe.read('return await H.text();');
+    const after = await probe.run(async () => D.editStats());
+    const afterFlow = await probe.run(async () => (await H.caret()).flow);
+    const textAfter = await probe.run(async () => await H.text());
     state.splits = { parasBefore: before.totalParagraphs, parasAfter: after.totalParagraphs };
     check('★ 真实回车让段数 +1', after.totalParagraphs === before.totalParagraphs + 1,
               `${before.totalParagraphs} → ${after.totalParagraphs} 段`);
@@ -286,32 +289,32 @@ test.describe('编辑面：长文档与跨段编辑', () => {
               `重排 ${after.relaidParagraphs} 段 / 复用 ${after.reusedParagraphs} 段`);
 
     // 排版与上屏两个自审都要过：分段走的是"前缀复用 + 从脏段续排"，最容易错的是段号错位
-    const auSplit = await probe.read('return await D.auditLayout();');
+    const auSplit = await probe.run(async () => await D.auditLayout());
     check('★★ 分段之后增量排版 == 全量重排（逐字段）',
               !!auSplit && auSplit.diff === 0,
               auSplit ? `diff ${auSplit.diff}（字形 ${auSplit.glyphDiff}、行 ${auSplit.lineDiff}、` +
                 `段 ${auSplit.paraDiff}）` : 'null');
-    const scSplit = await probe.read('return await D.selfCheck();');
+    const scSplit = await probe.run(async () => await D.selfCheck());
     check('分段之后屏幕 == 引擎帧', scSplit.screenVsEngineDiffPx === 0,
               `差 ${scSplit.screenVsEngineDiffPx} px`);
-    const afSplit = await probe.read('return await D.auditFrame();');
-    check('分段之后引擎帧 == 整帧重画', afSplit && afSplit.diff === 0,
+    const afSplit = await probe.run(async () => await D.auditFrame());
+    check('分段之后引擎帧 == 整帧重画', !!afSplit && afSplit.diff === 0,
               afSplit ? `差 ${afSplit.diff} px` : 'null');
 
     // 段首退格并回去（同一个往返：文档要么回到原样，要么至少段数 -1）
-    await probe.read('return await H.setCaret(7);');
-    await probe.read(key('Backspace'));
-    const merged = await probe.read('return D.editStats();');
-    const mergedFlow = await probe.read<number>('return (await H.caret()).flow;');
+    await probe.run(async () => await H.setCaret(7));
+    await probe.key('Backspace');
+    const merged = await probe.run(async () => D.editStats());
+    const mergedFlow = await probe.run(async () => (await H.caret()).flow);
     check('★ 段首退格把两段并回去（段数 -1）',
               merged.totalParagraphs === after.totalParagraphs - 1,
               `${after.totalParagraphs} → ${merged.totalParagraphs} 段`);
     check('★ 合并之后光标落在合并点上', mergedFlow === 6, `光标在第 ${mergedFlow} 格`);
-    const auMerge = await probe.read('return await D.auditLayout();');
+    const auMerge = await probe.run(async () => await D.auditLayout());
     check('★★ 合并之后增量排版 == 全量重排（逐字段）', !!auMerge && auMerge.diff === 0,
               auMerge ? `diff ${auMerge.diff}` : 'null');
     check('合并之后文档回到分段之前的字符数',
-              (await probe.read('return await H.text();')).length === textBefore.length,
+              (await probe.run(async () => await H.text())).length === textBefore.length,
               `回到 ${textBefore.length} 字符`);
 
     // 把缩放还回去：[9] 与本节的 run(7/6, 1.0) 只是为了让长文档的窗口页数可控，
@@ -320,7 +323,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   只有依赖"文档有多高"的小节会失真：拖选出可视区那一节就是这样，文档矮了
     //   三分之一，自动滚动很快滚到底，"还在继续滚"于是永远量不出来。
     //   判据必须自己钉住前提，不靠前一节留下的状态。
-    await probe.read(`return await LOAD.short();`);
+    await probe.run(async () => await LOAD.short());
   }
 
   log.section('[11] 连页：中段插一个空段，整条后缀跟着走');
@@ -331,41 +334,45 @@ test.describe('编辑面：长文档与跨段编辑', () => {
     //   后缀里带表时表从错误的块轴位置续排，整篇塌回第一页。
     //   判据用"增量 vs 整篇重排"对拍 + 后缀让出了多少：塌下去的那一版自己看着是自洽的，
     //   只有与全量比才露馅。
-    const prep = await probe.read<any>(`
+    const prep = await probe.run(async () => {
       await H.configure({ pageMode: 'continuous' });
       await H.flush();
       const lines = [];
       for (let i = 0; i < 220; ++i) lines.push('第' + i + '行');
-      await H.setText(lines.join('\\n'));
+      await H.setText(lines.join('\n'));
       await H.flush();
       const g = await H.geometry();
       const st = await D.editStats();
       return { pages: st.totalPages, step: g.page.h + g.gap,
-               paras: (await H.paragraphs()).length };`);
+               paras: (await H.paragraphs()).length };
+    });
     // 段首的全局块轴位置 = 页号 × 步距 + 页内 y（页内 y 是设备像素、已取整，所以下面
     //   比"让出多少"时留 2 px 的余量）。
-    const axis = (para: number) => probe.read<number>(`
+    const axis = (para: number) => probe.run(async (p) => {
       // 段首那一格：每段文本 + 一枚段落标记，从文首一路数过来。
       const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
       let f = 1;
-      for (let k = 0; k < ${para}; ++k) f += plen[k] + 1;
+      for (let k = 0; k < p.para; ++k) f += plen[k] + 1;
       await H.setCaret(f);
       await H.flush();
       const q = CARET();
-      return q.page * ${prep.step} + q.y;`);
+      return q.page * p.step + q.y;
+    }, { para, step: prep.step });
     check('连页长文档确实跨了好几页', prep.pages >= 3, `${prep.pages} 页`);
     const a150 = await axis(150);
     const tail0 = await axis(151);
     const line = tail0 - a150;
     // 真实回车（不是往内容里塞一个换行符）：用户按的就是这个键。
-    await probe.read('await H.setCaret(794); await H.flush(); return true;');
-    await probe.read(key('Enter'));
-    const st1 = await probe.read<any>('return D.editStats();');
-    const au = await probe.read<any>('return await D.auditLayout();');
-    const paras1 = await probe.read<number>('return (await H.paragraphs()).length;');
+    await probe.run(async () => {
+      await H.setCaret(794); await H.flush(); return true;
+    });
+    await probe.key('Enter');
+    const st1 = await probe.run(async () => D.editStats());
+    const au = await probe.run(async () => await D.auditLayout());
+    const paras1 = await probe.run(async () => (await H.paragraphs()).length);
     // 回车插进第 150 段之后：该段内容整体后移一位，后缀从 152 段起。
     const tail1 = await axis(152);
-    const back = await probe.read<number>(`
+    const back = await probe.run(async (a0) => {
       const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
       const starts = [1];
       for (let k = 0; k < plen.length; ++k) starts.push(starts[k] + plen[k] + 1);
@@ -375,11 +382,12 @@ test.describe('编辑面：长文档与跨段编辑', () => {
         await H.setCaret(starts[i]);
         await H.flush();
         const q = CARET();
-        const a = q.page * ${prep.step} + q.y;
+        const a = q.page * a0 + q.y;
         if (prev >= 0 && a < prev - 0.5) ++bad;
         prev = a;
       }
-      return bad;`);
+      return bad;
+    }, prep.step);
     check('★ 真实回车让段数 +1', paras1 === prep.paras + 1, `${prep.paras} → ${paras1} 段`);
     check('★★ 连页增量 == 整篇重排（逐字段）', !!au && au.diff === 0,
           au ? `diff ${au.diff}（字形 ${au.glyphDiff}、行 ${au.lineDiff}、段 ${au.paraDiff}）`
@@ -390,9 +398,11 @@ test.describe('编辑面：长文档与跨段编辑', () => {
           Math.abs((tail1 - tail0) - line) < 2.0,
           `让出 ${(tail1 - tail0).toFixed(1)} px / 行距 ${line.toFixed(1)} px`);
     check('★ 整篇块轴一路递增（没有哪一段被拽到前面去）', back === 0, `${back} 处回头`);
-    await probe.read(`await H.configure({ pageMode: 'paged' });
-      await H.flush();
-      return true;`);
+    await probe.run(async () => {
+      await H.configure({ pageMode: 'paged' });
+            await H.flush();
+            return true;
+    });
   }
 
     await finishEdit(probe, consoleErrors, state);
@@ -402,7 +412,7 @@ test.describe('编辑面：长文档与跨段编辑', () => {
 test.describe('撤销', () => {
   test('上限：配置真的落到栈上，超出时丢最旧的那几笔', async ({ open }) => {
     const { probe, consoleErrors } = await openEdit(open);
-    const r = await probe.read<any>(`
+    const r = await probe.run(async () => {
       await DOC_MODE();
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.configure({ undoLimit: 3 });
@@ -420,7 +430,7 @@ test.describe('撤销', () => {
       let undone2 = 0;
       while (await H.undo()) ++undone2;
       return { typed, undone, left, undone2, after: await H.text() };
-    `);
+    });
 
     check('★ 敲了六笔', r.typed === '测测测测测测甲乙丙丁戊己庚辛壬癸', r.typed);
     // 上限 3：只有最近三笔可撤。这条管的是"配置那一项真的转到了栈上"——
@@ -434,7 +444,7 @@ test.describe('撤销', () => {
 
   test('走增量：撤销不是全量重排，后缀照常复用', async ({ open }) => {
     const { probe, consoleErrors } = await openEdit(open);
-    const r = await probe.read<any>(`
+    const r = await probe.run(async () => {
       await SET_MODE(0);
       await LOAD.bulk(120, 40, 1.0);
       await D.stopBlink();
@@ -455,12 +465,12 @@ test.describe('撤销', () => {
       const st = D.editStats();
       const au = await D.auditLayout();
       return { before, typed, typedText, text0, back, undone, st, au, caret0, caret1 };
-    `);
+    });
 
     check('文档够长（多页，撤销才有后缀可复用）', r.before.totalPages >= 3,
           r.before.totalPages + ' 页');
-    check('打字本身是增量的（基线）', r.typed && r.typed.layoutWasFull === false,
-          JSON.stringify(r.typed && r.typed.layoutWasFull));
+    check('打字本身是增量的（基线）', !!r.typed && r.typed.layoutWasFull === false,
+          JSON.stringify(!!r.typed && r.typed.layoutWasFull));
     check('★ 撤销不是全量重排', r.st.layoutWasFull === false,
           'layoutWasFull=' + r.st.layoutWasFull);
     check('★ 撤销复用了后缀（重排段数远小于总段数）',

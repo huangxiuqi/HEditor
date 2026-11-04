@@ -4,17 +4,17 @@
 //   两条路的失效方式不同 —— 行内图错在命中与把手（点不中、拖不动），浮动图错在
 //   换档位不重画或锚点被搬走。两种都要在页面上看，读回的结构与几何看不见。
 import { check } from '../support/check';
+import type { ImageBox } from '../../src/types';
 import { test } from '../support/probe';
 
 // 页面里的公共入口。
-const D = 'window.__demo';
 
 test.describe('插入图片', () => {
   test('真实鼠标点图片：选中出拖拽框，光标不动；点正文则取消选中', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 真实鼠标事件这一路必须过一遍：命中 → 图片分支 → 选中，全在输入层里。
     //   合成事件也能"看起来生效"，但它跳过了坐标换算与按下时的按下记账。
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(3);
       await H.flush();
@@ -36,7 +36,7 @@ test.describe('插入图片', () => {
         tx: q.x + q.w + 40, ty: q.y + q.h / 2,
         digest0: await PIXH(),
         caret0: (await H.caret()).flow,
-      };`);
+      };});
 
     const at = (xPt: number, yPt: number) => ({
       x: geo.left + xPt * geo.zoom * geo.sx,
@@ -50,8 +50,8 @@ test.describe('插入图片', () => {
     };
 
     await click(geo.cx, geo.cy);
-    const afterImage = await p.read<any>(`
-      return { digest: await PIXH(), caret: (await H.caret()).flow };`);
+    const afterImage = await p.run(async () => {
+      return { digest: await PIXH(), caret: (await H.caret()).flow };});
     check('★ 点图片：拖拽框画出来了（帧变了）', afterImage.digest !== geo.digest0,
           geo.digest0 + ' → ' + afterImage.digest);
     check('★ 点图片不落光标', afterImage.caret === geo.caret0,
@@ -74,18 +74,18 @@ test.describe('插入图片', () => {
     check('★ 离开把手回到正文光标', cursorText === 'text', cursorText);
 
     await click(geo.tx, geo.ty);
-    const afterText = await p.read<any>(`
-      return { digest: await PIXH(), caret: (await H.caret()).flow };`);
+    const afterText = await p.run(async () => {
+      return { digest: await PIXH(), caret: (await H.caret()).flow };});
     check('★ 点正文：光标移过去了（图片没把这一下吞掉）', afterText.caret !== geo.caret0,
           afterText.caret + ' vs ' + geo.caret0);
     check('★ 点正文之后拖拽框消失（帧回到没有框的样子）',
-          afterText.digest !== afterImage.digest, afterText.digest);
+          afterText.digest !== afterImage.digest, String(afterText.digest));
   });
 
   test('注册像素、插入、命中把手、改尺寸与撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(3);
       await e.flush();
@@ -112,15 +112,15 @@ test.describe('插入图片', () => {
       let drawDiff = null;
       if (rect) {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const sc = await e.diag.selfCheck();
+        const sc = await D.selfCheck();
         drawDiff = sc && sc.screenVsEngineDiffPx;
-        const pm = await e.diag.pageMetrics();
-        const cv = [...document.querySelector('.heditor-pages').querySelectorAll('canvas')]
-          .filter((c) => c.dataset.page === String(rect.page))[0];
+        const pm = await D.pageMetrics();
+        const cv = QA('.heditor-pages canvas')
+          .filter((c) => c.dataset.page === String(rect.page))[0] as HTMLCanvasElement;
         const t = document.createElement('canvas');
         t.width = cv.width;
         t.height = cv.height;
-        const g2 = t.getContext('2d');
+        const g2 = t.getContext('2d')!;
         g2.drawImage(cv, 0, 0);
         const px = g2.getImageData(0, 0, cv.width, cv.height).data;
         const dens = cv.width / pm.widthPt;      // 设备像素 / 磅（页内坐标）
@@ -151,7 +151,7 @@ test.describe('插入图片', () => {
       const afterUndo = (await e.images())[0];
 
       return { ok, list, center, drawDiff, body, corner, outside, digestBefore, digestAfter, digestSelected,
-               digestCleared, width0, height0, resized, afterResize, afterUndo };`);
+               digestCleared, width0, height0, resized, afterResize, afterUndo };});
 
     check('insertImage 返回 true', r.ok === true, String(r.ok));
     check('★ 文档里有一张图', Array.isArray(r.list) && r.list.length === 1,
@@ -183,7 +183,7 @@ test.describe('插入图片', () => {
 
   test('拖右中把手：拖动中只画框，松手才改尺寸，撤销回到原尺寸且光标不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.setCaret(3);
       await H.flush();
@@ -199,12 +199,12 @@ test.describe('插入图片', () => {
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h, w0: box.w,
                caret0: (await H.caret()).flow };
-    `);
+    });
     const at = (xPt: number, yPt: number) => ({
       x: geo.left + xPt * geo.zoom * geo.sx,
       y: geo.top + yPt * geo.zoom * geo.sy,
     });
-    const imgW = () => p.read<number>(`const b = (await H.images())[0]; return b.w;`);
+    const imgW = () => p.run(async () => {const b = (await H.images())[0]; return b.w;});
 
     // 选中图片：把手才进瞬态层。
     const center = at(geo.qx + geo.qw / 2, geo.qy + geo.qh / 2);
@@ -225,20 +225,20 @@ test.describe('插入图片', () => {
     // 拖动期间文档里的尺寸一个都没动：只画框，松手才落地。
     check('★ 拖动过程中尺寸不变（只画预览框）',
           during.every((w) => Math.abs(w - geo.w0) < 0.01), JSON.stringify(during) + ' vs ' + geo.w0);
-    const digestDuring = await p.read<number>(`return await PIXH();`);
+    const digestDuring = await p.run(async () => {return await PIXH();});
     await p.page.mouse.up();
     await p.page.waitForTimeout(250);
     const afterUp = await imgW();
     check('★ 松手之后尺寸才落地', afterUp > geo.w0 + 5, geo.w0 + ' → ' + afterUp);
-    const digestAfter = await p.read<number>(`return await PIXH();`);
+    const digestAfter = await p.run(async () => {return await PIXH();});
     check('松手后画面又变了（框换成真尺寸）', digestAfter !== digestDuring,
           digestDuring + ' → ' + digestAfter);
 
-    const undone = await p.read<any>(`
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
       const b = (await H.images())[0];
-      return { w: b.w, caret: (await H.caret()).flow };`);
+      return { w: b.w, caret: (await H.caret()).flow };});
     check('★ 一次撤销回到拖动之前的尺寸', Math.abs(undone.w - geo.w0) < 0.01,
           undone.w + ' / 期望 ' + geo.w0);
     check('★ 撤销之后光标没有被甩到文档开头', undone.caret === geo.caret0,
@@ -247,7 +247,7 @@ test.describe('插入图片', () => {
 
   test('大图：右中把手能拖、边框别处不能拖、选中时没有文本光标', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(3);
       await H.flush();
@@ -262,7 +262,7 @@ test.describe('插入图片', () => {
       const q = box.rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h, w0: box.w,
-               caretVisible0: (await H.caret()).visible };`);
+               caretVisible0: (await H.caret()).visible };});
     check('前置：大图插进来了', geo.qw > 100 && geo.qh > 100, JSON.stringify(geo));
     check('前置：插完图光标是可见的', geo.caretVisible0 === true, String(geo.caretVisible0));
 
@@ -270,7 +270,7 @@ test.describe('插入图片', () => {
       x: geo.left + xPt * geo.zoom * geo.sx,
       y: geo.top + yPt * geo.zoom * geo.sy,
     });
-    const imgW = () => p.read<number>(`const b = (await H.images())[0]; return b.w;`);
+    const imgW = () => p.run(async () => {const b = (await H.images())[0]; return b.w;});
     const dragBy = async (fromX: number, fromY: number, dxPt: number) => {
       const from = at(fromX, fromY);
       const to = at(fromX + dxPt, fromY);
@@ -290,8 +290,8 @@ test.describe('插入图片', () => {
     const center = at(geo.qx + geo.qw / 2, geo.qy + geo.qh / 2);
     await p.page.mouse.click(center.x, center.y);
     await p.page.waitForTimeout(150);
-    const selected = await p.read<any>(`
-      return { visible: (await H.caret()).visible, sel: (await H.caret()).flow };`);
+    const selected = await p.run(async () => {
+      return { visible: (await H.caret()).visible, sel: (await H.caret()).flow };});
     // 光标那条竖线正落在图的右边线上，留着只会盖住把手 —— 选中图片时不画。
     check('★ 选中图片时不画文本光标', selected.visible === false, String(selected.visible));
 
@@ -303,7 +303,7 @@ test.describe('插入图片', () => {
     const afterEdge = await imgW();
     check('★ 拖右边框线（离把手远处）不改尺寸', Math.abs(afterEdge - geo.w0) < 0.01,
           geo.w0 + ' → ' + afterEdge);
-    const moved = await p.read<any>(`return (await H.images())[0].rects[0];`);
+    const moved = await p.run(async () => {return (await H.images())[0].rects[0];});
     check('★ 按住已选中的图身拖：换的是位置，不是尺寸', moved.x > geo.qx + 10,
           geo.qx + ' → ' + moved.x);
 
@@ -311,10 +311,10 @@ test.describe('插入图片', () => {
     await dragBy(moved.x + moved.w, moved.y + moved.h / 2, 40);
     const afterHandle = await imgW();
     check('★ 拖右中把手改了尺寸', afterHandle > geo.w0 + 20, geo.w0 + ' → ' + afterHandle);
-    const undone = await p.read<any>(`
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
-      return { w: (await H.images())[0].w };`);
+      return { w: (await H.images())[0].w };});
     check('撤销回到原尺寸', Math.abs(undone.w - geo.w0) < 0.01, undone.w + ' / ' + geo.w0);
   });
 
@@ -323,7 +323,7 @@ test.describe('插入图片', () => {
     // 小图占满行高，光标那条竖线正好落在右中把手上 —— 这是"光标所在处拖不动"的原样。
     //   承接层按"从光标到页右、一行高"摆放，opacity:0 挡不住命中：那一片按下会被它接走，
     //   画布这侧收不到，于是把手在那条带子里失效。判据直接看命中层，不只看尺寸变没变。
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(3);
       await H.flush();
@@ -340,7 +340,7 @@ test.describe('插入图片', () => {
       // 光标矩形是设备像素，折成磅才与图片的页面坐标同一把尺子。
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h, w0: box.w,
-               cx: c.rect.x / ZOOM(), cy: c.rect.y / ZOOM(), ch: c.rect.h / ZOOM() };`);
+               cx: c.rect.x / ZOOM(), cy: c.rect.y / ZOOM(), ch: c.rect.h / ZOOM() };});
     const at = (xPt: number, yPt: number) => ({
       x: geo.left + xPt * geo.zoom * geo.sx,
       y: geo.top + yPt * geo.zoom * geo.sy,
@@ -380,19 +380,19 @@ test.describe('插入图片', () => {
     }
     await p.page.mouse.up();
     await p.page.waitForTimeout(250);
-    const dragged = await p.read<number>(`const b = (await H.images())[0]; return b.w;`);
+    const dragged = await p.run(async () => {const b = (await H.images())[0]; return b.w;});
     check('★ 从重合处起拖：尺寸跟着变大', dragged > geo.w0 + 10, geo.w0 + ' → ' + dragged);
-    const undone = await p.read<any>(`
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
-      return { w: (await H.images())[0].w };`);
+      return { w: (await H.images())[0].w };});
     check('撤销回到原尺寸', Math.abs(undone.w - geo.w0) < 0.01, undone.w + ' / ' + geo.w0);
   });
 
   test('图片进单元格：按格宽限宽，不横穿表格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
@@ -414,7 +414,7 @@ test.describe('插入图片', () => {
       const ts = await e.tableState();
       // 格宽 = 表宽 / 列数（没给表宽时表撑满版心），再减两侧内边距。
       const cellW = ts.widthPt > 0 ? ts.widthPt / ts.cols : 0;
-      return { ok, box, textW, cellW };`);
+      return { ok, box, textW, cellW };});
 
     check('图片插进去了', r.ok === true, String(r.ok));
     check('★ 格里的图不宽于格（没有横穿表格）',
@@ -427,7 +427,7 @@ test.describe('插入图片', () => {
 
   test('选中图片后焦点跳转：图片取消选中，帧摘要逐位回到未选中的那一帧', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(2);
       await H.flush();
@@ -465,7 +465,7 @@ test.describe('插入图片', () => {
       const sel2 = await frame();
       await H.focusControl('next');
       const after2 = await frame();
-      return { base, sel1, sel2, after1, after2, caretBase, caretSel, caret1 };`);
+      return { base, sel1, sel2, after1, after2, caretBase, caretSel, caret1 };});
     check('★ 选中图片：选中框与把手上帧（与未选中的基准帧不同）', r.sel1 !== r.base,
           'base=' + r.base);
     check('★ 选中图片不挪光标（它不是文本选区）', r.caretSel === r.caretBase,
@@ -483,7 +483,7 @@ test.describe('插入图片', () => {
 
   test('选中图片后按退格删的是图片，不是它前面的正文', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁戊己');
       await H.setCaret(5);
       await H.flush();
@@ -502,13 +502,13 @@ test.describe('插入图片', () => {
       const cv = FRAME();
       const r = cv.getBoundingClientRect();
       return { left: r.left, top: r.top, Z: ZOOM(), cx: q.x + q.w / 2, cy: q.y + q.h / 2,
-               text0: (await H.paragraphs())[0] };`);
+               text0: (await H.paragraphs())[0] };});
     await p.page.mouse.click(geo.left + geo.cx * geo.Z, geo.top + geo.cy * geo.Z);
     await p.page.waitForTimeout(150);
     await p.page.keyboard.press('Backspace');
     await p.page.waitForTimeout(250);
-    const after = await p.read<any>(`
-      return { images: (await H.images()).length, text: (await H.paragraphs())[0] };`);
+    const after = await p.run(async () => {
+      return { images: (await H.images()).length, text: (await H.paragraphs())[0] };});
     check('★ 退格删掉了选中的图片', after.images === 0, String(after.images));
     check('★ 图片前面的正文字一个没少', after.text === geo.text0,
           JSON.stringify({ before: geo.text0, after: after.text }));
@@ -518,7 +518,7 @@ test.describe('插入图片', () => {
 test.describe('图片环绕', () => {
   test('图片环绕：四周型让文字绕开，叠放档位只影响前后', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       let s = '';
       for (let i = 0; i < 40; i++) s += '文字内容';
       await H.setText(s);
@@ -532,22 +532,22 @@ test.describe('图片环绕', () => {
       await D.stopBlink();
       const box = (await H.images())[0];
       // 段末那个光标的纵向位置：四周型下文字绕到图旁边，整个段落矮下来，它就往上走。
-      const readEnd = async (n) => {
+      const readEnd = async (n: number) => {
         await H.setCaret(162);
         await H.flush();
         return CARET().y;
       };
       const n = (await H.paragraph(0)).length;
-      return { layout0: box.layout, endInline: await readEnd(n), w: box.w, h: box.h };`);
+      return { layout0: box.layout, endInline: await readEnd(n), w: box.w, h: box.h };});
     check('前置：新插的图是行内', geo.layout0 === 'inline', String(geo.layout0));
 
-    const square = await p.read<any>(`
+    const square = await p.run(async () => {
       await H.setImageLayout(0, 'square');
       await H.flush();
       const box = (await H.images())[0];
       await H.setCaret(162);
       await H.flush();
-      return { layout: box.layout, y: CARET().y, w: box.w, h: box.h };`);
+      return { layout: box.layout, y: CARET().y, w: box.w, h: box.h };});
     check('★ 换成四周型，读回的档位就是四周型', square.layout === 'square', String(square.layout));
     check('★ 四周型：文字绕到图旁边，段落的末尾比行内时更靠上',
           Number(square.y) < Number(geo.endInline) - 10,
@@ -557,27 +557,27 @@ test.describe('图片环绕', () => {
               Math.abs(Number(square.h) - Number(geo.h)) < 0.01,
           `${geo.w}x${geo.h} → ${square.w}x${square.h}`);
 
-    const behind = await p.read<any>(`
+    const behind = await p.run(async () => {
       await H.setImageLayout(0, 'behind');
       await H.flush();
-      return (await H.images())[0].layout;`);
+      return (await H.images())[0].layout;});
     check('衬于文字下方是另一档', behind === 'behind', String(behind));
 
     // 反向：不认识的档位要拒绝，文档不动。
-    const bad = await p.read<any>(`
+    const bad = await p.run(async () => {
       let threw = false;
-      try { await H.setImageLayout(0, 'nope'); } catch (e) { threw = true; }
-      return { threw, layout: (await H.images())[0].layout };`);
+      try { await H.setImageLayout(0, 'nope' as never); } catch (e) { threw = true; }
+      return { threw, layout: (await H.images())[0].layout };});
     check('不认识的环绕方式被拒绝，且不改文档', bad.threw === true && bad.layout === 'behind',
           JSON.stringify(bad));
   });
 
   test('换环绕方式不搬图：四周型文字绕右、上下型文字下推、改回行内不留残影', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const text = [];
       for (let i = 0; i < 6; i++) text.push('第一段文字内容' + i + '，用来观察文字在图片周围怎么排。');
-      await H.setText(text.join('\\n'));
+      await H.setText(text.join('\n'));
       await H.setCaret(29);
       await H.flush();
       const data = new Uint8Array(200 * 150 * 4).fill(150);
@@ -594,16 +594,17 @@ test.describe('图片环绕', () => {
         const b = CARET();
         return { a: [a.x, a.y], b: [b.x, b.y] };
       };
-      const out = {};
-      out.inline = { rect: (await H.images())[0].rects[0], p: await probe() };
+      // 每一档存一份样本。分开命名而不是塞进同一个字典：字段随档位不同（只有四周型
+      //   要扫描点、只有几档要自审 diff），字典会把"这一档有没有这个字段"抹平。
+      const inline = { rect: (await H.images())[0].rects[0], p: await probe() };
       await H.setImageLayout(0, 'square');
       await H.flush();
       // 逐位置读插入点：图旁边那一行上分居两侧，就是"文字绕开图"的直接证据。
       //   沿流位置扫（不是按段内偏移）：全文的格数 = 码点数 + 每段一枚标记，再留几个槽
       //   给图和边界，扫过一遍就够 —— 判据只按 y 挑出图所在那一行。
-      const scan = async () => {
+      const scan = async (): Promise<Array<{ x: number; y: number; h: number }>> => {
         const n = D.editStats().docCodepoints + (await H.paragraphs()).length + 4;
-        const pts = [];
+        const pts: Array<{ x: number; y: number; h: number }> = [];
         for (let f = 1; f <= n; f += 2) {
           await H.setCaret(f);
           await H.flush();
@@ -612,26 +613,28 @@ test.describe('图片环绕', () => {
         }
         return pts;
       };
-      out.square = { rect: (await H.images())[0].rects[0], p: await probe(), scan: await scan(),
-                     audit: (await D.auditPage(0)).diff };
+      const square = { rect: (await H.images())[0].rects[0], p: await probe(), scan: await scan(),
+                       audit: (await D.auditPage(0))?.diff };
       await H.setImageLayout(0, 'topAndBottom');
       await H.flush();
-      out.top = { rect: (await H.images())[0].rects[0], p: await probe(),
-                  audit: (await D.auditPage(0)).diff };
+      const top = { rect: (await H.images())[0].rects[0], p: await probe(),
+                    audit: (await D.auditPage(0))?.diff };
       await H.setImageLayout(0, 'behind');
       await H.flush();
-      out.behind = { rect: (await H.images())[0].rects[0], p: await probe() };
+      const behind = { rect: (await H.images())[0].rects[0], p: await probe() };
       await H.setImageLayout(0, 'inFront');
       await H.flush();
-      out.front = { rect: (await H.images())[0].rects[0] };
+      const front = { rect: (await H.images())[0].rects[0] };
       await H.setImageLayout(0, 'inline');
       await H.flush();
-      out.back = { rect: (await H.images())[0].rects[0], audit: (await D.auditPage(0)).diff };
-      return out;`);
+      const back = { rect: (await H.images())[0].rects[0], audit: (await D.auditPage(0))?.diff };
+      return { inline, square, top, behind, front, back };
+    });
 
     const near = (a: any, b: any) => Math.abs(a.x - b.x) < 6 && Math.abs(a.y - b.y) < 6;
     const inl = r.inline.rect;
-    for (const k of ['square', 'top', 'behind', 'front', 'back']) {
+    const others = ['square', 'top', 'behind', 'front', 'back'] as const;
+    for (const k of others) {
       check('★ 切到 ' + k + ' 之后图还在原位置（不跳到段首）', near(r[k].rect, inl),
             JSON.stringify(r[k].rect) + ' vs ' + JSON.stringify(inl));
     }
@@ -665,7 +668,7 @@ test.describe('图片环绕', () => {
 
   test('四周型：图在中间时一行左右都有字，字与选区都不压图', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       let s = '';
       for (let i = 0; i < 240; i++) s += '环绕测试';
       await H.setText(s);
@@ -681,7 +684,7 @@ test.describe('图片环绕', () => {
       await D.stopBlink();
       const a = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
-      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };`);
+      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };});
     const cx = geo.left + (geo.r.x + geo.r.w / 2) * geo.z;
     const cy = geo.top + (geo.r.y + geo.r.h / 2) * geo.z;
     // 把图拖到版心中间：贴着左边时只剩右侧一段，看不出两段的差别。
@@ -692,7 +695,7 @@ test.describe('图片环绕', () => {
     await p.page.mouse.move(cx + 150 * geo.z, cy, { steps: 6 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(320);
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const img = (await H.images())[0].rects[0];
       // 逐位置读一次插入点：同一行上分居图两侧，就是"一行两段"的直接证据。
       const n = D.editStats().docCodepoints + 4;
@@ -706,7 +709,7 @@ test.describe('图片环绕', () => {
       await H.selectAll();
       await H.flush();
       const sel = SEL();
-      return { img, pts, sel };`);
+      return { img, pts, sel };});
 
     const img = r.img;
     const near = r.pts.filter((q: any) => q.y + q.h > img.y && q.y < img.y + img.h);
@@ -726,8 +729,8 @@ test.describe('图片环绕', () => {
 test.describe('图片拖动', () => {
   test('按住浮动图拖：整张图跟着指针走（相对位移），不改尺寸、不留残影', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
-      await H.setText('第一段文字内容很多很多\\n第二段文字内容也很多');
+    const geo = await p.run(async () => {
+      await H.setText('第一段文字内容很多很多\n第二段文字内容也很多');
       await H.setCaret(4);
       await H.flush();
       const data = new Uint8Array(120 * 90 * 4).fill(160);
@@ -739,7 +742,7 @@ test.describe('图片拖动', () => {
       await D.stopBlink();
       const a = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
-      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };`);
+      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };});
     const px = (v: number) => geo.left + v * geo.z;
     const py = (v: number) => geo.top + v * geo.z;
     const cx = px(geo.r.x + geo.r.w / 2);
@@ -751,16 +754,16 @@ test.describe('图片拖动', () => {
     await p.page.mouse.down();
     await p.page.mouse.move(cx + 60, cy + 40, { steps: 5 });
     await p.page.waitForTimeout(160);
-    const mid = await p.read<any>(`
+    const mid = await p.run(async () => {
       const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
       const b = (await H.images())[0];
-      return { bars: divs.filter((e) => e.style.display === 'block').length,
-               rect: b.rects[0] };`);
+      return { bars: divs.filter((e) => (e as HTMLElement).style.display === 'block').length,
+               rect: b.rects[0] };});
     await p.page.mouse.up();
     await p.page.waitForTimeout(280);
-    const after = await p.read<any>(`
+    const after = await p.run(async () => {
       const b = (await H.images())[0];
-      return { rect: b.rects[0], w: b.w, au: (await D.auditPage(0)).diff };`);
+      return { rect: b.rects[0], w: b.w, au: (await D.auditPage(0))?.diff };});
     const dx = after.rect.x - geo.r.x;
     const dy = after.rect.y - geo.r.y;
     check('★ 浮动图跟着指针走了（位移 = 拖动的那一段）',
@@ -780,8 +783,8 @@ test.describe('图片拖动', () => {
 
   test('衬于文字下方拖动：同样跟手、同样没有插入点，撤销一步回原位', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
-      await H.setText('第一段文字内容很多很多\\n第二段文字内容也很多');
+    const geo = await p.run(async () => {
+      await H.setText('第一段文字内容很多很多\n第二段文字内容也很多');
       await H.setCaret(4);
       await H.flush();
       const data = new Uint8Array(100 * 80 * 4).fill(170);
@@ -793,7 +796,7 @@ test.describe('图片拖动', () => {
       await D.stopBlink();
       const a = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
-      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };`);
+      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };});
     const cx = geo.left + (geo.r.x + geo.r.w / 2) * geo.z;
     const cy = geo.top + (geo.r.y + geo.r.h / 2) * geo.z;
     await p.page.mouse.click(cx, cy);
@@ -802,17 +805,18 @@ test.describe('图片拖动', () => {
     await p.page.mouse.down();
     await p.page.mouse.move(cx + 50, cy + 30, { steps: 5 });
     await p.page.waitForTimeout(160);
-    const mid = await p.read<any>(`
+    const mid = await p.run(async () => {
       const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
       const b = (await H.images())[0];
-      return { bars: divs.filter((e) => e.style.display === 'block').length, rect: b.rects[0] };`);
+      return { bars: divs.filter((e) => (e as HTMLElement).style.display === 'block').length,
+               rect: b.rects[0] };});
     await p.page.mouse.up();
     await p.page.waitForTimeout(300);
-    const landed = await p.read<any>(`return (await H.images())[0].rects[0];`);
-    const undone = await p.read<any>(`
+    const landed = await p.run(async () => {return (await H.images())[0].rects[0];});
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
-      return (await H.images())[0].rects[0];`);
+      return (await H.images())[0].rects[0];});
 
     check('★ 衬于下方：拖动中图也跟手',
           Math.abs(mid.rect.x - geo.r.x - 50 / geo.z) < 6 &&
@@ -828,7 +832,7 @@ test.describe('图片拖动', () => {
 
   test('拖衬于文字下方的图：一帧只重画它盖住的那一页，不跟着重画后面每一页', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       let s = '';
       for (let i = 0; i < 150; i++) s += '拖动只重画一页的正文内容，用来撑出多页文档。';
       await H.setText(s);
@@ -848,7 +852,7 @@ test.describe('图片拖动', () => {
       const fr = FRAME().getBoundingClientRect();
       const st = D.editStats();
       return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM(),
-               pages: st.totalPages, window: st.windowPages, atLayout: st.repaintedPages };`);
+               pages: st.totalPages, window: st.windowPages, atLayout: st.repaintedPages };});
     check('文档够多页、窗口也铺得开（否则这条判据恒真）',
           geo.pages >= 3 && geo.window >= 2, JSON.stringify({ pages: geo.pages, window: geo.window }));
     check('反向：换环绕档位是整篇重排，重画的不止一页', geo.atLayout > 1, String(geo.atLayout));
@@ -861,10 +865,10 @@ test.describe('图片拖动', () => {
     await p.page.mouse.down();
     await p.page.mouse.move(cx + 12 * geo.z, cy + 6 * geo.z, { steps: 3 });
     await p.page.waitForTimeout(160);
-    const mid = await p.read<any>(`
+    const mid = await p.run(async () => {
       const st = D.editStats();
       const b = (await H.images())[0];
-      return { repainted: st.repaintedPages, paint: st.paintMs, page: b.rects[0].page };`);
+      return { repainted: st.repaintedPages, paint: st.paintMs, page: b.rects[0].page };});
     await p.page.mouse.up();
     await p.page.waitForTimeout(280);
     check('★ 拖动一帧只重画图盖住的那一页', mid.repainted === 1, JSON.stringify(mid));
@@ -872,7 +876,7 @@ test.describe('图片拖动', () => {
 
   test('拖四周型图：文字当场让开，不等松手', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       let s = '';
       for (let i = 0; i < 60; i++) s += '拖动时文字要跟着让开的正文内容，一行排满才有绕排可言。';
       await H.setText(s);
@@ -888,7 +892,7 @@ test.describe('图片拖动', () => {
       await D.stopBlink();
       const a = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
-      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };`);
+      return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM() };});
     const cx = geo.left + (geo.r.x + geo.r.w / 2) * geo.z;
     const cy = geo.top + (geo.r.y + geo.r.h / 2) * geo.z;
     await p.page.mouse.click(cx, cy);
@@ -898,7 +902,7 @@ test.describe('图片拖动', () => {
     await p.page.mouse.move(cx + 70 * geo.z, cy, { steps: 6 });
     await p.page.waitForTimeout(240);
     // 全程没有松手：下面读到的版面就是"拖动中"的那一份。
-    const mid = await p.read<any>(`
+    const mid = await p.run(async () => {
       const im = (await H.images())[0].rects[0];
       const n = (await H.paragraph(2)).length;
       const pts = [];
@@ -908,7 +912,7 @@ test.describe('图片拖动', () => {
         const c = CARET();
         pts.push({ x: c.x / ZOOM(), y: c.y / ZOOM(), h: c.h / ZOOM() });
       }
-      return { im, pts };`);
+      return { im, pts };});
     await p.page.mouse.up();
     await p.page.waitForTimeout(300);
 
@@ -923,9 +927,9 @@ test.describe('图片拖动', () => {
 
   test('拖完浮动图松手：视口停在原处，不被光标拽走', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    await p.read<any>(`
+    await p.run(async () => {
       let s = '';
-      for (let i = 0; i < 400; i++) s += '松手之后视口不应该被光标拽走的正文内容，一行排满。\\n';
+      for (let i = 0; i < 400; i++) s += '松手之后视口不应该被光标拽走的正文内容，一行排满。\n';
       await H.setText(s);
       await H.flush();
       const data = new Uint8Array(100 * 80 * 4).fill(170);
@@ -940,19 +944,19 @@ test.describe('图片拖动', () => {
       await H.setCaret(10376);
       await H.flush();
       await D.stopBlink();
-      const stage = document.querySelector('.heditor-stage');
+      const stage = EL('.heditor-stage');
       stage.scrollTop = 0;
       await H.flush();
-      return stage.scrollTop;`);
+      return stage.scrollTop;});
     await p.page.waitForTimeout(500);
-    const geo = await p.read<any>(`
-      const stage = document.querySelector('.heditor-stage');
+    const geo = await p.run(async () => {
+      const stage = EL('.heditor-stage');
       const a = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
       const st = D.editStats();
       return { r: a.rects[0], left: fr.left, top: fr.top, z: ZOOM(),
                scroll: stage.scrollTop, pages: st.totalPages, caretPage: st.caretPage,
-               flow: (await H.caret()).flow, paras: st.totalParagraphs };`);
+               flow: (await H.caret()).flow, paras: st.totalParagraphs };});
     check('文档够长、光标与视口分居两端（否则这条判据恒真）',
           geo.pages >= 3 && geo.caretPage + 1 >= geo.pages - 1,
           JSON.stringify(geo));
@@ -967,11 +971,11 @@ test.describe('图片拖动', () => {
     await p.page.mouse.move(cx + 40 * geo.z, cy + 20 * geo.z, { steps: 5 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(320);
-    const after = await p.read<any>(`
-      const stage = document.querySelector('.heditor-stage');
+    const after = await p.run(async () => {
+      const stage = EL('.heditor-stage');
       const st = D.editStats();
       return { scroll: stage.scrollTop, caretPage: st.caretPage,
-               x: (await H.images())[0].rects[0].x };`);
+               x: (await H.images())[0].rects[0].x };});
     check('★ 松手之后视口停在原地（没被旧光标拽回末尾）',
           Math.abs(after.scroll - geo.scroll) < 4,
           geo.scroll + ' → ' + after.scroll);
@@ -979,15 +983,15 @@ test.describe('图片拖动', () => {
           String(after.x));
 
     // 反向：光标真的挪了的时候，视口照样要跟过去 —— 证明上面那条不是"把滚动关了"。
-    await p.read<any>(`
+    await p.run(async () => {
       await H.setCaret(10376);
       await H.flush();
-      return 1;`);
+      return 1;});
     await p.page.keyboard.type('x');
     await p.page.waitForTimeout(420);
-    const typed = await p.read<any>(`
-      const stage = document.querySelector('.heditor-stage');
-      return { scroll: stage.scrollTop, caretPage: D.editStats().caretPage };`);
+    const typed = await p.run(async () => {
+      const stage = EL('.heditor-stage');
+      return { scroll: stage.scrollTop, caretPage: D.editStats().caretPage };});
     check('反向：真的打字（光标动了）时视口照样跟过去',
           typed.caretPage >= geo.pages - 1 && typed.scroll > geo.scroll + 100,
           JSON.stringify(typed) + ' vs ' + geo.scroll);
@@ -995,7 +999,7 @@ test.describe('图片拖动', () => {
 
   test('拖出版心：图停在版心上，不越界也不被压扁', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('四周型拖到页边');
       await H.flush();
       await H.setCaret(1);
@@ -1012,7 +1016,7 @@ test.describe('图片拖动', () => {
       const b = (await H.images())[0];
       const fr = FRAME().getBoundingClientRect();
       return { pageW: g.page.w / z, pageH: g.page.h / z, w: b.w, h: b.h, r: b.rects[0],
-               x: fr.left, y: fr.top, z };`);
+               x: fr.left, y: fr.top, z };});
     const at = (r: any): { x: number; y: number } => ({
       x: geo.x + (r.x + r.w / 2) * geo.z,
       y: geo.y + (r.y + r.h / 2) * geo.z,
@@ -1024,7 +1028,7 @@ test.describe('图片拖动', () => {
       await p.page.mouse.move(c.x + dx, c.y, { steps: 8 });
       await p.page.mouse.up();
       await p.page.waitForTimeout(320);
-      return p.read<any>(`return (await H.images())[0].rects[0];`);
+      return p.run(async () => {return (await H.images())[0].rects[0];});
     };
     // 一路往右拖到拖不动（中途的位移量远大于版心宽度）。
     const r1 = await dragBy(geo.r, 900);

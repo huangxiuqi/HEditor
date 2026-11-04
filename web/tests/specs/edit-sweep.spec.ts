@@ -8,7 +8,7 @@
 //   "共享边界"在流里的样子 —— 旧口径把这两格压成同一个偏移，才需要侧别去分。
 import { check } from '../support/check';
 import { test } from '../support/probe';
-import { openEdit, finishEdit, key, sleep, ZOOM } from '../support/edit-helpers';
+import { openEdit, finishEdit, sleep, ZOOM } from '../support/edit-helpers';
 
 test.describe('编辑面：控件边界总覆盖', () => {
   test('相邻、嵌套、换行、删除、添加、光标六种形状都不留死区', async ({ open }) => {
@@ -38,10 +38,11 @@ test.describe('编辑面：控件边界总覆盖', () => {
     //  来认它们，不按偏移认 —— 那正是这一轮删掉的那个坐标。
     // 换算因子读门面的 zoomLevel（密度：设备像素 / 磅）。不要读 #zoom 输入框 ——
     //   那一格是倍数（1 = 100% = 96 dpi），两者差 4 / 3，读错就是整片点不准。
-    const zoomNow = async () => probe.read('return ZOOM();');
-    const geo = async () => probe.read(`
+    const zoomNow = async () => probe.run(() => window.__T.ZOOM());
+    const geo = async () => probe.run(async () => {
       const cv = FRAME(), r = cv.getBoundingClientRect();
-      return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height };`);
+      return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height };
+    });
     // 帧磅 → CSS 像素：与页面 onCanvasMouseDown 里那套换算同源（先乘 zoom 再乘缩放比）
     const clickPt = async (g: any, xPt: any, yPt: any, z: any) => {
       const p = { x: g.left + xPt * z * g.sx, y: g.top + yPt * z * g.sy,
@@ -53,22 +54,26 @@ test.describe('编辑面：控件边界总覆盖', () => {
       //   "上一个点的结果"恰好差一个簇，看起来就像引擎在边界上算错了一格。
       //   排队排空之后再读，两边才可比。
       await sleep(8);
-      await probe.read('await H.flush(); return true;');
+      await probe.run(async () => {
+        await H.flush(); return true;
+      });
     };
     const load = async (v: any) => {
-      await probe.read(`return await LOAD.form(${v});`);
-      await probe.read('return await D.stopBlink();');
+      await probe.run(async (a0) => await LOAD.form(a0), v);
+      await probe.run(async () => await D.stopBlink());
     };
-    const caretOf = () => probe.read(`
+    const caretOf = () => probe.run(async () => {
       const q = CARET();
-      return { flow: q.flow, f: D.controls().caret };`);
+      return { flow: q.flow, f: D.controls().caret };
+    });
     // 控件区间：本身就是流位置（[s, e) 是内容那一对边界）。
-    const items = () => probe.read('return D.controls().items.map(i => [i.s, i.e]);');
+    const items = () => probe.run(async () => D.controls().items.map(i => [i.s, i.e]));
     // 括号槽：只留控件自己的（owner >= 0），按行内 x 从左到右排。
-    const allSlots = () => probe.read(`
+    const allSlots = () => probe.run(async () => {
       return (await D.bracketSlots() || [])
         .filter(s => s.owner >= 0)
-        .sort((a, b) => a.line - b.line || a.x - b.x);`);
+        .sort((a, b) => a.line - b.line || a.x - b.x);
+    });
     // 第 i 与第 i+1 个字段之间那两枚：i 的闭括号、i+1 的开括号。
     const edgeSlots = async (i: any) => {
       const all = await allSlots();
@@ -87,18 +92,20 @@ test.describe('编辑面：控件边界总覆盖', () => {
     //   覆盖，所以归属必须是最内层 —— 也就是这个字段自己。
     //   不用"第一个字的中点"：相邻字段共享边界时，槽带把两个字的几何挤在一起，
     //   量出来的中点可能落到里层字段的框里。
-    const fieldSpot = (ci: any) => probe.read(`
-      const q = D.controls().items[${ci}].rects[0];
-      return { x: q.x + 2, y: q.y + q.h / 2 };`);
+    const fieldSpot = (ci: any) => probe.run(async (a0) => {
+      const q = D.controls().items[a0].rects[0];
+      return { x: q.x + 2, y: q.y + q.h / 2 };
+    }, ci);
 
     // 某个流位置上的插入点（帧磅）。
     //   caret.x / caret.w 是帧像素（乘过 zoom），除以 zoom 换成帧磅；x 是光标矩形的左缘，
     //   插入点还要再往右半个光标宽 —— 少算这半个，点选位置就会落在括号格的正中偏左。
     const caretPtAt = async (flow: any) => {
-      const r = JSON.parse(await probe.read(`
-        await H.setCaret(${flow});
+      const r = await probe.run(async (f) => {
+        await H.setCaret(f);
         const q = CARET();
-        return JSON.stringify({ x: q.x, w: q.w, z: ZOOM() });`));
+        return { x: q.x, w: q.w, z: window.__T.ZOOM() };
+      }, flow);
       return r.x / r.z + (r.w / r.z) * 0.5;
     };
     // 点"某字段开括号的内侧"那一格：落在括号与它后面那个字之间、靠右的一小段。
@@ -113,9 +120,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
     log.section('[14.1] 相邻单共享边界：点 ] 归前一个、点 [ 归后一个（variant 0）');
     {
       await load(0);
-      const y = await probe.read(`
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const c = await items();
@@ -136,9 +144,9 @@ test.describe('编辑面：控件边界总覆盖', () => {
       //   下拉/日期这类"内容是投影出来的值"的控件生效），但敲字必须被拒、区间一个都不许动。
       await clickOpenInner(g, z, y, 1);
       const b = await caretOf();
-      const blk = await probe.read('return D.blockedEdits();');
-      await probe.read(key('痛'));
-      const blkT = await probe.read('return D.blockedEdits();');
+      const blk = await probe.run(async () => D.blockedEdits());
+      await probe.key('痛');
+      const blkT = await probe.run(async () => D.blockedEdits());
       const itb0 = await items();
       check('★ 真实鼠标点只读字段的 [ → 光标停在它的内容起点、归属它',
                 b.flow === c[1][0] && b.f === 1, `光标 ${b.flow} 归属 ${b.f}`);
@@ -151,12 +159,12 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const s0 = await edgeSlots(0);
       const pitch0 = Math.max(1, s0[1].x - s0[0].x);
       await clickPt(g, s0[0].x + pitch0 * 0.5, y, z);
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const it1 = await items();
       check('★ 点 ] 之后真实按键 → 字进前一个字段，后一个整体右移',
                 it1[0][1] === c[0][1] + 1 && it1[1][0] === c[1][0] + 1,
                 JSON.stringify(it1));
-      const au = await probe.read('return await D.auditLayout();');
+      const au = await probe.run(async () => await D.auditLayout());
       check('★★ 点选 + 打字之后增量排版等于全量重排', !!au && au.diff === 0,
                 au ? `diff ${au.diff}` : 'null');
     }
@@ -164,9 +172,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
     log.section('[14.2] 相邻双共享边界（三连）：两条边界都是 ][，落笔跟着归属（variant 2）');
     {
       await load(2);
-      const y = await probe.read(`
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const c = await items();
@@ -179,7 +188,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const a = await caretOf();
       check('★ 真实鼠标点中间那个字段的开括号 → 归属 1',
                 a.flow === c[1][0] && a.f === 1, `光标 ${a.flow} 归属 ${a.f}`);
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const it1 = await items();
       check('★ 接着打字 → 字进中间那个字段，左邻居一个字都没变',
                 it1[0][0] === c[0][0] && it1[0][1] === c[0][1] && it1[1][1] === c[1][1] + 1,
@@ -192,7 +201,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const b = await caretOf();
       check('★ 同一条边界上点 ] → 归属 0', b.flow === c[0][1] && b.f === 0,
                 `光标 ${b.flow} 归属 ${b.f}`);
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const it2 = await items();
       check('★ 接着打字 → 字进前一个字段，后两个整体右移',
                 it2[0][1] === c[0][1] + 1 && it2[1][0] === c[1][0] + 1 &&
@@ -202,20 +211,20 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 真实方向键：一次一格 —— 括号也占一格，所以共享边界 ][ 要按两下。
       //   #0 已经被前面那两笔墨迹撑长了一格：一路右走停在它的内容末尾，不出括号。
       const cw = await items();
-      await probe.read(`return await H.setCaret(${cw[0][0]});`);
+      await probe.run(async (a0) => await H.setCaret(a0), cw[0][0]);
       const walk = [];
       for (let k = 0; k < 6; ++k) {
-        await probe.read(key('ArrowRight'));
+        await probe.key('ArrowRight');
         walk.push((await caretOf()).flow);
       }
       check('★ 真实方向键一次一格，停在 #0 的内容末尾（不跨过 ][）',
                 JSON.stringify(walk) === JSON.stringify([cw[0][0] + 1, cw[0][0] + 2, cw[0][1],
                                                          cw[0][1], cw[0][1], cw[0][1]]),
                 `落点 ${walk.join(' ')}`);
-      await probe.read(`return await H.setCaret(${cw[2][0] + 1});`);
+      await probe.run(async (a0) => await H.setCaret(a0), cw[2][0] + 1);
       const back = [];
       for (let k = 0; k < 4; ++k) {
-        await probe.read(key('ArrowLeft'));
+        await probe.key('ArrowLeft');
         back.push((await caretOf()).flow);
       }
       check('★ 反向同样一次一格，停在最后一个字段的内容起点',
@@ -225,11 +234,11 @@ test.describe('编辑面：控件边界总覆盖', () => {
 
       // 归属随位置换人（重新载入样例，让偏移回到干净的三连区间）
       await load(2);
-      await probe.read(`return await H.setCaret(${c[0][1]});`);
+      await probe.run(async (a0) => await H.setCaret(a0), c[0][1]);
       const f7 = (await caretOf()).f;
-      await probe.read(key('ArrowRight'));
+      await probe.key('ArrowRight');
       const mid = await caretOf();
-      await probe.read(key('ArrowRight'));
+      await probe.key('ArrowRight');
       const inB = await caretOf();
       check('★ 方向键停在共享边界上（不跨过去，归属也不换人）',
                 f7 === 0 && mid.flow === c[0][1] && mid.f === 0 && inB.flow === c[0][1] &&
@@ -237,10 +246,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
                 `${c[0][1]}→${f7} ｜ 右一步 ${mid.flow}→归 ${mid.f} ｜ 再一步→${inB.flow}/${inB.f}`);
 
       // Home / End 是行首行尾，不是字段首尾
-      await probe.read(`return await H.setCaret(${c[1][1]});`);
-      await probe.read(key('Home'));
+      await probe.run(async (a0) => await H.setCaret(a0), c[1][1]);
+      await probe.key('Home');
       const h = (await caretOf()).flow;
-      await probe.read(key('End'));
+      await probe.key('End');
       const e2 = (await caretOf()).flow;
       check('★ 真实 Home/End 收到字段内容的首尾（行首行尾在字段外）',
                 h === c[1][0] && e2 === c[1][1], `Home→${h} End→${e2}`);
@@ -249,9 +258,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
     log.section('[14.3] 删除文字：真实退格把后两个字段删空，括号必须交替成 ][][]（variant 2）');
     {
       await load(2);
-      const y = await probe.read(`
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const c0 = await items();
@@ -260,8 +270,8 @@ test.describe('编辑面：控件边界总覆盖', () => {
         for (let guard = 0; guard < 8; ++guard) {
           const cur = await items();
           if (cur[ci][0] === cur[ci][1]) break;
-          await probe.read(`return await H.setCaret(${cur[ci][1]});`);
-          await probe.read(key('Backspace'));
+          await probe.run(async (a0) => await H.setCaret(a0), cur[ci][1]);
+          await probe.key('Backspace');
         }
       }
       const it = await items();
@@ -278,14 +288,14 @@ test.describe('编辑面：控件边界总覆盖', () => {
 
       // 颜色跟着字段走：把 #2 标成只读，它那一对括号必须变灰且排在右侧。
       //   只读是运行态属性，走公开的 updateControl —— 文档内容与区间都不动。
-      await probe.read(`return await H.updateControl(2, { readonly: true });`);
+      await probe.run(async () => await H.updateControl(2, { readonly: true }));
       const sr = await runSlots(0, 2);
       check('★ 只读字段的一对括号变灰（左三枚可编辑、右两枚只读）',
                 sr.length === 5 && sr.map((q2: any) => (q2.ro ? 1 : 0)).join('') === '00011',
                 sr.map((q2: any) => (q2.ro ? 1 : 0)).join(''));
 
       // 删空之后那个零宽字段还得能进、能打：光标此刻应停在 #1 的零宽位置上
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const cur = await items();
       check('★ 删空之后光标仍停在那个零宽字段上，字进它自己（左右邻居没被撑大）',
                 cur[1][0] === it[1][0] && cur[1][1] === it[1][0] + 1 &&
@@ -298,8 +308,8 @@ test.describe('编辑面：控件边界总覆盖', () => {
         for (let guard = 0; guard < 8; ++guard) {
           const k = await items();
           if (k[ci][0] === k[ci][1]) break;
-          await probe.read(`return await H.setCaret(${k[ci][1]});`);
-          await probe.read(key('Backspace'));
+          await probe.run(async (a0) => await H.setCaret(a0), k[ci][1]);
+          await probe.key('Backspace');
         }
       }
       const zero = await items();
@@ -307,13 +317,13 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const at2 = await caretOf();
       check('★ 真实鼠标点最右那枚 [（#2 的开括号）→ 归属 2',
                 at2.flow === zero[2][0] && at2.f === 2, `光标 ${at2.flow} 归属 ${at2.f}`);
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const it3 = await items();
       check('★ 接着打字 → 字进 #2 自己（#1 还是零宽）',
                 it3[2][0] === zero[2][0] && it3[2][1] === zero[2][0] + 1 &&
                   it3[1][0] === it3[1][1],
                 JSON.stringify(it3));
-      const au3 = await probe.read('return await D.auditLayout();');
+      const au3 = await probe.run(async () => await D.auditLayout());
       check('★★ 删空与回填的每一步增量排版都等于全量重排', !!au3 && au3.diff === 0,
                 au3 ? `diff ${au3.diff}` : 'null');
     }
@@ -321,9 +331,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
     log.section('[14.4] 嵌套：三层各自点得进、内层优先、删空后仍是最内层（variant 3）');
     {
       await load(3);
-      const y = await probe.read(`
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const c = await items();
@@ -344,8 +355,8 @@ test.describe('编辑面：控件边界总覆盖', () => {
                 owners.join(' ') === '0 1 2', owners.join(' '));
 
       // 真实按键在内层打字：外中内三层一起变长
-      await probe.read(`return await H.setCaret(${c[2][0]});`);
-      await probe.read(key('痛'));
+      await probe.run(async (a0) => await H.setCaret(a0), c[2][0]);
+      await probe.key('痛');
       const it = await items();
       check('★ 真实按键在内层打字 → 外中内三层一起变长（区间不许互相穿过）',
                 it[2][1] === c[2][1] + 1 && it[1][1] === c[1][1] + 1 &&
@@ -357,8 +368,8 @@ test.describe('编辑面：控件边界总覆盖', () => {
       for (let guard = 0; guard < 6; ++guard) {
         const cur = await items();
         if (cur[2][0] === cur[2][1]) break;
-        await probe.read(`return await H.setCaret(${cur[2][1]});`);
-        await probe.read(key('Backspace'));
+        await probe.run(async (a0) => await H.setCaret(a0), cur[2][1]);
+        await probe.key('Backspace');
       }
       const it2 = await items();
       const inner = await edgeSlots(1);
@@ -367,21 +378,23 @@ test.describe('编辑面：控件边界总覆盖', () => {
                   sidesOf(inner) === '[]',
                 `${JSON.stringify(it2)} ｜ ${sidesOf(inner)}`);
       const zero2 = it2[2][0];
-      await probe.read(`return await H.setCaret(${zero2});`);
+      await probe.run(async (a0) => await H.setCaret(a0), zero2);
       const f7 = (await caretOf()).f;
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const it3 = await items();
       check('★ 真实按键在删空的内层上打字 → 字进它自己，外中两层一起外推',
                 f7 === 2 && it3[2][0] === zero2 && it3[2][1] === zero2 + 1 &&
                   it3[1][1] === it2[1][1] + 1 && it3[0][1] === it2[0][1] + 1,
                 `归属 ${f7} ｜ ${JSON.stringify(it3)}`);
-      const au4 = await probe.read('return await D.auditLayout();');
+      const au4 = await probe.run(async () => await D.auditLayout());
       check('★★ 嵌套的每一步增量排版都等于全量重排', !!au4 && au4.diff === 0,
                 au4 ? `diff ${au4.diff}` : 'null');
 
       await load(3);
-      await probe.read(`return await H.setCaret(${c[2][0]});`);
-      await probe.read('await D.present(); return true;');
+      await probe.run(async (a0) => await H.setCaret(a0), c[2][0]);
+      await probe.run(async () => {
+        await D.present(); return true;
+      });
       await sleep(150);
       await probe.shot('boundary-nested');
     }
@@ -389,7 +402,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
     log.section('[14.5] 换行：跨行字段的两个括号落在不同行，嵌套的只读内层点得进打不进（variant 1）');
     {
       await load(1);
-      const cc = await probe.read('return D.controls();');
+      const cc = await probe.run(async () => D.controls());
       check('长字段跨行（矩形块 > 1），只读小字段嵌在它里面',
                 cc.items[0].rects.length >= 2 && cc.items[1].depth === 1 && cc.items[1].ro,
                 `#0 块数 ${cc.items[0].rects.length} ｜ #1 depth ${cc.items[1].depth} ro ${cc.items[1].ro}`);
@@ -405,9 +418,9 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const mB = await fieldSpot(1);
       await clickPt(g, mB.x, mB.y, z);
       const inB = await caretOf();
-      const blk0 = await probe.read('return D.blockedEdits();');
-      await probe.read(key('痛'));
-      const blk1 = await probe.read('return D.blockedEdits();');
+      const blk0 = await probe.run(async () => D.blockedEdits());
+      await probe.key('痛');
+      const blk1 = await probe.run(async () => D.blockedEdits());
       const itb = await items();
       // 只读控件里没有插入点：点它就跟点正文一样不落光标（选区另算，那是另一条线）。
       //   这一条同时压住"外层可编辑不能替内层作证" —— 归属取最内层才判得出不可插入。
@@ -419,13 +432,13 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const mA = await fieldSpot(0);
       await clickPt(g, mA.x, mA.y, z);
       const inA = await caretOf();
-      await probe.read(key('痛'));
+      await probe.key('痛');
       const ita = await items();
       check('★ 点外层（不在内层框里）→ 归属 0，字进外层、内层整体右移',
                 inA.f === 0 && ita[0][1] === c[0][1] + 1 && ita[1][0] === c[1][0] + 1 &&
                   ita[1][1] === c[1][1] + 1,
                 JSON.stringify(ita));
-      const au5 = await probe.read('return await D.auditLayout();');
+      const au5 = await probe.run(async () => await D.auditLayout());
       check('★★ 跨行字段编辑之后增量排版等于全量重排', !!au5 && au5.diff === 0,
                 au5 ? `diff ${au5.diff}` : 'null');
     }
@@ -435,17 +448,16 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 这一节量的是坐标链（CDP 取整、y 折算、簇边界），与落点策略无关：表单模式下控件外
       //   的采样点本来就该被拒（插入点只在能打字的地方），在这里跑会把两件事混成一条。
       await load(2);
-      await probe.read('return await SET_MODE(0);');
-      const y = await probe.read(`
+      await probe.run(async () => await SET_MODE(0));
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const c = await items();
-      const lo = await probe.read(
-        'return Math.min(...D.controls().items.map(i => i.rects[0].x));');
-      const hi = await probe.read(
-        'return Math.max(...D.controls().items.map(i => i.rects[0].x + i.rects[0].w));');
+      const lo = await probe.run(async () => Math.min(...D.controls().items.map(i => i.rects[0].x)));
+      const hi = await probe.run(async () => Math.max(...D.controls().items.map(i => i.rects[0].x + i.rects[0].w)));
       let probed = 0;
       let mismatch = 0;
       let nonmono = 0;
@@ -475,10 +487,11 @@ test.describe('编辑面：控件边界总覆盖', () => {
       const hi_flow = c[2][1] + 1;
       for (let x = lo - 4; x <= hi + 4; x += 1) {
         const pt = quantizedPt(x);
-        const h = await probe.read(`
-          const q = await D.hit(${pt.toFixed(3)}, ${yq.toFixed(3)});
+        const h = await probe.run(async (p) => {
+          const q = await D.hit(p.x, p.y);
           if (!q || !q.position) return null;
-          return { flow: q.position.flow, field: typeof q.field === 'number' ? q.field : -1 };`);
+          return { flow: q.position.flow, field: typeof q.field === 'number' ? q.field : -1 };
+        }, { x: pt, y: yq });
         if (!h || h.flow < lo_flow || h.flow > hi_flow) continue;
         // 先断一次连击：横扫是 x 逐 1 磅前进的，相邻两下只差一个像素、又落在 520 ms
         //   之内 —— 那在后端看来就是双击（Word 同一条：连击要"同一处"才算），于是某几
@@ -527,14 +540,15 @@ test.describe('编辑面：控件边界总覆盖', () => {
         const a = c[ci][0];
         const b = c[ci][1];
         for (let k = a; k < b; ++k) {
-          const m = await probe.read(`
-            await H.setCaret(${k});
+          const m = await probe.run(async (f) => {
+            await H.setCaret(f);
             const c1 = CARET();
-            await H.setCaret(${k + 1});
+            await H.setCaret(f + 1);
             const c2 = CARET();
-            return { x: (c1.x + c2.x) / 2, y: c2.y + c2.h / 2, w: Math.abs(c2.x - c1.x) };`);
+            return { x: (c1.x + c2.x) / 2, y: c2.y + c2.h / 2, w: Math.abs(c2.x - c1.x) };
+          }, k);
           await clickPt(g, m.x / z, m.y / z, z);
-          const st = await probe.read('return CARET();');
+          const st = await probe.run(async () => CARET());
           ++drawnProbed;
           const off = Math.abs(st.x - m.x);
           if (off > m.w / 2 + 2 || st.flow < a || st.flow > b) {
@@ -550,10 +564,12 @@ test.describe('编辑面：控件边界总覆盖', () => {
                 drawnProbed === 6 && drawnBad === 0,
                 `${drawnProbed} 个字，偏的 ${drawnBad} 个 ${drawnWorst.join(' ')}`);
 
-      const sc = await probe.read('return await D.selfCheck();');
+      const sc = await probe.run(async () => await D.selfCheck());
       check('横扫之后屏幕 == 引擎帧', sc.screenVsEngineDiffPx === 0,
                 `差 ${sc.screenVsEngineDiffPx} px`);
-      await probe.read('await D.present(); return true;');
+      await probe.run(async () => {
+        await D.present(); return true;
+      });
       await sleep(150);
       await probe.shot('boundary-three-adjacent');
     }
@@ -564,9 +580,10 @@ test.describe('编辑面：控件边界总覆盖', () => {
       //   判据落在可证伪的数字上：光标画在括号的左/右，且流位置不在字段内容里。
       await load(3);
       const c = await items();
-      const y = await probe.read(`
+      const y = await probe.run(async () => {
         const q = D.controls().items[0].rects[0];
-        return q.y + q.h / 2;`);
+        return q.y + q.h / 2;
+      });
       const g = await geo();
       const z = await zoomNow();
       const openMid = (await allSlots()).filter((s: any) => s.owner === 1 && s.side === 1);
@@ -574,18 +591,18 @@ test.describe('编辑面：控件边界总覆盖', () => {
 
       await clickPt(g, openMid[0].x + 0.5, y, z);  // 中层开括号那一格的左半边
       const a = await caretOf();
-      const ax = await probe.read('return CARET().x;');
+      const ax = await probe.run(async () => CARET().x);
       check('★★ 点开括号的左半边 → 光标落在括号之前（不是被贴回括号之内）',
                 a.flow < c[1][0] && ax / z < openMid[0].x + 1.0,
                 `光标 ${a.flow} ｜ x=${(ax / z).toFixed(2)} ｜ 括号左缘 ${openMid[0].x.toFixed(2)}`);
 
       await clickPt(g, closeMid[0].x + 4.0, y, z);  // 闭括号那一格的右半边
       const b = await caretOf();
-      const bx = await probe.read('return CARET().x;');
+      const bx = await probe.run(async () => CARET().x);
       check('★★ 点闭括号的右半边 → 光标落在括号之后（不是被贴回括号之内）',
                 b.flow > c[1][1] && bx / z > closeMid[0].x + 1.0,
                 `光标 ${b.flow} ｜ x=${(bx / z).toFixed(2)} ｜ 括号左缘 ${closeMid[0].x.toFixed(2)}`);
-      const sc7 = await probe.read('return await D.selfCheck();');
+      const sc7 = await probe.run(async () => await D.selfCheck());
       check('点括号外侧之后屏幕 == 引擎帧', sc7.screenVsEngineDiffPx === 0,
                 `差 ${sc7.screenVsEngineDiffPx} px`);
     }
@@ -596,34 +613,34 @@ test.describe('编辑面：控件边界总覆盖', () => {
       //   会一步跳到「悸」后面 —— 都是"整段跳过括号那一格"。
       // 判据是像素上的位移：一格 = 一枚括号的宽度（约 5.5pt），跳一整段 = 一个字 + 括号。
       await load(3);
-      await probe.read('return await D.stopBlink();');
+      await probe.run(async () => await D.stopBlink());
       const z = await zoomNow();
       const c = await items();
 
       // 先看开括号那一侧：外层 [ 之后（＝反字前面）→ 按一下左键，只该停在原地
-      await probe.read(`return await H.setCaret(${c[0][0]});`);
-      const x1 = (await probe.read('return CARET().x;')) / z;
-      await probe.read(key('ArrowLeft'));
+      await probe.run(async (a0) => await H.setCaret(a0), c[0][0]);
+      const x1 = (await probe.run(async () => CARET().x)) / z;
+      await probe.key('ArrowLeft');
       const a1 = await caretOf();
-      const x0 = (await probe.read('return CARET().x;')) / z;
+      const x0 = (await probe.run(async () => CARET().x)) / z;
       check('★★ 反字前按左键 → 停在字段内容起点（不退出括号、也不跳到冒号前）',
                 a1.flow === c[0][0] && Math.abs(x1 - x0) < 0.5,
                 `光标 ${a1.flow} ｜ x ${x1.toFixed(2)} → ${x0.toFixed(2)}` +
                   `（退 ${(x1 - x0).toFixed(2)} pt）`);
 
       // 闭括号那一侧同样：中层 ] 之后（＝天字前面）→ 按一下左键，只该退到 ] 之前
-      await probe.read(`return await H.setCaret(${c[1][1] + 1});`);
-      const y1 = (await probe.read('return CARET().x;')) / z;
-      await probe.read(key('ArrowLeft'));
+      await probe.run(async (a0) => await H.setCaret(a0), c[1][1] + 1);
+      const y1 = (await probe.run(async () => CARET().x)) / z;
+      await probe.key('ArrowLeft');
       const a2 = await caretOf();
-      const y0 = (await probe.read('return CARET().x;')) / z;
+      const y0 = (await probe.run(async () => CARET().x)) / z;
       check('★★ 天字前按左键 → 只退一格到闭括号之前（不是一步跳到悸字后面）',
                 a2.flow === c[1][1] && (y1 - y0) > 2 && (y1 - y0) < 12,
                 `光标 ${a2.flow} ｜ x ${y1.toFixed(2)} → ${y0.toFixed(2)}` +
                   `（退 ${(y1 - y0).toFixed(2)} pt）`);
 
       // 再按一下才跨过「三」那一格（一次一格，不跳）
-      await probe.read(key('ArrowLeft'));
+      await probe.key('ArrowLeft');
       const a3 = await caretOf();
       check('★ 再按一下才退到「三」之前（一次一格，不跳格）', a3.flow === c[1][1] - 1,
                 `光标 ${a3.flow}`);
@@ -631,7 +648,7 @@ test.describe('编辑面：控件边界总覆盖', () => {
       // 反向：从「三」前按右键，依次是 三 之前 → 三 之后（＝] 之前）→ ] 之后
       const seq = [];
       for (let i = 0; i < 3; ++i) {
-        await probe.read(key('ArrowRight'));
+        await probe.key('ArrowRight');
         seq.push((await caretOf()).flow);
       }
       check('★ 反向同样一格一格（三之前 → 三之后 → 闭括号之后）',

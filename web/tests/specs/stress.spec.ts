@@ -6,48 +6,14 @@
 //   画布贴得对不对？selfCheck。顺序要紧：auditFrame 会把这一帧修成真值，
 //     必须先跑 selfCheck。
 //
-// 读数走公开面（window.__demo）与它的诊断面，摊平在 support/readings.ts。
+// 读数走公开面（window.__demo）与它的诊断面，摊平在 tests/page/prelude.ts。
 import { check } from '../support/check';
 import { test } from '../support/probe';
 
-// 在页面上点某个"帧磅坐标"（走真实的 mousedown，就是用户点画布那条路）。
-const CLICK_AT_PT = (xPt: number, yPt: number) => `
-  const cv = FRAME();
-  const r = cv.getBoundingClientRect();
-  const z = ZOOM();
-  const x = r.left + (${xPt} * z) * (r.width / cv.width);
-  const y = r.top + (${yPt} * z) * (r.height / cv.height);
-  const ev = new MouseEvent('mousedown', { clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0 });
-  cv.dispatchEvent(ev);
-  return true;`;
 
-// 每一步的取证：先画布自审，再引擎帧自审，最后取记账。
-const SNAP = `
-  const sc = await D.selfCheck();
-  // 顺序要紧：auditFrame 会把这一帧修成真值，放在 selfCheck 之后跑，
-  //   否则它会顺带把上屏错误也"治好"，selfCheck 就再也抓不到上屏问题了。
-  const au = await D.auditFrame();
-  const st = D.editStats();
-  const ct = D.controls();
-  const c = CARET();
-  return { screen: sc.screenVsEngineDiffPx, screenBox: sc.screenVsEngineDiffBox,
-           frame: au.diff, frameBox: au.box,
-           caretBox: [c.x, c.y, c.x + c.w, c.y + c.h],
-           repaint: sc.repainted, caretCtrl: ct ? ct.caret : -1,
-           caretFlow: c.flow, pages: st.repaintedPages };`;
 
-// 一次取证的读数。
-type Audit = {
-  screen: number;
-  screenBox: unknown;
-  frame: number;
-  frameBox: number[] | null;
-  caretBox: number[];
-  repaint: unknown;
-  caretCtrl: number;
-  caretFlow: number;
-  pages: number;
-};
+// 一次取证的读数：形状直接取页面函数的返回值，改字段时不会与实现分叉。
+type Audit = Awaited<ReturnType<typeof auditSnapshot>>;
 
 test.describe('交互压力', () => {
   test('点击与按键之后引擎帧与画布始终一致', async ({ open }) => {
@@ -59,7 +25,9 @@ test.describe('交互压力', () => {
     // 停表：闪烁相位会让"当前帧 vs 整帧重画"的比对自带竞态 —— 增量帧里画的是上一拍的
     //   光标，整帧重画画的是这一拍的，差出来的正是那 1x27 px 的光标矩形。
     //   闪烁本身由 diag.spec 第十一节判（2.4 s 内既亮过也灭过），这里要的是内容一致。
-    await p.read('D.stopBlink(); await LOAD.form(0); return true;');
+    await p.run(async () => {
+      D.stopBlink(); await LOAD.form(0); return true;
+    });
 
     // 采样的点击点（帧磅坐标）：行首 / 冒号 / 三个字段内 / 只读字段 / 行尾。
     const pts: [number, number, string][] = [
@@ -90,10 +58,12 @@ test.describe('交互压力', () => {
       !!a && a.length === 4 && a.every((v, i) => Math.abs(v - b[i]) <= 1);
 
     const audit = async (label: string): Promise<Audit> => {
-      let s = await p.read<Audit>(SNAP);
+      let s = await p.run(() => auditSnapshot());
       if (s.frame > 0 && sameBox(s.frameBox, s.caretBox)) {
-        await p.read('await D.present(); return true;');
-        s = await p.read<Audit>(SNAP);
+        await p.run(async () => {
+          await D.present(); return true;
+        });
+        s = await p.run(() => auditSnapshot());
       }
       steps += 1;
       if (s.screen > 0 || s.frame > 0) {
@@ -110,7 +80,7 @@ test.describe('交互压力', () => {
 
     const runCase = async (label: string, waitMs: number) => {
       for (const [x, y, name] of pts) {
-        await p.read(CLICK_AT_PT(x, y));
+        await p.run((pt) => clickAtPt(pt.x, pt.y), { x, y });
         if (waitMs) await p.page.waitForTimeout(waitMs);
         const s = await audit('[' + label + '] 点「' + name + '」(' + x + ',' + y + ') wait=' + waitMs + 'ms');
         if (s.screen > 0 || s.frame > 0) await p.shot('stress-' + label + '-' + steps);
@@ -129,10 +99,11 @@ test.describe('交互压力', () => {
       ['ArrowRight', 'ArrowRight'], ['ArrowRight', 'ArrowRight'], ['ArrowLeft', 'ArrowLeft'],
       ['Tab', 'Tab'], ['Tab', 'Tab'], ['a', 'a'], ['Backspace', 'Backspace'],
     ];
-    const press = (k: string) => p.read(`
+    const press = (k: string) => p.run(async (a0) => {
       IME().dispatchEvent(
-        new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }));
-      return true;`);
+        new KeyboardEvent('keydown', { key: a0, bubbles: true, cancelable: true }));
+      return true;
+    }, k);
 
     await test.step('四轮键盘与模式切换', async () => {
       for (let round = 0; round < 4; round++) {
@@ -142,9 +113,13 @@ test.describe('交互压力', () => {
           await audit('[键盘第' + (round + 1) + '轮] 按 ' + label);
         }
         // 轮末切一次模式再切回来（模式参与占位/标记）。
-        await p.read('await SET_MODE(0); return true;');
+        await p.run(async () => {
+          await SET_MODE(0); return true;
+        });
         await audit('[切到文档模式]');
-        await p.read('await SET_MODE(1); return true;');
+        await p.run(async () => {
+          await SET_MODE(1); return true;
+        });
         await audit('[切回表单模式]');
       }
     });

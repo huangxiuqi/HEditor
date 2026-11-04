@@ -112,13 +112,20 @@ function blitFrame(px, w) {}
 
 引用判据的结论时要说清它验的是哪一层。**native 绿不能用来反驳交互类问题。**
 
+**判据与页面之间只有一条边界**：`probe.run(fn, arg)`。页面侧代码写在函数体里，参数走第二
+实参，返回值由 `tests/page/` 的类型站住；不写源码字符串（`read` / `ev` 已删除），也不把值
+拼进代码。函数体在页面里重建，外部作用域一概不可见 —— 能用的名字只有 `window.__T` 装出来
+的那一批（`H` / `D` / `CARET` / `LOAD` / `at` …）。改了 `tests/page/` 要 `npm run build:testapi`
+（`pretest` 已带）。没有 `debug=1` 的页面没有门面，那里的判据只能碰 `window.__demo` 与
+`Q` / `QA`。
+
 这条有机械保证：`scripts/check_native_tests.mjs`（在 `npm run check` 里）扫 `tests/`，
 命中读帧像素、光栅入口、事件模拟的断言当场红，豁免表已清空，不设存量。native 侧要验
 "画了没有"时，改问数据层：页位图自审（`auditPageJson` 的 `diff:0` = 缓存页 == 当前状态
 从零光栅）、排版摘要（`digestOf`）、`PlacedRow.cont_top/cont_bottom` 这类标志。
 
 浏览器侧读像素优先读**页画布**（用户看得见的那一层），不是引擎导出的窗口帧（那只是一份自述）。
-判据要按窗口坐标扫像素时，在测试侧从页画布拼（`web/tests/support/readings.ts` 的 PIX），
+判据要按窗口坐标扫像素时，在测试侧从页画布拼（`web/tests/page/prelude.ts` 的 PIX），
 不向引擎要一份拼好的。
 需要证明"画布就是引擎当前输出"时同时断 `selfCheck().screenVsEngineDiffPx === 0`；
 呈现挂在 rAF 上，读画布前先等两帧，否则两边都旧、差额也是 0。

@@ -9,9 +9,7 @@
 //   契约的方法顺序调一遍。两边都只看可读结果（文本、格式、配置、几何），不比像素。
 import { check } from '../support/check';
 import { test } from '../support/probe';
-import { SELECT_HELPERS } from '../support/readings';
 
-const D = 'window.__demo';
 
 // 工具栏那一半的读数：每个 act 一个结果对象。
 type Bars = Record<string, any>;
@@ -23,14 +21,12 @@ test.describe('工具栏', () => {
 
   test('每个按钮点一遍：都要有反应', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<Bars>(`
-      ${SELECT_HELPERS}
-      const e = ${D};
-      const btn = (act) => document.querySelector('.heditor-ribbon__button[data-act="' + act + '"]');
+    const r = await p.run(async () => {
+      const btn = (act: string) => Q('.heditor-ribbon__button[data-act="' + act + '"]');
       // 下拉不是原生 select：PICK 点触发器开浮层，再点那一项（前言里那两个工具）。
-      const pick = (act, v) => PICK(act, v);
+      const pick = (act: string, v: string) => SELECT.pick(act, v);
       // 等效果出现（有上限）：界面动作是异步的，直接读会读到上一拍的状态。
-      const until = async (fn, ms = 1500) => {
+      const until = async (fn: () => boolean | Promise<boolean>, ms = 1500) => {
         const t0 = Date.now();
         while (Date.now() - t0 < ms) {
           if (await fn()) return true;
@@ -39,50 +35,52 @@ test.describe('工具栏', () => {
         return false;
       };
       const reset = async () => {
-        await e.setText('甲乙丙丁戊己庚辛\\n第二段文字');
-        await e.select(3, 6);
-        await e.flush();
+        await H.setText('甲乙丙丁戊己庚辛\n第二段文字');
+        await H.select(3, 6);
+        await H.flush();
       };
-      const status = () => document.querySelector('#status').textContent || '';
-      const out = {};
+      const status = () => Q('#status').textContent || '';
+      const out: Record<string, boolean | number> = {};
 
       // 剪贴板：先放一段外部文字，粘贴才有东西可粘。
       await reset();
       await navigator.clipboard.writeText('粘贴进来的一段');
-      const t0 = await e.text();
+      const t0 = await H.text();
       btn('paste').click();
-      out.paste = await until(async () => (await e.text()).length > t0.length);
+      out.paste = await until(async () => (await H.text()).length > t0.length);
 
       // 复制：文本不该变；剪切：文本该变短。
       await reset();
-      const t1 = await e.text();
+      const t1 = await H.text();
       btn('copy').click();
       await new Promise((r) => setTimeout(r, 200));
-      out.copy = await e.text() === t1;
+      out.copy = await H.text() === t1;
       btn('cut').click();
-      out.cut = await until(async () => (await e.text()).length < t1.length);
+      out.cut = await until(async () => (await H.text()).length < t1.length);
 
       // 字体与字号（两个下拉框）。
       await reset();
       pick('font', '2');
-      out.font = await until(async () => (await e.formatAt()).font === 2);
+      out.font = await until(async () => (await H.formatAt()).font === 2);
       pick('size', '18');
-      out.size = await until(async () => (await e.formatAt()).size === 18);
+      out.size = await until(async () => (await H.formatAt()).size === 18);
 
       // 增大 / 减小字号：各走一档（14 → 16、16 → 12 之外，先固定起点）。
       await reset();
-      await e.format({ size: 14 });
-      await e.flush();
+      await H.format({ size: 14 });
+      await H.flush();
       btn('grow').click();
-      out.grow = await until(async () => (await e.formatAt()).size === 16);
+      out.grow = await until(async () => (await H.formatAt()).size === 16);
       btn('shrink').click();
-      out.shrink = await until(async () => (await e.formatAt()).size === 14);
+      out.shrink = await until(async () => (await H.formatAt()).size === 14);
 
       // 三个开关型字符格式。
-      for (const [act, key] of [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline']]) {
+      const flags: Array<[string, 'bold' | 'italic' | 'underline']> =
+        [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline']];
+      for (const [act, key] of flags) {
         await reset();
         btn(act).click();
-        out[act] = await until(async () => (await e.formatAt())[key] === true);
+        out[act] = await until(async () => (await H.formatAt())[key] === true);
       }
 
       // 颜色按钮：取色器是浏览器自己的弹窗，点一下不抛错就算接上了。
@@ -94,136 +92,137 @@ test.describe('工具栏', () => {
       await reset();
       pick('line', '1.5');
       out.line = await until(
-        async () => (await e.paragraphFormatAt()).lineSpacing?.factor === 1.5);
+        async () => (await H.paragraphFormatAt()).lineSpacing?.factor === 1.5);
       pick('after', '12');
-      out.after = await until(async () => (await e.paragraphFormatAt()).spaceAfter === 12);
+      out.after = await until(async () => (await H.paragraphFormatAt()).spaceAfter === 12);
 
       // 缩进：首行起点该往右挪。
       await reset();
-      await e.setCaret(10);
-      await e.flush();
-      const x0 = (await e.caret()).rect.x;
-      const before = await e.text();
+      await H.setCaret(10);
+      await H.flush();
+      const x0 = (await H.caret()).rect.x;
+      const before = await H.text();
       btn('indent').click();
-      const moved = await until(async () => (await e.caret()).rect.x > x0);
+      const moved = await until(async () => (await H.caret()).rect.x > x0);
       // 缩进只该插空格：选中的文字一个都不能少（这条挡的是"点缩进把选中的字删了"）。
-      const strip = (t) => t.replace(/ /g, '');
-      out.indent = moved && strip(await e.text()) === strip(before);
+      const strip = (t: string): string => t.replace(/ /g, '');
+      out.indent = moved && strip(await H.text()) === strip(before);
       btn('outdent').click();
-      out.outdent = await until(async () => (await e.caret()).rect.x <= x0 + 0.51);
+      out.outdent = await until(async () => (await H.caret()).rect.x <= x0 + 0.51);
 
       // 编辑：撤销 / 重做 / 全选。
       await reset();
-      await e.setCaret(1);
-      await e.type('新');
-      await e.flush();
-      const typed = await e.text();
+      await H.setCaret(1);
+      await H.type('新');
+      await H.flush();
+      const typed = await H.text();
       btn('undo').click();
-      out.undo = await until(async () => !(await e.text()).startsWith('新'));
+      out.undo = await until(async () => !(await H.text()).startsWith('新'));
       btn('redo').click();
-      out.redo = await until(async () => await e.text() === typed);
+      out.redo = await until(async () => await H.text() === typed);
       btn('all').click();
-      out.all = await until(async () => !(await e.selection()).empty && (await e.selection()).rects.length > 0);
+      out.all = await until(async () => !(await H.selection()).empty && (await H.selection()).rects.length > 0);
 
       // 文档：示例是下拉（点开是一列样例，见 app/samples/）/ 保存。
       //   按钮只负责开菜单、菜单里点中某一项才换文档 —— 两步都要有反应。
       btn('sample').click();
-      out.sampleMenu = await until(async () => document.querySelector('[data-act="sample-prose"]') !== null);
-      const pickSample = document.querySelector('[data-act="sample-prose"]');
+      out.sampleMenu = await until(async () => Q('[data-act="sample-prose"]') !== null);
+      const pickSample = Q('[data-act="sample-prose"]');
       if (pickSample instanceof HTMLElement) pickSample.click();
-      out.sample = await until(async () => (await e.text()).includes('HEditor 示例文档'));
+      out.sample = await until(async () => (await H.text()).includes('HEditor 示例文档'));
       // 样例是几十条命令搭出来的：等它整份落地再往下点，否则"保存"会撞在装载中间。
+      if (!window.__samples) throw new Error('这个页面没有样例装载器');
       await window.__samples.settled();
       btn('save').click();
       out.save = await until(async () => status().includes('字节'));
       // 保存提醒是页面自己的开关，默认关：按一下要真的翻过去（探针读它那份状态）。
       btn('unsaved-prompt').click();
-      out.unsavedPrompt = await until(async () => window.__demoState.unsavedPrompt === true);
+      out.unsavedPrompt = await until(async () => window.__demoState?.unsavedPrompt === true);
 
       // 插入：插入一句。
       await reset();
       btn('type').click();
-      out.type = await until(async () => (await e.text()).includes('（从这里开始编辑）'));
+      out.type = await until(async () => (await H.text()).includes('（从这里开始编辑）'));
 
       // 插入：一张表（网格上挑 3x3 = 9 格，段数该多 9）与一个表单字段（清单该多一个）。
       //   表格按钮开的是尺寸面板，所以这里要先点开、再点那一格 —— 只点按钮文档不该动。
       await reset();
-      const paras0 = (await e.paragraphs()).length;
+      const paras0 = (await H.paragraphs()).length;
       btn('table').click();
       await new Promise((r) => setTimeout(r, 30));
-      const pickCell = document.querySelector(
+      const pickCell = Q(
         '.heditor-picker__cell[data-row="3"][data-col="3"]');
-      out.tablePanel = !!pickCell && (await e.paragraphs()).length === paras0;
+      out.tablePanel = !!pickCell && (await H.paragraphs()).length === paras0;
       if (pickCell) {
         pickCell.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       }
-      out.table = await until(async () => (await e.paragraphs()).length >= paras0 + 9);
+      out.table = await until(async () => (await H.paragraphs()).length >= paras0 + 9);
 
       await reset();
       btn('field').click();
-      out.field = await until(async () => (await e.form()).length === 1);
+      out.field = await until(async () => (await H.form()).length === 1);
       // 插完控件之后光标必须还看得见、还点得动：文档模式没有落点限制。
-      out.fieldCaret = (await e.caret()).visible === true;
-      const p1 = (await e.caret()).flow;
-      await e.setCaret(1);
-      await e.flush();
-      out.fieldCaretMoves = (await e.caret()).flow === 1 && p1 > 1;
+      out.fieldCaret = (await H.caret()).visible === true;
+      const p1 = (await H.caret()).flow;
+      await H.setCaret(1);
+      await H.flush();
+      out.fieldCaretMoves = (await H.caret()).flow === 1 && p1 > 1;
 
       // 视图：编辑模式三档。只读那一档要真的拒绝编辑 —— 下拉框换成"只读"、读回也是
       //   只读、而敲字不生效，三件事都算，才说明这一档接到引擎上了。
       await reset();
       pick('mode', 'readOnly');
-      out.modeReadOnly = await until(async () => e.config().mode === 'readOnly');
-      const roText = await e.text();
-      await e.type('该被拒绝');
-      await e.flush();
-      out.modeRejects = await e.text() === roText;
+      out.modeReadOnly = await until(async () => H.config().mode === 'readOnly');
+      const roText = await H.text();
+      await H.type('该被拒绝');
+      await H.flush();
+      out.modeRejects = await H.text() === roText;
       pick('mode', 'document');
-      out.modeBack = await until(async () => e.config().mode === 'document');
+      out.modeBack = await until(async () => H.config().mode === 'document');
 
       // 左下角的页数与字数：改一次内容就得跟着动，而且页数要与几何一致。
       await reset();
       const counts = () => ({
-        pages: document.querySelector('[data-count="pages"]').textContent,
-        words: document.querySelector('[data-count="words"]').textContent,
+        pages: Q('[data-count="pages"]').textContent ?? '',
+        words: Q('[data-count="words"]').textContent ?? '',
       });
       const c0 = counts();
-      await e.setCaret(1);
-      await e.type('三个字');
-      await e.flush();
+      await H.setCaret(1);
+      await H.type('三个字');
+      await H.flush();
       const c1 = counts();
       out.countsGrow = parseInt(c1.words, 10) === parseInt(c0.words, 10) + 3;
-      out.pagesMatch = c1.pages === (await e.geometry()).pages + ' 页';
+      out.pagesMatch = c1.pages === (await H.geometry()).pages + ' 页';
       // 空白不计：敲一个空格，字数不动（码点数会多一个，界面只显示字数）。
-      await e.type(' ');
-      await e.flush();
+      await H.type(' ');
+      await H.flush();
       out.countsSpace = parseInt(counts().words, 10) === parseInt(c1.words, 10);
 
       // 视图：裁剪标记（只改光栅，画面上是四个角多出的短线）。
       //   前后各取一次帧指纹：只翻配置不动像素的话，屏幕上什么都不会变。
-      out.marginMarksBefore = e.config().marginMarks;
+      out.marginMarksBefore = H.config().marginMarks;
       const digest0 = await PIXH();
       btn('margin-marks').click();
-      out.marginMarks = await until(async () => e.config().marginMarks === false);
+      out.marginMarks = await until(async () => H.config().marginMarks === false);
       out.marginMarksRedraw = await until(async () => (await PIXH()) !== digest0);
 
       // 视图：页面设置面板（纸张 + 四边页边距）。面板里改成 A3 再"应用"，页宽要跟着变。
-      const w0 = (await e.geometry()).page.w;
+      const w0 = (await H.geometry()).page.w;
       btn('page-setup').click();
       await new Promise((r) => setTimeout(r, 30));
-      const paper = document.querySelector('.heditor-select[data-act="prop-paper"]');
+      const paper = Q('.heditor-select[data-act="prop-paper"]');
       out.pagePanel = !!paper;
       if (paper) pick('prop-paper', 'A3');
-      const apply = document.querySelector('[data-act="prop-apply"]');
+      const apply = Q('[data-act="prop-apply"]');
       if (apply) apply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      out.pagePaper = await until(async () => (await e.geometry()).page.w > w0 + 100);
+      out.pagePaper = await until(async () => (await H.geometry()).page.w > w0 + 100);
 
       // 自定义宽高：选"自定义"、填宽高、应用 —— 页宽要按填的那个数走。
       btn('page-setup').click();
       await new Promise((r) => setTimeout(r, 30));
-      const paper2 = document.querySelector('.heditor-select[data-act="prop-paper"]');
-      const wIn = document.querySelector('input[data-act="prop-width"]');
-      const hIn = document.querySelector('input[data-act="prop-height"]');
+      const paper2 = Q('.heditor-select[data-act="prop-paper"]');
+      const wIn = Q('input[data-act="prop-width"]') as HTMLInputElement | null;
+      const hIn = Q('input[data-act="prop-height"]') as HTMLInputElement | null;
       out.pageCustomPanel = !!paper2 && !!wIn && !!hIn;
       if (paper2 && wIn && hIn) {
         pick('prop-paper', 'Custom');
@@ -232,7 +231,7 @@ test.describe('工具栏', () => {
         wIn.dispatchEvent(new Event('input', { bubbles: true }));
         hIn.value = '30';
         hIn.dispatchEvent(new Event('input', { bubbles: true }));
-        const apply2 = document.querySelector('[data-act="prop-apply"]');
+        const apply2 = Q('[data-act="prop-apply"]');
         if (apply2) apply2.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       }
       // 两条都成立才算落地：页宽变了，并且库的配置影子也已经是 Custom。
@@ -240,48 +239,49 @@ test.describe('工具栏', () => {
       //   影子说"已经是 A4"就什么都不做。
       out.pageCustom = await until(
         async () =>
-          e.config().page.paper === 'Custom' &&
-          Math.abs((await e.geometry()).page.w - 20 * 28.3465 * (4 / 3)) < 2,
+          H.config().page.paper === 'Custom' &&
+          Math.abs((await H.geometry()).page.w - 20 * 28.3465 * (4 / 3)) < 2,
       );
 
       // 换回 A4：下面那几条（分页 / 连页 / 缩放）与页度量无关，但别把页面留在一个
       //   非默认的纸张上，读回配置的那几条会跟着变。
-      await e.configure({ page: { paper: 'A4' } });
-      await e.flush();
-      out.pageBack = (await e.geometry()).page.w === w0;
+      await H.configure({ page: { paper: 'A4' } });
+      await H.flush();
+      out.pageBack = (await H.geometry()).page.w === w0;
 
       // 视图：分页 / 连页 / 三档缩放。
       btn('paged').click();
-      out.paged = await until(async () => e.config().pageMode === 'paged');
+      out.paged = await until(async () => H.config().pageMode === 'paged');
       btn('continuous').click();
-      out.continuous = await until(async () => e.config().pageMode === 'continuous');
-      const z = e.config().zoom;
+      out.continuous = await until(async () => H.config().pageMode === 'continuous');
+      const z = H.config().zoom;
       btn('zoom-in').click();
-      out.zoomIn = await until(async () => e.config().zoom > z);
-      const z2 = e.config().zoom;
+      out.zoomIn = await until(async () => H.config().zoom > z);
+      const z2 = H.config().zoom;
       btn('zoom-out').click();
-      out.zoomOut = await until(async () => e.config().zoom < z2);
+      out.zoomOut = await until(async () => H.config().zoom < z2);
       btn('zoom-reset').click();
-      out.zoomReset = await until(async () => e.config().zoom === 1);
+      out.zoomReset = await until(async () => H.config().zoom === 1);
 
       // Ctrl + 滚轮：库内接管成编辑器缩放，右下角的百分比读数也要跟着变
       //   （它不经过工具条的动作表，靠 configchange 那一条回显）。
-      const pctOf = () => document.querySelector('.heditor-status__pct').textContent;
+      const pctOf = () => Q('.heditor-status__pct').textContent;
       const pct0 = pctOf();
-      document.querySelector('.heditor-stage').dispatchEvent(
+      Q('.heditor-stage').dispatchEvent(
         new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }),
       );
-      out.wheelZoom = await until(async () => e.config().zoom > 1);
+      out.wheelZoom = await until(async () => H.config().zoom > 1);
       out.wheelZoomReadout = await until(async () => pctOf() !== pct0);
-      await e.configure({ zoom: 1 });
-      await e.flush();
+      await H.configure({ zoom: 1 });
+      await H.flush();
 
       // 一路点下来，增量产物还得等于全量：按钮生效了但排版停在旧内容上，正是这里要挡的
       //   （编译与排版两份自审都必须为 0）。
-      out.alive = (await e.paragraphs()).length > 0;
-      out.compileDiff = (await e.diag.auditCompile()).diff;
-      out.layoutDiff = (await e.diag.auditLayout()).diff;
-      return out;`);
+      out.alive = (await H.paragraphs()).length > 0;
+      // 公开契约里 diag 的自审返回 unknown（不承诺形状）：判据只认 diff 这一个数。
+      out.compileDiff = ((await H.diag.auditCompile()) as { diff: number }).diff;
+      out.layoutDiff = ((await H.diag.auditLayout()) as { diff: number }).diff;
+      return out;})
 
     const want = [
       'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline',
@@ -306,24 +306,24 @@ test.describe('工具栏', () => {
     // 按钮是 <button>：按下那一下浏览器会把焦点挪过去，而键盘输入只认聚焦的元素。
     //   少了"不抢焦点"这一手，点完加粗之后敲字与 Ctrl+Z 会全落进按钮里。
     const p = await open('index.html', { query: { debug: '1' } });
-    const pt = await p.ev<any>(`
-      const e = ${D};
+    const pt = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(1);
       await e.flush();
       const r = (await e.caret()).rect;
-      const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
+      const pg = Q('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
-      return { x: pg.left + r.x / d + 2, y: pg.top + (r.y + r.h / 2) / d };`);
+      return { x: pg.left + r.x / d + 2, y: pg.top + (r.y + r.h / 2) / d };});
 
     // 先用真实鼠标点进正文，焦点才真正落在承接层上。
     await p.page.mouse.click(pt.x, pt.y);
-    const inEditor = await p.ev<string>(
-      `return document.activeElement ? document.activeElement.className : '';`);
+    const inEditor = await p.run(async () =>
+      document.activeElement ? document.activeElement.className : '');
 
     await p.page.click('[data-act="bold"]');
-    const afterClick = await p.ev<string>(
-      `return document.activeElement ? document.activeElement.className : '';`);
+    const afterClick = await p.run(async () =>
+      document.activeElement ? document.activeElement.className : '');
 
     // 点完直接敲一个字：这一下必须进文档，而不是落进按钮里。
     //   下发原始 CDP 事件（与 input.spec 同一套）：输入层读的是 keydown 上的 text，
@@ -332,7 +332,7 @@ test.describe('工具栏', () => {
     await p.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, text: 'x', unmodifiedText: 'x' });
     await p.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
     await p.page.waitForTimeout(400);
-    const text = await p.ev<string>(`const e = ${D}; await e.flush(); return await e.text();`);
+    const text = await p.run(async () => {const e = window.__demo; await e.flush(); return await e.text();});
 
     check('点进正文之后焦点在承接层', inEditor === 'heditor-ime', inEditor);
     check('★ 点完工具栏按钮，焦点还在承接层', afterClick === 'heditor-ime', afterClick);
@@ -351,133 +351,133 @@ test.describe('公开面', () => {
 
   test('每个方法调一遍：形状与效果都对', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<Api>(`
-      const e = ${D};
-      const out = {};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       const settle = () => e.flush();
 
       // 内容：setText / text / paragraph / paragraphs
-      await e.setText('第一段\\n第二段');
+      await e.setText('第一段\n第二段');
       await settle();
-      out.text = await e.text();
-      out.paragraph = await e.paragraph(1);
-      out.paragraphs = await e.paragraphs();
+      const text = await e.text();
+      const paragraph = await e.paragraph(1);
+      const paragraphs = await e.paragraphs();
       // 规模：两段各三个字、没有空白 —— 码点数与字数该相等。
-      out.counts = await e.counts();
+      const counts = await e.counts();
 
       // 光标：caret / setCaret / moveCaret
       await e.setCaret(2);
-      out.caret = await e.caret();
+      const caret = await e.caret();
       await e.moveCaret('lineEnd');
-      out.moved = (await e.caret()).flow > 2;
+      const moved = (await e.caret()).flow > 2;
 
       // 选区：select / selection / selectAll / clearSelection
       await e.select(1, 3);
-      out.sel = await e.selection();
+      const sel = await e.selection();
       await e.selectAll();
-      out.selAll = (await e.selection()).rects.length > 0;
+      const selAll = (await e.selection()).rects.length > 0;
       await e.clearSelection();
-      out.selCleared = (await e.selection()).empty;
+      const selCleared = (await e.selection()).empty;
       // 焦点：调用之后键盘承接层拿到焦点（宿主用完工具栏要还回来）。
       e.focus();
-      out.focused = document.activeElement === e.element.querySelector('.heditor-ime');
+      const focused = document.activeElement === e.element.querySelector('.heditor-ime');
 
       // 编辑：type / insertText / deleteBackward / deleteForward / split / merge
       await e.setText('abcd');
       await e.setCaret(3);
-      out.type = await e.type('XY');
-      out.afterType = await e.text();
-      out.insert = await e.insertText(1, '头');
-      out.afterInsert = await e.text();
-      out.back = await e.deleteBackward();
-      out.forward = await e.deleteForward();
-      out.afterDeletes = await e.text();
+      const type = await e.type('XY');
+      const afterType = await e.text();
+      const insert = await e.insertText(1, '头');
+      const afterInsert = await e.text();
+      const back = await e.deleteBackward();
+      const forward = await e.deleteForward();
+      const afterDeletes = await e.text();
       await e.setCaret(3);
-      out.split = await e.splitParagraph();
-      out.afterSplit = (await e.paragraphs()).length;
-      out.merge = await e.mergeParagraph('prev');
-      out.afterMerge = (await e.paragraphs()).length;
+      const split = await e.splitParagraph();
+      const afterSplit = (await e.paragraphs()).length;
+      const merge = await e.mergeParagraph('prev');
+      const afterMerge = (await e.paragraphs()).length;
 
       // 撤销与重做
-      out.undo = await e.undo();
-      out.redo = await e.redo();
+      const undo = await e.undo();
+      const redo = await e.redo();
 
       // 格式：写读对称。段落格式取一个与当前值不同的档 —— 同值会被幂等判定挡成 false。
       await e.setText('甲乙丙丁');
       await e.select(1, 4);
-      out.format = await e.format({ bold: true, size: 18 });
-      out.formatAt = await e.formatAt();
+      const format = await e.format({ bold: true, size: 18 });
+      const formatAt = await e.formatAt();
       const lf0 = (await e.paragraphFormatAt()).lineSpacing?.factor;
       const lf1 = lf0 === 2 ? 3 : 2;
-      out.paraFormat = await e.paragraphFormat(
+      const paraFormat = await e.paragraphFormat(
         { lineSpacing: { rule: 'auto', factor: lf1 } });
-      out.paraFormatAt = await e.paragraphFormatAt();
-      out.paraWant = lf1;
-      out.indent = await e.setIndent(1);
+      const paraFormatAt = await e.paragraphFormatAt();
+      const paraWant = lf1;
+      const indent = await e.setIndent(1);
       // 缩进不许把选中的字换掉（选区先收起到起点，文字一个都不能少）。
-      out.afterIndent = await e.text();
+      const afterIndent = await e.text();
 
       // 点按命令：取反两次回到原样，字号按阶梯上下各走一档。
       //   先要有选区 —— 字符格式只作用在选区上，光标态（空选区）下两条都返回 false。
       await e.select(1, 3);
-      out.toggleFirst = await e.toggleFormat('italic');
-      out.toggleSecond = await e.toggleFormat('italic');
-      out.italicAfterPair = e.formatAt({ effective: true }).italic === true;
+      const toggleFirst = await e.toggleFormat('italic');
+      const toggleSecond = await e.toggleFormat('italic');
+      const italicAfterPair = (await e.formatAt({ effective: true })).italic === true;
       // 阶梯要跨过选区当前的字号（前面写成 18），不然"调大"本来就没有下一档。
-      out.stepUp = await e.stepFontSize(1, [9, 12, 18, 24]);
-      out.stepDown = await e.stepFontSize(-1, [9, 12, 18, 24]);
+      const stepUp = await e.stepFontSize(1, [9, 12, 18, 24]);
+      const stepDown = await e.stepFontSize(-1, [9, 12, 18, 24]);
 
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
-      out.copy = await e.copy();
+      const copy = await e.copy();
       await e.setCaret(5);
-      out.paste = await e.paste();
-      out.afterPaste = await e.text();
+      const paste = await e.paste();
+      const afterPaste = await e.text();
       await e.select(1, 2);
-      out.cut = await e.cut();
+      const cut = await e.cut();
       await settle();
-      out.afterCut = await e.text();
+      const afterCut = await e.text();
 
       // 控件：清单读得到；没有控件时改属性要安全地返回 false
       await e.setText('纯文本没有控件');
-      out.form = await e.form();
-      out.setControlProp = await e.setControlProp(0, 0, true);
-      out.focusControl = await e.focusControl('next');
+      const form = await e.form();
+      const setControlProp = await e.setControlProp(0, 0, true);
+      const focusControl = await e.focusControl('next');
 
       // 插入结构：表格与字段都走 InsertNode，段数与控件清单该立刻跟上。
       await e.setCaret(1);
-      out.insertTable = await e.insertTable({ rows: 2, cols: 2 });
+      const insertTable = await e.insertTable({ rows: 2, cols: 2 });
       await settle();
-      out.afterTable = (await e.paragraphs()).length;
+      const afterTable = (await e.paragraphs()).length;
       await e.setText('控件');
       await e.setCaret(3);
-      out.insertControl = await e.insertControl({ type: 'text', key: 'k', label: '值' });
+      const insertControl = await e.insertControl({ type: 'text', key: 'k', label: '值' });
       await settle();
-      out.afterControl = await e.text();
-      out.controlCount = (await e.form()).length;
+      const afterControl = await e.text();
+      const controlCount = (await e.form()).length;
       // 后续几条断言按"纯文本没有控件"写的，插完之后恢复回那一份。
       await e.setText('纯文本没有控件');
       await settle();
 
       // 视图与配置
-      out.geometry = await e.geometry();
+      const geometry = await e.geometry();
       await e.scrollTo({ page: 0 });
-      out.scroll = true;
+      const scroll = true;
       await e.configure({ zoom: 1.25 });
-      out.zoom = e.config().zoom;
-      out.configure = await e.configure({ zoom: 1 });
-      out.config = e.config();
-      out.element = !!e.element && e.element.id === 'ed'
+      const zoom = e.config().zoom;
+      const configure = await e.configure({ zoom: 1 });
+      const config = e.config();
+      const element = !!e.element && e.element.id === 'ed'
         && !!e.element.querySelector('.heditor-stage');
 
       // 页面设置：把描述层自己给的字段值喂回去，必须判定成"没改动"（不触发整篇重排）。
       const pageForm = e.describePageSetup();
-      const samePage = {};
-      for (const f of pageForm.fields) if (f.key) samePage[f.key] = f.value;
-      out.pageFields = pageForm.fields.length;
-      out.pageSame = await e.applyPageSetupForm(samePage);
-      out.pageKept = e.config().page.paper;
+      // 面板字段表 → 值表：键由 describePageSetup 给，值原样喂回去。
+      const samePage: Record<string, string | number | boolean> = {};
+      for (const f of pageForm.fields) if (f.key) samePage[f.key] = f.value ?? '';
+      const pageFields = pageForm.fields.length;
+      const pageSame = await e.applyPageSetupForm(samePage);
+      const pageKept = e.config().page.paper;
 
       // 事件：订阅之后打字要收到 change
       let changes = 0;
@@ -486,16 +486,16 @@ test.describe('公开面', () => {
       await e.type('Z');
       await settle();
       off();
-      out.changeEvents = changes;
+      const changeEvents = changes;
 
       // 保存 / 打开：往返之后文本相同
       const json = await e.save();
-      out.savedLen = json.length;
+      const savedLen = json.length;
       await e.setText('被冲掉的内容');
       await settle();
       await e.open(json);
       await settle();
-      out.roundTrip = await e.text();
+      const roundTrip = await e.text();
 
       // 生命周期：destroy 之后所有调用都拒绝
       await e.destroy();
@@ -505,8 +505,8 @@ test.describe('公开面', () => {
       } catch (err) {
         rejected = true;
       }
-      out.destroyed = rejected;
-      return out;`);
+      const destroyed = rejected;
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);

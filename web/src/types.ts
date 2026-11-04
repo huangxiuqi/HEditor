@@ -401,6 +401,16 @@ export interface EditorConfig {
 }
 
 /**
+ * configure 的入参：页面设置可以只给要改的那几项，其余沿用当前值。
+ *
+ * Partial 只走一层，page 里的 landscape / margins 会被漏掉；运行时是按
+ * normalizePageSetup 合并的，类型必须跟上。
+ */
+export type EditorConfigPatch = Omit<Partial<EditorConfig>, 'page'> & {
+  page?: Partial<PageSetup>;
+};
+
+/**
  * 资源定位。不传时按当前脚本地址推（ESM 下可用；UMD 下必须显式给）。
  */
 export interface Assets {
@@ -2728,7 +2738,7 @@ export interface Editor {
    * @param patch 要改的项（不认识的键同步抛 TypeError）
    * @returns 生效后的完整配置（越界值由引擎夹取）
    */
-  configure(patch: Partial<EditorConfig>): Promise<EditorConfig>;
+  configure(patch: EditorConfigPatch): Promise<EditorConfig>;
 
   /**
    * 当前配置。

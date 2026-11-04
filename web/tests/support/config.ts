@@ -37,6 +37,12 @@ export function makeConfig(mode: TestMode): PlaywrightTestConfig<ProbeOptions> {
     throw new Error('还没构建 Worker 壳：' + workerShell + '（先跑 npm run build:worker）');
   }
 
+  // 页面侧门面是判据读引擎状态的唯一入口，两种口径都要有。
+  const testApi = join(ROOT, 'web', 'dist', 'testapi.js');
+  if (!existsSync(testApi)) {
+    throw new Error('还没构建页面侧门面：' + testApi + '（先跑 npm run build:testapi）');
+  }
+
   const port = Number(process.env.HEDITOR_TEST_PORT ?? (mode === 'dev' ? 5173 : 8781));
   const pageBase = mode === 'dev' ? '/' : '/web/dist-app/';
   // 主机名跟服务走：Vite 默认只监听 localhost（Windows 上解析成 ::1），

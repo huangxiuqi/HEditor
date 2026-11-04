@@ -13,9 +13,6 @@ export const ZOOM = 1.5;
 // 单段场景的正文，全量基准与键盘路径两节的像素分母都建立在它上面。
 export const S6 = '患者主诉：反复心悸三天，加重一天。';
 
-// 页面内的码点长度：不能用 .length，那是 UTF-16 码元数，星平面字符会与码点数不等。
-export const CP_LEN = 'const cplen=(s)=>Array.from(s).length;';
-
 /**
  * 等一拍。
  *
@@ -23,19 +20,6 @@ export const CP_LEN = 'const cplen=(s)=>Array.from(s).length;';
  * @returns 到点后完成的 Promise
  */
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/**
- * 往真实 textarea 派键盘事件（走页面的 onKeyDown，不是引擎 API）。
- *
- * @param k key 字段
- * @param extra 额外的修饰键声明，例如 ", ctrlKey: true"
- * @returns 页面内执行片段
- */
-export const key = (k: string, extra = '') => `
-  IME().dispatchEvent(
-    new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true,
-                                   cancelable: true ${extra} }));
-  return true;`;
 
 /**
  * 打开编辑面探针页，并开始收集 console 错误。
@@ -72,10 +56,11 @@ export async function openEdit(
  * @returns 那次全量呈现的账
  */
 export async function resetAndGetFullBaseline(probe: ProbePage) {
-  return probe.read(`
-    const s = await LOAD.short();
-    await D.stopBlink();
-    return s;`);
+  return probe.run(async () => {
+    const s = await window.__T.LOAD.short();
+    window.__T.D.stopBlink();
+    return s;
+  });
 }
 
 /**
@@ -93,7 +78,7 @@ export async function finishEdit(
   consoleErrors: string[],
   state: Record<string, any>,
 ): Promise<void> {
-  const pageErrors = await probe.read('return D.errors();');
+  const pageErrors = await probe.run(() => window.__T.D.errors());
   state.pageErrors = pageErrors;
   state.consoleErrors = consoleErrors;
   check('无 page error', pageErrors.length === 0, JSON.stringify(pageErrors));

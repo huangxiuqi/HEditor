@@ -13,16 +13,16 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
     const { probe, consoleErrors } = await openEdit(open);
     const state: Record<string, unknown> = {};
 
-    const r = await probe.read<any>(`
+    const r = await probe.run(async () => {
       await LOAD.form(0);
       await H.flush();
-      const stage = document.querySelector('.heditor-stage');
+      const stage = document.querySelector('.heditor-stage')!;
       const canvases = Array.from(document.querySelectorAll('.heditor-pages canvas'));
       // 关掉时浮层只是 hidden + 清空内容（元素留着复用），所以"开着"要同时看这两样。
       const menuEl = () => document.querySelector('.heditor-menu');
       const menuOpen = () => {
         const el = menuEl();
-        return !!el && el.hidden !== true && el.children.length > 0;
+        return !!el && (el as HTMLElement).hidden !== true && el.children.length > 0;
       };
       const items = () =>
         Array.from(document.querySelectorAll('.heditor-menu .heditor-menu__item')).map(
@@ -31,7 +31,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
         const h = document.querySelector('.heditor-menu .heditor-menu__heading');
         return h ? (h.textContent || '').trim() : '';
       };
-      const rightClick = (clientX, clientY) => {
+      const rightClick = (clientX: number, clientY: number) => {
         stage.dispatchEvent(new MouseEvent('contextmenu', {
           bubbles: true, cancelable: true, clientX, clientY, button: 2,
         }));
@@ -41,7 +41,7 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       // 菜单由一次引擎往返算出条目再渲染：满载时两帧不够，等它出现（上限 2 秒）。
       //   等到点就是等渲染，不是改判据 —— 菜单始终不开时这个循环照样红。
-      const until = async (fn) => {
+      const until = async (fn: () => boolean) => {
         const t0 = performance.now();
         while (performance.now() - t0 < 2000) {
           if (fn()) return true;
@@ -81,7 +81,8 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       await H.flush();
 
       return { blankOpen, blankItems, blankHeading, blankClosed,
-               onControlOpen, onControlItems, onControlHeading, typed };`);
+               onControlOpen, onControlItems, onControlHeading, typed };
+    });
 
     check(' 空白处右键弹出菜单', r.blankOpen === true, String(r.blankOpen));
     check(' 空白处没有目标标题行', r.blankHeading === '', r.blankHeading);
@@ -110,10 +111,10 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
     const { probe, consoleErrors } = await openEdit(open);
     const state: Record<string, unknown> = {};
 
-    const r = await probe.read<any>(`
+    const r = await probe.run(async () => {
       await LOAD.form(0);
       await H.flush();
-      const stage = document.querySelector('.heditor-stage');
+      const stage = document.querySelector('.heditor-stage')!;
       const canvases = Array.from(document.querySelectorAll('.heditor-pages canvas'));
       const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
@@ -140,15 +141,16 @@ test.describe('示例宿主：右键菜单与属性面板', () => {
       const panel = document.querySelector('.heditor-props');
       const title = panel ? (panel.querySelector('.heditor-props__title')?.textContent || '').trim() : '';
       const input = panel ? panel.querySelector('input.heditor-props__input') : null;
-      const before = input ? input.value : '';
+      const before = input ? (input as HTMLInputElement).value : '';
       // 回填对不对：面板里那一项应当就是文档里这个字段现在的值。
       const keyField = Array.from(panel ? panel.querySelectorAll('.heditor-props__row') : []).find(
         (r) => (r.textContent || '').includes('编码'),
       );
       const keyInput = keyField ? keyField.querySelector('input') : null;
-      const keyShown = keyInput ? keyInput.value : '';
+      const keyShown = keyInput ? (keyInput as HTMLInputElement).value : '';
       const c0 = (await H.form())[0];
-      return { hasPropsItem, title, before, keyShown, key: c0 ? c0.key : '' };`);
+      return { hasPropsItem, title, before, keyShown, key: c0 ? c0.key : '' };
+    });
 
     check(' 控件菜单里有「属性…」', r.hasPropsItem === true, String(r.hasPropsItem));
     check(' 面板标题说清这是什么', r.title.startsWith('控件属性'), r.title);

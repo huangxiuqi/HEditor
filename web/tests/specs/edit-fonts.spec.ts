@@ -26,27 +26,29 @@ test.describe('编辑面：字体按需读', () => {
   {
     // 整份装载时这六个数应当全是零 —— 没有数据源，也就没有按需读的账。
     //   这一条同时是"按需这条路没被误开"的判据。
-    const full = await probe.read('return D.editStats();');
+    const full = await probe.run(async () => D.editStats());
     check('整份装载时按需的账全为零（没有数据源）',
               Number(full.fontStorageReads) === 0 && Number(full.fontResidentBytes) === 0 &&
                 Number(full.fontCacheHits) === 0,
               `reads=${full.fontStorageReads} resident=${full.fontResidentBytes}`);
 
-    const switched = await probe.read('return await D.reloadFonts("lazy");');
+    const switched = await probe.run(async () => await D.reloadFonts("lazy"));
     check('能切到按需装载（字体写进 MEMFS，引擎按路径装）',
               !!(switched && switched.mode === 'lazy'), JSON.stringify(switched && switched.mode));
 
     // 三个数要在真实排版上量：装 2000 段并把它排一遍。
     //   用 diverse 那一个入口 —— stress 文档整篇是同一个字，字形集合只有一个，
     //   字形缓存与块缓存都会命中到失真（量出来的数完全不反映真文档）。
-    await probe.read('await LOAD.bulk(2000, 20); return true;');
-    await probe.read('return await D.present();');
+    await probe.run(async () => {
+      await LOAD.bulk(2000, 20); return true;
+    });
+    await probe.run(async () => await D.present());
     // 再换几个窗口位置。只量"当前窗口那 3 页"会低估浏览成本 —— 换到新区域
     //   要读它自己的字形。这里直接设视口锚点（比模拟滚动稳），前中后各一次。
     for (const first of [0, 25, 50]) {
-      await probe.read(`return await D.setViewportAnchor(${first}, 3);`);
+      await probe.run(async (a0) => await D.setViewportAnchor(a0, 3), first);
     }
-    const st = await probe.read('return D.editStats();');
+    const st = await probe.run(async () => D.editStats());
 
     const hits = Number(st.fontCacheHits);
     const misses = Number(st.fontCacheMisses);
@@ -105,22 +107,14 @@ test.describe('编辑面：字体按需读', () => {
     //   "这段语料只有 20 个词、每页长得差不多"侥幸过关，改成只数第一页就露馅）。
     //   只数第一页那几行也正是判据名字里的"同一页"：帧是窗口大的，按整帧数会掺进
     //   "窗口盖着哪几页"，那个数随窗口策略变，测的就成了窗口在哪而不是字画没画出来。
-    const INK = `
-      const F = await PIX();
-      const f = F.data;
-      const rows = F.w * D.pagePx().h * 4;
-      let n = 0;
-      for (let i = 0; i + 3 < rows; i += 4) {
-        if (f[i] < 200 || f[i+1] < 200 || f[i+2] < 200) ++n;
-      }
-      return n;
-    `;
-    await probe.read('return await D.setViewportAnchor(0, 3);');
-    const inkLazy = await probe.read(INK);
-    await probe.read('return await D.reloadFonts("full");');
-    await probe.read('await LOAD.bulk(2000, 20); return true;');
-    await probe.read('return await D.setViewportAnchor(0, 3);');
-    const inkFull = await probe.read(INK);
+    await probe.run(async () => await D.setViewportAnchor(0, 3));
+    const inkLazy = (await probe.run(() => inkStats(true))).ink;
+    await probe.run(async () => await D.reloadFonts("full"));
+    await probe.run(async () => {
+      await LOAD.bulk(2000, 20); return true;
+    });
+    await probe.run(async () => await D.setViewportAnchor(0, 3));
+    const inkFull = (await probe.run(() => inkStats(true))).ink;
     state.inkCompare = { lazy: inkLazy, full: inkFull };
     check('按需模式下帧上有字', inkLazy > 1000, `${inkLazy} px`);
     check(`按需与整份渲染同一页的墨迹一致（${inkLazy} vs ${inkFull}）`,
@@ -137,11 +131,13 @@ test.describe('编辑面：字体按需读', () => {
     const rows = [];
     for (const bs of [4096, 16384, 65536]) {
       const blocks = Math.floor(CAP / bs);
-      await probe.read(`return await D.setFontCacheConfig(${bs}, ${blocks});`);
-      await probe.read('return await D.reloadFonts("lazy");');
-      await probe.read('await LOAD.bulk(2000, 20); return true;');
-      await probe.read('return await D.present();');
-      const s = await probe.read('return D.editStats();');
+      await probe.run((a) => window.__T.D.setFontCacheConfig(a.bs, a.blocks), { bs, blocks });
+      await probe.run(async () => await D.reloadFonts("lazy"));
+      await probe.run(async () => {
+        await LOAD.bulk(2000, 20); return true;
+      });
+      await probe.run(async () => await D.present());
+      const s = await probe.run(async () => D.editStats());
       const hits = Number(s.fontCacheHits);
       const misses = Number(s.fontCacheMisses);
       rows.push({
@@ -175,16 +171,18 @@ test.describe('编辑面：字体按需读', () => {
   log.section('[19] 真病历文本：用字更分散，缓存账更紧');
   {
     // 真文本由门面读文件并清洗（清洗逻辑只此一份，页面下拉用的是同一条路）。
-    const textInfo = await probe.read("return await LOAD.sample('medical');");
-    console.log(`     病历文本：${textInfo.paragraphs} 段 / ${textInfo.chars} 字`);
+    const textInfo = await probe.run(async () => await LOAD.sample('medical'));
+    console.log(`     病历文本：${textInfo.totalParagraphs} 段 / ${textInfo.docCodepoints} 字`);
     // 这一条查的是页面自己的下拉：旧宿主页把场景做成了 UI，库不带 UI。
     //   在库页面上跳过它（而不是为了它给库加一个 select —— 那是把页面塞进库）。
-    if (await probe.read('return !!(window.__demo && window.__demo.diag);')) {
+    if (await probe.run(async () => !!(window.__demo && window.__demo.diag))) {
       log.note('页面下拉里有真病历这一项：库页面没有场景下拉，跳过');
     } else {
       check('页面下拉里有真病历这一项（场景入了 UI，不只是探针能用）',
-                await probe.read(`return [...document.querySelectorAll('#scenario option')]
-                                .some((o) => o.value === '8');`), 'id=8');
+                await probe.run(async () => {
+                  return [...QA('#scenario option')]
+                                                  .some((o) => (o as HTMLOptionElement).value === '8');
+                }), 'id=8');
     }
 
     // 四个档位：块大小与常驻上限各变一次 —— 真文本的工作集比合成文本大，
@@ -199,11 +197,11 @@ test.describe('编辑面：字体按需读', () => {
     for (const v of VARIANTS) {
       const bs = v.kb * 1024;
       const blocks = Math.floor((v.capMB * 1024 * 1024) / bs);
-      await probe.read(`return await D.setFontCacheConfig(${bs}, ${blocks});`);
-      await probe.read('return await D.reloadFonts("lazy");');
-      await probe.read("return await LOAD.sample('medical', 7);");
-      await probe.read('return await D.present();');
-      const s = await probe.read('return D.editStats();');
+      await probe.run((a) => window.__T.D.setFontCacheConfig(a.bs, a.blocks), { bs, blocks });
+      await probe.run(async () => await D.reloadFonts("lazy"));
+      await probe.run(async () => await LOAD.sample('medical', 7));
+      await probe.run(async () => await D.present());
+      const s = await probe.run(async () => D.editStats());
       const hits = Number(s.fontCacheHits);
       const misses = Number(s.fontCacheMisses);
       rows.push({

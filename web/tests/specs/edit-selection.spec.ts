@@ -5,9 +5,9 @@
 // 一律折叠、上下键跨短行保住列位、矩形与反白都从同一个真源导出。
 // 粒度决定一次连击选中多少，搬运是选区上的第二条命令路径 —— 两者都要真指针走一遍。
 
-import { check } from '../support/check';
+import { check, near } from '../support/check';
 import { test } from '../support/probe';
-import { openEdit, finishEdit, key, sleep, S6, ZOOM } from '../support/edit-helpers';
+import { openEdit, finishEdit, sleep, S6 } from '../support/edit-helpers';
 
 test.describe('编辑面：选区与样式', () => {
   test('选区的真源、编辑入口吃选区、拖选与两处样式都按契约工作', async ({ open }) => {
@@ -29,36 +29,37 @@ test.describe('编辑面：选区与样式', () => {
     // 这一节判的是"用户按键这一路"：全部派真实 keydown，不走门面调用 ——
     //   门面调用绕过的正是要判的那一段（宿主把 key + 修饰键翻译成引擎命令）。
     // 文档换成长段：上下键与"跨行拆矩形"必须真的跨行，一行装得下的文档测不出来。
-    await probe.read(
-      'await LOAD.text(' +
-      JSON.stringify('甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥') +
-      ', 3); return true;');
+    await probe.run(async () => {
+      await LOAD.text("甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥", 3); return true;
+    });
 
     // (a) 装载之后没有选区 —— 反向一半：没有选区就没有要画的东西
-    const s0 = await probe.read('return SEL();');
+    const s0 = await probe.run(async () => SEL());
     check('装载之后没有选区（两端重合）', !!s0 && s0.empty === true, JSON.stringify(s0));
     check('★ 空选区零矩形（反向：没选区就没东西可画）',
               !!s0 && s0.rects.length === 0, JSON.stringify(s0 && s0.rects));
 
     // (b) Shift+右：选区从锚点那一端长
-    await probe.read('await H.setCaret(1); return true;');
-    const anchor0 = await probe.read('return SEL().anchor;');
-    await probe.read(key('ArrowRight', ', shiftKey: true'));
-    await probe.read(key('ArrowRight', ', shiftKey: true'));
-    const s1 = await probe.read('return SEL();');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    const anchor0 = await probe.run(async () => SEL().anchor);
+    await probe.key('ArrowRight', { shiftKey: true });
+    await probe.key('ArrowRight', { shiftKey: true });
+    const s1 = await probe.run(async () => SEL());
     check('★ Shift+右 之后有选区', s1.empty === false, JSON.stringify(s1));
     check('★ 锚点留在起点没动', s1.anchor === anchor0, `anchor=${s1.anchor} 原=${anchor0}`);
     check('焦点端前进两格', s1.focus === anchor0 + 2, `focus=${s1.focus}`);
 
     // (c) 连续扩展：锚点还是那一个（不是"每次重新起头"）
-    await probe.read(key('ArrowRight', ', shiftKey: true'));
-    const s2 = await probe.read('return SEL();');
+    await probe.key('ArrowRight', { shiftKey: true });
+    const s2 = await probe.run(async () => SEL());
     check('★ 连续 Shift+右 锚点仍不动', s2.anchor === anchor0, `anchor=${s2.anchor}`);
     check('焦点端再前进一格', s2.focus === s1.focus + 1, `focus=${s2.focus}`);
 
     // (d) Shift+左：反向扩展，锚点仍不动
-    await probe.read(key('ArrowLeft', ', shiftKey: true'));
-    const s3 = await probe.read('return SEL();');
+    await probe.key('ArrowLeft', { shiftKey: true });
+    const s3 = await probe.run(async () => SEL());
     check('★ 反向扩展锚点也不动', s3.anchor === anchor0, `anchor=${s3.anchor}`);
     check('焦点端回退一格', s3.focus === s2.focus - 1, `focus=${s3.focus}`);
 
@@ -81,72 +82,67 @@ test.describe('编辑面：选区与样式', () => {
     //       （改成实心填充 ⇒ 这条红，而上一条照样绿）。
     //   所以门限取 r >= 170：实心填充的 r 是 178，仍然算"偏蓝"，
     //   两条才能各自只钉一件事，而不是一起红。
-    const scanExpr = `
-      const F = await PIX();
-      const f = F.data;
-      let ink = 0, blue = 0;
-      for (let i = 0; i + 3 < f.length; i += 4) {
-        const r = f[i], g = f[i + 1], b = f[i + 2];
-        if (r < 200 || g < 200 || b < 200) ++ink;
-        if (b - r >= 8 && r >= 170) ++blue;
-      }
-      return { ink, blue };`;
-    await probe.read(
-      'await H.setCaret(1); await D.stopBlink(); return true;');
-    const pxNo = await probe.read(scanExpr);
-    await probe.read(key('ArrowRight', ', shiftKey: true'));
-    await probe.read(key('ArrowRight', ', shiftKey: true'));
-    const pxSel = await probe.read(scanExpr);
+    await probe.run(async () => {
+      await H.setCaret(1); await D.stopBlink(); return true;
+    });
+    const pxNo = await probe.run(() => inkStats());
+    await probe.key('ArrowRight', { shiftKey: true });
+    await probe.key('ArrowRight', { shiftKey: true });
+    const pxSel = await probe.run(() => inkStats());
     const dBlue = Number(pxSel.blue) - Number(pxNo.blue);
     const dInk = Number(pxSel.ink) - Number(pxNo.ink);
     check('★ 选区真的画进了帧（偏蓝的像素数变多）', dBlue >= 200,
               `有选区 ${pxSel.blue} vs 无选区 ${pxNo.blue}（差 ${dBlue}）`);
     check('★ 涂上去的是混合不是实心（纸面没被压暗）', dInk <= 50,
               `有选区 ${pxSel.ink} vs 无选区 ${pxNo.ink}（差 ${dInk}）`);
-    const stSel = await probe.read('return D.editStats();');
+    const stSel = await probe.run(async () => D.editStats());
     check('这一拍确实重画过（不是"只算了矩形没画"）', Number(stSel.repaintedPixels) > 0,
               `${stSel.repaintedPixels}`);
 
     // (f) 裸方向键把选区折叠
-    await probe.read(key('ArrowRight'));
-    const s4 = await probe.read('return SEL();');
+    await probe.key('ArrowRight');
+    const s4 = await probe.run(async () => SEL());
     check('★ 裸方向键把选区折叠（不留看不见的选区）', s4.empty === true, JSON.stringify(s4));
 
     // (g) Ctrl+A 全选
-    await probe.read('await H.setCaret(1); return true;');
-    await probe.read(key('a', ', ctrlKey: true'));
-    const sa = await probe.read('return SEL();');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    await probe.key('a', { ctrlKey: true });
+    const sa = await probe.run(async () => SEL());
     check('★ Ctrl+A 全选（走真事件）', sa.empty === false, JSON.stringify(sa));
     check('★ 全选跨行 ⇒ 多个矩形（整篇确实被选中）', sa.rects.length >= 2,
               `rects=${sa.rects.length}`);
 
     // (h) 上下键：↓↑ 回原位
-    await probe.read('await H.setCaret(1); return true;');
-    const cb = await probe.read('return CARET();');
-    await probe.read(key('ArrowDown'));
-    const cd = await probe.read('return CARET();');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    const cb = await probe.run(async () => CARET());
+    await probe.key('ArrowDown');
+    const cd = await probe.run(async () => CARET());
     check('★ ↓ 走到了别的行（位置变了）', cd.flow !== cb.flow,
               `${JSON.stringify(cb)} → ${JSON.stringify(cd)}`);
-    await probe.read(key('ArrowUp'));
-    const cu = await probe.read('return CARET();');
+    await probe.key('ArrowUp');
+    const cu = await probe.run(async () => CARET());
     check('★ ↓↑ 回到原位', cu.flow === cb.flow,
               `${JSON.stringify(cb)} → ${JSON.stringify(cu)}`);
 
     // (i) Shift+↓ 扩展（与 Shift+左右 共用同一个 collapse 口径）
-    await probe.read(key('ArrowDown', ', shiftKey: true'));
-    const sd = await probe.read('return SEL();');
+    await probe.key('ArrowDown', { shiftKey: true });
+    const sd = await probe.run(async () => SEL());
     check('★ Shift+↓ 扩展出选区', sd.empty === false, JSON.stringify(sd));
 
     // (j) 文档首尾：Ctrl+Home / Ctrl+End（裸 Home/End 是行首行尾，见 [3]）
-    const tp = await probe.read('return D.editStats().totalParagraphs;');
-    await probe.read(key('End', ', ctrlKey: true'));
-    const ce = await probe.read('return CARET();');
+    const tp = await probe.run(async () => D.editStats().totalParagraphs);
+    await probe.key('End', { ctrlKey: true });
+    const ce = await probe.run(async () => CARET());
     // 文末那一格：全文码点数 + 每段一枚段落标记（文档里没有控件与图）。
-    const totalCp = await probe.read<number>('return D.editStats().docCodepoints;');
+    const totalCp = await probe.run(async () => D.editStats().docCodepoints);
     check('Ctrl+End 落在文末那一格', ce.flow === Number(totalCp) + Number(tp),
           `flow=${ce.flow}，期望 ${Number(totalCp) + Number(tp)}（${totalCp} 个码点 + ${tp} 段）`);
-    await probe.read(key('Home', ', ctrlKey: true'));
-    const chh = await probe.read('return CARET();');
+    await probe.key('Home', { ctrlKey: true });
+    const chh = await probe.run(async () => CARET());
     check('Ctrl+Home 回到第一段段首', chh.flow === 1, JSON.stringify(chh));
   }
 
@@ -155,14 +151,17 @@ test.describe('编辑面：选区与样式', () => {
     // 与 [18] 同一条纪律：全走真 keydown（含 Ctrl+A / Ctrl+Z / Ctrl+Y），
     //   不走门面调用 —— 门面调用绕过的正是"宿主把按键翻译成引擎命令"那一段。
     const DOC19 = '零一二三四五六七八九十';
-    const load19 = () => probe.read(
-      'await LOAD.text(' + JSON.stringify(DOC19) + ', 3); return true;');
+    const load19 = () => probe.run(async (t) => {
+      await LOAD.text(t, 3); return true;
+    }, DOC19);
     // 从 (0, 2) 起 Shift+右 两格 = 选中第 2、3 两个字。
     const selectTwo19 = async () => {
-      await probe.read('await H.setCaret(3); return true;');
-      await probe.read(key('ArrowRight', ', shiftKey: true'));
-      await probe.read(key('ArrowRight', ', shiftKey: true'));
-      return probe.read('return SEL();');
+      await probe.run(async () => {
+        await H.setCaret(3); return true;
+      });
+      await probe.key('ArrowRight', { shiftKey: true });
+      await probe.key('ArrowRight', { shiftKey: true });
+      return probe.run(async () => SEL());
     };
 
     // (a) 选中再打字 = 原文 − 选区 + 新字
@@ -170,17 +169,16 @@ test.describe('编辑面：选区与样式', () => {
     const s19 = await selectTwo19();
     check('★ Shift+右 选中两个字（走真事件）',
               s19.empty === false && s19.focus === s19.anchor + 2, JSON.stringify(s19));
-    await probe.read(key('测'));
-    const t19 = await probe.read('return await H.paragraph(0);');
+    await probe.key('测');
+    const t19 = await probe.run(async () => await H.paragraph(0));
     check('★ 选中再打字 = 原文 − 选区 + 新字', t19 === '零一测四五六七八九十', t19);
-    const r19 = await probe.read('return SEL();');
+    const r19 = await probe.run(async () => SEL());
     check('★ 替换之后没有残选区（反向：不许留一条看不见的选区）', r19.empty === true,
               JSON.stringify(r19));
 
     // (b) 撤销一次：文字与选区的两端一起回来
-    await probe.read(key('z', ', ctrlKey: true'));
-    const u19 = await probe.read(
-      'return { t: await H.paragraph(0), s: SEL() };');
+    await probe.key('z', { ctrlKey: true });
+    const u19 = await probe.run(async () => ({ t: await H.paragraph(0), s: SEL() }));
     check('★ 撤销把文字还回来了', u19.t === DOC19, u19.t);
     check('★ 撤销回到编辑前两端（不是只剩一个光标）',
               u19.s.empty === false && u19.s.anchor === s19.anchor && u19.s.focus === s19.focus,
@@ -189,85 +187,79 @@ test.describe('编辑面：选区与样式', () => {
               `rects=${u19.s.rects.length}`);
 
     // (c) 重做：替换那一下整套回来
-    await probe.read(key('y', ', ctrlKey: true'));
-    const re19 = await probe.read(
-      'return { t: await H.paragraph(0), s: SEL() };');
+    await probe.key('y', { ctrlKey: true });
+    const re19 = await probe.run(async () => ({ t: await H.paragraph(0), s: SEL() }));
     check('★ 重做回到替换之后', re19.t === '零一测四五六七八九十', re19.t);
     check('重做之后没有选区', re19.s.empty === true, JSON.stringify(re19.s));
 
     // (d) 退格在选区非空时只删选区，不再往前多删一个字
     await load19();
     await selectTwo19();
-    await probe.read(key('Backspace'));
-    const b19 = await probe.read('return await H.paragraph(0);');
+    await probe.key('Backspace');
+    const b19 = await probe.run(async () => await H.paragraph(0));
     check('★ 退格只删掉选中的两个字（不多吃一个字）', b19 === '零一四五六七八九十', b19);
 
     // (e) 反向一半：没有选区时退格照旧删一个字。
     //     没有这一条，"退格什么都不做"也能让上面那条绿。
     await load19();
-    await probe.read('await H.setCaret(4); return true;');
-    await probe.read(key('Backspace'));
-    const b19b = await probe.read('return await H.paragraph(0);');
+    await probe.run(async () => {
+      await H.setCaret(4); return true;
+    });
+    await probe.key('Backspace');
+    const b19b = await probe.run(async () => await H.paragraph(0));
     check('★ 空选区时退格照旧删一个字', b19b === '零一三四五六七八九十', b19b);
 
     // (f) 前删同理
     await load19();
     await selectTwo19();
-    await probe.read(key('Delete'));
-    const d19 = await probe.read('return await H.paragraph(0);');
+    await probe.key('Delete');
+    const d19 = await probe.run(async () => await H.paragraph(0));
     check('★ 前删也只删选区', d19 === '零一四五六七八九十', d19);
 
     // (g) 跨段：选区跨过段落标记，退格把两段并起来
     await load19();
-    await probe.read('await H.setCaret(9); return true;');
-    for (let i = 0; i < 5; ++i) await probe.read(key('ArrowRight', ', shiftKey: true'));
-    const x19 = await probe.read('return SEL();');
+    await probe.run(async () => {
+      await H.setCaret(9); return true;
+    });
+    for (let i = 0; i < 5; ++i) await probe.key('ArrowRight', { shiftKey: true });
+    const x19 = await probe.run(async () => SEL());
     check('★ 选区跨过了段落标记（焦点进了下一段）', x19.empty === false, JSON.stringify(x19));
-    await probe.read(key('Backspace'));
-    const xa = await probe.read(
-      'return { t: await H.text(),' +
-      '         n: D.editStats().totalParagraphs };');
+    await probe.key('Backspace');
+    const xa = await probe.run(async () => ({ t: await H.text(),         n: D.editStats().totalParagraphs }));
     check('★ 跨段退格把两段并成一段、内容接得上',
               xa.t === '零一二三四五六七一二三四五六七八九十\n零一二三四五六七八九十', xa.t);
     check('★ 段数少了一段（3 → 2）', Number(xa.n) === 2, `${xa.n}`);
 
     // (h) Ctrl+A 再退格：整篇删空，只剩一个空段
     await load19();
-    await probe.read(key('a', ', ctrlKey: true'));
-    await probe.read(key('Backspace'));
-    const e19 = await probe.read(
-      'return { t: await H.text(),' +
-      '         n: D.editStats().totalParagraphs,' +
-      '         s: SEL() };');
+    await probe.key('a', { ctrlKey: true });
+    await probe.key('Backspace');
+    const e19 = await probe.run(async () => ({ t: await H.text(),         n: D.editStats().totalParagraphs,         s: SEL() }));
     check('★ Ctrl+A 再退格把整篇删空（只剩一个空段）',
               e19.t === '' && Number(e19.n) === 1, `${JSON.stringify(e19.t)} / ${e19.n} 段`);
     check('删空之后没有残选区', e19.s.empty === true, JSON.stringify(e19.s));
 
     // (i) 全选再打字 = 整篇只剩那个字
     await load19();
-    await probe.read(key('a', ', ctrlKey: true'));
-    await probe.read(key('测'));
-    const f19 = await probe.read(
-      'return { t: await H.text(),' +
-      '         n: D.editStats().totalParagraphs };');
+    await probe.key('a', { ctrlKey: true });
+    await probe.key('测');
+    const f19 = await probe.run(async () => ({ t: await H.text(),         n: D.editStats().totalParagraphs }));
     check('★ 全选再打字 = 整篇只剩那个字', f19.t === '测' && Number(f19.n) === 1,
               `${JSON.stringify(f19.t)} / ${f19.n} 段`);
 
     // (j) 回车（带选区）：先删掉选区，再在落点分段
     await load19();
     await selectTwo19();
-    await probe.read(key('Enter'));
-    const g19 = await probe.read(
-      'return { p0: await H.paragraph(0),' +
-      '         p1: await H.paragraph(1),' +
-      '         n: D.editStats().totalParagraphs };');
+    await probe.key('Enter');
+    const g19 = await probe.run(async () => ({ p0: await H.paragraph(0),         p1: await H.paragraph(1),         n: D.editStats().totalParagraphs }));
     check('★ 回车（带选区）：先删选区再分段（3 → 4 段）', Number(g19.n) === 4, `${g19.n}`);
     check('前半段是选区之前的内容', g19.p0 === '零一', g19.p0);
     check('后半段是选区之后的内容', g19.p1 === '四五六七八九十', g19.p1);
 
     // 收尾：把文档换回去，别把这一节的痕迹留给后面的节
-    await probe.read(
-      'await LOAD.text(' + JSON.stringify(S6) + ', 1); return true;');
+    await probe.run(async (t) => {
+      await LOAD.text(t, 1); return true;
+    }, S6);
   }
 
   log.section('[20] 拖选：按下、移动、抬起（真鼠标事件）');
@@ -281,19 +273,21 @@ test.describe('编辑面：选区与样式', () => {
     // 本节自己钉住缩放：坐标换算读的是实时的实际缩放（自洽），但 (i) 那一节还依赖
     //   "文档有多高"（自动滚动要跑得够久），那是缩放决定的。不钉住的话，前一节把
     //   缩放留在别的值上，这一节就在另一种高度下跑，红项看起来像拖选坏了。
-    await probe.read(`return await LOAD.short();`);
-    await probe.read('return await D.stopBlink();');
+    await probe.run(async () => await LOAD.short());
+    await probe.run(async () => await D.stopBlink());
 
     const DOC20 = '零一二三四五六七八九十';
-    const load20 = () => probe.read(
-      'await LOAD.text(' + JSON.stringify(DOC20) + ', 3); return true;');
+    const load20 = () => probe.run(async (t) => {
+      await LOAD.text(t, 3); return true;
+    }, DOC20);
 
     // 光标几何 -> 客户端坐标。geo 每次现取：换文档、换窗口都会动。
-    const geo20 = async () => probe.read(`
+    const geo20 = async () => probe.run(async () => {
       const cv = FRAME(), r = cv.getBoundingClientRect();
       const s = EL('.heditor-stage').getBoundingClientRect();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
-               stageTop: s.top, stageBottom: s.bottom, stageRight: s.right, stageMidX: (s.left + s.right) / 2 };`);
+               stageTop: s.top, stageBottom: s.bottom, stageRight: s.right, stageMidX: (s.left + s.right) / 2 };
+    });
 
     // caret.x / caret.y / caret.h 是帧像素（引擎那一侧乘过 zoom，见 [14] 的
     //   innerCaretPt），所以这里只差"帧像素转 CSS 像素"这一道换算，不能再乘 zoom；
@@ -320,21 +314,25 @@ test.describe('编辑面：选区与样式', () => {
         await sleep(20);
       }
       await mouse('mouseReleased', to);
-      await probe.read('return await D.dragSettled();');
+      await probe.run(async () => await D.dragSettled());
       await sleep(30);
     };
-    const sel20 = () => probe.read('return SEL();');
-    const caret20 = () => probe.read('return CARET();');
+    const sel20 = () => probe.run(async () => SEL());
+    const caret20 = () => probe.run(async () => CARET());
 
     // (a) 量两个端点：文档末尾一个点、文档开头一个点。端点用键盘把光标摆过去再量，
     //     量完把选区收回来（setCaret 会清掉 anchor），免得量测本身影响了待测的手势。
     await load20();
     const g20 = await geo20();
-    await probe.read('await H.setCaret(1); return true;');
-    await probe.read(key('End', ', ctrlKey: true, shiftKey: true'));
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    await probe.key('End', { ctrlKey: true, shiftKey: true });
     const ref20 = await sel20();                       // 键盘扩到文档末尾的答案
     const caretEnd = await caret20();
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const caretStart = await caret20();
     check('★ 参考值：Ctrl+Shift+End 扩到文档末尾（真 keydown）',
               ref20.empty === false && Number(ref20.focus) > Number(ref20.anchor),
@@ -366,7 +364,9 @@ test.describe('编辑面：选区与样式', () => {
               `光标 ${c20b.flow} vs 键盘扩到末尾 ${ref20.focus}`);
 
     // (d) 反向拖：从末尾按下、拖回开头 —— 两端不交换（选区带方向）
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const g20d = await geo20();
     await dragGesture(toClient(g20d, caretEnd, 2, caretEnd.h / 2),
                       toClient(g20d, caretStart, 1, caretStart.h / 2));
@@ -383,7 +383,7 @@ test.describe('编辑面：选区与样式', () => {
     await sleep(20);
     await mouse('mouseMoved', back);
     await mouse('mouseReleased', back);
-    await probe.read('return await D.dragSettled();');
+    await probe.run(async () => await D.dragSettled());
     const s20d = await sel20();
     check('★ 拖出去再拖回来收成空选区', s20d.empty === true, JSON.stringify(s20d));
 
@@ -395,19 +395,23 @@ test.describe('编辑面：选区与样式', () => {
 
     // (g) 拖选之后打字 = 选区被吃掉（与第 5 刀接上：拖出来的与键盘扩出来的是同一件东西）
     await load20();
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const g20g = await geo20();
     const cs20 = await caret20();
-    await probe.read('await H.setCaret(1); return true;');
-    await probe.read(key('End', ', ctrlKey: true, shiftKey: true'));
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    await probe.key('End', { ctrlKey: true, shiftKey: true });
     const ce20 = await caret20();
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     await dragGesture(toClient(g20g, cs20, 1, cs20.h / 2),
                       toClient(g20g, ce20, 2, ce20.h / 2));
-    await probe.read(key('测'));
-    const g20h = await probe.read(
-      'return { t: await H.text(),' +
-      '         n: D.editStats().totalParagraphs };');
+    await probe.key('测');
+    const g20h = await probe.run(async () => ({ t: await H.text(),         n: D.editStats().totalParagraphs }));
     check('★ 拖选之后打字：整篇被替换成一个字', g20h.t === '测' && Number(g20h.n) === 1,
               `${JSON.stringify(g20h.t)} / ${g20h.n} 段`);
 
@@ -421,11 +425,17 @@ test.describe('编辑面：选区与样式', () => {
               JSON.stringify(s20f));
 
     // (i) 拖出可视区：指针停在容器下缘之外，容器自己滚起来、选区继续长
-    await probe.read('await LOAD.bulk(200, 20); return true;');
+    await probe.run(async () => {
+      await LOAD.bulk(200, 20); return true;
+    });
     // 显式回到文档顶部：这一节要的是"往下还有得滚"，视口停在哪一层不该由前面的节决定。
-    await probe.read('EL(".heditor-stage").scrollTop = 0; return true;');
+    await probe.run(async () => {
+      EL(".heditor-stage").scrollTop = 0; return true;
+    });
     await sleep(250);
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const g20j = await geo20();
     const cj = await caret20();
     const fromJ = toClient(g20j, cj, 1, cj.h / 2);
@@ -436,9 +446,10 @@ test.describe('编辑面：选区与样式', () => {
     //
     // 第一条必须钉"接近 0"，不能只写"离底部还远"：top 接近上限时"离底部还远"照样
     //   成立，整节就会在已经滚到底的状态下跑，两次读数自然一模一样。
-    const room = await probe.read(`
+    const room = await probe.run(async () => {
       const s = EL('.heditor-stage');
-      return { top: s.scrollTop, max: s.scrollHeight - s.clientHeight };`);
+      return { top: s.scrollTop, max: s.scrollHeight - s.clientHeight };
+    });
     check('前置：视口钉在文档顶部、下面还有可滚余量，按下点在容器内',
               Number(room.top) <= 50 && Number(room.max) > 1000 &&
               fromJ.y > g20j.stageTop && fromJ.y < g20j.stageBottom,
@@ -449,13 +460,14 @@ test.describe('编辑面：选区与样式', () => {
     //   dragSettled 等的是自动滚动停下来（滚到两端、或指针回到框内），而自动滚动
     //   一直把 raf 挂满，所以 await 它等于等到滚到底；那时量到的 j0 已经是终值，
     //   j1 自然一模一样，"还在继续滚"就量不出来了。
-    const readStage = () => probe.read(`
+    const readStage = () => probe.run(async () => {
       const s = EL('.heditor-stage');
       return { top: s.scrollTop, max: s.scrollHeight - s.clientHeight,
                scrollH: s.scrollHeight, clientH: s.clientHeight,
                zoom: ZOOM(),
                sel: SEL(),
-               drag: D.dragState() };`);
+               drag: D.dragState() };
+    });
 
     await mouse('mousePressed', fromJ);
     await mouse('mouseMoved', outJ);
@@ -464,11 +476,11 @@ test.describe('编辑面：选区与样式', () => {
     await sleep(900);                                   // 继续滚、继续长
     const j1 = await readStage();
     await mouse('mouseReleased', outJ);
-    await probe.read('return await D.dragSettled();');
+    await probe.run(async () => await D.dragSettled());
 
     // 诊断面本身也要有内容：拖动中它必须说"在拖、已经移动过、发过若干次焦点端搬运"。
     check('★ 拖动中的诊断读数：在拖、移动过、搬过焦点端',
-              j0.drag && j0.drag.active === true && j0.drag.moved === true &&
+              !!j0.drag && j0.drag.active === true && j0.drag.moved === true &&
               Number(j0.drag.extends) > 0,
               JSON.stringify(j0.drag));
     check('★ 拖出可视区：容器自己滚起来了（指针没动）',
@@ -483,8 +495,8 @@ test.describe('编辑面：选区与样式', () => {
     check('★ 这一节没滚到底（滚到底是靠自动滚动、不是被别的东西拽过去）',
               Number(j1.top) < Number(j1.max),
               `${j1.top} / ${j1.max}`);
-    const d20 = await probe.read('return D.dragState();');
-    check('★ 抬手之后拖选收尾（诊断面回到不在拖）', d20 && d20.active === false,
+    const d20 = await probe.run(async () => D.dragState());
+    check('★ 抬手之后拖选收尾（诊断面回到不在拖）', !!d20 && d20.active === false,
               JSON.stringify(d20));
 
     // (j) 抬起事件丢了也要收尾，否则拖选状态一直留着。
@@ -496,22 +508,31 @@ test.describe('编辑面：选区与样式', () => {
     //   Chrome 用它自己的按钮状态覆盖那个字段（实测读到的还是 1，于是那条移动把选区
     //   又扩了一格）。被测的只是"onMove 读到按钮已抬起就收尾"这一条，
     //   坐标换算与命中都不在它里面，所以合成事件在这里是恰当的刺激而不是绕过接线。
-    await probe.read('await LOAD.bulk(200, 20); return true;');
-    await probe.read('EL(".heditor-stage").scrollTop = 0; return true;');
+    await probe.run(async () => {
+      await LOAD.bulk(200, 20); return true;
+    });
+    await probe.run(async () => {
+      EL(".heditor-stage").scrollTop = 0; return true;
+    });
     await sleep(250);
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const g20k = await geo20();
     const ck20 = await caret20();
     const pk20 = toClient(g20k, ck20, 1, ck20.h / 2);
     const outK = { x: g20k.stageMidX, y: g20k.stageBottom + 30 };
     // 页内派一条移动事件（按钮位可指定）—— 见上面为什么必须合成。
-    const synthMove = (x: any, y: any, buttons: any) => probe.read(
-      'window.dispatchEvent(new MouseEvent("mousemove", { clientX: ' + Math.round(x) +
-      ', clientY: ' + Math.round(y) + ', buttons: ' + buttons +
-      ', bubbles: true, cancelable: true })); return true;');
-    const readK = () => probe.read(
-      'const s = EL(".heditor-stage");' +
-      'return { drag: D.dragState(), top: s.scrollTop };');
+    const synthMove = (x: number, y: number, buttons: number) => probe.run((a) => {
+      window.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: Math.round(a.x), clientY: Math.round(a.y), buttons: a.b,
+        bubbles: true, cancelable: true,
+      }));
+      return true;
+    }, { x, y, b: buttons });
+    const readK = () => probe.run(async () => {
+      const s = EL(".heditor-stage");return { drag: D.dragState(), top: s.scrollTop };
+    });
     await mouse('mousePressed', pk20);
     await mouse('mouseMoved', outK);                      // 拖到容器外：自动滚动起来
     await sleep(300);
@@ -522,10 +543,10 @@ test.describe('编辑面：选区与样式', () => {
     await sleep(300);
     const k2 = await readK();
     check('★ 前置：拖到容器外确实在自动滚动（否则这一节测了个空）',
-              k0.drag && k0.drag.active === true && k0.drag.autoScroll === true,
+              !!k0.drag && k0.drag.active === true && k0.drag.autoScroll === true,
               JSON.stringify(k0.drag));
     check('★ 抬起事件丢失时，下一次移动（按钮已抬起）也收尾',
-              k1.drag && k1.drag.active === false,
+              !!k1.drag && k1.drag.active === false,
               `收尾前 ${JSON.stringify(k0.drag)} → 之后 ${JSON.stringify(k1.drag)}`);
     check('★ 收尾之后自动滚动也停了（松手后画面不再自己滚）',
               k2.top === k1.top, `${k1.top} → ${k2.top}`);
@@ -533,70 +554,68 @@ test.describe('编辑面：选区与样式', () => {
 
     // (k) pointercancel 也要收尾：触摸被识别成滚动、或笔被系统抢走时只剩这一个信号。
     await load20();
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
     const g20m = await geo20();
     const cm20 = await caret20();
     await mouse('mousePressed', toClient(g20m, cm20, 1, cm20.h / 2));
     await mouse('mouseMoved', { x: g20m.stageMidX, y: g20m.stageTop + 120 });
     await sleep(60);
-    const m0 = await probe.read('return D.dragState();');
-    await probe.read('window.dispatchEvent(new PointerEvent("pointercancel",' +
-                 ' { bubbles: true, cancelable: true })); return true;');
+    const m0 = await probe.run(async () => D.dragState());
+    await probe.run(async () => {
+      window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, cancelable: true })); return true;
+    });
     await sleep(60);
-    const m1 = await probe.read('return D.dragState();');
+    const m1 = await probe.run(async () => D.dragState());
     check('★ pointercancel 也收尾（触摸/笔被系统接管）',
-              m0 && m0.active === true && m1 && m1.active === false,
+              !!m0 && m0.active === true && !!m1 && m1.active === false,
               `${JSON.stringify(m0)} → ${JSON.stringify(m1)}`);
     await mouse('mouseReleased', { x: g20m.stageMidX, y: g20m.stageTop + 120 });
 
     // 收尾：把文档换回去，别把这一节的痕迹留给后面的节
-    await probe.read(
-      'await LOAD.text(' + JSON.stringify(S6) + ', 1); return true;');
+    await probe.run(async (t) => {
+      await LOAD.text(t, 1); return true;
+    }, S6);
   }
 
   log.section('[21] 光标与选区的样式：可配置的参数');
   {
-    await probe.read(
-      'await LOAD.text(' + JSON.stringify(S6) + ', 1); return true;');
+    await probe.run(async (t) => {
+      await LOAD.text(t, 1); return true;
+    }, S6);
     // 顺序有讲究：stopBlink 只把相位写成"可见"，不重绘（它要留着上一次全量的账）；
     //   所以要在它之后再落一次光标 —— 那一拍 present 才会把光标画进帧里。反过来读到
     //   的是"相位正好关着"的那一帧，光标像素是白的，与机器负载无关。
-    await probe.read('return await D.stopBlink();');
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => await D.stopBlink());
+    await probe.run(async () => {
+      await H.setCaret(1); return true;
+    });
 
     // 采样点取光标矩形中心偏下 3 px：一定在光标内，又躲开上缘的取整边界。
     //   读的是页画布（PIX 逐页取再按窗口拼），不是引擎导出的帧 —— 后者是被测对象的自述。
-    const FRAME_PIX = `
-      const F = await PIX();
-      const f = F.data;
-      const w = F.w, h = F.h;
-      const cr = CARET();
-      const x = cr.x + Math.max(0, Math.floor(cr.w / 2));
-      const y = cr.y + Math.min(3, Math.max(0, cr.h - 1));
-      if (!(x >= 0 && y >= 0 && x < w && y < h)) return null;
-      const i = (y * w + x) * 4;
-      return [f[i], f[i + 1], f[i + 2], f[i + 3]];`;
-    const frameArea = await probe.read(`const g = await H.geometry(); const p = D.pagePx();
-      return p.w * Math.max(1, g.window.count) * (p.h + p.gap);`);
+    const frameArea = await probe.run(async () => {
+      const g = await H.geometry(); const p = D.pagePx();
+            return p.w * Math.max(1, g.window.count) * (p.h + p.gap);
+    });
 
-    const defCaret = await probe.read('return H.config().caretStyle;');
-    const defSel = await probe.read('return H.config().selectionStyle;');
-    const p0 = await probe.read(FRAME_PIX);
+    const defCaret = await probe.run(async () => H.config().caretStyle);
+    const defSel = await probe.run(async () => H.config().selectionStyle);
+    const p0 = await probe.run(() => caretPixel());
     check('默认光标色就是配置里那一份（0,0,0）',
               !!p0 && p0[0] === 0 && p0[1] === 0 && p0[2] === 0,
               `采样 ${JSON.stringify(p0)}，配置 ${JSON.stringify(defCaret.color)}`);
 
     // 光标宽度与 Word 同一档：0.5 磅。排版一磅在这个倍率下是一个设备像素，
     //   一磅以上会在高分屏上糊成两像素宽的一条。下限 0.4 之上才留得住这个取值。
-    const caretW = await probe.read('return { w: CARET().w, z: D.stats().density };');
+    const caretW = await probe.run(async () => ({ w: CARET().w, z: D.stats().density }));
     check('默认光标线宽 0.5 磅，画出来一个设备像素',
               defCaret.widthPt === 0.5 && caretW.w === 1,
               `配置 ${defCaret.widthPt} 磅，画出来 ${caretW.w} px（密度 ${caretW.z}）`);
 
-    const st1 = await probe.read(
-      'return await CARET_STYLE({ color: [220, 20, 60, 255] });');
-    const p1 = await probe.read(FRAME_PIX);
-    const back1 = await probe.read('return H.config().caretStyle;');
+    const st1 = await probe.run(async () => await CARET_STYLE({ color: [220, 20, 60, 255] }));
+    const p1 = await probe.run(() => caretPixel());
+    const back1 = await probe.run(async () => H.config().caretStyle);
     check('改光标色：帧上那个像素变成新颜色（不只是改了参数）',
               !!p1 && p1[0] === 220 && p1[1] === 20 && p1[2] === 60 &&
               !!p0 && (p0[0] !== p1[0] || p0[1] !== p1[1] || p0[2] !== p1[2]),
@@ -611,21 +630,22 @@ test.describe('编辑面：选区与样式', () => {
     //   先切到另一个场景再切回来：run(同 id) 那一步在"这个场景已经装着"时是空操作，
     //   读回来的会变成上一拍（改样式那一拍）的 186 px —— 那样参考臂就恒等于被测对象，
     //   判据恒红。换文档是保证这一拍真的是整篇重排重绘的唯一稳当办法。
-    const fullPix = await probe.read(`
+    const fullPix = await probe.run(async () => {
       await CARET_STYLE({ color: [31, 111, 235, 255] });
       await LOAD.long();
       const s = await LOAD.short();
-      return s.repaintedPixels;`);
+      return s.repaintedPixels;
+    });
     // 分母是窗口内几页的像素，不是整个帧：帧按页号分槽之后帧高 = 槽数 x 步距，
     //   槽数可以多于窗口页数（多出来的是空槽，永远不写），拿 frameArea 当分母会让这条
     //   判据随槽数一起松掉（空槽越多越松，最后恒真）。
-    const winArea = await probe.read(`
+    const winArea = await probe.run(async () => {
       const st = D.editStats() || {};
-      return (st.windowPages || 1) * D.pagePx().w * D.pagePx().h;`);
+      return (st.windowPages || 1) * D.pagePx().w * D.pagePx().h;
+    });
     check('参考臂：整篇重排重绘确实写了大半个窗口（否则下面那条判据是恒真的）',
               fullPix > winArea * 0.5, `写 ${fullPix} / 窗口 ${winArea} px（帧 ${frameArea}）`);
-    const st2 = await probe.read(
-      'return await CARET_STYLE({ color: [0, 128, 0, 255] });');
+    const st2 = await probe.run(async () => await CARET_STYLE({ color: [0, 128, 0, 255] }));
     check('★ 改样式那一拍的写入量比整篇重绘少一个量级以上（没有整窗重光栅）',
               st2.repaintedPixels * 10 < fullPix,
               `改样式写 ${st2.repaintedPixels} px，整篇重绘写 ${fullPix} px，` +
@@ -636,20 +656,20 @@ test.describe('编辑面：选区与样式', () => {
               `layoutRan ${st1.layoutRan} / ${st2.layoutRan}`);
 
     // 宽度下限：引擎把它夹到 0.4 —— 读回来必须是夹过的那一份，不是递进去的那一份。
-    await probe.read('return await CARET_STYLE({ widthPt: 0.1 });');
-    const wClamp = await probe.read('return H.config().caretStyle;');
+    await probe.run(async () => await CARET_STYLE({ widthPt: 0.1 }));
+    const wClamp = await probe.run(async () => H.config().caretStyle);
     check('光标宽度下限被夹到 0.4 磅（递 0.1 进去）', wClamp.widthPt === 0.4,
               `读回 ${wClamp.widthPt}`);
-    await probe.read('return await CARET_STYLE({ widthPt: 3 });');
-    const wSet = await probe.read('return H.config().caretStyle;');
+    await probe.run(async () => await CARET_STYLE({ widthPt: 3 }));
+    const wSet = await probe.run(async () => H.config().caretStyle);
     check(' 宽度在范围内的取值原样保留（不是恒被夹到下限）', wSet.widthPt === 3,
               `读回 ${wSet.widthPt}`);
 
     // 宽度参数确实改变了画出来的东西：数整帧上等于光标色的像素，那个面积就是光标的
     //   可见大小。只读回 widthPt 只能证明引擎存下了这个数，证明不了它被画出来 ——
     //   而"存下来但没画"正是这类参数最常见的失败方式。
-    const caretArea = async (w: any) => probe.read(`
-      await CARET_STYLE({ color: [0, 128, 0, 255], widthPt: ${w} });
+    const caretArea = async (w: any) => probe.run(async (a0) => {
+      await CARET_STYLE({ color: [0, 128, 0, 255], widthPt: a0 });
       // 改档之后先让流水线空一次：上屏是 Worker 贴完才在主线程可见的，连着跑两次读数
       //   时头一次可能还停在上一档的位图上（负载高时尤其），量出来的是旧宽度。
       await H.flush();
@@ -659,7 +679,8 @@ test.describe('编辑面：选区与样式', () => {
       for (let i = 0; i + 3 < f.length; i += 4) {
         if (f[i] === 0 && f[i + 1] === 128 && f[i + 2] === 0) ++n;
       }
-      return n;`);
+      return n;
+    }, w);
     const areaThin = await caretArea(0.4);
     const areaThick = await caretArea(6);
     check('光标宽度参数改变了画出来的粗细（整帧上光标色的像素面积）',
@@ -667,8 +688,8 @@ test.describe('编辑面：选区与样式', () => {
               `0.4 磅 ${areaThin} px，6 磅 ${areaThick} px`);
 
     // 通道越界：递进去 300 / -5，必须夹到 255 / 0 而不是回绕。
-    await probe.read('return await SEL_STYLE({ color: [300, -5, 0, 0] });');
-    const cClamp = await probe.read('return H.config().selectionStyle;');
+    await probe.run(async () => await SEL_STYLE({ color: [300, -5, 0, 0] }));
+    const cClamp = await probe.run(async () => H.config().selectionStyle);
     check('色通道越界被夹到 0~255（不回绕）',
               JSON.stringify(cClamp.color) === JSON.stringify([255, 0, 0, 0]),
               JSON.stringify(cClamp.color));
@@ -678,7 +699,7 @@ test.describe('编辑面：选区与样式', () => {
     //
     // 单位：selection.rects 的 x/y/w/h 是页面磅（另带 page），而帧是帧像素 ——
     //   两套单位混用只在 zoom=1 时是恒等，取中心点会取到行外去（读回一片白）。见名词对照。
-    const selPix = await probe.read(`
+    const selPix = await probe.run(async () => {
       await SEL_STYLE({ color: [255, 0, 0, 255] });
       await H.selectAll();
       const F = await PIX();
@@ -692,31 +713,32 @@ test.describe('编辑面：选区与样式', () => {
       const y = Math.floor((r.page - first) * step + (r.y + r.h / 2) * z);
       const i = (y * w + x) * 4;
       return { px: [f[i], f[i + 1], f[i + 2], f[i + 3]], n: SEL().rects.length,
-               at: [x, y], inFrame: x >= 0 && y >= 0 && x < w && y < h, z, step, first };`);
+               at: [x, y], inFrame: x >= 0 && y >= 0 && x < w && y < h, z, step, first };
+    });
     check('改选区色：选区矩形内那个像素就是新颜色',
               selPix.inFrame && selPix.n > 0 &&
               JSON.stringify(selPix.px) === JSON.stringify([255, 0, 0, 255]),
               `${selPix.n} 条矩形，取 ${JSON.stringify(selPix.at)}（zoom ${selPix.z}）` +
               ` 得到 ${JSON.stringify(selPix.px)}`);
-    const selBack = await probe.read(`
-      await SEL_STYLE({ color: ${JSON.stringify(defSel.color)} });
+    const selBack = await probe.run(async (a) => {
+      await SEL_STYLE({ color: a.color });
       const F = await PIX();
       const f = F.data;
-      const i = (${selPix.at[1]} * F.w + ${selPix.at[0]}) * 4;
-      return [f[i], f[i + 1], f[i + 2], f[i + 3]];`);
+      const i = (a.y * F.w + a.x) * 4;
+      return [f[i], f[i + 1], f[i + 2], f[i + 3]];
+    }, { color: defSel.color, x: selPix.at[0], y: selPix.at[1] });
     check(' 换回默认的半透明色之后同一点不再是纯红（说明上一条读的是真像素）',
               !(selBack[0] === 255 && selBack[1] === 0 && selBack[2] === 0),
               `读回 ${JSON.stringify(selBack)}`);
 
     // 收尾：把两处样式恢复成引擎的默认值，别把这一节的痕迹留给后面的节和截图。
-    await probe.read(
-      'await CARET_STYLE({ color: ' + JSON.stringify(defCaret.color) +
-      ', widthPt: ' + defCaret.widthPt + ' });' +
-      'await SEL_STYLE({ color: ' + JSON.stringify(defSel.color) +
-      ' });' +
-      'await H.clearSelection(); return true;');
-    const restored = await probe.read(
-      'return { c: H.config().caretStyle, s: H.config().selectionStyle };');
+    await probe.run(async (a) => {
+      await CARET_STYLE({ color: a.caret, widthPt: a.widthPt });
+      await SEL_STYLE({ color: a.sel });
+      await H.clearSelection();
+      return true;
+    }, { caret: defCaret.color, widthPt: defCaret.widthPt, sel: defSel.color });
+    const restored = await probe.run(async () => ({ c: H.config().caretStyle, s: H.config().selectionStyle }));
     check('收尾：两处样式已恢复成默认',
               JSON.stringify(restored.c.color) === JSON.stringify(defCaret.color) &&
               JSON.stringify(restored.s.color) === JSON.stringify(defSel.color),
@@ -732,27 +754,30 @@ test.describe('编辑面：选区与样式', () => {
     // 三个读数各钉一件事，任一条都能独立翻红：反白高度等于行距、相邻两行的矩形首尾相接
     //   （行距没有落成缝）、光标高度与反白同高（两者出自同一个来源）。
     const long = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥'.repeat(6);
-    await probe.read('await LOAD.text(' + JSON.stringify(long) + ', 1); return true;');
-    await probe.read('return await D.stopBlink();');
+    await probe.run(async (t) => { await LOAD.text(t, 1); return true; }, long);
+    await probe.run(async () => await D.stopBlink());
 
-    const readBands = (setFactor: string) => probe.read(`
-      ${setFactor}
+    // f 为 null 时不动行距：前置那一拍量的是单倍行距的基线。
+    const readBands = (f: number | null) => probe.run(async (opt) => {
+      if (opt.f !== null) {
+        await H.selectAll();
+        await H.paragraphFormat({ lineSpacing: { rule: 'auto', factor: opt.f } });
+        await H.flush();
+      }
       await H.setCaret(1);
       await H.flush();
       const c = CARET();
       await H.selectAll();
       await H.flush();
       return { z: ZOOM(), caret: { h: c.h, w: c.w },
-               rects: SEL().rects.map((r) => ({ page: r.page, x: r.x, y: r.y, w: r.w, h: r.h })) };`);
-    const factor = (f: number) => `await H.selectAll();
-      await H.paragraphFormat({ lineSpacing: { rule: 'auto', factor: ${f} } });
-      await H.flush();`;
+               rects: SEL().rects.map((r) => ({ page: r.page, x: r.x, y: r.y, w: r.w, h: r.h })) };
+    }, { f });
     // 段与段之间的缝：上一行矩形底边到下一行矩形顶边的距离，逐对都该是 0。
     const seams = (b: any): number[] =>
       b.rects.slice(1).map((r: any, i: number) => r.y - (b.rects[i].y + b.rects[i].h));
     const worst = (xs: number[]) => xs.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 
-    const one = await readBands('');
+    const one = await readBands(null);
     check('前提：这一段折成三行以上',
               one.rects.length >= 3, `实际 ${one.rects.length} 条反白`);
     const pitch1 = one.rects.length > 1 ? one.rects[1].y - one.rects[0].y : 0;
@@ -760,23 +785,21 @@ test.describe('编辑面：选区与样式', () => {
               Math.abs(pitch1 - one.rects[0].h) < 0.05,
               `行距 ${pitch1}，反白高 ${one.rects[0].h}`);
 
-    const tall = await readBands(factor(1.5));
+    const tall = await readBands(1.5);
     check('★ 1.5 倍：相邻两行反白首尾相接，行距没有落成缝',
               tall.rects.length >= 3 && worst(seams(tall)) < 0.05,
               JSON.stringify(seams(tall)));
     check('★ 1.5 倍：反白高度等于行距（取的是行槽，不是字面盒）',
               Math.abs(tall.rects[0].h - pitch1 * 1.5) < 0.05,
               `反白高 ${tall.rects[0].h}，行距应为 ${pitch1 * 1.5}`);
-    check('★ 光标高度与反白同高（两者都取行槽）',
-              Math.abs(tall.caret.h - tall.rects[0].h * tall.z) <= 1.5,
-              `光标 ${tall.caret.h} px，反白 ${tall.rects[0].h} 磅 x 密度 ${tall.z}`);
+    near('★ 光标高度与反白同高（两者都取行槽）', tall.caret.h, tall.rects[0].h * tall.z, 1.5);
     check('★ 光标跟着行距一起变高（1.5 倍）',
               Math.abs(tall.caret.h / one.caret.h - 1.5) < 0.1,
               `单倍 ${one.caret.h} px，1.5 倍 ${tall.caret.h} px`);
 
     // 压缩方向也要跟行距走：倍数小于 1 时反白比单倍矮。只钉"变大"的话，
     //   把高度写成 max(行距, 字面盒) 也能全绿。
-    const tight = await readBands(factor(0.8));
+    const tight = await readBands(0.8);
     check('★ 0.8 倍：反白压到单倍的八成（方向没搞反）',
               Math.abs(tight.rects[0].h - one.rects[0].h * 0.8) < 0.05,
               `单倍 ${one.rects[0].h}，0.8 倍 ${tight.rects[0].h}`);
@@ -787,49 +810,27 @@ test.describe('编辑面：选区与样式', () => {
     // 像素级证据：从第一行的顶扫到第二行的底，逐行都该有反白的颜色。按字面盒画时，
     //   中间那 8.7 磅的行距是一条纯白的横带，逐行计数当场掉到 0。
     //   反白是浅蓝（半透明填充混在纸上）：蓝明显高过红，而纸面与字形三通道相等，不会误计。
-    const SCAN = `
+    await probe.run(async () => {
       await H.selectAll();
+      await H.paragraphFormat({ lineSpacing: { rule: 'auto', factor: 1.5 } });
       await H.flush();
-      const z = ZOOM();
-      const r = SEL().rects;
-      const a = r[0], b = r[1];
-      const step = D.pagePx().h + D.pagePx().gap;
-      const first = D.editStats().windowFirstPage;
-      const F = await PIX();
-      const f = F.data;
-      const w = F.w;
-      // 两条反白的公共 x 区间：短的那一行不会让另一行的涂色越界。
-      const x0 = Math.max(0, Math.floor(Math.max(a.x, b.x) * z));
-      const x1 = Math.min(w, Math.ceil(Math.min(a.x + a.w, b.x + b.w) * z));
-      const y0 = Math.floor(a.y * z);
-      const y1 = Math.ceil((b.y + b.h) * z);
-      const top = Math.floor((a.page - first) * step);
-      let inkRows = 0, least = 1e9;
-      for (let y = y0; y < y1; ++y) {
-        let n = 0;
-        for (let x = x0; x < x1; ++x) {
-          const i = ((top + y) * w + x) * 4;
-          if (f[i + 2] > f[i] + 20) ++n;
-        }
-        if (n > 0) ++inkRows;
-        if (n < least) least = n;
-      }
-      return { inkRows, rows: y1 - y0, least, x0, x1, y0, y1, z, n: r.length };`;
-    await probe.read(factor(1.5) + 'return true;');
-    const seam = await probe.read(SCAN);
+      return true;
+    });
+    const seam = await probe.run(() => selSeamScan());
     check('★ 1.5 倍行距下两条反白之间没有一道白缝（逐行都涂上了）',
               seam.inkRows === seam.rows && seam.least > 10, JSON.stringify(seam));
 
     // 反向一半：同一把尺子必须量得出"该有的缝"。段与段之间只有段后距，那里本来就该是白的
     //   —— 否则上面那条只能证明"整片都是蓝的"，证明不了它认得出缝隙。
-    const across = await probe.read(`
-      await LOAD.text('甲\\n乙', 1);
+    const across = await probe.run(async () => {
+      await LOAD.text('甲\n乙', 1);
       await D.stopBlink();
-      ${SCAN}`);
+      return selSeamScan();
+    });
     check('反向：段与段之间那道空白照旧是白的（尺子认得出缝）',
               across.rows - across.inkRows >= 4, JSON.stringify(across));
 
-    await probe.read('return await LOAD.text(' + JSON.stringify(long) + ', 1);');
+    await probe.run(async (t) => await LOAD.text(t, 1), long);
   }
 
     await finishEdit(probe, consoleErrors, state);
@@ -840,8 +841,8 @@ test.describe('编辑面：选区粒度', () => {
   test('真鼠标：单击不选、双击选词、三击选段', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 两段：第一段纯汉字（整类连着走），第二段拉丁文（按空格与字母分词的边界更清楚）。
-    const geo = await p.read<any>(`
-      await H.setText('甲乙丙丁\\none two three');
+    const geo = await p.run(async () => {
+      await H.setText('甲乙丙丁\none two three');
       await H.flush();
       await H.setCaret(11);
       await H.flush();
@@ -849,19 +850,20 @@ test.describe('编辑面：选区粒度', () => {
       const cv = FRAME(), r = cv.getBoundingClientRect();
       const q = CARET();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
-               x: q.x, y: q.y, h: q.h };`);
+               x: q.x, y: q.y, h: q.h };
+    });
     const at = { x: geo.left + geo.x * geo.sx, y: geo.top + (geo.y + geo.h / 2) * geo.sy };
 
     // 单击：没有选区（连击计数从这里起算，下面两下才是第二、第三击）。
     await p.page.mouse.click(at.x, at.y);
     await p.page.waitForTimeout(80);
-    const one = await p.read<any>(`return SEL();`);
+    const one = await p.run(async () => SEL());
     check('单击不产生选区', one.empty === true, JSON.stringify(one));
 
     // 第二击：选词。'two' 是三个字母。
     await p.page.mouse.click(at.x, at.y);
     await p.page.waitForTimeout(80);
-    const two = await p.read<any>(`return SEL();`);
+    const two = await p.run(async () => SEL());
     check('★ 双击选词：选中的就是这个词（3 个字母）',
           two.empty === false && Math.abs(Number(two.focus) - Number(two.anchor)) === 3,
           JSON.stringify(two));
@@ -869,7 +871,7 @@ test.describe('编辑面：选区粒度', () => {
     // 第三击：选整段。'one two three' 整段 13 个字符，明显多于一个词。
     await p.page.mouse.click(at.x, at.y);
     await p.page.waitForTimeout(80);
-    const three = await p.read<any>(`return { sel: SEL(), text: await H.text() };`);
+    const three = await p.run(async () => ({ sel: SEL(), text: await H.text() }));
     const len = Math.abs(Number(three.sel.focus) - Number(three.sel.anchor));
     check('★ 三击选整段：选区远长于一个词', three.sel.empty === false && len >= 13,
           `长度 ${len} / ${JSON.stringify(three.text)}`);
@@ -882,11 +884,11 @@ test.describe('编辑面：拖拽搬运', () => {
   test('真鼠标：按住选中的文字拖到别处（一步撤销）', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 用两处光标坐标算出"按住哪儿、放到哪儿"：起点在选区里，终点在段末。
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('abcdef');
       await H.flush();
       // 一段「abcdef」：块起点 1，第 off 个字前面那一格是 off + 1。
-      const at = async (off) => {
+      const at = async (off: number) => {
         await H.setCaret(off + 1);
         await H.flush();
         const q = CARET();
@@ -895,7 +897,8 @@ test.describe('编辑面：拖拽搬运', () => {
       const cv = FRAME(), r = cv.getBoundingClientRect();
       await D.stopBlink();
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
-               o2: await at(2), o3: await at(3), o4: await at(4), o6: await at(6) };`);
+               o2: await at(2), o3: await at(3), o4: await at(4), o6: await at(6) };
+    });
     const P = (q: any) => ({
       x: geo.left + q.x * geo.sx,
       y: geo.top + (q.y + q.h / 2) * geo.sy,
@@ -909,7 +912,7 @@ test.describe('编辑面：拖拽搬运', () => {
     await p.page.mouse.move(b.x, b.y, { steps: 4 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(120);
-    const sel = await p.read<any>(`return SEL();`);
+    const sel = await p.run(async () => SEL());
     check('前置：拖出了两个字', sel.empty === false && Math.abs(sel.focus - sel.anchor) === 2,
           JSON.stringify(sel));
 
@@ -921,24 +924,25 @@ test.describe('编辑面：拖拽搬运', () => {
     await p.page.mouse.move(to.x + 20, to.y, { steps: 6 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(200);
-    const moved = await p.read<any>(`return await H.text();`);
+    const moved = await p.run(async () => await H.text());
     check('★ 选中的两个字搬到了段末（abefcd）', moved === 'abefcd', JSON.stringify(moved));
 
-    const undone = await p.read<any>(`
+    const undone = await p.run(async () => {
       await H.undo();
       await H.flush();
-      return await H.text();`);
+      return await H.text();
+    });
     check('★ 一步撤销把搬走的字放回原处', undone === 'abcdef', JSON.stringify(undone));
   });
 
   test('拖动搬运：只留一个落点指示，跟着指针走，松手就收起', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
-      await H.setText('一二三四五六七八九十\\n甲乙丙丁戊己庚辛壬癸');
+    const geo = await p.run(async () => {
+      await H.setText('一二三四五六七八九十\n甲乙丙丁戊己庚辛壬癸');
       await H.flush();
       await D.stopBlink();
       // 两段各十个字：段首在 1 与 12（1 + 10 个字 + 一枚段落标记）。
-      const at = async (flow) => {
+      const at = async (flow: number) => {
         await H.setCaret(flow);
         await H.flush();
         const c = CARET();
@@ -948,7 +952,8 @@ test.describe('编辑面：拖拽搬运', () => {
       const b = await at(6);
       const d = await at(15);
       const fr = FRAME().getBoundingClientRect();
-      return { a, b, d, left: fr.left, top: fr.top };`);
+      return { a, b, d, left: fr.left, top: fr.top };
+    });
     const P = (q: any) => ({ x: geo.left + q.x + 1, y: geo.top + q.y + q.h / 2 });
     const a = P(geo.a);
     const b = P(geo.b);
@@ -958,7 +963,7 @@ test.describe('编辑面：拖拽搬运', () => {
     await p.page.mouse.move(b.x, b.y, { steps: 6 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(250);
-    const sel = await p.read<any>(`return SEL();`);
+    const sel = await p.run(async () => SEL());
     check('先拖出一段选区', sel.empty === false, JSON.stringify(sel));
 
     // 再按住选区中间往外拖：这一下才算"搬"。
@@ -966,44 +971,44 @@ test.describe('编辑面：拖拽搬运', () => {
     await p.page.mouse.down();
     await p.page.mouse.move((a.x + b.x) / 2 + 26, a.y, { steps: 4 });
     await p.page.waitForTimeout(200);
-    const mid = await p.read<any>(`
+    const mid = await p.run(async () => {
       const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
       const st = CARET();
-      return { bars: divs.map((e) => ({ d: e.style.display, l: e.style.left, t: e.style.top })),
-               caretVisible: CARET().visible, stats: D.editStats().caretVisible };`);
+      return { bars: divs.map((e) => ({ d: (e as HTMLElement).style.display, l: (e as HTMLElement).style.left, t: (e as HTMLElement).style.top })),
+               caretVisible: CARET().visible, stats: D.editStats().caretVisible };
+    });
     const shown = mid.bars.filter((x: any) => x.d === 'block');
     check('★ 拖动中有一个落点竖条', shown.length === 1, JSON.stringify(mid.bars));
     check('★ 拖动中闪的那颗光标收起来了（页面上只有一个光标）',
           mid.caretVisible === false && mid.stats === false,
           mid.caretVisible + ' / ' + mid.stats);
     // 与编辑光标一样宽：宽一档就会读成"另一个东西"。
-    const width = await p.read<any>(`
+    const width = await p.run(async () => {
       const bar = [...EL('.heditor-pages').children].find(
-        (e) => e.tagName === 'DIV' && e.style.display === 'block');
+        (e) => e.tagName === 'DIV' && (e as HTMLElement).style.display === 'block');
       const caretW = CARET().w / ((await H.geometry()).dpr || 1);
-      return { bar: bar ? parseFloat(getComputedStyle(bar).width) : -1, caret: caretW };`);
-    check('★ 落点竖条与编辑光标一样宽', Math.abs(width.bar - width.caret) <= 1,
-          width.bar + ' vs ' + width.caret);
+      return { bar: bar ? parseFloat(getComputedStyle(bar).width) : -1, caret: caretW };
+    });
+    near('★ 落点竖条与编辑光标一样宽', width.bar, width.caret, 1);
 
     // 落点跟着指针走：拖到第二段上，竖条也要往下。
     const firstTop = shown.length ? Number(String(shown[0].t).replace('px', '')) : -1;
     await p.page.mouse.move(P(geo.d).x, P(geo.d).y, { steps: 6 });
     await p.page.waitForTimeout(200);
-    const mid2 = await p.read<any>(`
+    const mid2 = await p.run(async () => {
       const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
-      return divs.filter((e) => e.style.display === 'block').map((e) => e.style.top);`);
+      return divs.filter((e) => (e as HTMLElement).style.display === 'block').map((e) => (e as HTMLElement).style.top);
+    });
     check('★ 落点竖条跟着指针走（换到第二段之后往下移）',
           mid2.length === 1 && Number(String(mid2[0]).replace('px', '')) > firstTop,
           firstTop + ' → ' + JSON.stringify(mid2));
 
     await p.page.mouse.up();
     await p.page.waitForTimeout(300);
-    const after = await p.read<any>(`
+    const after = await p.run(async () => {
       const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
-      return { bars: divs.map((e) => e.style.display), caret: CARET().visible,
-               text: await H.selectAllText() };`).catch(async () => p.read<any>(`
-      const divs = [...EL('.heditor-pages').children].filter((e) => e.tagName === 'DIV');
-      return { bars: divs.map((e) => e.style.display), caret: CARET().visible };`));
+      return { bars: divs.map((e) => (e as HTMLElement).style.display), caret: CARET().visible };
+    });
     check('★ 松手之后落点竖条收起', after.bars.every((d: string) => d === 'none'),
           JSON.stringify(after.bars));
     check('松手之后光标回到可见', after.caret === true, String(after.caret));
@@ -1015,7 +1020,7 @@ test.describe('编辑面：拖拽搬运', () => {
   //   反白（Word 那里是空的）。
   test('[23] 从软换行处起选：上一行末尾不多出一个小方块', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.configure({ zoom: 2 });
       await H.setText('甲乙丙丁戊己庚辛壬癸'.repeat(6));
       await H.flush();
@@ -1037,7 +1042,8 @@ test.describe('编辑面：拖拽搬运', () => {
       await H.flush();
       const over = SEL().rects.length;
       await H.clearSelection();
-      return { wrap, at, over };`);
+      return { wrap, at, over };
+    });
     check('前提：这一段确实折了行（找到换行点）', r.wrap > 0, '换行点在偏移 ' + r.wrap);
     check('\u2605 从换行处起选：只画下一行那一条，上一行末尾不多小方块',
           r.at === 1, '反白 ' + r.at + ' 条');
@@ -1049,7 +1055,7 @@ test.describe('编辑面：拖拽搬运', () => {
   //   不知道"，输入法与滚动都按上一次的位置算。
   test('[24] 软换行处的两个插入点：前三项相同也算换了落点', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.configure({ zoom: 2 });
       await H.setText('甲乙丙丁戊己庚辛壬癸'.repeat(6));
       await H.flush();
@@ -1079,7 +1085,8 @@ test.describe('编辑面：拖拽搬运', () => {
       const lb = D.editStats().caretLineAff;
       off();
       const same = a.flow === b.flow && a.page === b.page;
-      return { wrap, same, events, la, lb };`);
+      return { wrap, same, events, la, lb };
+    });
     check('前提：这一段确实折了行（找到换行点）', r.wrap > 0, '换行点在偏移 ' + r.wrap);
     check('前提：两个落点是同一个流位置、同一页', r.same === true, '同一处偏移 ' + r.wrap);
     check('前提：行别确实分在两个上（其余几项都不动）', r.la !== r.lb,
@@ -1091,15 +1098,15 @@ test.describe('编辑面：拖拽搬运', () => {
   //   这两件事共用一个"变没变"会分叉 —— 按相位滚视口，光标每闪一下就把视口拉回原处。
   test('[25] 闪烁相位翻转：发 caret 事件，但不拽视口', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const rows = [];
       for (let i = 0; i < 300; ++i) rows.push('第' + (i + 1) + '段的文字内容，用来把文档撑长。');
-      await H.setText(rows.join('\\n'));
+      await H.setText(rows.join('\n'));
       await H.flush();
       // 光标放到末段，视口滚回顶部：此时光标在视口外，任何"按光标回拽"都会把 scrollTop 拉大。
       await H.setCaret(5876);
       await H.flush();
-      const st = document.querySelector('.heditor-stage');
+      const st = Q('.heditor-stage');
       st.scrollTop = 0;
       await new Promise((r) => requestAnimationFrame(r));
       const before = Math.round(st.scrollTop);
@@ -1114,7 +1121,8 @@ test.describe('编辑面：拖拽搬运', () => {
         before, after: Math.round(st.scrollTop), events,
         flipped: wasVisible !== undefined && wasVisible !== nowVisible,
         pages: (await H.geometry()).pages,
-      };`);
+      };
+    });
     check('前提：文档够长（多页）', r.pages >= 4, String(r.pages));
     check('前提：等到了相位翻转', r.flipped === true, '相位未翻转');
     check('\u2605 相位翻转算换了落点：caret 事件照发', r.events > 0, '事件 ' + r.events);
@@ -1133,7 +1141,7 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
 
   test('rects 是磅、caret 是设备像素，两者之比等于密度', async ({ open }) => {
     const { probe, consoleErrors } = await openEdit(open);
-    const r = await probe.read<any>(`
+    const r = await probe.run(async () => {
       await H.setText('第一段文字足够长，用来量行高');
       await H.setCaret(1);
       await H.flush();
@@ -1141,18 +1149,17 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
       await H.flush();
       const sel = await H.selection();
       const caret = await H.caret();
-      return { rects: sel.rects, caret: caret.rect, density: H.diag.stats().density,
-               dpr: (await H.geometry()).dpr };`);
+      return { rects: sel.rects, caret: caret.rect, density: D.stats().density,
+               dpr: (await H.geometry()).dpr };
+    });
     check('前提：DPR 真的是 2', r.dpr === 2, String(r.dpr));
     check('前提：有选区矩形', Array.isArray(r.rects) && r.rects.length >= 1,
           JSON.stringify(r.rects));
     // caret.h 是 ceil(行高磅 × 密度) 且保底 1 像素，所以比的是"乘完差不超过一个像素"，
     //   不是精确相等。被 /dpr 污染时 rects.h 只剩一半，这个差会到二十几个像素，判据抓得住。
     const expected = r.rects[0].h * r.density;
-    check('★ rects 是磅、caret 是设备像素（caret.h 等于磅乘密度，差不超过一像素）',
-          Math.abs(r.caret.h - expected) <= 1,
-          `caret.h=${r.caret.h}，rects.h×密度=${expected.toFixed(2)}，` +
-              `rects=${JSON.stringify(r.rects[0])}`);
+    near('★ rects 是磅、caret 是设备像素（caret.h 等于磅乘密度，差不超过一像素）',
+         r.caret.h, expected, 1);
     check('取矩形不产生 uncaught', consoleErrors.length === 0, consoleErrors.join('; '));
   });
 
@@ -1161,14 +1168,14 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
   //   输入框与拖格线时的蓝线会跑到别处，而判据全绿。
   test('覆盖物也按磅落位：IME 框与格线引导线在 2x 屏上不漂', async ({ open }) => {
     const { probe, consoleErrors } = await openEdit(open);
-    const ime = await probe.read<any>(`
+    const ime = await probe.run(async () => {
       await H.setText('第一段文字足够长，用来量行高');
       await H.setCaret(3);
       await H.flush();
       const c = await H.caret();
-      const ta = document.querySelector('.heditor-ime');
-      const st = document.querySelector('.heditor-stage');
-      const pgs = document.querySelector('.heditor-pages');
+      const ta = Q('.heditor-ime') as HTMLTextAreaElement;
+      const st = Q('.heditor-stage')!;
+      const pgs = Q('.heditor-pages')!;
       const sr = st.getBoundingClientRect(), pr = pgs.getBoundingClientRect();
       return {
         dpr: (await H.geometry()).dpr,
@@ -1176,18 +1183,17 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
         left: parseFloat(ta.style.left), top: parseFloat(ta.style.top),
         baseL: pr.left - sr.left, baseT: pr.top - sr.top + st.scrollTop,
         w: parseFloat(ta.style.width),
-      };`);
+      };
+    });
     check('前提：DPR 真的是 2', ime.dpr === 2, String(ime.dpr));
     check('前提：IME 框按光标摆过（不是收起的 1 像素）', ime.w > 2, '宽 ' + ime.w);
     const wantL = ime.baseL + ime.caret.x / ime.dpr;
     const wantT = ime.baseT + ime.caret.y / ime.dpr;
-    check('\u2605 IME 框的左边 = 页偏移 + 光标设备像素 / DPR',
-          Math.abs(ime.left - wantL) <= 1, `left=${ime.left}，期望 ${wantL.toFixed(1)}`);
-    check('\u2605 IME 框的上边 = 页偏移 + 光标设备像素 / DPR',
-          Math.abs(ime.top - wantT) <= 1, `top=${ime.top}，期望 ${wantT.toFixed(1)}`);
+    near('\u2605 IME 框的左边 = 页偏移 + 光标设备像素 / DPR', ime.left, wantL, 1);
+    near('\u2605 IME 框的上边 = 页偏移 + 光标设备像素 / DPR', ime.top, wantT, 1);
 
     // 格线引导线：压在列边界上按下并拖到一半（不松手），读它落位到哪一列。
-    const grid = await probe.read<any>(`
+    const grid = await probe.run(async () => {
       await H.setText('表前');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -1198,7 +1204,8 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
       const g = await H.tableGrid(q.x / ZOOM() + 4, q.y / ZOOM() + 4);
       const fr = FRAME().getBoundingClientRect();
       await D.stopBlink();
-      return { g, z: CSSPT(), left: fr.left, top: fr.top };`);
+      return { g, z: CSSPT(), left: fr.left, top: fr.top };
+    });
     check('前提：两列三条边界', grid.g.cols.length === 3, JSON.stringify(grid.g.cols));
     const midY = grid.top + (grid.g.rows[0].y + grid.g.rows[0].h / 2) * grid.z;
     // cols 是相对表左缘的，命中格线要加上表自己的 x。
@@ -1208,9 +1215,10 @@ test.describe('DPR=2：选区矩形的单位不随屏幕变', () => {
     await probe.page.mouse.move(colX, midY);
     await probe.page.mouse.down();
     await probe.page.mouse.move(colX + dx, midY, { steps: 4 });
-    const guide = await probe.read<any>(`
-      const el = document.querySelector('[data-role="grid-guide"]');
-      return el ? { left: parseFloat(el.style.left), display: el.style.display } : null;`);
+    const guide = await probe.run(async () => {
+      const el = Q('[data-role="grid-guide"]') as HTMLElement | null;
+      return el ? { left: parseFloat(el.style.left), display: el.style.display } : null;
+    });
     await probe.page.mouse.up();
     check('前提：拖动时引导线是显示着的', !!guide && guide.display !== 'none',
           JSON.stringify(guide));
@@ -1229,7 +1237,7 @@ test.describe('编辑面：四种簇的命中与反白', () => {
   //   命中分派与反白是同一支类型判断的两条下游（一条取落点、一条取矩形），这里一起钉住。
   test('四种簇各自命中：字形 / 括号 / 提示 / 原子', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙');
       await H.setCaret(1);
       await H.flush();
@@ -1253,7 +1261,7 @@ test.describe('编辑面：四种簇的命中与反白', () => {
       await H.setCaret(0);
       await H.flush();
       const c0 = CARET();
-      const slots = await D.bracketSlots();
+      const slots = (await D.bracketSlots()) || [];
       const imgs = await H.images();
       return {
         items: items.map((i) => [i.s, i.e]),
@@ -1263,15 +1271,21 @@ test.describe('编辑面：四种簇的命中与反白', () => {
         hintB: slots.find((s) => s.owner === 1 && s.side === 0 && s.atom === 0),
         closeB: slots.find((s) => s.owner === 1 && s.side === 2),
         img: imgs.length ? imgs[0].rects[0] : null,
-      };`);
+      };    });
     check('前提：一行里有字形、两对括号、一枚提示、一枚原子',
           !!geo.openA && !!geo.closeA && !!geo.hintB && !!geo.closeB && !!geo.img,
           JSON.stringify(geo));
+    // 下面每一条都拿这几枚槽当尺子：缺一个就没法量。上一行已经把"缺哪个"报出来了，
+    //   这里再拦一道，是为了让后续读到的不是 TypeError（那个连字段名都不说）。
+    if (!geo.openA || !geo.closeA || !geo.closeB || !geo.hintB || !geo.img) {
+      throw new Error('夹具不完整，后续判据无从量起：' + JSON.stringify(geo));
+    }
 
     // 槽的 x 已经是页面磅（inline_origin 含页边距），不用再加行首；y 取段首光标那一行。
     const yMid = geo.lineY + geo.lineH / 2;
-    const hitAt = (xPt: number, yPt = yMid) =>
-      p.read<any>(`return await D.hit(${xPt.toFixed(3)}, ${yPt.toFixed(3)});`);
+    // 命中的是"页内这一点落在哪"，所以坐标按值传，不拼进源码。
+    const hitAt = async (xPt: number, yPt = yMid) =>
+      (await p.run((pt) => D.hit(pt.x, pt.y), { x: xPt, y: yPt }))!;
     const glyph = await hitAt(geo.openA.x - 2);
     check('字形：命中归正文，落点在第一个字段之前',
           glyph.field < 0 && glyph.position.flow === 1, JSON.stringify(glyph));
@@ -1287,12 +1301,14 @@ test.describe('编辑面：四种簇的命中与反白', () => {
           hintB.field === 1 && hintB.position.flow === geo.items[1][0], JSON.stringify(hintB));
     const img = await hitAt(geo.img.x + geo.img.w / 2, geo.img.y + geo.img.h / 2);
     check('原子：命中报出图片句柄，不归任何控件',
-          img.field < 0 && img.img >= 0, JSON.stringify(img));
+          img.field < 0 && (img.img ?? -1) >= 0, JSON.stringify(img));
 
     // 反白：整行选中之后一个矩形，左右两端把四类槽全包在里面。
-    await p.read('await H.setCaret(1); return true;');
-    await p.read(key('a', ', ctrlKey: true'));
-    const sel = await p.read<any>('return SEL();');
+    await p.run(async () => {
+      await H.setCaret(1); return true;
+    });
+    await p.key('a', { ctrlKey: true });
+    const sel = await p.run(async () => SEL());
     const r = sel.rects.length ? sel.rects[0] : null;
     check('整行反白是一个矩形', !!r && sel.rects.length === 1, JSON.stringify(sel.rects));
     check('★ 反白从第一枚括号之前起、盖到最后一枚括号之后',

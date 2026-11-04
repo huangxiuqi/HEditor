@@ -13,7 +13,7 @@ import { expect, test } from '../support/probe';
  */
 async function press(page: any, act: string): Promise<void> {
   await page.evaluate((name: string) => {
-    const b = document.querySelector(`.heditor-ribbon__button[data-act="${name}"]`);
+    const b = Q(`.heditor-ribbon__button[data-act="${name}"]`);
     if (b instanceof HTMLElement) b.click();
   }, act);
 }
@@ -24,7 +24,9 @@ test.describe('弹窗与控件层', () => {
       query: { debug: '1' },
       viewport: { width: 1200, height: 800 },
     });
-    await p.read(`await H.setText('甲乙'); await H.flush(); return true;`);
+    await p.run(async () => {
+      await H.setText('甲乙'); await H.flush(); return true;
+    });
     await press(p.page, 'page-setup');
     const panel = p.page.locator('.heditor-props');
     await expect(panel).toBeVisible();
@@ -68,12 +70,12 @@ test.describe('弹窗与控件层', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 先选一段字：字号是字符格式，只有光标时改不上，回显会被真实值刷回去 ——
     //   那样这条判据就变成"比谁跑得快"，而不是"选中之后回填对不对"。
-    await p.read(`
+    await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.flush();
       await H.select(1, 3);
       return true;
-    `);
+    });
     const trigger = p.page.locator('.heditor-select[data-act="size"]');
     await trigger.click();
     const pop = p.page.locator('.heditor-pop');
@@ -139,21 +141,22 @@ test.describe('弹窗与控件层', () => {
     //   页面顶部多出上百像素的空白，按钮却还浮在中间。量高度是唯一能发现它的办法。
     const p = await open('index.html', { query: { debug: '1' } });
 
-    const rows = await p.read<any>(`
-      const tabs = [...document.querySelectorAll('.heditor-ribbon__tab')];
+    const rows = await p.run(async () => {
+      const tabs = [...QA('.heditor-ribbon__tab')];
       const out = [];
       for (const t of tabs) {
         t.click();
-        const pane = document.querySelector('.heditor-ribbon__pane--active');
+        const pane = Q('.heditor-ribbon__pane--active');
         const items = [...pane.querySelectorAll('.heditor-ribbon__items')];
         const heights = items.map((el) => +el.getBoundingClientRect().height.toFixed(1));
         out.push({
           tab: t.textContent,
           max: heights.length ? Math.max(...heights) : 0,
-          ribbon: +document.querySelector('.heditor-ribbon').getBoundingClientRect().height.toFixed(1),
+          ribbon: +Q('.heditor-ribbon').getBoundingClientRect().height.toFixed(1),
         });
       }
-      return out;`);
+      return out;
+    });
     for (const r of rows) {
       check(`★ 页签「${r.tab}」的项行不超过一行的高度`, r.max <= 57, `${r.max} px`);
       check(`页签「${r.tab}」的功能区不超过 120 px`, r.ribbon <= 120, `${r.ribbon} px`);
@@ -178,24 +181,25 @@ test.describe('弹窗与控件层', () => {
       (await menu.locator('.heditor-menu__item').count()) === 5,
       String(await menu.locator('.heditor-menu__item').count()));
 
-    const focusIn = await p.read<boolean>(
-      'return document.activeElement !== null && document.activeElement.closest(".heditor-menu") !== null;');
+    const focusIn = await p.run(async () => document.activeElement !== null && document.activeElement.closest(".heditor-menu") !== null);
     check('★ 菜单开着时焦点在菜单上（否则方向键会去挪正文光标）', focusIn === true, String(focusIn));
 
     // 键盘走一项：高亮从第一项挪到第二项。
-    const activeBefore = await p.read<string | null>(`
-      const el = document.querySelector('.heditor-menu__item--active');
-      return el ? el.dataset.act || null : null;`);
+    const activeBefore = await p.run(async () => {
+      const el = Q('.heditor-menu__item--active');
+      return el ? el.dataset.act || null : null;
+    });
     await p.page.keyboard.press('ArrowDown');
-    const activeAfter = await p.read<string | null>(`
-      const el = document.querySelector('.heditor-menu__item--active');
-      return el ? el.dataset.act || null : null;`);
+    const activeAfter = await p.run(async () => {
+      const el = Q('.heditor-menu__item--active');
+      return el ? el.dataset.act || null : null;
+    });
     check('★ 方向键在菜单里走一项', activeBefore !== activeAfter,
       `${activeBefore} → ${activeAfter}`);
 
     await p.page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
-    const back = await p.read<string>(`return document.activeElement?.className || '';`);
+    const back = await p.run(async () => document.activeElement?.className || '');
     check('Esc 收起之后焦点回到编辑器的承接层', back === 'heditor-ime', back);
   });
 });

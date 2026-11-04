@@ -24,16 +24,16 @@ test.describe('诊断面', () => {
     });
 
     await test.step('一、diag 只在 debug 下存在', async () => {
-      const r = await p.ev<{ has: boolean; keys: number }>(`
+      const r = await p.run(async () => {
         const e = window.__demo;
-        return { has: !!e.diag, keys: Object.keys(e.diag || {}).length };`);
+        return { has: !!e.diag, keys: Object.keys(e.diag || {}).length };});
       check('debug: true 时 diag 可读', r.has === true);
       check('diag 成员数 > 40', r.keys > 40, String(r.keys));
     });
 
     await test.step('二、光标与相位', async () => {
-      const r = await p.ev<{ at: number; want: number; live: number; liveWant: number }>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         // 相位与呈现要在"文档模式、光标在正文上"的前提里验：表单模式下光标只出现在
         //   可编辑控件里，落在正文上时它本来就不画。
         await window.__demo.configure({ mode: 'document' });
@@ -49,14 +49,14 @@ test.describe('诊断面', () => {
         const liveWant = 6;  // 同上：1 + 5
         await window.__demo.setCaret(liveWant);
         await new Promise((r) => setTimeout(r, 30));
-        return { at, want, live: d.caretLive(), liveWant };`);
+        return { at, want, live: d.caretLive(), liveWant };});
       check('setCaret 落到夹具里那个流位置上', r.at === r.want,
             '落点 ' + r.at + '，期望 ' + r.want);
       check('再摆一次之后引擎里的位置跟着走', r.live === r.liveWant,
             '实际 ' + r.live + '，期望 ' + r.liveWant);
 
-      const phase = await p.ev<{ off: boolean; on: boolean }>(`
-        const d = window.__demo.diag;
+      const phase = await p.run(async () => {
+        const d = D;
         d.stopBlink();
         d.showCaret(false);
         await d.present();
@@ -68,7 +68,7 @@ test.describe('诊断面', () => {
         const on = (await window.__demo.caret()).visible;
         d.startBlink();
         d.stopBlink();
-        return { off, on };`);
+        return { off, on };});
       // 相位是引擎状态，只改它不会自己上屏 —— 这里一并验证 present 之后读数跟着变。
       check('showCaret(false) 后呈现，光标不可见', phase.off === false, String(phase.off));
       check('showCaret(true) 后呈现，光标又出现', phase.on === true, String(phase.on));
@@ -76,13 +76,13 @@ test.describe('诊断面', () => {
     });
 
     await test.step('三、字体与窗口', async () => {
-      const r = await p.ev<{ lazy: { mode: string }; full: { mode: string }; anchor: unknown }>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         const lazy = await d.reloadFonts('lazy');
         const full = await d.reloadFonts('full');
         d.setFontCacheConfig(65536, 4);
         const anchor = await d.setViewportAnchor(0, 2);
-        return { lazy, full, anchor };`);
+        return { lazy, full, anchor };});
       check('reloadFonts(lazy) 报告 lazy 模式', r.lazy && r.lazy.mode === 'lazy',
             JSON.stringify(r.lazy));
       check('reloadFonts(full) 报告 full 模式', r.full && r.full.mode === 'full',
@@ -92,11 +92,8 @@ test.describe('诊断面', () => {
     });
 
     await test.step('四、错误历史与既有诊断', async () => {
-      const r = await p.ev<{
-        isArr: boolean; n: number; diff: number; sel: boolean; compared: number;
-        diffPx: number; px: { w: number; h: number }; hasBrackets: boolean;
-      }>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         const errs = d.errors();
         const au = await d.auditFrame();
         // 必须 await：Worker 传输下它是一次往返，不 await 拿到的是 Promise ——
@@ -105,7 +102,7 @@ test.describe('诊断面', () => {
         return { isArr: Array.isArray(errs), n: errs.length, diff: au && au.diff,
                  sel: !!sc && sc.compared > 0, compared: sc && sc.compared,
                  diffPx: sc && sc.screenVsEngineDiffPx, px: d.pagePx(),
-                 hasBrackets: d.bracketSlots() !== undefined };`);
+                 hasBrackets: d.bracketSlots() !== undefined };});
       check('errors() 是数组', r.isArr === true, String(r.n));
       // auditFrame 的载荷是 { diff, box }：diff = 0 表示"帧与从零重画逐字节相同"。
       check('auditFrame 自审通过（diff = 0）', r.diff === 0, String(r.diff));
@@ -117,10 +114,8 @@ test.describe('诊断面', () => {
     });
 
     await test.step('五、页画布：一页一张、都在窗口里、都真的可见', async () => {
-      const r = await p.ev<{
-        n: number; want: number; pages: number[]; hidden: number[]; first: number;
-      }>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         await window.__demo.open(
           await (await fetch('/assets/samples/fixtures/scenario-6.json')).text());
         await window.__demo.configure({ zoom: 1.0 });
@@ -139,7 +134,7 @@ test.describe('诊断面', () => {
           const hit = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
           if (hit !== el) hidden.push(Number(el.dataset.page));
         }
-        return { n: els.length, want: g.window.count, pages, hidden, first: g.window.first };`);
+        return { n: els.length, want: g.window.count, pages, hidden, first: g.window.first };});
       check('页画布张数等于窗口页数', r.n === r.want, r.n + ' / ' + r.want);
       check('每张画布都标着页号，且从窗口首页开始',
             r.pages.every((v, i) => v === r.first + i), JSON.stringify(r.pages));
@@ -148,17 +143,17 @@ test.describe('诊断面', () => {
     });
 
     await test.step('六、换文档：页数与字形数跟着变', async () => {
-      const r = await p.ev<{ id: string; pages: number; glyphs: number; paras: number }[]>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         const rows = [];
         for (const id of ['prose', 'long']) {
-          await window.__samples.run(id);
+          await window.__samples!.run(id);
           await window.__demo.configure({ zoom: 1.0 });
-          const st = window.__demo.diag.editStats();
+          const st = D.editStats();
           const lay = d.stats();
           rows.push({ id, pages: st.totalPages, glyphs: lay.glyphCount, paras: st.totalParagraphs });
         }
-        return rows;`);
+        return rows;});
       // 短样例与长样例：页数与字形数都必须跟着变（恒等说明装载没真的换掉文档）。
       check('短样例是单页', r[0].pages >= 1 && r[0].paras <= 10,
             r[0].pages + ' 页 / ' + r[0].paras + ' 段');
@@ -169,8 +164,8 @@ test.describe('诊断面', () => {
     });
 
     await test.step('七、能力探测：WebAssembly SIMD', async () => {
-      const r = await p.ev<{ supported: boolean; valid: boolean; len: number; hasSimdOp: boolean }>(`
-        const d = window.__demo.diag;
+      const r = await p.run(async () => {
+        const d = D;
         const s = d.simd();
         const bytes = new Uint8Array(s.probe);
         // 判据自己跑一次 validate，并确认里面真的有一条 SIMD 指令（0xFD 前缀）——
@@ -178,7 +173,7 @@ test.describe('诊断面', () => {
         let valid = false;
         try { valid = WebAssembly.validate(bytes) === true; } catch (e) { valid = false; }
         return { supported: s.supported, valid, len: bytes.length,
-                 hasSimdOp: bytes.includes(0xFD) };`);
+                 hasSimdOp: bytes.includes(0xFD) };});
       check('探测结论是支持，且探针字节自己 validate 也是 true',
             r.supported === true && r.valid === true,
             'supported=' + r.supported + ' valid=' + r.valid);
@@ -187,18 +182,16 @@ test.describe('诊断面', () => {
     });
 
     await test.step('八、多页点击：落点跟着点走，视口不跟着跑', async () => {
-      const r = await p.ev<{
-        page: number; caretPage: number; before: number; after: number; dy: number; line: number;
-      }[]>(`
+      const r = await p.run(async () => {
         const H = window.__demo, d = H.diag;
-        await window.__samples.run('long');
+        await window.__samples!.run('long');
         await window.__demo.configure({ zoom: 1.0 });
         d.stopBlink();
         await H.setCaret(1);
         await d.present();
         await H.flush();
-        const stage = document.querySelector('.heditor-stage');
-        const pagesEl = document.querySelector('.heditor-pages');
+        const stage = Q('.heditor-stage');
+        const pagesEl = Q('.heditor-pages');
         const px = d.pagePx();
         const dpr = window.devicePixelRatio || 1;
         const step = px.h + px.gap;
@@ -211,7 +204,8 @@ test.describe('诊断面', () => {
           const pr = pagesEl.getBoundingClientRect();
           const clientX = pr.left + 140;
           const clientY = pr.top + (page * step) / dpr + 160;
-          const el = document.elementFromPoint(clientX, clientY);
+          // 命中的元素就是这一下要按下去的目标：取不到说明坐标已经出了视口。
+          const el = document.elementFromPoint(clientX, clientY)!;
           const before = stage.scrollTop;
           el.dispatchEvent(new MouseEvent('mousedown', {
             clientX, clientY, bubbles: true, cancelable: true, button: 0,
@@ -225,7 +219,7 @@ test.describe('诊断面', () => {
           rows.push({ page, caretPage: c.page, before, after: stage.scrollTop,
                       dy: Math.abs(c.rect.y - (160 * dpr) / z), line: c.rect.h });
         }
-        return rows;`);
+        return rows;});
       const bad = r.filter((x) => x.caretPage !== x.page);
       check('点在第二页与第四页，光标落在那一页', bad.length === 0,
             JSON.stringify(r.map((x) => [x.page, x.caretPage])));
@@ -239,7 +233,7 @@ test.describe('诊断面', () => {
     });
 
     await test.step('九、光标闪烁：点完一直闪，不是亮一下就灭', async () => {
-      const r = await p.ev<{ text: string; flips: number; hasOn: boolean; hasOff: boolean }>(`
+      const r = await p.run(async () => {
         const H = window.__demo;
         await H.setCaret(1);
         await H.flush();
@@ -251,7 +245,7 @@ test.describe('诊断面', () => {
         }
         const text = seen.join('');
         return { text, flips: text.replace(/(.)\\1*/g, (m) => m[0]).length,
-                 hasOn: seen.includes(1), hasOff: seen.includes(0) };`);
+                 hasOn: seen.includes(1), hasOff: seen.includes(0) };});
       // 2.4 s 里至少两轮半；取"既有亮也有灭、且至少翻两次"，不给精确节拍 ——
       //   定时器在负载下会晚，判据不该跟着抖。
       check('2.4 秒内光标既亮过也灭过', r.hasOn && r.hasOff, r.text);

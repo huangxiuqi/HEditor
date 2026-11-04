@@ -9,55 +9,18 @@
 import { check } from '../support/check';
 import { test } from '../support/probe';
 
-const D = 'window.__demo';
 
-// 页面内的墨迹包围盒：只算"明显不是背景"的像素。阈值 120 是为了排掉页框线 ——
-//   正文是深灰（24,24,24），框线是浅灰（200 左右），只看深墨就只剩文字。
-const BBOX = `
-  const BBOX = async () => {
-    const f = await PIX();
-    let minx = 1e9, miny = 1e9, maxx = -1, maxy = -1;
-    for (let y = 0; y < f.h; ++y) {
-      for (let x = 0; x < f.w; ++x) {
-        const o = (y * f.w + x) * 4;
-        if (f.data[o] < 120 && f.data[o + 1] < 120 && f.data[o + 2] < 120) {
-          if (x < minx) minx = x;
-          if (x > maxx) maxx = x;
-          if (y < miny) miny = y;
-          if (y > maxy) maxy = y;
-        }
-      }
-    }
-    return { minx, miny, maxx, maxy, w: f.w, h: f.h,
-             boxW: maxx - minx + 1, boxH: maxy - miny + 1 };
-  };
-`;
-
-/**
- * 打开一份竖排夹具：走产品的"打开文件"这条唯一的路。
- *
- * @param name 夹具文件名
- * @returns 页面内的语句序列（不含 return，调用处自己接读数）
- */
-const OPEN = (name: string) => `
-  await (async () => {
-    await DOC_MODE();
-    const res = await fetch('/assets/samples/fixtures/${name}', { cache: 'no-store' });
-    if (!res.ok) throw new Error('夹具读取失败：${name}');
-    await H.open(await res.text());
-  })();
-`;
 
 test.describe('竖排', () => {
   test('列序：中日竖排第一列在右，蒙文竖排第一列在左', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${BBOX}
-      ${OPEN('vertical-cn.json')}
-      const cn = await BBOX();
-      ${OPEN('vertical-mn.json')}
-      const mn = await BBOX();
-      return { cn, mn };`);
+    const r = await p.run(async () => {
+      await openFixture('vertical-cn.json');
+      const cn = await inkBox();
+      await openFixture('vertical-mn.json');
+      const mn = await inkBox();
+      return { cn, mn };
+    });
 
     // vertical-rl：第一列贴着右边距。判"在半边"而不是"离右边多少像素"——
     //   像素数取决于页度量，而"在左还是右"是这个模式的定义。
@@ -72,10 +35,10 @@ test.describe('竖排', () => {
 
   test('形状：竖排是一列（高 > 宽），不是一行', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${BBOX}
-      ${OPEN('vertical-cn.json')}
-      return await BBOX();`);
+    const r = await p.run(async () => {
+      await openFixture('vertical-cn.json');
+      return await inkBox();
+    });
 
     // 八个字竖排：高 ≈ 8 个字，宽 ≈ 一个列宽（行距）。两倍是保守下界 ——
     //   这条要抓的是"整段按横排画了"，那种形状是 8:1 的横条，不是差一两个像素。
@@ -85,14 +48,15 @@ test.describe('竖排', () => {
 
   test('光标：竖排是横线（宽 > 高），横排是竖线（高 > 宽）', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${OPEN('vertical-cn.json')}
+    const r = await p.run(async () => {
+      await openFixture('vertical-cn.json');
       const cn = CARET();
-      ${OPEN('vertical-mn.json')}
+      await openFixture('vertical-mn.json');
       const mn = CARET();
       await LOAD.short();
       const hw = CARET();
-      return { cn, mn, hw };`);
+      return { cn, mn, hw };
+    });
 
     check('★ 中文竖排：光标是横线', r.cn.w > r.cn.h * 5, r.cn.w + 'x' + r.cn.h);
     check('★ 蒙文竖排：光标是横线', r.mn.w > r.mn.h * 5, r.mn.w + 'x' + r.mn.h);
@@ -108,17 +72,17 @@ test.describe('竖排', () => {
 
   test('列内推进：竖排里打字，新字接在下方而不是右侧', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${BBOX}
-      ${OPEN('vertical-cn.json')}
+    const r = await p.run(async () => {
+      await openFixture('vertical-cn.json');
       // 先收到文末：打字落在已有文字之后，新字与旧字同列。
       await H.moveCaret('docEnd');
       const before = CARET();
-      const b0 = await BBOX();
+      const b0 = await inkBox();
       await H.type('子');
       const after = CARET();
-      const b1 = await BBOX();
-      return { before, after, b0, b1, text: await H.text() };`);
+      const b1 = await inkBox();
+      return { before, after, b0, b1, text: await H.text() };
+    });
 
     check('打字落进文档', r.text.indexOf('子') >= 0, r.text);
     // 竖排的"下一个字"在下方：纵向推进、横向不动。横排写成竖线的话这两条正好相反。

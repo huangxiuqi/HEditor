@@ -22,9 +22,10 @@ test.describe('样例', () => {
     // 不开 debug：这一页没有 diag，样例若用了它就会在这里炸。
     const p = await open('index.html', { viewport: { width: 1280, height: 900 } });
 
-    const r = await p.ev<{ list: string[]; built: Record<string, Built> }>(`
-      const S = window.__samples, e = window.__demo;
-      const built = {};
+    const r = await p.run(async () => {
+      // 示例页的样例装载器与编辑器；两者都由页面自己保证存在。
+      const S = window.__samples!, e = window.__demo;
+      const built: Record<string, Built> = {};
       for (const id of S.list) {
         await S.run(id);
         await e.flush();
@@ -40,7 +41,8 @@ test.describe('样例', () => {
           built[id].inTable = st.inTable;
         }
       }
-      return { list: S.list.slice(), built };`);
+      return { list: S.list.slice(), built };
+    });
 
     check('样例清单就是那五份', r.list.join(',') === 'prose,form,table,long,medical',
           r.list.join(','));
@@ -62,8 +64,8 @@ test.describe('样例', () => {
     // 反向一半：如果样例什么都不做，上面那些数字会全是 0/1。这里再钉一句"重跑一次
     //   结果相同"，防止样例中途抛错却留下半份文档（那样段落数会漂）。
     const p = await open('index.html', { viewport: { width: 1280, height: 900 } });
-    const r = await p.ev<{ first: number; second: number; pages: number }>(`
-      const S = window.__samples, e = window.__demo;
+    const r = await p.run(async () => {
+      const S = window.__samples!, e = window.__demo;
       await S.run('form');
       await e.flush();
       const first = (await e.form()).length;
@@ -71,7 +73,7 @@ test.describe('样例', () => {
       await S.run('prose');
       await S.run('form');
       await e.flush();
-      return { first, second: (await e.form()).length, pages };`);
+      return { first, second: (await e.form()).length, pages };});
     check('同一份样例搭两次，控件数相同', r.first === r.second,
           r.first + ' 对 ' + r.second);
     check('表单样例是单页', r.pages === 1, r.pages + ' 页');

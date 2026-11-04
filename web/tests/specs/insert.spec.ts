@@ -8,12 +8,10 @@ import { createHash } from 'node:crypto';
 import { check } from '../support/check';
 import { expect, test } from '../support/probe';
 
-const D = 'window.__demo';
-
 test.describe('插入控件', () => {
   test('八种类型、单选组切换与异步前置回调', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const prep = await p.read<any>(`
+    const prep = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(3);
       await H.flush();
@@ -36,7 +34,7 @@ test.describe('插入控件', () => {
         left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height, zoom: ZOOM(),
         qx: q.x, qy: q.y, qw: q.w, qh: q.h,
         caret0: (await H.caret()).flow,
-      };`);
+      };});
 
     check('insertControl 返回 true', prep.ok === true, String(prep.ok));
     check('控件有矩形（诊断读数）', prep.qw > 0, JSON.stringify(prep));
@@ -57,8 +55,8 @@ test.describe('插入控件', () => {
 
     await p.page.waitForTimeout(400);
     // 先全选：接下来那一下点在控件里，"点哪儿就选哪儿"要求旧选区先塌掉。
-    await p.read<any>(`await H.selectAll(); await H.flush(); return null;`);
-    const selectedBefore = await p.read<any>(`return await H.selection();`);
+    await p.run(async () => {await H.selectAll(); await H.flush(); return null;});
+    const selectedBefore = await p.run(async () => {return await H.selection();});
     check('前置：全选之后确实有选区', selectedBefore.empty === false,
           JSON.stringify({ empty: selectedBefore.empty, rects: selectedBefore.rects?.length }));
 
@@ -72,8 +70,8 @@ test.describe('插入控件', () => {
     });
     const third = at(0.8);
     await click(third.x, third.y);
-    const denied = await p.read<any>(`
-      return { form: (await H.form())[0], sel: await H.selection(), caret: (await H.caret()).flow };`);
+    const denied = await p.run(async () => {
+      return { form: (await H.form())[0], sel: await H.selection(), caret: (await H.caret()).flow };});
     check('★ 异步拒绝：切换没有生效', denied.form.value.text === 'b', denied.form.value.text);
     check('★ 点控件内部清掉已有选区（落点照摆，只是光标进不去）', denied.sel.empty === true,
           JSON.stringify({ empty: denied.sel.empty, rects: denied.sel.rects?.length }));
@@ -86,13 +84,13 @@ test.describe('插入控件', () => {
       };
     });
     await click(third.x, third.y);
-    const allowed = await p.read<any>(`return (await H.form())[0];`);
+    const allowed = await p.run(async () => {return (await H.form())[0];});
     check('★ 放行之后第三项选中', allowed.value.text === 'c', String(allowed.value.text));
   });
 
   test('从控件内部起拖：选区端点落在控件里，光标仍然进不去', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.setCaret(5);
       await H.flush();
@@ -106,7 +104,7 @@ test.describe('插入控件', () => {
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
                zoom: ZOOM(), start: it.start, end: it.end, qx: q.x, qy: q.y, qw: q.w, qh: q.h,
                caret: (await H.caret()).flow };
-    `);
+    });
     check('前置：控件有矩形', geo.qw > 0, JSON.stringify(geo));
 
     const at = (xPt: number, yPt: number) => ({
@@ -125,9 +123,9 @@ test.describe('插入控件', () => {
     await p.page.mouse.up();
     await p.page.waitForTimeout(150);
 
-    const dragged = await p.read<any>(`
+    const dragged = await p.run(async () => {
       return { sel: await H.selection(), caret: (await H.caret()).flow,
-               visible: (await H.caret()).visible, form: (await H.form())[0] };`);
+               visible: (await H.caret()).visible, form: (await H.form())[0] };});
     check('★ 从控件内部起手拖出了选区', dragged.sel.empty === false,
           JSON.stringify({ empty: dragged.sel.empty, rects: dragged.sel.rects?.length }));
     // 起点必须真正落在"按下的那一点"上：夹到控件边界（= start）也算错，
@@ -141,7 +139,7 @@ test.describe('插入控件', () => {
 
   test('点控件同一处两次：光标停在同一边，不在控件左右来回跳', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.setCaret(5);
       await H.flush();
@@ -152,12 +150,12 @@ test.describe('插入控件', () => {
       const r = cv.getBoundingClientRect();
       const q = D.controls().items[0].rects[0];
       return { left: r.left, top: r.top, sx: r.width / cv.width, sy: r.height / cv.height,
-               zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h };`);
+               zoom: ZOOM(), qx: q.x, qy: q.y, qw: q.w, qh: q.h };});
     const at = (fx: number) => ({
       x: geo.left + (geo.qx + geo.qw * fx) * geo.zoom * geo.sx,
       y: geo.top + (geo.qy + geo.qh / 2) * geo.zoom * geo.sy,
     });
-    const pos = () => p.read<string>(`return (await H.caret()).flow;`);
+    const pos = () => p.run(async () => {return (await H.caret()).flow;});
     const click = async (x: number, y: number) => {
       await p.page.mouse.click(x, y);
       await p.page.waitForTimeout(80);
@@ -180,8 +178,8 @@ test.describe('插入控件', () => {
 test.describe('改控件定义', () => {
   test('改选项表重建内容、删掉选中项清空值、类型不可改', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(5);
       await e.flush();
@@ -206,7 +204,7 @@ test.describe('改控件定义', () => {
       await e.undo();
       await e.flush();
       const undone = (await e.form())[0];
-      return { picked, ok, after, digest0, digest1, bad, stillSame, undone };`);
+      return { picked, ok, after, digest0, digest1, bad, stillSame, undone };});
 
     check('★ 改定义成功', r.ok === true, String(r.ok));
     check('★ 选项表只剩一项', r.after?.options?.length === 1,
@@ -231,8 +229,8 @@ test.describe('改控件定义', () => {
 test.describe('插入表格', () => {
   test('结构、落点与撤销：表格落在段后，光标进第一格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(3);
       await e.flush();
@@ -246,8 +244,8 @@ test.describe('插入表格', () => {
       const typed = await e.type('甲');
       await e.flush();
       const firstCell = await e.paragraph(1);
-      const layoutDiff = (await e.diag.auditLayout()).diff;
-      const compileDiff = (await e.diag.auditCompile()).diff;
+      const layoutDiff = (await D.auditLayout()).diff;
+      const compileDiff = (await D.auditCompile()).diff;
 
       // 撤销两次：先退那个字，再退表格本身。
       await e.undo();
@@ -256,7 +254,7 @@ test.describe('插入表格', () => {
       const afterUndo = await e.paragraphs();
       const undoneJson = await e.save();
       return { ok, paras, caret, json, typed, firstCell, layoutDiff, compileDiff, afterUndo,
-               undoneJson };`);
+               undoneJson };});
 
     check('insertTable 返回 true', r.ok === true, String(r.ok));
     // 8 = 1 段正文 + 6 格 + 表后那段。表落在文档末尾时必补一段：文档不能以表格结尾，
@@ -281,10 +279,10 @@ test.describe('插入表格', () => {
     // 两张判据分工不同：
     //   截图证明"上屏了"（页位图变了之后画布要跟着换，否则用户看不见）；
     //   帧指纹证明"撤销之后内容逐像素回到原样"—— 它不受 DOM 层（滚动条、光标残影）影响。
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       // 读指纹前先落一次光标：setCaret 会把相位拉回可见，两次读的瞬态因而可比。
-      const digestAt = async (para, offset) => {
+      const digestAt = async (para: number, offset: number) => {
         await e.setCaret(1);
         await e.flush();
         return await PIXH();
@@ -298,11 +296,11 @@ test.describe('插入表格', () => {
       await e.undo();
       await e.flush();
       const undone = await digestAt(0, 0);
-      return { before, after, undone };`);
+      return { before, after, undone };});
 
-    const clip = await p.ev<any>(`
-      const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
-      return { x: pg.left + 40, y: pg.top + 40, width: 320, height: 220 };`);
+    const clip = await p.run(async () => {
+      const pg = EL('.heditor-pages').getBoundingClientRect();
+      return { x: pg.left + 40, y: pg.top + 40, width: 320, height: 220 };});
 
     /**
      * 拍一张并算摘要。
@@ -315,9 +313,9 @@ test.describe('插入表格', () => {
 
     // 截图那半重新走一遍：上面那一段结束时文档已经撤销回来了。
     const beforeShot = await shot();
-    await p.ev(`const e = ${D}; await e.setCaret(1); await e.flush();`);
+    await p.run(async () => {const e = window.__demo; await e.setCaret(1); await e.flush();});
     const settledShot = await shot();
-    await p.ev(`const e = ${D}; await e.insertTable({ rows: 2, cols: 3 }); await e.flush();`);
+    await p.run(async () => {const e = window.__demo; await e.insertTable({ rows: 2, cols: 3 }); await e.flush();});
     const afterShot = await shot();
 
     check('★ 插表之后帧内容变了（页位图重光栅了）', r.before !== r.after,
@@ -332,8 +330,8 @@ test.describe('插入表格', () => {
     // 敲字撑出第二行时，这一行要同时做到三件事：排版把它排进格子的可用宽度里、
     //   行高跟着长、页位图重光栅。少最后一件就是"字进了文档、读回也对、屏幕上没有"。
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.flush();
       await e.insertTable({ rows: 1, cols: 2 });
@@ -347,10 +345,10 @@ test.describe('插入表格', () => {
       const rects = (await e.selection()).rects;
       const paragraphs = await e.paragraphs();
       // 三次自审：屏幕上的帧、拼起来的底图、以及这一页的位图。
-      const frame = (await e.diag.auditFrame()).diff;
-      const base = (await e.diag.auditBase()).diff;
-      const page = (await e.diag.auditPage(0)).diff;
-      return { one, y0, caret, rects, paragraphs, frame, base, page };`);
+      const frame = (await D.auditFrame())?.diff;
+      const base = (await D.auditBase())?.diff;
+      const page = (await D.auditPage(0))?.diff;
+      return { one, y0, caret, rects, paragraphs, frame, base, page };});
 
     // 折行的直接证据是光标落到了下一行：行盒高度不变（它是一行的高度），变的是 y。
     check('★ 格内折行之后光标落到第二行', r.caret && r.caret.rect.y >= r.y0 + r.one * 0.9,
@@ -362,11 +360,11 @@ test.describe('插入表格', () => {
 
   test('工具栏的表格按钮：先出尺寸面板，按选的行列插入', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.flush();
-      const btn = document.querySelector('.heditor-ribbon__button[data-act="table"]');
+      const btn = Q('.heditor-ribbon__button[data-act="table"]');
       btn.click();
       await new Promise((r) => setTimeout(r, 30));
       const panel = document.querySelector('.heditor-popover:not([hidden])');
@@ -379,7 +377,7 @@ test.describe('插入表格', () => {
       const after = await e.paragraphs();
       const closed = !document.querySelector('.heditor-popover:not([hidden])');
       const json = await e.save();
-      return { cells, before, after, closed, cells2: (json.match(/"TableCell"/g) || []).length };`);
+      return { cells, before, after, closed, cells2: (json.match(/"TableCell"/g) || []).length };});
 
     check('★ 点表格按钮先出尺寸面板（不直接插表）', r.cells === 64 && r.before === 1,
           JSON.stringify({ cells: r.cells, before: r.before }));
@@ -392,8 +390,8 @@ test.describe('插入表格', () => {
 
   test('越界参数与模式：不落地、不抛错', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.flush();
       const before = await e.text();
@@ -407,7 +405,7 @@ test.describe('插入表格', () => {
       const inForm = await e.insertTable({ rows: 2, cols: 2 });
       await e.configure({ mode: 'document' });
       await e.flush();
-      return { before, zeroRows, zeroCols, untouched, inForm, paras: (await e.paragraphs()).length };`);
+      return { before, zeroRows, zeroCols, untouched, inForm, paras: (await e.paragraphs()).length };});
 
     check('rows = 0 返回 false', r.zeroRows === false, String(r.zeroRows));
     check('cols = 0 返回 false', r.zeroCols === false, String(r.zeroCols));
@@ -418,8 +416,8 @@ test.describe('插入表格', () => {
 
   test('表落在文档末尾：后面补一段空的，能接着写；删整表一步撤销回得来', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(5);
       await e.flush();
@@ -446,7 +444,7 @@ test.describe('插入表格', () => {
       await e.undo();
       await e.flush();
       const back = { inTable: (await e.tableState()).inTable, n: (await e.paragraphs()).length };
-      return { n, tailInTable, typed, tailText, before, ok, after, back };`);
+      return { n, tailInTable, typed, tailText, before, ok, after, back };});
 
     check('★ 表后补了一段（1 + 2 格 + 1）', r.n === 4, String(r.n));
     check('★ 表后那一段在表外', r.tailInTable === false, String(r.tailInTable));
@@ -462,21 +460,21 @@ test.describe('插入表格', () => {
   test('拖选整张表的全部格：删除连表框一起走；只选一部分则只清内容', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 两格之间的拖选：起点在字上（从边距带起手会变成"点一下选整格"），终点落在第四格。
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17；
       //   每打一个字后面的格起点就后移一格，所以落笔走 6、10、16、20。
-      const put = async (flow, txt) => {
+      const put = async (flow: number, txt: string) => {
         await H.setCaret(flow);
         await H.flush();
         await H.type(txt);
         await H.flush();
       };
       await put(6, 'A'); await put(10, 'B'); await put(16, 'C'); await put(20, 'D');
-      const at = async (flow) => {
+      const at = async (flow: number) => {
         await H.setCaret(flow);
         await H.flush();
         const q = CARET();
@@ -484,7 +482,7 @@ test.describe('插入表格', () => {
       };
       const fr = FRAME().getBoundingClientRect();
       return { cell1: await at(7), cell2: await at(11), cell4: await at(21),
-               left: fr.left, top: fr.top };`);
+               left: fr.left, top: fr.top };});
 
     // 拖选整张表：四个格全在选区里。
     await p.page.mouse.move(geo.left + geo.cell1.x + 6, geo.top + geo.cell1.y + geo.cell1.h / 2);
@@ -492,7 +490,7 @@ test.describe('插入表格', () => {
     await p.page.mouse.move(geo.left + geo.cell4.x + 3,
                             geo.top + geo.cell4.y + geo.cell4.h / 2, { steps: 10 });
     await p.page.mouse.up();
-    const all = await p.read<any>(`
+    const all = await p.run(async () => {
       await H.flush();
       const picked = (await H.tableState()).selCells;
       const ok = await H.deleteBackward();
@@ -503,7 +501,7 @@ test.describe('插入表格', () => {
       await H.flush();
       const back = { inTable: (await H.tableState()).inTable,
                      paras: (await H.paragraphs()).length };
-      return { picked, ok, gone, back };`);
+      return { picked, ok, gone, back };});
     check('前提：拖选盖住了四格', all.picked === 4, String(all.picked));
     check('★ 删的是整张表（表框一起走，不是只剩一张空表）',
           all.ok === true && all.gone.inTable === false && all.gone.text === '甲\n',
@@ -522,13 +520,13 @@ test.describe('插入表格', () => {
     await p.page.mouse.move(geo.left + geo.cell2.x + 3,
                             geo.top + geo.cell2.y + geo.cell2.h / 2, { steps: 10 });
     await p.page.mouse.up();
-    const part = await p.read<any>(`
+    const part = await p.run(async () => {
       await H.flush();
       const picked = (await H.tableState()).selCells;
       const ok = await H.deleteBackward();
       await H.flush();
       return { picked, ok, inTable: (await H.tableState()).inTable,
-               paras: (await H.paragraphs()).length, text: await H.text() };`);
+               paras: (await H.paragraphs()).length, text: await H.text() };});
     check('前提：只选了两格', part.picked === 2, String(part.picked));
     check('★ 没盖满整张表：表留着，只有选中的两格清空',
           part.ok === true && part.inTable === true && part.text === '甲\n\n\nC\nD\n',
@@ -541,7 +539,7 @@ test.describe('插入控件', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 四种选择控件的内容都是"图形 + 标签"的投影，光标停不进去；插入之后要把光标摆到
     //   整块之后，否则下一次插入会落进它的内容里，长出"选项套选项"那种嵌套。
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
@@ -571,7 +569,7 @@ test.describe('插入控件', () => {
       const a = list[list.length - 2];
       const b = list[list.length - 1];
       const nested = a.start <= b.start && b.end <= a.end;
-      return { out, nested };`);
+      return { out, nested };});
 
     for (const item of r.out) {
       check(`★ 插入 ${item.type} 只多一个控件`, item.added === 1, String(item.added));
@@ -583,7 +581,7 @@ test.describe('插入控件', () => {
 
   test('未配组的单选各自独立：点一下选、再点一下取消', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
@@ -596,7 +594,7 @@ test.describe('插入控件', () => {
       const both = (await H.form()).map((c) => c.value.flag);
       await H.toggleControl(0, -1);
       await H.flush();
-      return { both, after: (await H.form()).map((c) => c.value.flag) };`);
+      return { both, after: (await H.form()).map((c) => c.value.flag) };});
     check('两个未配组的单选都能选中', r.both[0] === true && r.both[1] === true,
           JSON.stringify(r.both));
     check('再点第一个只取消自己', r.after[0] === false && r.after[1] === true,
@@ -605,7 +603,7 @@ test.describe('插入控件', () => {
 
   test('贴着选择类控件退格：删整块，不进去删字', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const prep = await p.read<any>(`
+    const prep = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
@@ -613,36 +611,36 @@ test.describe('插入控件', () => {
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
       await H.flush();
       const c = (await H.form())[0];
-      return { n: (await H.form()).length, text: c.text, end: c.end.offset };`);
+      return { n: (await H.form()).length, text: c.text, end: c.end };});
 
     check('插入之后有一个复选组', prep.n === 1, String(prep.n));
     check('内容是两项的投影', String(prep.text).includes('选项乙'), String(prep.text));
 
     // 按键：光标停在控件之后，退格一次应当整块删掉（而不是删掉"项乙"的最后一个字）。
     //   按既有判据的写法在承接层上派发 keydown —— 输入层就是在那里接键的。
-    const after = await p.read<any>(`
+    const after = await p.run(async () => {
       const e = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
       IME().dispatchEvent(e);
       await H.flush();
-      return { n: (await H.form()).length, caret: (await H.caret()).flow };`);
+      return { n: (await H.form()).length, caret: (await H.caret()).flow };});
     check('★ 一次退格删掉整个控件', after.n === 0, JSON.stringify(after));
 
     // 再插一次，然后点控件内部再按退格：同样整块走，不进去删字。
-    const again = await p.read<any>(`
+    const again = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
       await H.insertControl({ type: 'radioGroup',
         options: [{ value: 'a', label: '选项甲' }, { value: 'b', label: '选项乙' }] });
       await H.flush();
-      return { n: (await H.form()).length, text: (await H.form())[0].text };`);
+      return { n: (await H.form()).length, text: (await H.form())[0].text };});
     check('再插一个单选组', again.n === 1, JSON.stringify(again));
   });
 
   test('区间、取值与两次撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.setCaret(3);
       await e.flush();
@@ -663,7 +661,7 @@ test.describe('插入控件', () => {
       await e.flush();
       const afterUndo = await e.text();
       const formAfter = await e.form();
-      return { ok, text, caret, form, typed, filled, focused, afterUndo, formAfter };`);
+      return { ok, text, caret, form, typed, filled, focused, afterUndo, formAfter };});
 
     check('insertControl 返回 true', r.ok === true, String(r.ok));
     check('★ 控件不切断段落：文字是"甲乙张三丙丁"', r.text === '甲乙张三丙丁', r.text);
@@ -681,18 +679,18 @@ test.describe('插入控件', () => {
 
   test('画面重画：插一个字段，括号与底纹必须画出来', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    await p.ev(`const e = ${D};
+    await p.run(async () => {const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
       await e.setCaret(1);
-      await e.flush();`);
+      await e.flush();});
 
-    const clip = await p.ev<any>(`
-      const e = ${D};
+    const clip = await p.run(async () => {
+      const e = window.__demo;
       const r = (await e.caret()).rect;
-      const pg = document.querySelector('.heditor-pages').getBoundingClientRect();
+      const pg = EL('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
-      return { x: pg.left + r.x / d - 6, y: pg.top + r.y / d - 8, width: 360, height: 120 };`);
+      return { x: pg.left + r.x / d - 6, y: pg.top + r.y / d - 8, width: 360, height: 120 };});
 
     /**
      * 拍一张并算摘要。
@@ -704,10 +702,10 @@ test.describe('插入控件', () => {
     };
 
     const before = await shot();
-    await p.ev(`const e = ${D};
+    await p.run(async () => {const e = window.__demo;
       await e.setCaret(3);
       await e.insertControl({ type: 'text', key: 'name', label: '张三' });
-      await e.flush();`);
+      await e.flush();});
     const after = await shot();
     check('★ 插字段之后画面真的变了', before !== after,
           before.slice(0, 8) + ' → ' + after.slice(0, 8));
@@ -718,8 +716,8 @@ test.describe('插入控件', () => {
     // 三个都不带内容：后一枚插在前一枚的内容里，于是套成 [ [ [ ] ] ]。三枚括号组的起点
     //   压在同一处文字偏移上，光标只能靠"第几格"（侧别）分辨层级 —— 内容区间一旦退化成
     //   一个点，方向键就寸步难行。
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('ABC');
       await e.setCaret(2);
       await e.flush();
@@ -736,16 +734,16 @@ test.describe('插入控件', () => {
        * @param k key 字段
        * @returns 到下一拍为止
        */
-      const press = async (k) => {
+      const press = async (k: string) => {
         IME().dispatchEvent(
           new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
         await e.flush();
         return focusedIndex();
       };
-      const seen = { start: await focusedIndex(), right: [], left: [] };
+      const seen = { start: await focusedIndex(), right: [] as number[], left: [] as number[] };
       for (let i = 0; i < 4; ++i) seen.right.push(await press('ArrowRight'));
       for (let i = 0; i < 5; ++i) seen.left.push(await press('ArrowLeft'));
-      return { seen, controls: (await e.form()).length, text: await e.text() };`);
+      return { seen, controls: (await e.form()).length, text: await e.text() };});
 
     check('三个控件都在（嵌套，不是并排）', r.controls === 3, String(r.controls));
     check('文字没被控件切断', r.text === 'ABC', JSON.stringify(r.text));
@@ -758,15 +756,15 @@ test.describe('插入控件', () => {
 
   test('只读模式拒绝，且不改文档', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙丁');
       await e.configure({ mode: 'readOnly' });
       await e.flush();
       const refused = await e.insertControl({ type: 'text', label: '不该出现' });
       await e.configure({ mode: 'document' });
       await e.flush();
-      return { refused, text: await e.text(), form: await e.form() };`);
+      return { refused, text: await e.text(), form: await e.form() };});
 
     check('★ 只读模式下插入控件被拒', r.refused === false, String(r.refused));
     check('文档没变', r.text === '甲乙丙丁', r.text);
@@ -777,7 +775,7 @@ test.describe('插入控件', () => {
 test.describe('空值的下拉与日期', () => {
   test('插进去看得见、点得开，连插两个不嵌套', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
@@ -797,15 +795,15 @@ test.describe('空值的下拉与日期', () => {
       const q = boxes[0];
       return {
         types: list.map((c) => c.type),
-        starts: list.map((c) => c.start.offset),
-        ends: list.map((c) => c.end.offset),
+        starts: list.map((c) => c.start),
+        ends: list.map((c) => c.end),
         texts: items.map((c) => c.text),
         phs: list.map((c) => c.placeholder),
         widths: boxes.map((b) => b.w),
         nested: boxes.length === 2 ? boxes[0].x + boxes[0].w > boxes[1].x + 1 : true,
         left: r.left, top: r.top, Z: ZOOM(),
         cx: q.x + q.w / 2, cy: q.y + q.h / 2,
-      };`);
+      };});
 
     // 提示不是内容：内容空着，提示记在控件上，几何由提示槽给（宽到点得中）。
     //   日期没写 placeholder ⇒ 记录上是空的，画的是内置那句（"选择日期"）。
@@ -820,19 +818,19 @@ test.describe('空值的下拉与日期', () => {
     // 提示画成灰字（与文本控件的 placeholder 同一档墨色），不是正文字色。
     //   控件矩形的单位是磅（与选区矩形同一档），页画布是设备像素 —— 读像素前先乘 ZOOM。
     //   读数带从控件左边框再往右 4 像素起：括号是蓝的（三通道差得远），不参与中性色统计。
-    const ink = await p.read<any>(`
+    const ink = await p.run(async () => {
       await H.flush();
       // 引擎重画进的是页位图，宿主贴到画布上是下一帧的事 —— 少等这两帧，读到的像素与呈现差一拍。
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const q = (await D.controls()).items[0].rects[0];
       const Z = ZOOM();
-      const src = document.querySelector('.heditor-pages canvas[data-page="0"]');
+      const src = document.querySelector('.heditor-pages canvas[data-page="0"]') as HTMLCanvasElement;
       const w = Math.max(1, Math.round(q.w * Z) - 8);
       const h = Math.max(1, Math.round(q.h * Z));
       const cv = document.createElement('canvas');
       cv.width = w;
       cv.height = h;
-      const g2 = cv.getContext('2d');
+      const g2 = cv.getContext('2d')!;
       g2.drawImage(src, Math.round(q.x * Z) + 5, Math.round(q.y * Z), w, h, 0, 0, w, h);
       const d = g2.getImageData(0, 0, w, h).data;
       let gray = 0;
@@ -844,7 +842,7 @@ test.describe('空值的下拉与日期', () => {
           if (R < darkest) darkest = R;
         }
       }
-      return { gray, darkest, w, h };`);
+      return { gray, darkest, w, h };});
     check('★ 空下拉的提示是灰的（不是当正文画的）', ink.gray > 30 && ink.darkest > 100,
           JSON.stringify(ink));
     check('★ 两个字段是并排的，没嵌在一起', geo.nested === false,
@@ -865,8 +863,8 @@ test.describe('空值的下拉与日期', () => {
     check('★ 选项是一列（竖排），不是横着一行', stacked === true, String(stacked));
 
     await panel.locator('.heditor-popover-item').first().click();
-    await p.read(`await H.flush(); return true;`);
-    const got = await p.read<any>(`return (await H.form())[0].value.text;`);
+    await p.run(async () => {await H.flush(); return true;});
+    const got = await p.run(async () => {return (await H.form())[0].value.text;});
     check('★ 选中之后值落到控件上', got === 'a', String(got));
   });
 });
@@ -874,7 +872,7 @@ test.describe('空值的下拉与日期', () => {
 test.describe('空控件的提示文字', () => {
   test('灰字占位：点得进、打字就消失、只读态不画', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙');
       await H.setCaret(3);
       await H.flush();
@@ -888,7 +886,7 @@ test.describe('空控件的提示文字', () => {
         text: c.text, ph: c.placeholder,
         x: q.x, y: q.y, h: q.h, Z: ZOOM(),
         left: fr.left, top: fr.top,
-      };`);
+      };});
     check('★ 插进去的内容是空的（提示不是内容）', geo.text === '', JSON.stringify(geo.text));
     check('★ 提示文字记在控件上', geo.ph === '请输入姓名', JSON.stringify(geo.ph));
 
@@ -896,35 +894,38 @@ test.describe('空控件的提示文字', () => {
     //   读数带从提示的左沿起（caret.x 就是它），所以左边的"甲乙"不会混进来。
     // 页画布的控制权在引擎手里（OffscreenCanvas），只能 drawImage 出来再读 ——
     //   在它自己身上 getContext 会直接抛 InvalidStateError。
-    const rowOf = (x0: number, y0: number, w: number, h: number) => p.read<any>(`
-      // 先排空再等两帧：引擎重画进的是页位图，宿主把它贴到画布上是下一帧的事 ——
-      //   少等这两帧，读出来的像素与呈现差一拍。
-      await H.flush();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const src = document.querySelector('.heditor-pages canvas[data-page="0"]');
-      const cv = document.createElement('canvas');
-      cv.width = ${w};
-      cv.height = ${h};
-      const g2 = cv.getContext('2d');
-      g2.drawImage(src, ${x0}, ${y0}, ${w}, ${h}, 0, 0, ${w}, ${h});
-      const d = g2.getImageData(0, 0, ${w}, ${h}).data;
-      let gray = 0;
-      let ink = 0;
-      let darkest = 255;
-      let sig = 0;
-      for (let k = 0; k < d.length; k += 4) {
-        const R = d[k], G = d[k + 1], B = d[k + 2];
-        // 只看中性色：括号是蓝的，三通道差得远，不参与。
-        if (Math.abs(R - G) < 12 && Math.abs(G - B) < 12) {
-          if (R < 235) {
-            ++ink;
-            if (R < darkest) darkest = R;
-            if (R > 90 && R < 220) ++gray;
+    // 一个读数带里的三种量：中性灰（提示）、墨、最暗一像素、以及整带的指纹。
+    const rowOf = (x0: number, y0: number, w: number, h: number) =>
+      p.run(async (band) => {
+        // 先排空再等两帧：引擎重画进的是页位图，宿主把它贴到画布上是下一帧的事 ——
+        //   少等这两帧，读出来的像素与呈现差一拍。
+        await H.flush();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const src = Q('.heditor-pages canvas[data-page="0"]') as HTMLCanvasElement;
+        const cv = document.createElement('canvas');
+        cv.width = band.w;
+        cv.height = band.h;
+        const g2 = cv.getContext('2d')!;
+        g2.drawImage(src, band.x0, band.y0, band.w, band.h, 0, 0, band.w, band.h);
+        const d = g2.getImageData(0, 0, band.w, band.h).data;
+        let gray = 0;
+        let ink = 0;
+        let darkest = 255;
+        let sig = 0;
+        for (let k = 0; k < d.length; k += 4) {
+          const R = d[k], G = d[k + 1], B = d[k + 2];
+          // 只看中性色：括号是蓝的，三通道差得远，不参与。
+          if (Math.abs(R - G) < 12 && Math.abs(G - B) < 12) {
+            if (R < 235) {
+              ++ink;
+              if (R < darkest) darkest = R;
+              if (R > 90 && R < 220) ++gray;
+            }
           }
+          sig = (sig * 31 + R * 3 + G * 5 + B) | 0;
         }
-        sig = (sig * 31 + R * 3 + G * 5 + B) | 0;
-      }
-      return { gray, ink, darkest, sig };`);
+        return { gray, ink, darkest, sig };
+      }, { x0, y0, w, h });
 
     // 读数带从提示左沿再往右 6 像素起：光标那一竖条（2 像素宽、纯黑）正好压在那个位置上，
     //   它会把"这是灰字"读成"有黑字"。
@@ -939,11 +940,11 @@ test.describe('空控件的提示文字', () => {
     check('★ 提示是灰的，不是当正文画的黑字', empty.darkest > 100, JSON.stringify(empty));
 
     // 换一句等宽的提示：槽宽一个字都不变，画面必须跟着变 —— 否则页缓存会一直贴旧字。
-    const swapped = await p.read<any>(`
+    const swapped = await p.run(async () => {
       await H.updateControl(0, { placeholder: '请输入名字' });
       await H.flush();
       await D.stopBlink();
-      return (await H.form())[0].placeholder;`);
+      return (await H.form())[0].placeholder;});
     const after = await rowOf(x0, y0, w, h);
     check('提示文字改到了控件上', swapped === '请输入名字', JSON.stringify(swapped));
     check('★ 等宽换一句：灰字仍在，像素确实换了（行指纹认得出内容变了）',
@@ -951,33 +952,33 @@ test.describe('空控件的提示文字', () => {
           JSON.stringify({ before: empty, after }));
 
     // 只读（呈现与打印）态：提示不画 —— 印在纸上就是凭空多一句话。
-    await p.read(`
+    await p.run(async () => {
       await H.configure({ mode: 'readOnly' });
       await H.flush();
       await D.stopBlink();
-      return true;`);
+      return true;});
     const printed = await rowOf(x0, y0, w, h);
     check('★ 只读态不画提示（也不给它占位）', printed.ink === 0, JSON.stringify(printed));
-    await p.read(`
+    await p.run(async () => {
       await H.configure({ mode: 'document' });
       await H.flush();
       await D.stopBlink();
-      return true;`);
+      return true;});
 
     // 真实鼠标点在提示上：光标落进这个字段（不是落到字段外）。
     await p.page.mouse.click(geo.left + (geo.x + 30 * geo.Z), geo.top + geo.y + geo.h / 2);
-    const focused = await p.read<any>(`
+    const focused = await p.run(async () => {
       await H.flush();
-      return { caret: (await D.controls()).caret, count: (await D.controls()).count };`);
+      return { caret: (await D.controls()).caret, count: (await D.controls()).count };});
     check('★ 点在提示文字上，光标落进这个字段', focused.caret === 0 && focused.count === 1,
           JSON.stringify(focused));
 
-    const typed = await p.read<any>(`
+    const typed = await p.run(async () => {
       await H.type('张');
       await H.flush();
       await D.stopBlink();
       const c = (await H.form())[0];
-      return { text: c.text, ph: c.placeholder };`);
+      return { text: c.text, ph: c.placeholder };});
     check('★ 打进去的字就是字段的值（提示没被当成内容吃掉）', typed.text === '张',
           JSON.stringify(typed));
     const filled = await rowOf(x0, y0, w, h);
@@ -993,7 +994,7 @@ test.describe('空控件的提示文字', () => {
 test.describe('控件：嵌套白名单与括号位', () => {
   test('数值控件里再插一个控件：被拒，文档不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙');
       await H.flush();
       await H.setCaret(2);
@@ -1004,7 +1005,7 @@ test.describe('控件：嵌套白名单与括号位', () => {
       // 命令把光标摆在字段内容末尾；这一下插的是"数值框里的数值框"。
       const second = await H.insertControl({ type: 'text', key: 't1', label: 'x' });
       await H.flush();
-      return { first, second, n1, n2: (await H.form()).length };`);
+      return { first, second, n1, n2: (await H.form()).length };});
     check('前提：数值控件插进去了', r.first === true && r.n1 === 1, JSON.stringify(r));
     check('★ 数值控件里插控件被拒', r.second === false, String(r.second));
     check('★ 被拒之后控件数没变（文档没动）', r.n2 === 1, JSON.stringify(r));
@@ -1012,7 +1013,7 @@ test.describe('控件：嵌套白名单与括号位', () => {
 
   test('左括号那一格敲字落在正文里；点进内容里敲字被拒且记账', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲乙丙丁戊己庚辛壬癸');
       await H.setCaret(5);
       await H.flush();
@@ -1033,7 +1034,7 @@ test.describe('控件：嵌套白名单与括号位', () => {
       await H.type('Y');
       await H.flush();
       const atContent = { text: await H.text(), blocked: await D.blockedEdits() };
-      return { text0, start: form0.start, blocked0, atBracket, atContent };`);
+      return { text0, start: form0.start, blocked0, atBracket, atContent };});
     check('前提：文档里有一个复选框，标签文字进了内容',
           r.text0.includes('同意') && r.start > 1,
           JSON.stringify({ text: r.text0, start: r.start }));
@@ -1056,7 +1057,7 @@ test.describe('控件：嵌套白名单与括号位', () => {
 test.describe('控件：后缀复用', () => {
   test('段后满是文本控件时，改第一段仍然复用后缀', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('开头一段');
       await H.flush();
       await H.setCaret(2);
@@ -1080,7 +1081,7 @@ test.describe('控件：后缀复用', () => {
       await H.flush();
       const st = D.editStats();
       return { total, relaid: st.relaidParagraphs, reused: st.reusedParagraphs,
-               full: st.layoutWasFull, paragraphs: st.totalParagraphs };`);
+               full: st.layoutWasFull, paragraphs: st.totalParagraphs };});
     check('前提：文档里有十来段', r.paragraphs >= 12, JSON.stringify(r));
     check('★ 改第一段是增量排版（不是全量）', r.full === false, JSON.stringify(r));
     check('★ 后缀带着控件也照常复用（重排 1 段）',
@@ -1093,14 +1094,14 @@ test.describe('控件：后缀复用', () => {
 test.describe('控件：内容里的光标', () => {
   test('内容里停得住、画得出，但打不进字', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
       await H.insertControl({ type: 'radioButton', label: '选项甲' });
       await H.flush();
       const c = (await D.controls()).items[0];
-      const probe = async (flow, name) => {
+      const probe = async (flow: number, name: string) => {
         await H.setCaret(flow);
         await H.flush();
         const k = CARET();
@@ -1129,7 +1130,7 @@ test.describe('控件：内容里的光标', () => {
         { key: 'Backspace', bubbles: true, cancelable: true }));
       await H.flush();
       const afterBack = await snap();
-      return { c: { s: c.s, e: c.e }, out, before, afterType, afterBack };`);
+      return { c: { s: c.s, e: c.e }, out, before, afterType, afterBack };});
     const by = (n: string) => r.out.find((x: any) => x.name === n);
     check('前提：控件有内容区间', r.c.e > r.c.s, JSON.stringify(r.c));
     check('★ 开括号那一格画得出来', by('开括号之前')?.visible === true,
@@ -1140,7 +1141,7 @@ test.describe('控件：内容里的光标', () => {
           by('内容起点')?.visible === true && by('内容末尾')?.visible === true,
           JSON.stringify([by('内容起点'), by('内容末尾')]));
     check('★ 内容中间也画得出来，而且窄条有宽度',
-          by('内容中间')?.visible === true && by('内容中间')?.h > 0,
+          by('内容中间')?.visible === true && (by('内容中间')?.h ?? 0) > 0,
           JSON.stringify(by('内容中间')));
     check('★ 敲字打不进内容：标签与控件数都没变',
           r.afterType.text === r.before.text && r.afterType.n === r.before.n,
@@ -1155,7 +1156,7 @@ test.describe('控件：内容里的光标', () => {
 
   test('内容里按左右键逐格走，走到两端再一步出控件', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -1163,7 +1164,7 @@ test.describe('控件：内容里的光标', () => {
       await H.flush();
       const c = (await D.controls()).items[0];
       const n = c.e - c.s;
-      const press = async (k) => {
+      const press = async (k: string) => {
         IME().dispatchEvent(new KeyboardEvent('keydown',
           { key: k, bubbles: true, cancelable: true }));
         await H.flush();
@@ -1179,7 +1180,7 @@ test.describe('控件：内容里的光标', () => {
       await H.flush();
       const left = [];
       for (let i = 0; i <= n; i++) left.push(await press('ArrowLeft'));
-      return { s: c.s, e: c.e, n, text: c.text, right, left };`);
+      return { s: c.s, e: c.e, n, text: c.text, right, left };});
     check('前提：内容至少一个字', r.n >= 1, JSON.stringify({ s: r.s, e: r.e, text: r.text }));
     const rightWant = Array.from({ length: r.n + 1 }, (_: unknown, i: number) => r.s + 1 + i);
     const leftWant = Array.from({ length: r.n + 1 }, (_: unknown, i: number) => r.e - 1 - i);
@@ -1202,7 +1203,7 @@ test.describe('控件：内容里的光标', () => {
 test.describe('控件：边界文本', () => {
   test('多字符边界更宽，空边界不画，占位始终是一位', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       // 文档里只有这一个控件：整行的墨就是"开边界 + 内容 + 闭边界"，没有别的字干扰。
       await H.setText('');
       await H.flush();
@@ -1252,7 +1253,7 @@ test.describe('控件：边界文本', () => {
       await H.flush();
       await D.stopBlink();
       const none = await survey();
-      return { base, wide, none };`);
+      return { base, wide, none };});
     check('前提：默认边界是 [ 与 ]，内容是 中',
           r.base.bo === '[' && r.base.bc === ']' && r.base.text === '中', JSON.stringify(r.base));
     check('★ 三字符边界把内容推到右边（宽度跟着文本走）', r.wide.qx > r.base.qx + 2,
@@ -1276,8 +1277,8 @@ test.describe('控件：边界文本', () => {
 
   test('空边界仍点得进内容：零宽占位不是零宽可停位置', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
-      await H.setText('甲\\n');
+    const geo = await p.run(async () => {
+      await H.setText('甲\n');
       await H.flush();
       await H.setCaret(1e9);
       await H.flush();
@@ -1291,14 +1292,14 @@ test.describe('控件：边界文本', () => {
       const cv = FRAME();
       return { changed, s: it.s, e: it.e, q,
                left: fr.left, top: fr.top, zoom: ZOOM(),
-               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+               sx: fr.width / cv.width, sy: fr.height / cv.height };});
     check('前提：边界改空成功，内容区间仍是那一格', geo.changed === true && geo.e - geo.s === 1,
           JSON.stringify({ changed: geo.changed, s: geo.s, e: geo.e }));
     const x = geo.left + (geo.q.x + geo.q.w / 2) * geo.zoom * geo.sx;
     const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
     await p.page.mouse.click(x, y);
     await p.page.waitForTimeout(80);
-    const after = await p.read<any>(`return { caret: (await H.caret()).flow };`);
+    const after = await p.run(async () => {return { caret: (await H.caret()).flow };});
     check('★ 点内容仍然落进控件（空边界不影响命中）',
           after.caret >= geo.s && after.caret <= geo.e,
           JSON.stringify({ caret: after.caret, s: geo.s, e: geo.e }));
@@ -1310,7 +1311,7 @@ test.describe('控件：边界文本', () => {
 test.describe('控件：内容里的光标', () => {
   test('点选择类控件内容的正中与两侧：落点就在点击处且画得出来', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -1323,7 +1324,7 @@ test.describe('控件：内容里的光标', () => {
       const cv = FRAME();
       return { s: it.s, e: it.e, q,
                left: fr.left, top: fr.top, zoom: ZOOM(),
-               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+               sx: fr.width / cv.width, sy: fr.height / cv.height };});
     check('前提：控件有内容区间与矩形', geo.e > geo.s && geo.q.w > 0,
           JSON.stringify({ s: geo.s, e: geo.e, w: geo.q.w }));
     const want = [0.15, 0.5, 0.85];
@@ -1333,7 +1334,7 @@ test.describe('控件：内容里的光标', () => {
       const y = geo.top + (geo.q.y + geo.q.h / 2) * geo.zoom * geo.sy;
       await p.page.mouse.click(x, y);
       await p.page.waitForTimeout(60);
-      const k = await p.read<any>(`return CARET();`);
+      const k = await p.run(async () => {return CARET();});
       got.push({ fx, flow: k.flow, visible: k.visible, x: k.x, wantX: (x - geo.left) / geo.sx });
     }
     check('★ 三次点击都落在内容区间里',

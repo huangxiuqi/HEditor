@@ -6,40 +6,15 @@
 import { check } from '../support/check';
 import { test } from '../support/probe';
 
-const D = 'window.__demo';
 
-// 页面内的墨迹包围盒与逐页墨量。阈值 120 排掉页框线（浅灰），只看正文的深墨。
-const INK = `
-  const INK = async () => {
-    const f = await PIX();
-    let minx = 1e9, miny = 1e9, maxx = -1, maxy = -1, total = 0;
-    const px = D.pagePx();
-    const step = px.h + px.gap;
-    const perPage = [];
-    for (let y = 0; y < f.h; ++y) {
-      for (let x = 0; x < f.w; ++x) {
-        const o = (y * f.w + x) * 4;
-        if (f.data[o] < 120 && f.data[o + 1] < 120 && f.data[o + 2] < 120) {
-          ++total;
-          if (x < minx) minx = x;
-          if (x > maxx) maxx = x;
-          if (y < miny) miny = y;
-          if (y > maxy) maxy = y;
-        }
-      }
-    }
-    return { minx, miny, maxx, maxy, total, w: f.w, h: f.h, step, px };
-  };
-`;
 
 test.describe('排版几何', () => {
   test('一行比整页还高：切开而不是整行消失', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${INK}
+    const r = await p.run(async () => {
       await LOAD.short(1.0);
       const before = D.editStats();
-      const ink0 = await INK();
+      const ink0 = await inkBox();
       const text0 = await H.text();
 
       // 全选之后把字号拉到 200 磅：一行只放得下两三个字，整段要占好几页。
@@ -49,10 +24,11 @@ test.describe('排版几何', () => {
       await H.paragraphFormat({ size: 200 });
       const g = await H.geometry();
       const st = D.editStats();
-      const ink1 = await INK();
+      const ink1 = await inkBox();
       const text1 = await H.text();
       const au = await D.auditLayout();
-      return { before, g, st, ink0, ink1, text0, text1, au };`);
+      return { before, g, st, ink0, ink1, text0, text1, au };
+    });
 
     check('前提：原文档只有一页', r.before.totalPages === 1, String(r.before.totalPages));
     check('★ 字号拉到 200 磅后文字一个字都没少', r.text1 === r.text0,
@@ -76,17 +52,17 @@ test.describe('排版几何', () => {
 
   test('退化字号：缩到 1 磅也不崩，文字还在', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${INK}
+    const r = await p.run(async () => {
       await LOAD.short(1.0);
       const text0 = await H.text();
       const all = Array.from(text0).length;
       await H.select(1, 1 + all);
       await H.paragraphFormat({ size: 1 });
       const g = await H.geometry();
-      const ink = await INK();
+      const ink = await inkBox();
       const au = await D.auditLayout();
-      return { text0, text1: await H.text(), pages: g.pages, ink, au, st: D.editStats() };`);
+      return { text0, text1: await H.text(), pages: g.pages, ink, au, st: D.editStats() };
+    });
 
     check('缩到 1 磅之后文字还在', r.text1 === r.text0, r.text1.length + ' 字');
     check('仍然只有一页（缩小的字放得下）', r.pages === 1, String(r.pages));

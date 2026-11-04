@@ -8,7 +8,7 @@
 // 真正说明“增量发生了”的是脏页数（结构量，不受调度影响）。
 import { check } from '../support/check';
 import { test } from '../support/probe';
-import { key, openEdit, finishEdit } from '../support/edit-helpers';
+import { openEdit, finishEdit } from '../support/edit-helpers';
 
 // 脏段的位置：靠后敲字，后缀最长，增量与全量的差距最大。
 const DIRTY = 150;
@@ -19,8 +19,8 @@ test.describe('编辑面：耗时比值', () => {
     const state: Record<string, any> = {};
 
     // 前面几节装过表单样例时模式会停在表单，长文档没有控件，表单模式下打不进字。
-    await probe.read('return await SET_MODE(0);');
-    const base = await probe.read('return await LOAD.long(1.0);');
+    await probe.run(async () => await SET_MODE(0));
+    const base = await probe.run(async () => await LOAD.long(1.0));
     check('前提：长文档载入（段数 ≥ 200）', base.totalParagraphs >= 200,
           `${base.totalParagraphs} 段 / ${base.totalLines} 行`);
     check('前提：首次排版是全量（整篇都脏）', base.layoutWasFull === true);
@@ -28,12 +28,13 @@ test.describe('编辑面：耗时比值', () => {
 
     // 在脏段中间敲一个字（走真实键盘路径），量这一整轮。
     //   这一段是第 DIRTY 段：每段等长，段首那一格 = 1 + DIRTY × (每段字数 + 一枚标记)。
-    await probe.read(`
+    await probe.run(async (dirty) => {
       const plen = Array.from((await H.paragraphs())[0]).length;
-      await H.setCaret(1 + ${DIRTY} * (plen + 1) + 5);
-      return true;`);
-    await probe.read(key('测'));
-    const st = await probe.read('return D.editStats();');
+      await H.setCaret(1 + dirty * (plen + 1) + 5);
+      return true;
+    }, DIRTY);
+    await probe.key('测');
+    const st = await probe.run(async () => D.editStats());
     state.stats = st;
     // 绝对值随机器变，报出来只为对照；判据只看比值。
     console.log(`     敲一个字：增量 ${st.layoutMs.toFixed(3)} ms ｜ 首次全量 ` +
@@ -44,7 +45,7 @@ test.describe('编辑面：耗时比值', () => {
 
     // 相对耗时：分子分母都来自同一次 auditLayout 调用（curMs 是刚才那次增量续排，
     //   fullMs 是本次审计顺便做的全量重排），不掺历史数字。
-    const au = await probe.read('return await D.auditLayout();');
+    const au = await probe.run(async () => await D.auditLayout());
     state.audit = au;
     check('前提：排版自审可用（diff 0）', !!au && au.diff === 0,
           au ? `diff ${au.diff}` : '返回 null');

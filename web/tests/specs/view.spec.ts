@@ -13,10 +13,10 @@ import { test } from '../support/probe';
 test.describe('缩放与滚动', () => {
   test('缩放停在原处：滚动位置按倍率折算，引擎窗口跟着走', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1400, height: 900 } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const lines = [];
       for (let i = 0; i < 120; i++) lines.push('第' + i + '段内容一二三四五六七八九十');
-      await H.setText(lines.join('\\n'));
+      await H.setText(lines.join('\n'));
       await H.flush();
       const sc = EL('.heditor-stage');
       sc.scrollTop = 900;
@@ -32,7 +32,8 @@ test.describe('缩放与滚动', () => {
       await H.flush();
       await new Promise((r) => setTimeout(r, 320));
       const zoomOut = { top: sc.scrollTop, win: (await H.geometry()).window };
-      return { before, zoomIn, zoomOut };`);
+      return { before, zoomIn, zoomOut };
+    });
     // 折算的是"页顶之上那一段边距之下"的部分：上边距是固定 CSS 值，不随缩放变。
     const want = (r.before.top - r.before.off) * 1.25 + r.before.off;
     check('★ 放大后仍停在原来那一处（滚动位置按 1.25 折算）',
@@ -53,7 +54,7 @@ test.describe('缩放与滚动', () => {
     //   若这一拍的位置不记下来，下一条命令（改格式）就会拿旧位置比新光标、判成"挪了"，
     //   于是把视口拽到文末 —— 屏幕上就是"改个行距，页面自己翻到最后"。
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1400, height: 900 } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const lines = [];
       for (let i = 0; i < 200; i++) lines.push('第' + i + '段内容一二三四五六七八九十');
       await H.setText(lines.join(String.fromCharCode(10)));
@@ -71,7 +72,8 @@ test.describe('缩放与滚动', () => {
       await H.setCaret(1);
       await H.flush();
       const afterCaret = sc.scrollTop;
-      return { start, afterAll, afterFmt, afterCaret, pages: (await H.geometry()).pages };`);
+      return { start, afterAll, afterFmt, afterCaret, pages: (await H.geometry()).pages };
+    });
     check('文档够长（多页，才谈得上"跳"）', r.pages > 3, r.pages + ' 页');
     check('全选本身不搬视口', Math.abs(r.afterAll - r.start) <= 1, `${r.start} → ${r.afterAll}`);
     check('★ 全选之后改段落格式，视口不动（不看那条旧位移）',
@@ -86,24 +88,26 @@ test.describe('缩放与滚动', () => {
 test.describe('连页接缝', () => {
   test('压在接缝上的段落标记只有一道横笔，与页内的同形', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1280, height: 900 } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.configure({ pageMode: 'continuous' });
       const lines = [];
       for (let i = 0; i < 80; i++) lines.push('第' + i + '段：连页接缝处的段落标记应当与页内的行同形。');
       await H.setText(lines.join(String.fromCharCode(10)));
       await H.flush();
 
-      const cvOf = (page) => [...EL('.heditor-pages').querySelectorAll('canvas')]
-        .filter((el) => el.dataset.page === String(page))[0];
-      const grab = (el) => {
+      const cvOf = (page: number) => QA('.heditor-pages canvas')
+        .filter((el) => el.dataset.page === String(page))[0] as HTMLCanvasElement;
+      const grab = (el: HTMLCanvasElement) => {
         const t = document.createElement('canvas');
         t.width = el.width;
         t.height = el.height;
-        t.getContext('2d').drawImage(el, 0, 0);
-        return t.getContext('2d').getImageData(0, 0, el.width, el.height);
+        const g = t.getContext('2d')!;
+        g.drawImage(el, 0, 0);
+        return g.getImageData(0, 0, el.width, el.height);
       };
       // 一窄条里的行剖面：每一行有几个墨点。横笔那一行最宽（约一个字宽的六成）。
-      const profile = (img, x0, x1, y0, y1) => {
+      type Row = { y: number; n: number };
+      const profile = (img: ImageData, x0: number, x1: number, y0: number, y1: number): Row[] => {
         const rows = [];
         for (let y = y0; y < y1; y++) {
           let n = 0;
@@ -118,7 +122,7 @@ test.describe('连页接缝', () => {
       const ph = cvOf(0).height;
       // 段首那几格：纯文本一段接一段，段与段之间只隔一枚段落标记。
       const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
-      const startOf = (i) => {
+      const startOf = (i: number) => {
         let f = 1;
         for (let k = 0; k < i; ++k) f += plen[k] + 1;
         return f;
@@ -148,10 +152,11 @@ test.describe('连页接缝', () => {
       await H.flush();
       const c0 = CARET();
       const plain = profile(grab(cvOf(0)), c0.x + 2, c0.x + 14, c0.y + 4, c0.y + 24);
-      const bars = (rows) => rows.filter((q) => q.n >= 6).length;
-      const widest = (rows) => rows.reduce((m, q) => Math.max(m, q.n), 0);
+      const bars = (rows: Row[]) => rows.filter((q) => q.n >= 6).length;
+      const widest = (rows: Row[]) => rows.reduce((m, q) => Math.max(m, q.n), 0);
       return { hit, ph, seam, plain, seamBars: bars(seam), plainBars: bars(plain),
-               seamWide: widest(seam), plainWide: widest(plain), seamRows: seam.length };`);
+               seamWide: widest(seam), plainWide: widest(plain), seamRows: seam.length };
+    });
 
     check('构造出"标记正好压在接缝上"的那一行（否则这条判据恒真）',
           r.hit !== null && r.ph > 0, JSON.stringify(r.hit));
@@ -172,7 +177,7 @@ test.describe('页度量', () => {
     //   命令自己再画一遍的话，第二次画的时候页缓存已经新鲜，只会重画覆盖层，
     //   于是这一拍的账被冲成"只画了一个光标"，而探针拿这笔账当分母。
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1400, height: 900 } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       const lines = [];
       for (let i = 0; i < 120; i++) lines.push('第' + i + '段内容一二三四五六七八九十');
       await H.setText(lines.join(String.fromCharCode(10)));
@@ -183,7 +188,8 @@ test.describe('页度量', () => {
       const g1 = await H.geometry();
       const st = D.editStats();
       return { p0, p1: g1.pages, win: g1.window,
-               repainted: st.repaintedPages, px: st.repaintedPixels };`);
+               repainted: st.repaintedPages, px: st.repaintedPixels };
+    });
     check('换小纸之后页数确实变多（否则这条判据量不到重排）',
           r.p1 > r.p0, r.p0 + ' → ' + r.p1 + ' 页');
     check('★ 这一拍画满了窗口内的每一页（重画的账没被第二次 present 冲掉）',
@@ -196,32 +202,23 @@ test.describe('页度量', () => {
 test.describe('分节', () => {
   // 两份夹具只差第二节的节记录（sec.brk）：一份写着"下一页"，一份不写。
   //   于是"页数从 1 变 2"只能是分节符带来的，不是内容多少或别的什么。
-  const OPEN = (n: string) => `
-    await (async () => {
-      await DOC_MODE();
-      const res = await fetch('/assets/samples/fixtures/${n}', { cache: 'no-store' });
-      if (!res.ok) throw new Error('夹具读取失败：${n}');
-      await H.open(await res.text());
-    })();`;
 
   // 第二节段首的全局流位置：第一段的码点数 + 段落标记（1）+ 文首偏移（1）。
-  const SEC2_START = `
-    const plen = (await H.paragraphs()).map((t) => Array.from(t).length);
-    const sec2 = 1 + plen[0] + 1;
-  `;
 
   test('强制分页：第二节从新页开始，第一节还在第一页', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${OPEN('sections.json')}
+    const r = await p.run(async () => {
+      await openFixture('sections.json');
       const g = await H.geometry();
       const paras = await H.paragraphs();
-      ${SEC2_START}
+      // 第二节段首：段落定位器给的，不自己按码点数换算（段落标记也占一格）。
+      const sec2 = await at.p(1).start();
       await H.setCaret(1);
       const first = CARET();
       await H.setCaret(sec2);
       const second = CARET();
-      return { pages: g.pages, paras, first, second };`);
+      return { pages: g.pages, paras, first, second };
+    });
 
     check('两节都装进来了', r.paras.length === 2 && r.paras[1] === '第二节的正文',
           JSON.stringify(r.paras));
@@ -232,13 +229,13 @@ test.describe('分节', () => {
 
   test('对照：同一份文档不写分节符就还是一页', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${OPEN('sections-continuous.json')}
+    const r = await p.run(async () => {
+      await openFixture('sections-continuous.json');
       const g = await H.geometry();
-      ${SEC2_START}
-      await H.setCaret(sec2);
+      await H.setCaret(await at.p(1).start());
       const second = CARET();
-      return { pages: g.pages, second };`);
+      return { pages: g.pages, second };
+    });
 
     // 没有这一条，上面那条"两页"可能只是内容刚好放不下 —— 两页对一页才是
     //   "分节符起了作用"的证明。
@@ -248,19 +245,19 @@ test.describe('分节', () => {
 
   test('跨节编辑：在第二节打字只动第二节，第一节逐字不变', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${OPEN('sections.json')}
+    const r = await p.run(async () => {
+      await openFixture('sections.json');
       const before = await H.paragraphs();
-      ${SEC2_START}
       // 就插在第二节段首：这一条要钉的是"编辑只落在这一节"，插在段内第几个字无关。
       //   用绝对偏移找段内位置反而容易差一格 —— 段落标记也占一个流位置。
-      await H.setCaret(sec2);
+      await H.setCaret(await at.p(1).start());
       await H.type('插');
       const after = await H.paragraphs();
       const st = D.editStats();
       const g = await H.geometry();
       const au = await D.auditLayout();
-      return { before, after, st, pages: g.pages, au };`);
+      return { before, after, st, pages: g.pages, au };
+    });
 
     check('第一节一个字都没动', r.after[0] === r.before[0],
           JSON.stringify([r.before[0], r.after[0]]));

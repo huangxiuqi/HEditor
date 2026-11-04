@@ -8,9 +8,9 @@
 // 两把尺子要分清：caret().rect 是设备像素，selection().rects 是磅（现状如此，
 //   见 types.ts 里这两个类型下面各写各的）。凡是要送进 diag.hit 的坐标都先折成磅。
 import { check } from '../support/check';
+import type { HitResult } from '../page/prelude';
 import { test } from '../support/probe';
 
-const D = 'window.__demo';
 
 // 造一张会跨页的表：3x3，第一格塞一段很长的文字，其余格空着。
 //
@@ -33,19 +33,16 @@ test.describe('表格：跨页切片', () => {
   test('第二页上点空格子，光标留在那一格', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
-      const LONG_TEXT = ${JSON.stringify(LONG)};
-      ${BUILD}
+    const r = await p.run(async (LONG_TEXT) => {      await buildCrossPageTable(LONG_TEXT);
       // 固定版式：这张 3x3 里第一格塞了长文，格 2..9 的起点依次是下面这些数
       //   （格 2 就是 2210，与下面"整格选中空格子"那条用的是同一格）。
       const zp = await D.pagePx();
       const Z = ZOOM();
       const stepPt = (zp.h + zp.gap) / Z;
-      const at = async (flow) => {
-        await e.setCaret(flow);
-        await e.flush();
-        const c = await e.caret();
+      const at = async (flow: number) => {
+        await H.setCaret(flow);
+        await H.flush();
+        const c = await H.caret();
         // caret().rect 是设备像素，换成磅再送进 diag.hit。
         return { page: c.page, x: c.rect.x / Z, y: c.rect.y / Z };
       };
@@ -64,11 +61,11 @@ test.describe('表格：跨页切片', () => {
       }
       // 端到端：真的点一下，光标要跟着走。
       await D.clickAt({ x: (c1.x + 40) * Z, y: yDoc * Z });
-      await e.flush();
-      const after = await e.caret();
+      await H.flush();
+      const after = await H.caret();
       return { c1, c2, row1, page, localY, yDoc, hits,
                after: { flow: after.flow, page: after.page },
-               pages: (await e.geometry()).pages };`);
+               pages: (await H.geometry()).pages };}, LONG);
 
     check('前提：表格确实跨页了', r.pages >= 2, `${r.pages} 页`);
     check('前提：第二页那一片在行 1 的上面（点的确实是续排片段）', r.localY < r.row1.y,
@@ -84,15 +81,12 @@ test.describe('表格：跨页切片', () => {
   test('整格选中空格子：反白铺满这条行跨过的每一页', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
-      const LONG_TEXT = ${JSON.stringify(LONG)};
-      ${BUILD}
+    const r = await p.run(async (LONG_TEXT) => {      await buildCrossPageTable(LONG_TEXT);
       await D.selectCell(2210);
-      await e.flush();
+      await H.flush();
       const sel = SEL();
       return { rects: sel.rects, pages: sel.rects.map((x) => x.page),
-               empty: sel.empty, text: await e.paragraph(2) };`);
+               empty: sel.empty, text: await H.paragraph(2) };}, LONG);
     // 空格子的选区在流里是一对相等的端点（selection().empty 因此是 true），
     //   但整格反白照样要画满 —— 这一条判的就是"别拿 empty 当'没有选区'"。
     check('前提：选的是那个空格子（它没有内容）', r.text === '', JSON.stringify(r.text));
@@ -111,14 +105,14 @@ test.describe('表格：跨页切片', () => {
   //   从右下拖到左上时焦点在左上格，取矩形右下角会让后续输入落到对角那一格。
   test('整格拖选：插入点钉在焦点那一格的末尾', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17；
       //   每打一个字后面的格起点就后移一格，所以落笔走 6、10、16、20。
-      const put = async (flow, txt) => {
+      const put = async (flow: number, txt: string) => {
         await H.setCaret(flow);
         await H.flush();
         await H.type(txt);
@@ -126,14 +120,14 @@ test.describe('表格：跨页切片', () => {
       };
       await put(6, 'A'); await put(10, 'B'); await put(16, 'C'); await put(20, 'D');
       // 四格各一个字之后，格起点是 6、10、16、20，格内那个字后面的一格是 7、11、17、21。
-      const at = async (flow) => {
+      const at = async (flow: number) => {
         await H.setCaret(flow);
         await H.flush();
         const q = CARET();
         return { x: q.x, y: q.y, h: q.h };
       };
       const fr = FRAME().getBoundingClientRect();
-      return { a: await at(7), d: await at(21), left: fr.left, top: fr.top };`);
+      return { a: await at(7), d: await at(21), left: fr.left, top: fr.top };});
 
     // 反向拖：从右下格（D）起手，落在左上格（A）。焦点是后松手的那一端。
     await p.page.mouse.move(geo.left + geo.d.x + 3, geo.top + geo.d.y + geo.d.h / 2);
@@ -141,14 +135,14 @@ test.describe('表格：跨页切片', () => {
     await p.page.mouse.move(geo.left + geo.a.x + 6, geo.top + geo.a.y + geo.a.h / 2,
                             { steps: 10 });
     await p.page.mouse.up();
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.flush();
       const st = await H.tableState();
       const sel = await H.selection();
       const c = CARET();
       return { cells: st.selCells, caret: c, range: sel.cells,
                selRow: st.cellRow, selCol: st.cellCol,
-               selRows: st.selRows, selCols: st.selCols };`);
+               selRows: st.selRows, selCols: st.selCols };});
     check('前提：拖选盖住了四格', r.cells === 4, String(r.cells));
     check('\u2605 插入点在焦点格（左上那一格）的末尾，不在矩形右下角',
           r.caret.flow === 7,
@@ -168,11 +162,11 @@ test.describe('表格：跨页切片', () => {
           !!r.range && r.range.focus[0] === r.selRow && r.range.focus[1] === r.selCol,
           JSON.stringify({ focus: r.range?.focus, row: r.selRow, col: r.selCol }));
 
-    const text = await p.read<any>(`
+    const text = await p.run(async () => {
       await H.select(1, 2);
       await H.flush();
       const sel = await H.selection();
-      return { range: sel.cells, empty: sel.empty };`);
+      return { range: sel.cells, empty: sel.empty };});
     check('反向：文字选区没有整格矩形（有字被选中，但不是整格）',
           text.range === null && text.empty === false,
           JSON.stringify({ range: text.range, empty: text.empty }));
@@ -181,8 +175,8 @@ test.describe('表格：跨页切片', () => {
   test('格内换行：折行之后的字必须画出来', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('首段');
       await e.setCaret(3);
       await e.flush();
@@ -195,8 +189,8 @@ test.describe('表格：跨页切片', () => {
       const text = await e.paragraph(1);
       const cp = Array.from(text).length;
       // 这一格起于 7，九十个字排完停在 97（格内那枚标记之前）。
-      const at = async (flow) => {
-        await e.setCaret(flow);
+      const at = async (flow: number) => {
+        await H.setCaret(flow);
         await e.flush();
         const c = await e.caret();
         return { page: c.page, x: c.rect.x, y: c.rect.y };
@@ -209,7 +203,7 @@ test.describe('表格：跨页切片', () => {
       const frame = FF.data;
       const w = FF.w;
       // 帧与 caret 都是设备像素：直接取第二行的带，数一块矩形里的墨。
-      const ink = (yTop, h) => {
+      const ink = (yTop: number, h: number) => {
         let n = 0;
         for (let y = Math.round(yTop); y < Math.round(yTop) + h; y++) {
           for (let x = Math.round(head.x) + 2; x < Math.round(head.x) + 180; x++) {
@@ -223,15 +217,15 @@ test.describe('表格：跨页切片', () => {
       const inkSecond = ink(tail.y, 20);
       const pages = (await e.geometry()).pages;
       const audits = [];
-      for (let pg = 0; pg < pages; pg++) audits.push((await D.auditPage(pg)).diff);
-      return { head, tail, inkFirst, inkSecond, pages, audits, cp };`);
+      for (let pg = 0; pg < pages; pg++) audits.push((await D.auditPage(pg))?.diff);
+      return { head, tail, inkFirst, inkSecond, pages, audits, cp };});
 
     check('前提：这一段折成了两行（两个偏移的光标 y 不同）', r.tail.y > r.head.y,
           JSON.stringify([r.head.y, r.tail.y]));
     check('前提：第一行有墨（采样位置对）', r.inkFirst > 40, `${r.inkFirst} 个深色像素`);
     check('★ 第二行也有墨（折行之后的字画出来了）', r.inkSecond > 40,
           `${r.inkSecond} 个深色像素`);
-    check('每一页的位图都与从零光栅相同', r.audits.every((d: number) => d === 0),
+    check('每一页的位图都与从零光栅相同', r.audits.every((d) => d === 0),
           JSON.stringify(r.audits));
     check('文本一字不差（折行不改内容）', r.cp === 90, `${r.cp} 个码点`);
   });
@@ -239,8 +233,8 @@ test.describe('表格：跨页切片', () => {
   test('连页模式：多行的表逐行下推，不塌回带顶', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.configure({ pageMode: 'continuous' });
       await e.setText('首段');
       await e.setCaret(3);
@@ -264,7 +258,7 @@ test.describe('表格：跨页切片', () => {
       const layoutDiff = (await D.auditLayout()).diff;
       const pages = (await e.geometry()).pages;
       await e.configure({ pageMode: 'paged' });
-      return { ys, layoutDiff, pages, n };`);
+      return { ys, layoutDiff, pages, n };});
     check('三行的首行位置严格递增（表没有塌回带顶）',
           r.ys[0].y < r.ys[1].y && r.ys[1].y < r.ys[2].y, JSON.stringify(r.ys));
     check('行 1、行 2 落在第一条带里（页号 0）',
@@ -275,30 +269,27 @@ test.describe('表格：跨页切片', () => {
   test('空格的段落标记：每一页上每一格都要画出来', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
-      const LONG_TEXT = ${JSON.stringify(LONG)};
-      ${BUILD}
+    const r = await p.run(async (LONG_TEXT) => {      await buildCrossPageTable(LONG_TEXT);
       // 每个空格的插入点就是那一格空行的行首 —— 空行没有字，段落标记是这一格在版面上
       //   唯一画得出来的东西，所以"这个位置有没有墨"就是"标记画了没有"。
       //   这张 3x3 的格 2..6 起点依次是 2210、2213、2218、2221、2224。
       const spots = [];
       for (const flow of [2210, 2213, 2218, 2221, 2224]) {
-        await e.setCaret(flow);
-        await e.flush();
-        const c = await e.caret();
+        await H.setCaret(flow);
+        await H.flush();
+        const c = await H.caret();
         spots.push({ flow, page: c.page, x: c.rect.x, y: c.rect.y });
       }
       // 光标挪走再数墨：帧里那一条竖线会盖住采样区。
       await D.stopBlink();
-      await e.setCaret(1);
-      await e.flush();
+      await H.setCaret(1);
+      await H.flush();
       const FF = await PIX();
       const frame = FF.data;
       const w = FF.w;
       const zp = await D.pagePx();
       const step = zp.h + zp.gap;
-      const ink = (s) => {
+      const ink = (s: { x: number; y: number; page: number }) => {
         const x0 = s.x + 1;
         const y0 = s.page * step + s.y + 2;
         let n = 0;
@@ -312,15 +303,15 @@ test.describe('表格：跨页切片', () => {
       };
       return {
         spots: spots.map((s) => ({ ...s, ink: ink(s) })),
-        pages: (await e.geometry()).pages,
+        pages: (await H.geometry()).pages,
         // 每一页的位图都要与从零光栅相同（标记漏画时这一步也会红）。
         audits: await (async () => {
           const out = [];
-          const n = (await e.geometry()).pages;
-          for (let pg = 0; pg < n; pg++) out.push((await D.auditPage(pg)).diff);
+          const n = (await H.geometry()).pages;
+          for (let pg = 0; pg < n; pg++) out.push((await D.auditPage(pg))?.diff);
           return out;
         })(),
-      };`);
+      };}, LONG);
     // 第 2、3 段在第 1 页，第 4~6 段在续排之后的第 2 页 —— 两边都要有墨。
     check('前提：表格确实跨页了', r.pages >= 2, `${r.pages} 页`);
     check('前提：两类格子落在不同页上（前面两格在这页、后面三格在下一页）',
@@ -332,31 +323,28 @@ test.describe('表格：跨页切片', () => {
     check('★ 第 2 页上那三个空格的标记也画出来了',
           r.spots.slice(2).every((s: any) => s.ink > 0),
           JSON.stringify(r.spots.map((s: any) => [s.para, s.ink])));
-    check('每一页的位图都与从零光栅相同', r.audits.every((d: number) => d === 0),
+    check('每一页的位图都与从零光栅相同', r.audits.every((d) => d === 0),
           JSON.stringify(r.audits));
   });
 
   test('切片之后每一页的位图都自洽，帧指纹稳定', async ({ open }) => {
     test.setTimeout(300_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
-      const LONG_TEXT = ${JSON.stringify(LONG)};
-      ${BUILD}
-      const pages = (await e.geometry()).pages;
+    const r = await p.run(async (LONG_TEXT) => {      await buildCrossPageTable(LONG_TEXT);
+      const pages = (await H.geometry()).pages;
       const digests = [];
       for (let pg = 0; pg < pages; pg++) digests.push(await D.auditPage(pg));
       await D.stopBlink();
-      await e.setCaret(1);
-      await e.flush();
+      await H.setCaret(1);
+      await H.flush();
       const before = await PIXH();
-      await e.configure({ pageMode: 'paged', zoom: 1 });
-      await e.flush();
+      await H.configure({ pageMode: 'paged', zoom: 1 });
+      await H.flush();
       const after = await PIXH();
-      const text = await e.text();
+      const text = await H.text();
       return { pages, digests, before, after, textLen: Array.from(text).length,
                layoutDiff: (await D.auditLayout()).diff,
-               tableDiff: (await D.auditTables()).diff };`);
+               tableDiff: (await D.auditTables()).diff };}, LONG);
     check('跨页的表至少两页', r.pages >= 2, String(r.pages));
     check('每一页的位图都与从零光栅相同', r.digests.every((d: any) => d.diff === 0),
           JSON.stringify(r.digests));
@@ -373,8 +361,8 @@ test.describe('表格：跨页切片', () => {
   test('格内控件连点三次：只切换取值，不整格选中', async ({ open }) => {
     test.setTimeout(120_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
-      const e = ${D};
+    const geo = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('首段');
       await e.setCaret(await SC.at.p(0).end());
       await e.flush();
@@ -392,7 +380,7 @@ test.describe('表格：跨页切片', () => {
                sy: rect.height / cv.height, zoom: ZOOM(),
                qx: q.x, qy: q.y, qw: q.w, qh: q.h,
                flag: !!(await H.form())[0].value.flag,
-               cells: (await H.tableState()).selCells };`);
+               cells: (await H.tableState()).selCells };});
     check('前置：控件在格里且有矩形', geo.qw > 0 && geo.cells === 0, JSON.stringify(geo));
 
     const at = {
@@ -405,11 +393,11 @@ test.describe('表格：跨页切片', () => {
     }
     await p.page.waitForTimeout(200);
 
-    const after = await p.read<any>(`
-      const e = ${D};
+    const after = await p.run(async () => {
+      const e = window.__demo;
       const ts = await H.tableState();
       return { flag: !!(await H.form())[0].value.flag, cells: ts.selCells,
-               sel: (await H.selection()).empty, text: await e.text() };`);
+               sel: (await H.selection()).empty, text: await e.text() };});
     check('★ 连点三次没有把整格选中（第三下落在控件上）', after.cells === 0,
           JSON.stringify(after));
     check('★ 三次切换一次不落（单选从关到开、关、再开）', after.flag === true,
@@ -421,8 +409,8 @@ test.describe('表格：跨页切片', () => {
   test('格内插图后敲字：字画在格子里，同一行另一格也画得对', async ({ open }) => {
     test.setTimeout(120_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('首段');
       await e.setCaret(await SC.at.p(0).end());
       await e.flush();
@@ -446,13 +434,13 @@ test.describe('表格：跨页切片', () => {
       const q = box.rects[0];
       const Z = ZOOM();
       // 页画布是逐页一张（帧只是它们的读视图），像素要从页画布上取。
-      const pageCanvas = document.querySelector('.heditor-pages canvas[data-page="0"]');
+      const pageCanvas = Q('.heditor-pages canvas[data-page="0"]') as HTMLCanvasElement;
       // 一块区域里"墨"的像素数：深色像素才算，白纸与浅底纹不算。
-      const inkIn = (xPt, yPt, wPt, hPt) => {
+      const inkIn = (xPt: number, yPt: number, wPt: number, hPt: number) => {
         const c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(wPt * Z));
         c.height = Math.max(1, Math.round(hPt * Z));
-        const g2 = c.getContext('2d');
+        const g2 = c.getContext('2d')!;
         g2.drawImage(pageCanvas, Math.round(xPt * Z), Math.round(yPt * Z), c.width, c.height,
                      0, 0, c.width, c.height);
         const d = g2.getImageData(0, 0, c.width, c.height).data;
@@ -463,7 +451,7 @@ test.describe('表格：跨页切片', () => {
       const below = inkIn(q.x, q.y + q.h, q.w + 60, 40);
       const other = inkIn(q.x + q.w + 80, q.y, 60, 30);
       return { text: await e.paragraph(1), otherText: await e.paragraph(2), below, other,
-               pages: (await e.geometry()).pages, layoutDiff: (await D.auditLayout()).diff };`);
+               pages: (await e.geometry()).pages, layoutDiff: (await D.auditLayout()).diff };});
     check('前提：格内那一段有图也有字', r.text.includes('戊己庚辛') && r.layoutDiff === 0,
           JSON.stringify({ text: r.text, diff: r.layoutDiff }));
     check('★ 图片下沿之下数得出墨（字真的画出来了）', r.below > 20, String(r.below));
@@ -477,8 +465,8 @@ test.describe('表格：跨页切片', () => {
   test('3x3 表格：左格缩放过的图、右格连续输入折行', async ({ open }) => {
     test.setTimeout(180_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('首段');
       await e.setCaret(3);
       await e.flush();
@@ -506,18 +494,18 @@ test.describe('表格：跨页切片', () => {
         const ok = await H.type(ch);
         const st = D.editStats() || {};
         first.push({ ok: !!ok, full: !!st.layoutWasFull, relaid: st.relaidParagraphs,
-                     glyphs: st.glyphs, lines: st.lines });
+                     glyphs: st.glyphCount, lines: st.totalLines });
       }
       await e.flush();
       await D.stopBlink();
       const pz = D.pagePx();
       const Z = ZOOM();
-      const pageCanvas = document.querySelector('.heditor-pages canvas[data-page="0"]');
-      const inkIn = (xPt, yPt, wPt, hPt) => {
+      const pageCanvas = Q('.heditor-pages canvas[data-page="0"]') as HTMLCanvasElement;
+      const inkIn = (xPt: number, yPt: number, wPt: number, hPt: number) => {
         const c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(wPt * Z));
         c.height = Math.max(1, Math.round(hPt * Z));
-        const g2 = c.getContext('2d');
+        const g2 = c.getContext('2d')!;
         g2.drawImage(pageCanvas, Math.round(xPt * Z), Math.round(yPt * Z), c.width, c.height,
                      0, 0, c.width, c.height);
         const d = g2.getImageData(0, 0, c.width, c.height).data;
@@ -533,6 +521,8 @@ test.describe('表格：跨页切片', () => {
       const ts = await H.tableState();
       const lay = await D.auditLayout();
       const page = await D.auditPage(0);
+      // 第 0 页拿不到对照组说明诊断面自己坏了 —— 不是"一致"，不折算成 0。
+      if (!page) throw new Error('auditPage(0) 返回 null：诊断面拿不到对照组');
       return { tableWidth: ts0.widthPt, cols: ts0.cols, row: ts.row, cell2, cell2row2,
                img: { x: q.x, y: q.y, w: q.w, h: q.h },
                text1: await e.paragraph(1), text2: await e.paragraph(2),
@@ -540,7 +530,7 @@ test.describe('表格：跨页切片', () => {
                pageBox: page.box, pagePx: [page.w, page.h], zoom: Z,
                dirty: D.pagesWrittenThisFrame(), steps: first.length,
                fulls: first.filter((s) => s.full).length,
-               lastSteps: first.slice(-4) };`);
+               lastSteps: first.slice(-4) };});
     check('前置：3x3、图缩到比格宽窄、第二格有字',
           r.cols === 3 && r.img.w < 100 && r.text2.length > 20, JSON.stringify(r.lastSteps));
     check('★ 增量排版与全量一致', r.layoutDiff === 0,
@@ -557,7 +547,7 @@ test.describe('表格：跨页切片', () => {
 test.describe('表格拖拽', () => {
   test('表格：栅格查得出来，拖列宽只换两列之间的地方', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const pre = await p.read<any>(`
+    const pre = await p.run(async () => {
       await H.setText('表前');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -569,19 +559,17 @@ test.describe('表格拖拽', () => {
       const q = CARET();
       const Z = ZOOM();
       const grid = await H.tableGrid(q.x / Z + 4, q.y / Z + 4);
-      return { grid, w0: grid.cols[1] - grid.cols[0], table: grid.table, before: await H.text() };`);
+      return { grid, w0: grid.cols[1] - grid.cols[0], table: grid.table, before: await H.text() };});
     check('前置：栅格查得出来（两列三条边界）',
           pre.grid.ok === true && pre.grid.cols.length === 3, JSON.stringify(pre.grid));
 
-    const res = await p.read<any>(`
-      const g = ${JSON.stringify(pre.grid)};
-      const w = g.w;
+    const res = await p.run(async (g) => {      const w = g.w;
       const first = g.cols[1] - g.cols[0];
       await H.setTableColBoundary(g, 1, w * 0.25 - first);
       await H.flush();
       const again = await H.tableGrid(g.cols[0] + g.x + 2, g.rows[0].y + 2);
       const end = await H.tableGrid(g.x + g.w - 2, g.rows[0].y + 2);
-      return { again, end, w };`);
+      return { again, end, w };}, pre.grid);
     const c = res.again.cols;
     check('★ 拖完之后第一条内部边界挪到 1/4 处',
           Math.abs(c[1] - c[0] - Number(res.w) * 0.25) < 1.0,
@@ -591,31 +579,27 @@ test.describe('表格拖拽', () => {
           `表宽 ${res.w} → ${c[2] - c[0]}`);
 
     // 反向：拖过头时第一列停在下限、右边那列吃掉剩下的宽度（不是缩成 0 或负数）。
-    const floor = await p.read<any>(`
-      const g = ${JSON.stringify(pre.grid)};
-      await H.setTableColBoundary(g, 1, -g.w);
+    const floor = await p.run(async (g) => {      await H.setTableColBoundary(g, 1, -g.w);
       await H.flush();
       const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
-      return { cols: again.cols, w: again.w };`);
+      return { cols: again.cols, w: again.w };}, pre.grid);
     check('★ 拖过头：第一列停在下限 12 磅',
           Math.abs(floor.cols[1] - floor.cols[0] - 12) < 0.5, JSON.stringify(floor.cols));
     check('★ 拖过头：右边那列吃掉剩下的宽度、表宽不变',
           Math.abs(floor.w - pre.grid.w) < 1.0, `表宽 ${pre.grid.w} → ${floor.w}`);
 
     // 行高：同一条边界命令，落成"不小于"。
-    const row = await p.read<any>(`
-      const g = ${JSON.stringify(pre.grid)};
-      await H.setTableRowBoundary(g, 0, 60);
+    const row = await p.run(async (g) => {      await H.setTableRowBoundary(g, 0, 60);
       await H.flush();
       const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
-      return again.rows[0].h;`);
+      return again.rows[0].h;}, pre.grid);
     check('★ 行高拖高 60 磅之后，这一页量出来也不小于 60',
           Number(row) >= 59.0, String(row));
   });
 
   test('拖表格的右边框与底边框：加宽最后一列、加高最后一行', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('表前');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -627,7 +611,7 @@ test.describe('表格拖拽', () => {
       const g = await H.tableGrid(q.x / Z + 4, q.y / Z + 4);
       const fr = FRAME().getBoundingClientRect();
       await D.stopBlink();
-      return { g, left: fr.left, top: fr.top, z: Z };`);
+      return { g, left: fr.left, top: fr.top, z: Z };});
     const g = geo.g;
     check('前置：两列三条边界', g.cols.length === 3, JSON.stringify(g.cols));
 
@@ -640,9 +624,7 @@ test.describe('表格拖拽', () => {
     await p.page.mouse.move(rightX + 60, midY, { steps: 6 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(320);
-    const wide = await p.read<any>(`
-      const g = ${JSON.stringify(g)};
-      return H.tableGrid(g.x + 4, g.rows[0].y + 4);`);
+    const wide = await p.run(async (g) => {      return H.tableGrid(g.x + 4, g.rows[0].y + 4);}, g);
     check('★ 拖右边框：表宽变宽了（Word 同一条）',
           Math.abs(wide.w - (g.w + dxPt)) < 2.0, `${g.w} → ${wide.w}，期望 ${g.w + dxPt}`);
     check('★ 拖右边框：只有最后一列变宽，第一列不动',
@@ -660,9 +642,7 @@ test.describe('表格拖拽', () => {
     await p.page.mouse.move(midX, botY + 40, { steps: 6 });
     await p.page.mouse.up();
     await p.page.waitForTimeout(320);
-    const tall = await p.read<any>(`
-      const g = ${JSON.stringify(wide)};
-      return H.tableGrid(g.x + 4, g.rows[0].y + 4);`);
+    const tall = await p.run(async (g) => {      return H.tableGrid(g.x + 4, g.rows[0].y + 4);}, wide);
     check('★ 拖底边框：最后一行变高了',
           tall.rows[tall.rows.length - 1].h >= last.h + dyPt - 2.0,
           `${last.h} → ${tall.rows[tall.rows.length - 1].h}，期望 +${dyPt}`);
@@ -670,7 +650,7 @@ test.describe('表格拖拽', () => {
 
   test('拖过列宽下限：指示线停在边界上，不跟着指针一路往左', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('表前');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -682,7 +662,7 @@ test.describe('表格拖拽', () => {
       const g = await H.tableGrid(q.x / Z + 4, q.y / Z + 4);
       const fr = FRAME().getBoundingClientRect();
       await D.stopBlink();
-      return { g, left: fr.left, top: fr.top, z: Z };`);
+      return { g, left: fr.left, top: fr.top, z: Z };});
     const g = geo.g;
     check('前置：两列三条边界', g.cols.length === 3, JSON.stringify(g.cols));
 
@@ -694,10 +674,10 @@ test.describe('表格拖拽', () => {
     await p.page.mouse.down();
     await p.page.mouse.move(toX, midY, { steps: 8 });
     await p.page.waitForTimeout(200);
-    const during = await p.read<any>(`
-      const el = [...document.querySelectorAll('[data-role="grid-guide"]')][0];
+    const during = await p.run(async () => {
+      const el = QA('[data-role="grid-guide"]')[0];
       const r = el.getBoundingClientRect();
-      return { left: r.left, shown: el.style.display !== 'none' };`);
+      return { left: r.left, shown: el.style.display !== 'none' };});
     // 指示线要报"实际会挪多少"：拖到下限之后指针还在走，线必须停在边界上。
     check('★ 拖动中指示线在，且没有跟着指针走过下限',
           during.shown === true && during.left - toX > 60,
@@ -705,17 +685,15 @@ test.describe('表格拖拽', () => {
 
     await p.page.mouse.up();
     await p.page.waitForTimeout(320);
-    const after = await p.read<any>(`
-      const g = ${JSON.stringify(g)};
-      const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
-      return again.cols;`);
+    const after = await p.run(async (g) => {      const again = await H.tableGrid(g.x + 4, g.rows[0].y + 4);
+      return again.cols;}, g);
     check('★ 松手后第一列停在下限 12 磅',
           Math.abs(after[1] - after[0] - 12) < 0.5, JSON.stringify(after));
   });
 
   test('压在表格内部格线上换光标：列边界 col-resize、行边界 row-resize', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1200, height: 900 } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲乙丙丁');
       await H.setCaret(5);
       await H.flush();
@@ -735,7 +713,7 @@ test.describe('表格拖拽', () => {
       const docY = (c.page * Math.round((await H.geometry()).page.h) + c.y) / z;
       const grid = await H.tableGrid(c.x / z, docY);
       const fr = FRAME().getBoundingClientRect();
-      return { grid, z, left: fr.left, top: fr.top };`);
+      return { grid, z, left: fr.left, top: fr.top };});
     const g = geo.grid;
     check('拿到表格栅格', !!g && g.ok === true, JSON.stringify(g));
     if (!g || !g.ok) return;
@@ -743,15 +721,15 @@ test.describe('表格拖拽', () => {
     const rowY = geo.top + (g.rows[0].y + g.rows[0].h) * geo.z;
     await p.page.mouse.move(colX - 1, geo.top + (g.rows[0].y + g.rows[0].h / 2) * geo.z);
     await p.page.waitForTimeout(160);
-    const colCur = await p.read<any>(`return EL('.heditor-pages').style.cursor;`);
+    const colCur = await p.run(async () => {return EL('.heditor-pages').style.cursor;});
     check('★ 压在列边界上：光标变成 col-resize', colCur === 'col-resize', colCur);
     await p.page.mouse.move(colX - 40, rowY - 1);
     await p.page.waitForTimeout(160);
-    const rowCur = await p.read<any>(`return EL('.heditor-pages').style.cursor;`);
+    const rowCur = await p.run(async () => {return EL('.heditor-pages').style.cursor;});
     check('★ 压在行边界上：光标变成 row-resize', rowCur === 'row-resize', rowCur);
     await p.page.mouse.move(colX - 40, rowY - 12);
     await p.page.waitForTimeout(160);
-    const textCur = await p.read<any>(`return EL('.heditor-pages').style.cursor;`);
+    const textCur = await p.run(async () => {return EL('.heditor-pages').style.cursor;});
     check('格子里还是文本光标（不是全页都变成拖拽形）', textCur === 'text', textCur);
   });
 });
@@ -762,7 +740,7 @@ test.describe('表格拖拽', () => {
 test.describe('表格：命中与键盘', () => {
   test('格线的拖拽带只在本页行带内：表格上方同一条 x 上没有列边界', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('表前');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -776,10 +754,10 @@ test.describe('表格：命中与键盘', () => {
       const inside = await D.hit(lineX, g.rows[0].y + g.rows[0].h / 2);
       // 表的上方 24 磅：同一列边界，但已经出了这一页的行带。
       const above = await D.hit(lineX, g.rows[0].y - 24);
-      const col = (h) => (typeof h.gridCol === 'number' ? h.gridCol : 0);
-      const row = (h) => (typeof h.gridRow === 'number' ? h.gridRow : -1);
+      const col = (h: HitResult | null) => (h && typeof h.gridCol === 'number' ? h.gridCol : 0);
+      const row = (h: HitResult | null) => (h && typeof h.gridRow === 'number' ? h.gridRow : -1);
       return { g, inside: { col: col(inside), row: row(inside) },
-               above: { col: col(above), row: row(above) } };`);
+               above: { col: col(above), row: row(above) } };});
     check('前提：行带内那条列边界认得出（col = 1）', r.inside.col === 1,
           JSON.stringify(r.inside));
     check('★ 表格上方同一条 x 上没有可拖的线（纵向只认本页行带）',
@@ -790,14 +768,14 @@ test.describe('表格：命中与键盘', () => {
     const p = await open('index.html', { query: { debug: '1' } });
     // 「甲」后面这张 2x2：四个空格子的起点是 6、9、14、17（行优先）。
     //   按数组下标走，从 6 往下是 9（右邻格）—— 那正是"从上到下、从左到右"。
-    const before = await p.read<any>(`
+    const before = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       await H.setCaret(6);
       await H.flush();
-      const press = async (k) => {
+      const press = async (k: string) => {
         IME().dispatchEvent(new KeyboardEvent('keydown',
           { key: k, bubbles: true, cancelable: true }));
         await H.flush();
@@ -810,7 +788,7 @@ test.describe('表格：命中与键盘', () => {
       const atUp = CARET();
       return { down: { row: down.cellRow, col: down.cellCol },
                up: { row: up.cellRow, col: up.cellCol },
-               flowDown: atDown.flow, flowUp: atUp.flow };`);
+               flowDown: atDown.flow, flowUp: atUp.flow };});
     check('★ 从行 0 列 0 按 ↓ 落进行 1 列 0（同列换格）',
           before.down.row === 1 && before.down.col === 0, JSON.stringify(before.down));
     check('★ 再按 ↑ 回到行 0 列 0', before.up.row === 0 && before.up.col === 0,
@@ -821,8 +799,8 @@ test.describe('表格：命中与键盘', () => {
 
   test('表边上下键：末行 ↓ 走出表格，首行 ↑ 走出表格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      await H.setText('甲\\n乙');
+    const r = await p.run(async () => {
+      await H.setText('甲\n乙');
       await H.flush();
       await H.setCaret(2);
       await H.flush();
@@ -830,7 +808,7 @@ test.describe('表格：命中与键盘', () => {
       await H.flush();
       // 光标进第一格（表格起点之后）
       const t = await H.tableState();
-      const press = async (k) => {
+      const press = async (k: string) => {
         IME().dispatchEvent(new KeyboardEvent('keydown',
           { key: k, bubbles: true, cancelable: true }));
         await H.flush();
@@ -853,7 +831,7 @@ test.describe('表格：命中与键盘', () => {
       await press('ArrowDown');
       st = await H.tableState();
       trail.push({ step: 'down2', row: st.cellRow, col: st.cellCol, inTable: st.rows > 0 });
-      return { tf, trail, caret: CARET().flow };`);
+      return { tf, trail, caret: CARET().flow };});
     // 2x2：down0 进第二行同列，down1 走出表格，down2 停在文档末段
     check('前提：光标在第一格', r.tf >= 0, String(r.tf));
     check('★ ↓ 到末行仍是同列（col 0）', r.trail[0].row === 1 && r.trail[0].col === 0,
@@ -865,9 +843,9 @@ test.describe('表格：命中与键盘', () => {
 
   test('表外上下键：按横坐标进对应那一格，不是首格/末格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       // 表上表下都是长段：光标横坐标取自点击处，短段会被夹到行末，列位就跟着错了。
-      await H.setText('甲甲甲甲甲甲甲甲\\n乙乙乙乙乙乙乙乙');
+      await H.setText('甲甲甲甲甲甲甲甲\n乙乙乙乙乙乙乙乙');
       await H.flush();
       await H.setCaret(8);
       await H.flush();
@@ -879,36 +857,36 @@ test.describe('表格：命中与键盘', () => {
       const fr = FRAME().getBoundingClientRect();
       const cv = FRAME();
       return { g, left: fr.left, top: fr.top, zoom: ZOOM(),
-               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+               sx: fr.width / cv.width, sy: fr.height / cv.height };});
     // 第二列的中线：光标落在表下那一段的这里，按 ↑ 该进第二列。
     const x = geo.left + (geo.g.x + (geo.g.cols[1] + geo.g.cols[2]) / 2) * geo.zoom * geo.sx;
     const below = geo.top + (geo.g.rows[1].y + geo.g.rows[1].h + 18) * geo.zoom * geo.sy;
     const above = geo.top + (geo.g.rows[0].y - 18) * geo.zoom * geo.sy;
     await p.page.mouse.click(x, below);
     await p.page.waitForTimeout(60);
-    const startBelow = await p.read<any>(`return { cc: await SC.caretCell(), flow: CARET().flow };`);
-    await p.read(`
+    const startBelow = await p.run(async () => {return { cc: await SC.caretCell(), flow: CARET().flow };});
+    await p.run(async () => {
       IME().dispatchEvent(new KeyboardEvent('keydown',
         { key: 'ArrowUp', bubbles: true, cancelable: true }));
       await H.flush();
-      return true;`);
-    const afterUp = await p.read<any>(`return await SC.caretCell();`);
+      return true;});
+    const afterUp = await p.run(async () => {return await SC.caretCell();});
     await p.page.mouse.click(x, above);
     await p.page.waitForTimeout(60);
-    const startAbove = await p.read<any>(`return await SC.caretCell();`);
-    await p.read(`
+    const startAbove = await p.run(async () => {return await SC.caretCell();});
+    await p.run(async () => {
       IME().dispatchEvent(new KeyboardEvent('keydown',
         { key: 'ArrowDown', bubbles: true, cancelable: true }));
       await H.flush();
-      return true;`);
-    const afterDown = await p.read<any>(`return await SC.caretCell();`);
+      return true;});
+    const afterDown = await p.run(async () => {return await SC.caretCell();});
     check('前提：点击落在表下那一段（不在表格里）', startBelow.cc === null,
           JSON.stringify(startBelow));
-    check('★ 表下按 ↑ 进表尾行的第 2 列', afterUp && afterUp.row === 2 && afterUp.col === 2,
+    check('★ 表下按 ↑ 进表尾行的第 2 列', !!afterUp && afterUp.row === 2 && afterUp.col === 2,
           JSON.stringify(afterUp));
     check('前提：点击落在表上那一段（不在表格里）', startAbove === null,
           JSON.stringify(startAbove));
-    check('★ 表上按 ↓ 进表首行的第 2 列', afterDown && afterDown.row === 1 && afterDown.col === 2,
+    check('★ 表上按 ↓ 进表首行的第 2 列', !!afterDown && afterDown.row === 1 && afterDown.col === 2,
           JSON.stringify(afterDown));
   });
 });
@@ -919,7 +897,7 @@ test.describe('表格：命中与键盘', () => {
 test.describe('表格：跨表选区', () => {
   test('选区从文档开头跨过表格与控件：表、正文、控件内容一起删', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -939,7 +917,7 @@ test.describe('表格：跨表选区', () => {
       const controls = ((await D.controls()).items || []).map((x) => [x.key, x.text]);
       return { before, after: await SC.outline(),
                tables: (await SC.docTree()).tables.length, controls,
-               paragraphs: D.editStats().totalParagraphs, text: await H.text() };`);
+               paragraphs: D.editStats().totalParagraphs, text: await H.text() };});
     check('前提：选区跨过表格与控件', /table 1 2x2/.test(r.before) && /k1|乙/.test(r.before),
           r.before);
     check('★ 表格整张删掉', r.tables === 0, String(r.tables));
@@ -957,7 +935,7 @@ test.describe('表格：跨表选区', () => {
   //   等于区间长）少一格，整条编辑被拒：按了删除，什么都没发生。
   test('控件在前、表格在后：全选删除把两者一起删掉', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertControl({ type: 'text', key: 'k1' });
@@ -975,7 +953,7 @@ test.describe('表格：跨表选区', () => {
                tables: (await SC.docTree()).tables.length,
                controls: ((await D.controls()).items || []).length,
                paragraphs: D.editStats().totalParagraphs, text: await H.text(),
-               audit: await D.auditCompile(), tableAudit: await D.auditTables() };`);
+               audit: await D.auditCompile(), tableAudit: await D.auditTables() };});
     check('前提：控件后面跟着一张表', r.controlsBefore === 1 && /table 1 2x2/.test(r.before),
           JSON.stringify({ controls: r.controlsBefore, before: r.before }));
     check('★ 表格与控件都没了', r.tables === 0 && r.controls === 0,
@@ -991,7 +969,7 @@ test.describe('表格：跨表选区', () => {
   //   而不是先删掉半格再让表格结构塌掉（格一个块都不剩，排版与命中同时退化）。
   test('格内唯一一段连段落标记一起选：整条删除被拒，格不会被删空', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 2 });
@@ -1002,7 +980,7 @@ test.describe('表格：跨表选区', () => {
       await H.select(cell.start, cell.para(1).end + 1);
       await H.flush();
       const before = await SC.outline();
-      const seen = [];
+      const seen: number[] = [];
       const off = H.on('rejected', (e) => seen.push(e.reason));
       const ok = await H.deleteForward();
       await H.flush();
@@ -1011,7 +989,7 @@ test.describe('表格：跨表选区', () => {
       return { before, after: await SC.outline(), seen, ok, sel: SEL(),
                cells: d2.tables[0].cells.length,
                emptyCells: (await D.auditTables()).emptyCell,
-               audit: await D.auditCompile() };`);
+               audit: await D.auditCompile() };});
     check('★ 删除被拒（不是删掉半格）', r.ok === false && r.seen.length > 0,
           JSON.stringify({ ok: r.ok, seen: r.seen }));
     check('★ 结构一动不动：四格都还在，没有空格',
@@ -1023,7 +1001,7 @@ test.describe('表格：跨表选区', () => {
 
   test('整表全选删除之后撤销：整格选区跟着一起回来', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -1043,7 +1021,7 @@ test.describe('表格：跨表选区', () => {
       const d1 = await SC.docTree();
       return { before, afterDelete, afterUndo: await SC.outline(), sel: SEL(),
                st: await H.tableState(),
-               cellW: d1.tables.length ? (await H.tableGrid(0, 0)) : null };`);
+               cellW: d1.tables.length ? (await H.tableGrid(0, 0)) : null };});
     check('前提：整表六格被选中', r.before.st.selCells === 6,
           JSON.stringify(r.before.st.selCells));
     check('前提：删除之后表不见了', !r.afterDelete.includes('table'), r.afterDelete);
@@ -1064,7 +1042,7 @@ test.describe('表格：跨表选区', () => {
   test('从第一张表选到第二张表：整格粒度，删除连表一起删', async ({ open }) => {
     test.setTimeout(180_000);
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 1, cols: 2 });
@@ -1098,12 +1076,12 @@ test.describe('表格：跨表选区', () => {
         }
       }
       return { first: inTable[0] || null, last: inTable[inTable.length - 1] || null,
-               gaps, count: inTable.length };`);
+               gaps, count: inTable.length };});
     check('前提：扫描把两张表都扫到了（中间断开过）',
           !!r.first && !!r.last && r.gaps >= 1, JSON.stringify(r));
 
-    const del = await p.read<any>(`
-      await H.select(${r.first.f}, ${r.last.f});
+    const del = await p.run(async (span) => {
+      await H.select(span.from, span.to);
       await H.flush();
       const sel = await H.selection();
       const st = await H.tableState();
@@ -1113,7 +1091,8 @@ test.describe('表格：跨表选区', () => {
       const after = await H.tableState();
       const text = await H.text();
       return { cells: st.selCells, range: sel.cells, rows: after.rows,
-               paragraphs: D.editStats().totalParagraphs, text };`);
+               paragraphs: D.editStats().totalParagraphs, text };
+    }, { from: r.first?.f ?? 0, to: r.last?.f ?? 0 });
     check('★ 跨表选区是整格粒度（有整格矩形，不是纯文字选区）',
           !!del.range && del.cells >= 2, JSON.stringify({ cells: del.cells, range: del.range }));
     check('★ 删除之后一张表都不剩（连表一起删）', del.rows === 0, JSON.stringify(del.rows));
@@ -1127,7 +1106,7 @@ test.describe('表格：跨表选区', () => {
 test.describe('表格：合并之后', () => {
   test('横向合并之后选后面两格：只有那两格反白，不含合并格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 3, cols: 5 });
@@ -1137,7 +1116,7 @@ test.describe('表格：合并之后', () => {
       const q = CARET();
       const g = await H.tableGrid(q.x + 2, q.y + 2);
       const fr = FRAME().getBoundingClientRect();
-      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };`);
+      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };});
 
     const at = (r: number, c: number) => ({
       x: geo.left + (geo.g.x + (geo.g.cols[c] + geo.g.cols[c + 1]) / 2) * geo.zoom,
@@ -1155,22 +1134,22 @@ test.describe('表格：合并之后', () => {
 
     // 第三行（下标 2）的第 2、3 列合并
     await drag(2, 1, 2, 2);
-    const merged = await p.read<any>(`
+    const merged = await p.run(async () => {
       await H.flush();
       const ok = await H.tableOp('mergeCells');
       await H.flush();
       const st = await H.tableState();
-      return { ok, colSpan: st.colSpan, col: st.cellCol, cols: st.cols };`);
+      return { ok, colSpan: st.colSpan, col: st.cellCol, cols: st.cols };});
     check('前提：合并落在第 2 列上，跨两列', merged.ok === true && merged.colSpan === 2 &&
           merged.col === 1 && merged.cols === 5, JSON.stringify(merged));
 
     // 同一行的第 4、5 列：两格，不是三格
     await drag(2, 3, 2, 4);
-    const sel = await p.read<any>(`
+    const sel = await p.run(async () => {
       await H.flush();
       const st = await H.tableState();
       const r = SEL();
-      return { cells: st.selCells, cols: st.selCols, rects: r.rects };`);
+      return { cells: st.selCells, cols: st.selCols, rects: r.rects };});
     check('★ 选中两格就是两格（合并格没有被顺带选中）', sel.cells === 2,
           JSON.stringify({ cells: sel.cells, cols: sel.cols }));
     check('★ 反白只铺两列宽（合并格那两列不在里面）', sel.rects.length === 2 &&
@@ -1182,7 +1161,7 @@ test.describe('表格：合并之后', () => {
 
   test('纵向合并之后：末行底边线满宽（尾部不缺一格）', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.insertTable({ rows: 2, cols: 5 });
@@ -1192,7 +1171,7 @@ test.describe('表格：合并之后', () => {
       const q = CARET();
       const g = await H.tableGrid(q.x + 2, q.y + 2);
       const fr = FRAME().getBoundingClientRect();
-      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };`);
+      return { g, left: fr.left, top: fr.top, zoom: ZOOM() };});
     const at = (r: number, c: number) => ({
       x: geo.left + (geo.g.x + (geo.g.cols[c] + geo.g.cols[c + 1]) / 2) * geo.zoom,
       y: geo.top + (geo.g.rows[r].y + geo.g.rows[r].h / 2) * geo.zoom,
@@ -1204,7 +1183,7 @@ test.describe('表格：合并之后', () => {
     await p.page.mouse.move(b.x, b.y, { steps: 8 });
     await p.page.mouse.up();
 
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.flush();
       const ok = await H.tableOp('mergeCells');
       await H.flush();
@@ -1217,7 +1196,7 @@ test.describe('表格：合并之后', () => {
       // 每一列的中点，在"最后一行底边"那一行像素上下各扫一格：有墨就算这条线画到了。
       const last = g.rows[g.rows.length - 1];
       const yb = (last.y + last.h) * Z;
-      const hit = (x) => {
+      const hit = (x: number) => {
         for (let dy = -1; dy <= 1; dy++) {
           const y = Math.round(yb + dy);
           const xi = Math.round(x);
@@ -1232,7 +1211,7 @@ test.describe('表格：合并之后', () => {
       }
       // 表格整体：底边两端也要有墨（左边框与右边框之间那条线不能缺两头）
       return { ok, rowSpan: st.rowSpan, rows: st.rows, cols,
-               left: hit((g.x + 1) * Z), right: hit((g.x + g.w - 1) * Z) };`);
+               left: hit((g.x + 1) * Z), right: hit((g.x + g.w - 1) * Z) };});
     check('前提：纵向合并跨两行', r.ok === true && r.rowSpan === 2 && r.rows === 2,
           JSON.stringify({ ok: r.ok, rowSpan: r.rowSpan, rows: r.rows }));
     check('★ 末行底边线每一列都有（纵向合并没有把尾部那一格吃掉）',
@@ -1248,8 +1227,8 @@ test.describe('表格：合并之后', () => {
 test.describe('表格：选区里的正文', () => {
   test('全选跨过表格：表格前后的两段都有反白，两个方向一样', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      await H.setText('甲\\n乙');
+    const r = await p.run(async () => {
+      await H.setText('甲\n乙');
       await H.flush();
       await H.setCaret(2);
       await H.flush();
@@ -1267,7 +1246,7 @@ test.describe('表格：选区里的正文', () => {
         fwd: fwd.rects, rev: rev.rects,
         fwdEnds: [fwd.anchor, fwd.focus], revEnds: [rev.anchor, rev.focus],
         cells: (await H.tableState()).rows,
-      };`);
+      };});
     check('前提：选区铺出了四条矩形（2 格 + 2 段）', r.fwd.length === 4,
           JSON.stringify(r.fwd));
     // 表格两格的反白在 y 最高那一档；正文两段一上一下
@@ -1289,7 +1268,7 @@ test.describe('表格：选区里的正文', () => {
 
   test('选区跨过一个空段落：空段的小方块两个方向都在', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -1299,7 +1278,7 @@ test.describe('表格：选区里的正文', () => {
       // 两次回车造一个空段落，再写末段：块序是 甲 / 表 / 空段 / 乙。
       await H.setCaret(1e9);
       await H.flush();
-      await H.type('\\n\\n乙');
+      await H.type('\n\n乙');
       await H.flush();
       await H.select(0, 60);
       await H.flush();
@@ -1307,7 +1286,7 @@ test.describe('表格：选区里的正文', () => {
       await H.select(60, 0);
       await H.flush();
       const rev = SEL();
-      return { fwd: fwd.rects, rev: rev.rects };`);
+      return { fwd: fwd.rects, rev: rev.rects };});
     const box = (x: any) => [x.x, x.y, x.w, x.h].map((v) => Math.round(v * 2) / 2);
     const norm = (rs: any[]) => JSON.stringify(rs.map(box).sort((a, b) => a[1] - b[1] || a[0] - b[0]));
     // 空段落唯一的视觉就是那条 0.35 em 的小方块：窄于两个字号的就是它。
@@ -1328,7 +1307,7 @@ test.describe('表格：选区里的正文', () => {
 test.describe('表格：按结构快照定位', () => {
   test('第二个表格第二行二列的第二段：定位、写入、读回', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(await SC.at.p(0).end());
@@ -1344,7 +1323,7 @@ test.describe('表格：按结构快照定位', () => {
       const target = d.table(2).cell(2, 2).para(1);
       await H.setCaret(target.start);
       await H.flush();
-      await H.type('第一段\\n第二段');
+      await H.type('第一段\n第二段');
       await H.flush();
 
       const d2 = await SC.docTree();
@@ -1356,7 +1335,7 @@ test.describe('表格：按结构快照定位', () => {
         twoParas: cell.para(2).start > cell.para(1).start,
         text: await H.text(),
         outline: await SC.outline(),
-      };`);
+      };});
     check('前提：两张表，第二张 2x2', r.tables === 2 && r.rows === 2 && r.cols === 2,
           JSON.stringify({ tables: r.tables, rows: r.rows, cols: r.cols }));
     check('★ 第二行二列里有两段（段号按快照递增）', r.twoParas === true, String(r.twoParas));
@@ -1367,19 +1346,19 @@ test.describe('表格：按结构快照定位', () => {
 
   test('越界的路径当场抛：没有第二行第三列', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(await SC.at.p(0).end());
       await H.insertTable({ rows: 2, cols: 2 });
       await H.flush();
       const d = await SC.docTree();
-      const err = (f) => { try { f(); return ''; } catch (e) { return String(e.message || e); } };
+      const err = (f: () => unknown) => { try { f(); return ''; } catch (e) { return String((e as Error).message || e); } };
       return {
         badCell: err(() => d.table(1).cell(2, 3)),
         badTable: err(() => d.table(9)),
         badPara: err(() => d.table(1).cell(1, 1).para(2)),
-      };`);
+      };});
     check('★ 越界的列指出是哪一张表、表多大', /第 1 张表没有第 2 行第 3 列/.test(r.badCell),
           r.badCell);
     check('★ 不存在的表指出总共有几张', /没有第 9 张表（共 1 张）/.test(r.badTable), r.badTable);

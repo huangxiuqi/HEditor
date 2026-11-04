@@ -6,14 +6,13 @@
 import { check } from '../support/check';
 import { test } from '../support/probe';
 
-const D = 'window.__demo';
 
 test.describe('字体注册', () => {
   test('清单：名字来自字体文件，角色是内置那三份', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
-      return { list: await e.fonts() };`);
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      return { list: await e.fonts() };});
 
     const list = r.list as Array<any>;
     check('★ 不配置时有三份内置字体', list.length === 3, String(list.length));
@@ -39,48 +38,47 @@ test.describe('字体注册', () => {
 
   test('注册：重复的那份复用下标，字节注册加一张新脸，名字三种都能选', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      const e = ${D};
-      await e.setText('甲乙丙');
-      await e.select(1, 3);
-      await e.flush();
-      const before = await e.fonts();
+    const r = await p.run(async () => {
+      await H.setText('甲乙丙');
+      await H.select(1, 3);
+      await H.flush();
+      const before = await H.fonts();
       const digest0 = await PIXH();
 
       // 同一份地址再注册一次：不该多出一张脸。地址取清单报的那一个 —— 两个口径下
       //   （源码直连 / 构建产物）字体所在的位置不同，测试不该各写一遍。
-      const again = await e.addFont(before[2].url);
-      await e.flush();
-      const afterDup = (await e.fonts()).length;
+      const again = await H.addFont(before[2].url);
+      await H.flush();
+      const afterDup = (await H.fonts()).length;
 
       // 同一份字节换个文件名：那是一次新的注册（身份的最后一级是文件名）。
       const bytes = await (await fetch(before[2].url)).arrayBuffer();
-      const added = await e.addFont(new File([bytes], 'copy.ttf'));
-      await e.flush();
-      const afterAdd = await e.fonts();
+      const added = await H.addFont(new File([bytes], 'copy.ttf'));
+      await H.flush();
+      const afterAdd = await H.fonts();
       const digest1 = await PIXH();
 
       // 三种名字各选一次，读回生效的下标。
-      const byFile = await e.format({ font: 'copy.ttf' });
-      await e.flush();
-      const iFile = (await e.formatAt({ effective: true })).font;
-      const byFamily = await e.format({ font: added[0].family });
-      await e.flush();
-      const iFamily = (await e.formatAt({ effective: true })).font;
-      const byPs = await e.format({ font: 'NotoSansSC-Thin' });
-      await e.flush();
-      const iPs = (await e.formatAt({ effective: true })).font;
+      const byFile = await H.format({ font: 'copy.ttf' });
+      await H.flush();
+      const iFile = (await H.formatAt({ effective: true })).font;
+      const byFamily = await H.format({ font: added[0].family });
+      await H.flush();
+      const iFamily = (await H.formatAt({ effective: true })).font;
+      const byPs = await H.format({ font: 'NotoSansSC-Thin' });
+      await H.flush();
+      const iPs = (await H.formatAt({ effective: true })).font;
 
       // 界面上写的是显示名：照着界面写也得分得出来。先换到别的字体，
       //   否则"再选一次同一个下标"是幂等的（命令回 false，读回却是对的）。
-      await e.format({ font: 1 });
-      await e.flush();
-      const byLabel = await e.format({ font: '思源黑体' });
-      await e.flush();
-      const iLabel = (await e.formatAt({ effective: true })).font;
+      await H.format({ font: 1 });
+      await H.flush();
+      const byLabel = await H.format({ font: '思源黑体' });
+      await H.flush();
+      const iLabel = (await H.formatAt({ effective: true })).font;
 
       return { before: before.length, again, afterDup, added, afterAdd, digest0, digest1,
-               byFile, iFile, byFamily, iFamily, byPs, iPs, byLabel, iLabel };`);
+               byFile, iFile, byFamily, iFamily, byPs, iPs, byLabel, iLabel };    });
 
     check('★ 重复注册回同一个下标', r.again.length === 1 && r.again[0].index === 2,
           JSON.stringify(r.again));
@@ -101,8 +99,8 @@ test.describe('字体注册', () => {
 
   test('没注册的名字当场拒绝，文档不动', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.ev<any>(`
-      const e = ${D};
+    const r = await p.run(async () => {
+      const e = window.__demo;
       await e.setText('甲乙丙');
       await e.select(1, 3);
       await e.flush();
@@ -112,17 +110,17 @@ test.describe('字体注册', () => {
       try {
         await e.format({ font: '没有这份字体' });
       } catch (err) {
-        why = String((err && err.message) || err);
+        why = String((err as Error)?.message || err);
       }
       await e.flush();
       let paraWhy = '';
       try {
         await e.paragraphFormat({ font: '也没有' });
       } catch (err) {
-        paraWhy = String((err && err.message) || err);
+        paraWhy = String((err as Error)?.message || err);
       }
       await e.flush();
-      return { text0, after: await e.text(), mark0, mark1: (await e.formatAt()).font, why, paraWhy };`);
+      return { text0, after: await e.text(), mark0, mark1: (await e.formatAt()).font, why, paraWhy };});
 
     check('★ 字符格式：报"没有注册这个字体"', /没有注册这个字体/.test(r.why), r.why);
     check('★ 段落格式：同一条拒绝', /没有注册这个字体/.test(r.paraWhy), r.paraWhy);
@@ -136,27 +134,21 @@ test.describe('回退链', () => {
   // 两份夹具只差一个字段：段落格式的 fb（回退字体下标表）。主字体是中文，文本里
   //   带 U+2079（上标 9）—— 中文主字体没有这个字形，拉丁有。所以"缺不缺字"只由
   //   回退链决定，别的一个字都没变。
-  const OPEN = (n: string) => `
-    await (async () => {
-      await DOC_MODE();
-      const res = await fetch('/assets/samples/fixtures/${n}', { cache: 'no-store' });
-      if (!res.ok) throw new Error('夹具读取失败：${n}');
-      await H.open(await res.text());
-    })();`;
 
   test('只换回退链：缺字数从 1 变成 0，字形数不变', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
-      ${OPEN('fallback-off.json')}
+    const r = await p.run(async () => {
+      await openFixture('fallback-off.json');
       const off = D.editStats();
       const offHash = await PIXH();
       const offText = await H.text();
 
-      ${OPEN('fallback-on.json')}
+      await openFixture('fallback-on.json');
       const on = D.editStats();
       const onHash = await PIXH();
       const onText = await H.text();
-      return { off, on, offHash, onHash, offText, onText };`);
+      return { off, on, offHash, onHash, offText, onText };
+    });
 
     // 前提：缺口是真的。少了这一条，下面"变 0"可能只是因为主字体本来就有这个字形，
     //   那这条判据就什么都没验。

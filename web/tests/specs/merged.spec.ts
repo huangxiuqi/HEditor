@@ -18,7 +18,7 @@ import { test } from '../support/probe';
 test.describe('合并单元格：结构与几何', () => {
   test('先合并两格再并第三格：跨度累加到 3，不出空洞', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -49,7 +49,8 @@ test.describe('合并单元格：结构与几何', () => {
         nextCell: t.cell(2, 5).block,
         cols: t.cols,
         outline: await SC.outline(),
-      };`);
+      };
+    });
     check('前提：第一次合并成 1×2', r.first === true && r.span1 === 2,
           JSON.stringify({ first: r.first, span: r.span1 }));
     check('★ 第二次合并成功，跨度累加到 3', r.second === true && r.colSpan === 3,
@@ -62,7 +63,7 @@ test.describe('合并单元格：结构与几何', () => {
 
   test('2×2 合并之后是一块矩形，行列数与跨度都对', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -87,7 +88,8 @@ test.describe('合并单元格：结构与几何', () => {
         rowSpan: c.rowSpan, colSpan: c.colSpan,
         sameCell: t.cell(3, 3).block === c.block,
         outline: await SC.outline(),
-      };`);
+      };
+    });
     check('前提：两端选中 2×2 格', r.selCells === 4 && r.selRows === 2, JSON.stringify(r));
     check('前提：合并命令成功', r.merged === true, String(r.merged));
     check('★ 合并成 2 行 × 2 列', r.rowSpan === 2 && r.colSpan === 2,
@@ -100,7 +102,7 @@ test.describe('合并单元格：结构与几何', () => {
 
   test('点合并区四角与正中：五次都进同一格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -119,7 +121,8 @@ test.describe('合并单元格：结构与几何', () => {
       const fr = FRAME().getBoundingClientRect();
       const cv = FRAME();
       return { g, left: fr.left, top: fr.top, zoom: ZOOM(),
-               sx: fr.width / cv.width, sy: fr.height / cv.height };`);
+               sx: fr.width / cv.width, sy: fr.height / cv.height };
+    });
 
     // 合并区在网格里是第 2、3 列（0 基下标 1、2）× 第 2、3 行（下标 1、2）。
     const x0 = geo.g.x + geo.g.cols[1];
@@ -141,7 +144,7 @@ test.describe('合并单元格：结构与几何', () => {
     for (const s of spots) {
       await p.page.mouse.click(s.x, s.y);
       await p.page.waitForTimeout(40);
-      const cc = await p.read<any>(`return await SC.caretCell();`);
+      const cc = await p.run(async () => await SC.caretCell());
       hits.push({ name: s.name, ...(cc || {}) });
     }
     check('★ 五个落点都在合并格里（第 2 行第 2 列）',
@@ -150,7 +153,7 @@ test.describe('合并单元格：结构与几何', () => {
 
   test('合并区里输入三行字：行带长高，光标不出格', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -171,7 +174,7 @@ test.describe('合并单元格：结构与几何', () => {
       const cell = d.table(1).cell(2, 2);
       await H.setCaret(cell.para(1).start);
       await H.flush();
-      await H.type('一\\n二\\n三');
+      await H.type('一\n二\n三');
       await H.flush();
       await D.stopBlink();
       const after = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
@@ -195,11 +198,12 @@ test.describe('合并单元格：结构与几何', () => {
         bandBefore, bandAfter, paras, cc,
         caretY: k.y / ZOOM(), tableBottom: last.y + last.h,
         text: await H.text(),
-      };`);
+      };
+    });
     check('前提：合并格能吃下三段', r.paras === 3, String(r.paras));
     check('★ 两行行带合计长高（合并区跟着内容长）', r.bandAfter > r.bandBefore + 8,
           JSON.stringify({ before: r.bandBefore, after: r.bandAfter }));
-    check('★ 光标仍在这一格（第 2 行第 2 列）', r.cc && r.cc.row === 2 && r.cc.col === 2,
+    check('★ 光标仍在这一格（第 2 行第 2 列）', !!r.cc && r.cc.row === 2 && r.cc.col === 2,
           JSON.stringify(r.cc));
     check('★ 光标没有跑出表格', r.caretY < r.tableBottom,
           JSON.stringify({ caretY: r.caretY, bottom: r.tableBottom }));
@@ -207,7 +211,7 @@ test.describe('合并单元格：结构与几何', () => {
   });
   test('纵向合并之后输入多行：内容流进下面那条行带，锚点行不被撑开', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -225,7 +229,7 @@ test.describe('合并单元格：结构与几何', () => {
       await H.setCaret(d.table(1).cell(2, 1).para(1).start);
       await H.flush();
       // 五行：第一行落在锚点行里，其余四行必须接着往下面的行带里排。
-      await H.type('一\\n二\\n三\\n四\\n五');
+      await H.type('一\n二\n三\n四\n五');
       await H.flush();
       await D.stopBlink();
       const g1 = await H.tableGrid(CARET().x / ZOOM() + 2, CARET().y / ZOOM() + 2);
@@ -247,7 +251,8 @@ test.describe('合并单元格：结构与几何', () => {
         secondY, lastY, cc,
         paras: 5,
         text: await H.text(),
-      };`);
+      };
+    });
     check('前提：合并格吃得下五段', r.text.includes('五'), r.text);
     // 内容记在跨度上、不记在锚点行：第一行仍是一行高，多出来的高度由最后一行兜住。
     //   记在锚点行时第一行会被撑到五行高，下面那一条行带永远是空的。
@@ -260,7 +265,7 @@ test.describe('合并单元格：结构与几何', () => {
           JSON.stringify({ secondY: r.secondY, bottom: r.anchorTop + r.anchorH }));
     check('★ 第五段仍在这块合并区里（没有溢出到下一条行带之外）',
           r.lastY < r.spanBottom, JSON.stringify({ lastY: r.lastY, bottom: r.spanBottom }));
-    check('★ 光标仍在合并格的第一列', r.cc && r.cc.row === 2 && r.cc.col === 1,
+    check('★ 光标仍在合并格的第一列', !!r.cc && r.cc.row === 2 && r.cc.col === 1,
           JSON.stringify(r.cc));
   });
 });
@@ -268,7 +273,7 @@ test.describe('合并单元格：结构与几何', () => {
 test.describe('合并单元格：格线命中', () => {
   test('合并区内部的横竖线不再是格线', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -289,7 +294,8 @@ test.describe('合并单元格：格线命中', () => {
       const innerCol = await D.hit(g.x + g.cols[2], midY);
       const midX = g.x + (g.cols[1] + g.cols[3]) / 2;
       const innerRow = await D.hit(midX, g.rows[2].y);
-      return { innerCol, innerRow };`);
+      return { innerCol, innerRow };
+    });
     check('★ 合并区内部的竖线不报 gridCol', r.innerCol?.gridCol === undefined,
           JSON.stringify(r.innerCol));
     check('★ 合并区内部的横线不报 gridRow', r.innerRow?.gridRow === undefined,
@@ -298,7 +304,7 @@ test.describe('合并单元格：格线命中', () => {
 
   test('合并区外框仍是可拖的格线', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -318,7 +324,8 @@ test.describe('合并单元格：格线命中', () => {
       const right = await D.hit(g.x + g.cols[3], midY);
       const bot = await D.hit(g.x + (g.cols[1] + g.cols[3]) / 2,
                               g.rows[2].y + g.rows[2].h);
-      return { right, bot };`);
+      return { right, bot };
+    });
     check('★ 合并区右边界报 col-resize', typeof r.right?.gridCol === 'number',
           JSON.stringify(r.right));
     check('★ 合并区下边界报 row-resize', typeof r.bot?.gridRow === 'number',
@@ -329,7 +336,7 @@ test.describe('合并单元格：格线命中', () => {
 test.describe('合并单元格：选区与键盘', () => {
   test('横向合并后选左边两格：只有这两格反白', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const geo = await p.read<any>(`
+    const geo = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -350,7 +357,8 @@ test.describe('合并单元格：选区与键盘', () => {
       await H.flush();
       const st = await H.tableState();
       const sel = SEL();
-      return { g, st, rects: sel.rects };`);
+      return { g, st, rects: sel.rects };
+    });
     check('前提：第 2 行合并成 1×2', geo.st.colSpan === 2, String(geo.st.colSpan));
     check('★ 选中两格就是两格（合并格没有被顺带选中）', geo.st.selCells === 2,
           JSON.stringify({ cells: geo.st.selCells, cols: geo.st.selCols }));
@@ -370,7 +378,7 @@ test.describe('合并单元格：选区与键盘', () => {
 
   test('纵向合并格上按 ↓：跳过它跨过的行', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -389,15 +397,16 @@ test.describe('合并单元格：选区与键盘', () => {
         { key: 'ArrowDown', bubbles: true, cancelable: true }));
       await H.flush();
       const cc = await SC.caretCell();
-      return { cc, rowSpan: d.table(1).cell(2, 1).rowSpan };`);
+      return { cc, rowSpan: d.table(1).cell(2, 1).rowSpan };
+    });
     check('前提：合并跨两行', r.rowSpan === 2, String(r.rowSpan));
     check('★ ↓ 落到被跨过的行之后（第 4 行第 1 列）',
-          r.cc && r.cc.row === 4 && r.cc.col === 1, JSON.stringify(r.cc));
+          !!r.cc && r.cc.row === 4 && r.cc.col === 1, JSON.stringify(r.cc));
   });
 
   test('纵向合并格的反白是整块：高度等于它跨过的两条行带', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -420,7 +429,8 @@ test.describe('合并单元格：选区与键盘', () => {
       const sel = SEL();
       const band = g.rows[1].h + g.rows[2].h;
       return { merged, rowSpan: a.rowSpan, band,
-               rects: sel.rects, one: g.rows[1].h };`);
+               rects: sel.rects, one: g.rows[1].h };
+    });
     check('前提：第 2、3 行合成一格', r.merged === true && r.rowSpan === 2, JSON.stringify(r));
     // 矩形选区从跨两行的合并格起手，会连第 3 行右邻那格一起选中：三块反白，
     //   合并格那一块高两条行带，另两块各一条。
@@ -437,7 +447,7 @@ test.describe('合并单元格：选区与键盘', () => {
 test.describe('合并单元格：格线绘制', () => {
   test('合并区内部不画线，外框贯穿整个合并高度', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
-    const r = await p.read<any>(`
+    const r = await p.run(async () => {
       await H.setText('甲');
       await H.flush();
       await H.setCaret(2);
@@ -455,7 +465,7 @@ test.describe('合并单元格：格线绘制', () => {
       const FF = await PIX();
       // 竖着扫一条带（横坐标附近一格），返回有墨的像素行数。格几何是磅，画布是设备
       //   像素，乘一次密度再按下标取。
-      const inkCol = (xPt, y0Pt, y1Pt) => {
+      const inkCol = (xPt: number, y0Pt: number, y1Pt: number) => {
         const xi = Math.round(xPt * Z);
         let n = 0;
         for (let y = Math.round(y0Pt * Z); y <= Math.round(y1Pt * Z); y++) {
@@ -467,7 +477,7 @@ test.describe('合并单元格：格线绘制', () => {
         return n;
       };
       // 横着扫一条带（纵坐标附近一格），返回有墨的像素列数。
-      const inkRow = (yPt, x0Pt, x1Pt) => {
+      const inkRow = (yPt: number, x0Pt: number, x1Pt: number) => {
         const yi = Math.round(yPt * Z);
         let n = 0;
         for (let x = Math.round(x0Pt * Z); x <= Math.round(x1Pt * Z); x++) {
@@ -495,7 +505,8 @@ test.describe('合并单元格：格线绘制', () => {
         rightInk: inkCol(right, top + 1, bot - 1),
         spanH: Math.round((right - left) * Z),
         botInk: inkRow(bot, left + 1, right - 1),
-      };`);
+      };
+    });
     check('前提：合并成功', r.merged === true, String(r.merged));
     check('★ 合并区上半内部没有竖线', r.innerV1 === 0, String(r.innerV1));
     check('★ 合并区下半内部也没有竖线', r.innerV2 === 0, String(r.innerV2));

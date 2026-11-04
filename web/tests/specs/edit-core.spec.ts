@@ -2,11 +2,16 @@
 //
 // 这一份是编辑语义的地基：后面几份都假定"敲字真的改了文档、光标真的跟着走"。
 
-import { check } from '../support/check';
+import { check, eq } from '../support/check';
 import { test } from '../support/probe';
-import {
-  openEdit, finishEdit, resetAndGetFullBaseline, key, sleep, CP_LEN, S6, ZOOM,
-} from '../support/edit-helpers';
+import { openEdit, finishEdit, resetAndGetFullBaseline, sleep, S6 } from '../support/edit-helpers';
+
+declare global {
+  interface Window {
+    // 两帧对拍用的暂存：先把 A 帧的像素留在页面里，B 帧再取一次逐字节比。
+    __frameA: Uint8ClampedArray;
+  }
+}
 
 test.describe('编辑面：基准与键盘', () => {
   test('全量基准、键盘、命中、码点、输入法、屏幕与引擎帧都按契约工作', async ({ open }) => {
@@ -27,38 +32,39 @@ test.describe('编辑面：基准与键盘', () => {
   {
     const st = await resetAndGetFullBaseline(probe);
     state.baseline = st;
-    check('切到可编辑场景后确实重排过', st.layoutRan === true);
+    eq('切到可编辑场景后确实重排过', st.layoutRan, true);
     // 场景 6 是单段文档：脏段就是第 0 段，前面没有可复用的前缀，
     //   所以这里必然是全量 —— 多段文档的增量见 [9]。不标 ok/warn，
     //   是因为"全量"在这里是唯一可能的结果，不是缺陷。
-    check('单段文档的首次排版是全量（没有前缀可复用）', st.layoutWasFull === true);
-    check('重画页数 = 总页数', st.repaintedPages === st.totalPages,
-              `${st.repaintedPages} / ${st.totalPages}`);
+    eq('单段文档的首次排版是全量（没有前缀可复用）', st.layoutWasFull, true);
+    eq('重画页数 = 总页数', st.repaintedPages, st.totalPages);
     // 参照是窗口内那几页，不是整个帧：帧按页号分槽之后，帧高 = 槽数 x 步距，
     //   而槽数可以多于窗口页数（多出来的是空槽）—— 拿 framePixels 当分母，判据会
     //   随槽数一起松掉。
-    const pageH0 = await probe.read('return D.pagePx().h;');
+    const pageH0 = await probe.run(() => window.__T.D.pagePx().h);
     const winPx = st.windowPages * st.frameW * pageH0;
     check('整页重画写入 ≥ 半窗（窗口内几页，不是整个帧）',
               st.repaintedPixels > winPx / 2,
               `${st.repaintedPixels} / ${winPx}`);
-    check('初始文档与预期一致', (await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));'))
-              === Array.from(S6).length);
+    eq('初始文档与预期一致',
+       await probe.run(() => window.__T.CPLEN(0)), Array.from(S6).length);
   }
 
   // 整页重画的分母，[2] 与 [2b] 的像素判据都拿它作参照。
   const full = state.baseline.repaintedPixels;
   log.section('[2] 键盘路径：派真实 keydown，文档要变、光标要走（单段文档全量重排、只重画一行带）');
   {
-    const b = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), o: CARET().flow };');
-    await probe.read(key('心'));
-    const a = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)), o: CARET().flow,
-                                              st: D.editStats() };`);
-    check('文档码点数 +1', a.n === b.n + 1, `${b.n} → ${a.n}`);
-    check('光标停在新字之后（不是字前、也不是跳段首）', a.o === b.o + 1, `${b.o} → ${a.o}`);
-    check('插入的就是那个字', (await probe.read('return (await H.paragraph(0)).includes("心");')) === true);
-    check(' 单段文档：敲字仍是全量重排（脏段就是第一段）',
-              a.st.layoutRan === true && a.st.layoutWasFull === true);
+    const b = await probe.run(async () => ({ n: cplen(await H.paragraph(0)), o: CARET().flow }));
+    await probe.key('心');
+    const a = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)), o: CARET().flow,
+                                                    st: D.editStats() };
+    });
+    eq('文档码点数 +1', a.n, b.n + 1);
+    eq('光标停在新字之后（不是字前、也不是跳段首）', a.o, b.o + 1);
+    eq('插入的就是那个字', await probe.run(async () => (await H.paragraph(0)).includes("心")), true);
+    eq(' 单段文档：敲字触发了重排（脏段就是第一段）', a.st.layoutRan, true);
+    eq(' 单段文档：这次重排是全量（没有前缀可复用）', a.st.layoutWasFull, true);
     // 重排是全量，重画不是：行带只覆盖这一行的墨迹（页顶那段空白不属于任何行）。
     check(' 单段文档：敲字只重画那一行带，不是整页',
               a.st.repaintedPixels > 0 && a.st.repaintedPixels < full / 10,
@@ -77,52 +83,50 @@ test.describe('编辑面：基准与键盘', () => {
     // 顺序也要小心：下面"该吞的吞"那一条会真的敲进一个 z。
     //   探针自己制造的状态变化必须显式收掉，否则后面每一条断言都被带偏
     //   （否则多出来的 z 会让"退格恢复原样"跟着失败）。
-    const beforeMod = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
+    const beforeMod = await probe.run(() => window.__T.CPLEN(0));
 
     let modSwallowed = 0;
     for (const m of ['ctrlKey', 'altKey', 'metaKey']) {
-      const r = await probe.read(`
+      const r = await probe.run(async (a0) => {
         const e = new KeyboardEvent('keydown',
-          { key: 'x', ${m}: true, bubbles: true, cancelable: true });
-        return IME().dispatchEvent(e);`);
+          { key: 'x', [a0]: true, bubbles: true, cancelable: true });
+        return IME().dispatchEvent(e);
+      }, m);
       if (r === false) ++modSwallowed;
     }
-    check('Ctrl/Alt/Meta 组合不被吞（否则 Ctrl+C 之类会被吃掉）', modSwallowed === 0,
-              `被吞 ${modSwallowed} / 3`);
-    const afterMod = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    check('带 Ctrl/Alt/Meta 的按键不落字', afterMod === beforeMod,
-              `${beforeMod} → ${afterMod}`);
+    eq('Ctrl/Alt/Meta 组合不被吞（否则 Ctrl+C 之类会被吃掉）', modSwallowed, 0);
+    const afterMod = await probe.run(() => window.__T.CPLEN(0));
+    eq('带 Ctrl/Alt/Meta 的按键不落字', afterMod, beforeMod);
 
-    const swallow = await probe.read(`
+    const swallow = await probe.run(async () => {
       const e = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
       return IME().dispatchEvent(e);   // false = 被 preventDefault
-    `);
-    check('普通可打印字符的 keydown 被宿主吞掉（不落进 textarea）', swallow === false);
-    const afterSwallow = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    check(' 但字确实进了文档一次（"吞掉 keydown" 和 "不落字" 是两回事）',
-              afterSwallow === beforeMod + 1, `${beforeMod} → ${afterSwallow}`);
+    });
+    eq('普通可打印字符的 keydown 被宿主吞掉（不落进 textarea）', swallow, false);
+    const afterSwallow = await probe.run(() => window.__T.CPLEN(0));
+    eq(' 但字确实进了文档一次（"吞掉 keydown" 和 "不落字" 是两回事）',
+       afterSwallow, beforeMod + 1);
 
     // 收尾：退格两次，把 z 和前面那个 心 都收掉
-    await probe.read(key('Backspace'));
-    await probe.read(key('Backspace'));
-    const back = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), o: CARET().flow };');
-    check('两次退格把文档恢复原样', back.n === b.n && back.o === b.o,
-              `${back.n} / flow ${back.o}（期望 ${b.n} / ${b.o}）`);
+    await probe.key('Backspace');
+    await probe.key('Backspace');
+    const back = await probe.run(async () => ({ n: cplen(await H.paragraph(0)), o: CARET().flow }));
+    eq('两次退格把文档恢复原样（长度）', back.n, b.n);
+    eq('两次退格把文档恢复原样（光标）', back.o, b.o);
   }
 
   log.section('[3] 方向键 = 真增量：不重排、0 脏页、写入量差两个数量级');
   {
-    await probe.read('await H.setCaret(1); return true;');
-    const beforeMove = await probe.read('return D.editStats();');
-    await probe.read(key('ArrowRight'));
-    const right = await probe.read('return { c: CARET(), st: D.editStats() };');
-    check('右移后光标前进一格', right.c.flow === 2, `flow=${right.c.flow}`);
-    check(' 光标移动不重排（layoutRan=false）', right.st.layoutRan === false);
-    check(' 光标移动不抹掉排版账（仍是上一轮的重排行数）',
-              right.st.relaidLines === beforeMove.relaidLines,
-              `${right.st.relaidLines} / 上一轮 ${beforeMove.relaidLines}`);
-    check(' 光标移动不抹掉布局耗时', right.st.layoutMs === beforeMove.layoutMs);
-    check(' 光标移动 0 个脏页（底图一个字都没变）', right.st.dirtyPageCount === 0);
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    const beforeMove = await probe.run(() => window.__T.D.editStats());
+    await probe.key('ArrowRight');
+    const right = await probe.run(async () => ({ c: CARET(), st: D.editStats() }));
+    eq('右移后光标前进一格', right.c.flow, 2);
+    eq(' 光标移动不重排（layoutRan=false）', right.st.layoutRan, false);
+    eq(' 光标移动不抹掉排版账（仍是上一轮的重排行数）',
+       right.st.relaidLines, beforeMove.relaidLines);
+    eq(' 光标移动不抹掉布局耗时', right.st.layoutMs, beforeMove.layoutMs);
+    eq(' 光标移动 0 个脏页（底图一个字都没变）', right.st.dirtyPageCount, 0);
     check(' 光标移动写入量 < 全量的 1/100',
               right.st.repaintedPixels * 100 < full,
               `${right.st.repaintedPixels} vs ${full}（${(100 * right.st.repaintedPixels / full).toFixed(4)}%）`);
@@ -130,38 +134,40 @@ test.describe('编辑面：基准与键盘', () => {
     // 上屏面积：引擎在 present 里算出的脏矩形，必须真的落到宿主的 putImageData 上。
     //   这一条挡的是"引擎给了矩形、宿主还是整页贴"——那种情况下像素判据全都照样绿，
     //   只有这个数看得出来。整页约 1.1 Mpx，一次光标移动是几十像素。
-    const blit3 = await probe.read('return D.blitStats();');
+    const blit3 = await probe.run(() => window.__T.D.blitStats());
     check('★ 光标移动的上屏面积是几十像素，不是整页（宿主按脏矩形贴）',
               typeof blit3.px === 'number' && blit3.px > 0 && blit3.px < 2000,
               `px=${blit3.px}`);
 
     // 段首再左移：引擎应当返回 false（没动就不该重绘）
-    await probe.read('await H.setCaret(1); return true;');
-    const at0 = await probe.read('return await MOVE(-1);');
-    check('已在段首，向左移动不重绘（返回 null）', at0 === null);
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    const at0 = await probe.run(() => window.__T.MOVE(-1));
+    eq('已在段首，向左移动不重绘（返回 null）', at0, null);
 
     // Home / End
-    await probe.read(key('End'));
-    const atEnd = await probe.read('return CARET().flow;');
-    const len = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
+    await probe.key('End');
+    const atEnd = await probe.run(() => window.__T.CARET().flow);
+    const len = await probe.run(() => window.__T.CPLEN(0));
     //  纯文本单段：流位置 1 是段首，段末是 1 + 段长。
-    check('End 走到段末', atEnd === len + 1, `${atEnd} / 段末 ${len + 1}`);
-    await probe.read(key('Home'));
-    check('Home 回到段首', (await probe.read('return CARET().flow;')) === 1);
+    eq('End 走到段末', atEnd, len + 1);
+    await probe.key('Home');
+    eq('Home 回到段首', await probe.run(() => window.__T.CARET().flow), 1);
   }
 
   log.section('[4] 画布点选 = 命中测试往返：正查找出的光标 x，反查必须回到同一个偏移');
   {
-    const len = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    await probe.read('await H.setCaret(1); return true;');
-    const g0 = await probe.read('return CARET();');
-    const z = await probe.read('return ZOOM();');
+    const len = await probe.run(() => window.__T.CPLEN(0));
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    const g0 = await probe.run(async () => CARET());
+    const z = await probe.run(async () => ZOOM());
 
     // 画出来的光标矩形（的东西）应当逐个右移
     const xs = [];
     for (let o = 0; o <= len; ++o) {
-      await probe.read(`await H.setCaret(${o + 1}); return true;`);
-      xs.push(await probe.read('return CARET().x;'));
+      await probe.run(async (a0) => {
+        await H.setCaret(a0); return true;
+      }, o + 1);
+      xs.push(await probe.run(() => window.__T.CARET().x));
     }
     let mono = true;
     for (let i = 1; i < xs.length; ++i) if (xs[i] <= xs[i - 1]) mono = false;
@@ -178,8 +184,10 @@ test.describe('编辑面：基准与键盘', () => {
     //
     //   控件报告里 行内起点 + 本偏移的沿轴位置 才是插入点在帧磅坐标下的位置。
     const repOf = async (o: any) => {
-      await probe.read(`await H.setCaret(${o + 1}); return true;`);
-      return probe.read('return D.caretReport();');
+      await probe.run(async (a0) => {
+        await H.setCaret(a0); return true;
+      }, o + 1);
+      return probe.run(async () => D.caretReport());
     };
     const rep0 = await repOf(0);
     const mOrigin = /行内起点=([-\d.]+) pt/.exec(rep0);
@@ -202,22 +210,23 @@ test.describe('编辑面：基准与键盘', () => {
     // 在每个插入点处派真实 mousedown，看落点是否就是那个偏移
     let ok = 0;
     for (let o = 0; o <= len; ++o) {
-      const hit = await probe.read(`
+      const hit = await probe.run(async (pt) => {
         const cv = FRAME(), r = cv.getBoundingClientRect();
         const sx = r.width / cv.width, sy = r.height / cv.height;
         const zz = ZOOM();
         // 帧磅 → 帧像素（× zoom）→ 客户端像素（× CSS 缩放）
-        const clientX = r.left + (${absPt[o] + 0.2} * zz) * sx;
-        const clientY = r.top + ${g0.y + g0.h / 2} * sy;
+        const clientX = r.left + (pt.x * zz) * sx;
+        const clientY = r.top + pt.y * sy;
         cv.dispatchEvent(new MouseEvent('mousedown',
           { clientX, clientY, bubbles: true, cancelable: true }));
         await H.flush();  // 异步宿主：命中+落光标要走往返，读之前必须先排空
-        return CARET().flow;`);
+        return CARET().flow;
+      }, { x: absPt[o] + 0.2, y: g0.y + g0.h / 2 });
       // 这一段起于第 1 格：第 o 个插入点就在第 o + 1 格。
       if (hit === o + 1) ++ok;
     }
-    check(` ${len + 1} 个插入点，点画布反查全部回到原位置（画光标与点选共用同一份行盒几何）`,
-              ok === len + 1, `成功 ${ok} / ${len + 1}`);
+    eq(` ${len + 1} 个插入点，点画布反查全部回到原位置（画光标与点选共用同一份行盒几何）`,
+       ok, len + 1);
 
     // 中点规则：两个相邻插入点的中点两侧，应当分别落到左、右两个插入点。
     //   这就是"点 e+U+0301 的右半边，光标跑到它后面，而不是钻进它内部"那条语义 ——
@@ -227,10 +236,11 @@ test.describe('编辑面：基准与键盘', () => {
     const bad = [];
     // 命中给的就是流位置：要断言"落到第几个插入点"，直接拿它与这一行的
     //   流位置比 —— 这一段里第 o 个插入点就在第 o 格。
-    const at = (x: number) => probe.read<number | null>(`
-        const q = await D.hit(${x}, ${yPt});
-        if (!q || !q.position || q.position.flow < 0) return null;
-        return q.position.flow;`);
+    const at = (x: number) => probe.run(async (pt) => {
+      const q = await D.hit(pt.x, pt.y);
+      if (!q || !q.position || q.position.flow < 0) return null;
+      return q.position.flow;
+    }, { x, y: yPt });
     for (let o = 0; o < len; ++o) {
       const mid = (absPt[o] + absPt[o + 1]) / 2;
       const left = await at(mid - 0.2);
@@ -244,8 +254,8 @@ test.describe('编辑面：基准与键盘', () => {
     // 点在画布左边界之外：命中必须失败，而不是胡乱给一个位置。
     // （注意：页内的空白不算失败 —— hitTestPt 的语义是"取同页最近的一行"，
     //   所以"点页面底部空白光标会跳到第一行"是正确行为，不该拿来断言。）
-    await probe.read('await H.setCaret(6); return true;');
-    const outside = await probe.read(`
+    await probe.run((n) => window.__demo.setCaret(n), 6);
+    const outside = await probe.run(async () => {
       const cv = FRAME(), r = cv.getBoundingClientRect();
       const sy = r.height / cv.height;
       // caret.y 是页内像素（页号另给），画布代理的 rect 是窗口坐标：
@@ -256,23 +266,27 @@ test.describe('编辑面：基准与键盘', () => {
         { clientX: r.left - 50, clientY: r.top + (wy + 5) * sy,
           bubbles: true, cancelable: true }));
       await H.flush();  // 异步宿主：命中+落光标要走往返
-      return CARET().flow;`);
-    check('点画布左边界之外 → 命中失败，光标停在原地（不猜）', outside === 6,
-              `offset=${outside}`);
+      return CARET().flow;
+    });
+    eq('点画布左边界之外 → 命中失败，光标停在原地（不猜）', outside, 6);
   }
 
   log.section('[5] 偏移单位是码点、且吸附到字素簇（经 WASM 边界验证）');
   {
-    await probe.read('await H.setCaret(1); return true;');
-    await probe.read('return await TYPE("e");');
-    await probe.read('return await TYPE("\\u0301");');   // 组合重音 U+0301
-    const st = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                               o: CARET().flow };`);
-    check('e 类序列：插入 2 个码点，光标停在第三个码点之前（位置 +2）', st.o === 3, `flow=${st.o}`);
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    await probe.run(async () => await TYPE("e"));
+    await probe.run(async () => await TYPE("\u0301"));   // 组合重音 U+0301
+    const st = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                     o: CARET().flow };
+    });
+    eq('e 类序列：插入 2 个码点，光标停在第三个码点之前（位置 +2）', st.o, 3);
 
     const posOf = async (o: any) => {
-      await probe.read(`await H.setCaret(${o + 1}); return true;`);
-      const rep = await probe.read('return D.caretReport();');
+      await probe.run(async (a0) => {
+        await H.setCaret(a0); return true;
+      }, o + 1);
+      const rep = await probe.run(async () => D.caretReport());
       const m = /本偏移的沿轴位置=([-\d.]+) pt/.exec(rep);
       return m ? Number(m[1]) : NaN;
     };
@@ -281,13 +295,18 @@ test.describe('编辑面：基准与键盘', () => {
               Math.abs(p1 - p0) < 1e-6, `pos(0)=${p0} pos(1)=${p1}`);
     check('偏移 2 已经是下一个簇 → 位置前进', p2 > p0, `pos(2)=${p2}`);
 
-    const cps = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    await probe.read('await H.setCaret(3); return true;');
-    await probe.read('return await H.deleteBackward();');
-    const after = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                                 o: CARET().flow };`);
-    check(' 一次退格删掉 2 个码点（删的是簇，不是码点；否则会留下孤立的组合重音）',
-              after.n === cps - 2 && after.o === 1, `${cps} → ${after.n}，flow=${after.o}`);
+    const cps = await probe.run(() => window.__T.CPLEN(0));
+    await probe.run(async () => {
+      await H.setCaret(3); return true;
+    });
+    await probe.run(async () => await H.deleteBackward());
+    const after = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                       o: CARET().flow };
+    });
+    eq(' 一次退格删掉 2 个码点（删的是簇，不是码点；否则会留下孤立的组合重音）',
+       after.n, cps - 2);
+    eq(' 退格之后光标回到段首', after.o, 1);
   }
 
   log.section('[5b] 连字 ff：真实按键路径下，两个 f 就是两个字符');
@@ -301,26 +320,31 @@ test.describe('编辑面：基准与键盘', () => {
     //
     //   为什么偏偏是 f：liga 连字表里 ff / fi / fl / ffi / ffl 全是以 f 开头的，
     //   而中文测试一个都盖不到 —— 这正是这个 bug 能活到现在的原因。
-    await probe.read(`await LOAD.short(); await D.stopBlink(); return true;`);
-    await probe.read('await H.setCaret(1); return true;');
+    await probe.run(async () => {
+      await LOAD.short(); await D.stopBlink(); return true;
+    });
+    await probe.run((n) => window.__demo.setCaret(n), 1);
 
-    const b = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    await probe.read(key('f'));
-    await probe.read(key('f'));
-    const a = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                               t: await H.paragraph(0),
-                                               o: CARET().flow };`);
-    check('两次按 f → 文档 +2 个码点', a.n === b + 2, `${b} → ${a.n}`);
-    check('两个 f 都真的写进了文本', Array.from(a.t).slice(0, 2).join('') === 'ff',
-              JSON.stringify(Array.from(a.t).slice(0, 4).join('')));
-    check('光标停在 3 —— 每个 f 各占一格（不是 2）', a.o === 3, `flow=${a.o}`);
+    const b = await probe.run(() => window.__T.CPLEN(0));
+    await probe.key('f');
+    await probe.key('f');
+    const a = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                     t: await H.paragraph(0),
+                                                     o: CARET().flow };
+    });
+    eq('两次按 f → 文档 +2 个码点', a.n, b + 2);
+    eq('两个 f 都真的写进了文本', Array.from(a.t).slice(0, 2).join(''), 'ff');
+    eq('光标停在 3 —— 每个 f 各占一格（不是 2）', a.o, 3);
 
     // 决定性判据：偏移 1（两个 f 之间）必须是一个合法插入点。
     //   连字一旦把 ff 合成一个簇，解析器给出的簇表里就没有偏移 1 的起点，
     //   光标会被吸附回 0 → 这两次取值相等。用 caretReport 的沿轴位置直接比。
     const posOf = async (o: any) => {
-      await probe.read(`await H.setCaret(${o + 1}); return true;`);
-      const rep = await probe.read('return D.caretReport();');
+      await probe.run(async (a0) => {
+        await H.setCaret(a0); return true;
+      }, o + 1);
+      const rep = await probe.run(async () => D.caretReport());
       const m = /本偏移的沿轴位置=([-\d.]+) pt/.exec(rep);
       return m ? Number(m[1]) : NaN;
     };
@@ -328,61 +352,73 @@ test.describe('编辑面：基准与键盘', () => {
     check(' 偏移 1（两个 f 之间）是合法插入点，位置严格前移（连字一合并这里就相等）',
               q1 > q0 + 1e-6, `pos(0)=${q0} pos(1)=${q1}`);
 
-    await probe.read('await H.setCaret(3); return true;');
-    await probe.read(key('Backspace'));
-    const d = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                               o: CARET().flow };`);
-    check(' 一次退格只删掉一个 f（连字一合并这里会一下少两个）',
-              d.n === a.n - 1 && d.o === 2, `${a.n} → ${d.n}，flow=${d.o}`);
+    await probe.run(async () => {
+      await H.setCaret(3); return true;
+    });
+    await probe.key('Backspace');
+    const d = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                     o: CARET().flow };
+    });
+    eq(' 一次退格只删掉一个 f（连字一合并这里会一下少两个）', d.n, a.n - 1);
+    eq(' 退格之后光标停在 2（前一个 f 之后）', d.o, 2);
 
     // Delete 走的是另一条分支（clusterCeil），也得守。
     // 必须先把光标移回 0：退格之后光标停在 1，而 1 处是原文第一个字，
     //   在那儿按 Delete 删掉的是"患"而不是剩余的那个 f —— 那测的就不是连字了。
-    await probe.read('await H.setCaret(1); return true;');
-    await probe.read(key('Delete'));
-    const fwd = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                                 o: CARET().flow };`);
-    check(' Delete 也只删掉了那一个 f', fwd.n === d.n - 1 && fwd.o === 1,
-              `${d.n} → ${fwd.n}，flow=${fwd.o}`);
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    await probe.key('Delete');
+    const fwd = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                       o: CARET().flow };
+    });
+    eq(' Delete 也只删掉了那一个 f', fwd.n, d.n - 1);
+    eq(' Delete 之后光标停在 1', fwd.o, 1);
 
     // 收尾：把文档恢复成 reset 后的原样，后面几节才不会被这一节带偏
-    await probe.read(`await LOAD.short(); await D.stopBlink(); return true;`);
-    const restored = await probe.read(CP_LEN + 'return cplen(await H.paragraph(0));');
-    check('收尾：文档已恢复（后续小节的起点干净）', restored === Array.from(S6).length,
-              `${restored} / ${Array.from(S6).length}`);
+    await probe.run(async () => {
+      await LOAD.short(); await D.stopBlink(); return true;
+    });
+    const restored = await probe.run(() => window.__T.CPLEN(0));
+    eq('收尾：文档已恢复（后续小节的起点干净）', restored, Array.from(S6).length);
   }
 
   log.section('[6] IME：组合期间一次都不碰引擎，只有 commit 才落文档');
   {
-    await probe.read('await H.setCaret(1); return true;');
-    const before = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)), t: await H.paragraph(0) };`);
+    await probe.run((n) => window.__demo.setCaret(n), 1);
+    const before = await probe.run(async () => ({ n: cplen(await H.paragraph(0)), t: await H.paragraph(0) }));
 
-    await probe.read(`
+    await probe.run(async () => {
       IME().dispatchEvent(
         new CompositionEvent('compositionstart', { bubbles: true }));
-      return true;`);
+      return true;
+    });
     // 组合更新来多少次都不该动文档
     for (const d of ['n', 'ni', 'ni3']) {
-      await probe.read(`
+      await probe.run(async (a0) => {
         IME().dispatchEvent(
-          new CompositionEvent('compositionupdate', { bubbles: true, data: ${JSON.stringify(d)} }));
-        return true;`);
+          new CompositionEvent('compositionupdate', { bubbles: true, data: a0 }));
+        return true;
+      }, JSON.stringify(d));
     }
-    const mid = await probe.read(CP_LEN + 'return { n: cplen(await H.paragraph(0)), t: await H.paragraph(0) };');
-    check(' 组合期间（3 次 compositionupdate）文档一个字都没变',
-              mid.n === before.n && mid.t === before.t, `${before.n} → ${mid.n}`);
+    const mid = await probe.run(async () => ({ n: cplen(await H.paragraph(0)), t: await H.paragraph(0) }));
+    eq(' 组合期间（3 次 compositionupdate）文档码点数不变', mid.n, before.n);
+    eq(' 组合期间文档正文一个字都没变', mid.t, before.t);
 
-    await probe.read(`
+    await probe.run(async () => {
       IME().dispatchEvent(
-        new CompositionEvent('compositionend', { bubbles: true, data: '\\u4f60' }));
-      return true;`);
-    const after = await probe.read(CP_LEN + `return { n: cplen(await H.paragraph(0)),
-                                                  t: await H.paragraph(0),
-                                                  o: CARET().flow };`);
-    check('commit 后文档 +1 码点', after.n === before.n + 1, `${before.n} → ${after.n}`);
+        new CompositionEvent('compositionend', { bubbles: true, data: '\u4f60' }));
+      return true;
+    });
+    const after = await probe.run(async () => {
+      return { n: cplen(await H.paragraph(0)),
+                                                        t: await H.paragraph(0),
+                                                        o: CARET().flow };
+    });
+    eq('commit 后文档 +1 码点', after.n, before.n + 1);
     check('commit 落下的就是那个字（你）', after.t.startsWith('你') && after.t.length > 0);
-    check('commit 后光标停在新字之后', after.o === 2, `flow=${after.o}`);
-    check('状态栏已退出"组合中"', (await probe.read('return document.getElementById("status").textContent;'))
+    eq('commit 后光标停在新字之后', after.o, 2);
+    check('状态栏已退出"组合中"', (await probe.run(async () => (document.getElementById("status")?.textContent ?? '')))
               .indexOf('组合中') < 0);
   }
 
@@ -409,45 +445,53 @@ test.describe('编辑面：基准与键盘', () => {
     //   帧切成一页一张画布之后，这件事交给 diag.selfCheck()：它按页读、按页比，
     //   口径与"整篇一张画布"时相同 —— 屏幕上每一页的像素都必须等于引擎那一帧，
     //   页与页之间的间隙不比（宿主没有它的画布，它只是引擎帧上的背景色）。
-    const screenVsFrame = () => probe.read(`
+    const screenVsFrame = () => probe.run(async () => {
       const sc = await D.selfCheck();
       const b = sc.screenVsEngineDiffBox || [0, 0, 0, 0];
       return { diff: sc.screenVsEngineDiffPx, w: sc.framePx[0], h: sc.framePx[1],
                minx: b[0], miny: b[1], maxx: b[2], maxy: b[3] };
-    `);
+    });
 
-    const resetTo = async () => probe.read(`
+    const resetTo = async () => probe.run(async (a0) => {
       await LOAD.short();
-      await H.setCaret(${AT + 1});
-      return true;`);
+      await H.setCaret(a0);
+      return true;
+    }, AT + 1);
 
     // A：逐个真按键，闪烁开着，按 ~110ms 的真人节奏
     await resetTo();
     const perKey = [];
-    const drift = [];
+    type Drift = Awaited<ReturnType<typeof screenVsFrame>>;
+    const drift: Drift[] = [];
     for (let i = 0; i < RUN.length; ++i) {
-      await probe.read(key(RUN[i]));
-      perKey.push(await probe.read('return D.editStats();'));
+      await probe.key(RUN[i]);
+      perKey.push(await probe.run(() => window.__T.D.editStats()));
       // 每一次按键都查，不是抽样。
       //   "光标走了、文字没动"这种症状只在某一次贴错；抽样会把漏掉。
       drift.push(await screenVsFrame());
       await sleep(110);
     }
     const worstDrift = drift.reduce((m, d) => Math.max(m, d.diff), 0);
-    const worstBox = drift.find((d) => d.diff === worstDrift) || {};
-    const textA = await probe.read('return await H.paragraph(0);');
+    const worstBox: Partial<Drift> = drift.find((d) => d.diff === worstDrift) || {};
+    const textA = await probe.run(async () => await H.paragraph(0));
     // 定格成确定的相位再取 A 帧，否则和 B 帧的差异里混着闪烁
-    await probe.read(`await D.stopBlink(); await D.present(); return true;`);
-    await probe.read('window.__frameA = (await PIX()).data; return true;');
+    await probe.run(async () => {
+      await D.stopBlink(); await D.present(); return true;
+    });
+    await probe.run(async () => {
+      window.__frameA = (await PIX()).data; return true;
+    });
     await probe.shot('typing-state');
 
     // B：同样的文档，一次性插入，同样定格
     await resetTo();
-    await probe.read(`return await TYPE(${JSON.stringify(RUN)});`);
-    const textB = await probe.read('return await H.paragraph(0);');
-    await probe.read(`await D.stopBlink(); await D.present(); return true;`);
+    await probe.run(async (a0) => await TYPE(a0), RUN);
+    const textB = await probe.run(async () => await H.paragraph(0));
+    await probe.run(async () => {
+      await D.stopBlink(); await D.present(); return true;
+    });
 
-    const d = await probe.read(`
+    const d = await probe.run(async () => {
       const A = window.__frameA;
       const F = await PIX();
       const B = F.data;
@@ -464,7 +508,7 @@ test.describe('编辑面：基准与键盘', () => {
       }
       return { diff, w, h: F.h, minx, miny, maxx, maxy,
                lenA: A.length, lenB: B.length };
-    `);
+    });
 
     const full = state.baseline.repaintedPixels;
     const minPx = perKey.reduce((m, s) => Math.min(m, s.repaintedPixels), Infinity);
@@ -491,7 +535,7 @@ test.describe('编辑面：基准与键盘', () => {
               `最大那次 ${maxPx} vs 整页 ${full}`);
 
     // 把给用户用的取证接口也当场跑一遍 —— 它要是抛异常，用户那边就白跑一趟。
-    const sc = await probe.read('return await D.selfCheck();');
+    const sc = await probe.run(() => window.__T.D.selfCheck());
     check(' 自检接口可用且当场判为一致（diag.selfCheck()）',
               !!sc && sc.screenVsEngineDiffPx === 0 && Array.isArray(sc.framePx),
               sc ? `屏幕与引擎帧差 ${sc.screenVsEngineDiffPx} px，帧 ${sc.framePx.join('×')}，` +
