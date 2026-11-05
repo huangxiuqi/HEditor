@@ -238,6 +238,16 @@ struct EditorEngine::Impl : public EditHost {
     LayoutResult layout_;
 
     /**
+     * 页眉页脚的六组片段（每轮排版时按第一节的记录重建，见 rebuildHeaderFooter）。
+     *
+     * 它与 layout_ 并列而不是塞进排版结果：片段有自己的页度量与页号，塞进去之后
+     * 行号、页号、段号的每一处换算都多一种"这是哪条流"的分支。
+     *
+     * mutable：查询入口可以在第一拍呈现之前先问一句"页眉写了什么"，那时按需重建一次。
+     */
+    mutable HeaderFooterSet hf_;
+
+    /**
      * 段级整形缓存。
      */
     ShapingCache shaping_cache_;

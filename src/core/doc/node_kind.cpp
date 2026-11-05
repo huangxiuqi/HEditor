@@ -60,6 +60,8 @@ bool isAtom(NodeKind kind) {
     return false;
 }
 
+bool inBodyFlow(NodeKind kind) { return kind != NodeKind::HeaderFooter; }
+
 const char* nodeKindName(NodeKind kind) {
     switch (kind) {
         case NodeKind::Document:

@@ -205,7 +205,13 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //   逐字形调用时，光栅器那笔固定开销（Skia 侧要新建 paint、装配一遍字形运行）
     //   全摊在一个字上 —— 整页重画变成 10 ms 量级就是这么来的。
     //   段内的次序不能动：它就是绘制次序，重叠字形靠它决定压盖。
-    auto emitGlyphs = [&](int page, float dy, bool spill_only) {
+    //
+    // 正文与页眉页脚共用这一份：它们只是"另一份排版结果"，字形的画法一个字都不该分叉。
+    // @param L 这一批字形所在的排版结果（正文，或一组的片段）
+    // @param page L 里的页号（片段恒 0）
+    // @param dy 纵向位移（设备像素）
+    // @param spill_only 只画越过带底的那一份（连页接缝）
+    auto emitGlyphs = [&](const LayoutResult& L, int page, float dy, bool spill_only) {
         std::vector<uint32_t> run_ids;
         std::vector<float> run_x;
         std::vector<float> run_y;
@@ -250,8 +256,8 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         // 这一页有没有"要裁到行盒"的行。绝大多数文档没有，于是逐字形只多一次布尔比较，
         //   一次 save/restore 都不做 —— 裁字是固定值行距那条少见的路上才付的钱。
         bool any_clip = false;
-        for (int li : in.layout->linesOnPage(page)) {
-            if (in.layout->lines[static_cast<size_t>(li)].clip_text) {
+        for (int li : L.linesOnPage(page)) {
+            if (L.lines[static_cast<size_t>(li)].clip_text) {
                 any_clip = true;
                 break;
             }
@@ -263,8 +269,8 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         // 只过这一页的字形（见 LayoutResult::page_glyphs）。
         //   整篇遍历 + 判页号：2000 段文档约 8 万个字形，每画一页都要过一遍，
         //   反推约 2 ms/页 —— 比真正画这一页的字形（742 个约 0.9 ms）还贵。
-        for (int k : in.layout->glyphsOnPage(page)) {
-            const PlacedGlyph& pg = in.layout->glyphs[static_cast<size_t>(k)];
+        for (int k : L.glyphsOnPage(page)) {
+            const PlacedGlyph& pg = L.glyphs[static_cast<size_t>(k)];
             if (!pg.font) continue;
             // 接缝那一趟只取越过带底的字形；其余情况取整页。
             //   判据用"墨迹可能触到带底"，不是"基线越过带底"：基线上方还有整个字身，
@@ -276,7 +282,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
             //   字要裁到行盒里（固定值行距），装得下的行不进栈。
             if (any_clip && pg.line != clip_line) {
                 clip_line = pg.line;
-                const LineBox& lb = in.layout->lines[static_cast<size_t>(pg.line)];
+                const LineBox& lb = L.lines[static_cast<size_t>(pg.line)];
                 // 上一行的裁剪到此为止：先把攒着的字形画掉，再退回进入时的深度。
                 flush_run();
                 flush_ul();
@@ -397,16 +403,26 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         }
     };
 
+    // 这一页的页眉页脚：与正文共用一份字形发射，只是换一份排版结果与一个位移。
+    //   页眉先画（它在纸的顶端，正文不会盖到它上面去），页脚在正文之后。
+    const HfOnPage hf = hfOnPage(in, page_index);
+
     const auto t_glyph0 = Clock::now();
+    if (hf.header != nullptr) {
+        emitGlyphs(hf.header->layout, 0, hf.header->dy_pt * density, false);
+    }
     emitFloats(page_index, 0.0f, true);
     emitTables(page_index, 0.0f, false);
-    emitGlyphs(page_index, 0.0f, false);
+    emitGlyphs(*in.layout, page_index, 0.0f, false);
     emitAtoms(page_index, 0.0f, false);
     emitFloats(page_index, 0.0f, false);
+    if (hf.footer != nullptr) {
+        emitGlyphs(hf.footer->layout, 0, hf.footer->dy_pt * density, false);
+    }
     if (spill) {
         emitFloats(page_index - 1, spill_dy, true);
         emitTables(page_index - 1, spill_dy, true);
-        emitGlyphs(page_index - 1, spill_dy, true);
+        emitGlyphs(*in.layout, page_index - 1, spill_dy, true);
         emitAtoms(page_index - 1, spill_dy, true);
         emitFloats(page_index - 1, spill_dy, false);
     }

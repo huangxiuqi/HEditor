@@ -22,6 +22,7 @@
 #include "core/doc/api/section_spec.h"
 #include "core/engine/api/engine_config.h"
 #include "core/engine/control_geometry.h"
+#include "core/engine/header_footer.h"
 #include "core/engine/image_store.h"
 #include "core/layout/api/layout.h"
 #include "core/text/api/font.h"
@@ -132,6 +133,11 @@ struct RenderInput {
     WatermarkSpec watermark;
 
     /**
+     * 页眉页脚的六组片段（引擎每轮排版时重建一份，绘制按页挑选）。
+     */
+    const HeaderFooterSet* hf = nullptr;
+
+    /**
      * 段落标记与换行标记此刻画不画。
      *
      * 由引擎按"档位 + 模式"算好：绘制不该知道只读态与档位的关系，它只需要"画不画"。
@@ -143,6 +149,43 @@ struct RenderInput {
      */
     FloatPreview float_preview;
 };
+
+/**
+ * 一页上要画的页眉与页脚。
+ */
+struct HfOnPage {
+    /**
+     * 这一页的页眉；nullptr = 没有。
+     */
+    const HfFragment* header = nullptr;
+
+    /**
+     * 这一页的页脚；nullptr = 没有。
+     */
+    const HfFragment* footer = nullptr;
+};
+
+/**
+ * 按页号挑出这一页的页眉与页脚。
+ *
+ * 绘制与页场景都走这一处：两处各挑一遍，就会出现"画的是首页那一组、脏矩形按奇数页那一组
+ * 算"的错配，而它只表现为某一页改完之后另一页不刷新。
+ *
+ * @param in 绘制输入
+ * @param page 页号（0 基）
+ * @returns 两组片段（没有时为空指针）
+ */
+inline HfOnPage hfOnPage(const RenderInput& in, int page) {
+    HfOnPage out;
+    if (in.hf == nullptr || in.cfg == nullptr) return out;
+    // 连页没有页：条带不是纸，页眉页脚无处可落（与页边框同一档）。
+    if (in.cfg->page.continuous) return out;
+    const int hv = hfVariantForPage(in.hf->headers, page);
+    const int fv = hfVariantForPage(in.hf->footers, page);
+    if (in.hf->headers[hv].present()) out.header = &in.hf->headers[hv];
+    if (in.hf->footers[fv].present()) out.footer = &in.hf->footers[fv];
+    return out;
+}
 
 /**
  * 一页在像素上的宽度（页宽 × 缩放，至少 1 像素）。

@@ -463,6 +463,23 @@ public:
     bool setWatermark(const WatermarkSpec& w);
 
     /**
+     * 改第一节的一组页眉或页脚：整份内容片段一起换，距离一起给。
+     *
+     * 文本按纯文本折行（换行分段），走的是与粘贴纯文本同一份 nodesFromPlainText ——
+     * 两个入口对同一段文字必须产出同一个节点序列。空串表示这一组不要了。
+     *
+     * 只改第一节：引擎只画第一节的页眉页脚（与页度量、水印同一档），其余节必须继承。
+     *
+     * @param variant 首页 / 奇数页 / 偶数页
+     * @param footer 改页脚（false = 页眉）
+     * @param text 新内容（UTF-8，可含换行）
+     * @param distance 距页边界距离（页眉距上边、页脚距下边）
+     * @return true = 改成了（或本来就是这个值）
+     */
+    bool setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
+                         const Length& distance);
+
+    /**
      * 改第一节的纸张与四边页边距。
      *
      * 为什么只改第一节：引擎现在只有一套页度量（多节不同纸张在 doc::checkSupportedLayout

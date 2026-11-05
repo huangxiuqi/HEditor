@@ -384,6 +384,18 @@ EditCheck canEditStep(const Doc& doc, EditMode mode, const Step& step) {
         }
         return EditCheck{true};
     }
+    // 页眉页脚与页面设置同一档：它是版面的一部分，不进正文流，也不属于填表的内容。
+    if (const auto* s = std::get_if<SetHeaderFooter>(&step)) {
+        const Node* n = findNode(doc, s->section);
+        if (n == nullptr || n->kind != NodeKind::Section) {
+            return EditCheck{false, BlockReason::NotApplicable, "改页眉页脚：目标不是节"};
+        }
+        if (mode != EditMode::Document) {
+            return EditCheck{false, BlockReason::FormMode,
+                             "页眉页脚要在文档模式里改（版面设置是设计动作）"};
+        }
+        return EditCheck{true};
+    }
     return EditCheck{false, BlockReason::NotApplicable, "未知步骤"};
 }
 

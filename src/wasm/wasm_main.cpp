@@ -1284,6 +1284,51 @@ bool setWatermark(bool enabled, const std::string& text, float size_pt, int r, i
 }
 
 /**
+ * 页眉页脚：三组页眉与三组页脚的内容，加上各自的距边界距离。
+ *
+ * 内容按数组给（首页 / 奇数页 / 偶数页），不复述变体名：名字与下标的对应在 TS 那一侧
+ * 只有一处（见 types.ts 的 HeaderFooterPart），引擎这里只有顺序。
+ */
+std::string headerFooterJson() {
+    std::ostringstream o;
+    o.setf(std::ios::fixed);
+    o.precision(2);
+    o << "{\"h\":[";
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        if (v != 0) o << ",";
+        const HeaderFooterState st = g_engine.headerFooter(static_cast<HfVariant>(v), false);
+        o << "\"" << jsonEscape(st.text) << "\"";
+    }
+    o << "],\"f\":[";
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        if (v != 0) o << ",";
+        const HeaderFooterState st = g_engine.headerFooter(static_cast<HfVariant>(v), true);
+        o << "\"" << jsonEscape(st.text) << "\"";
+    }
+    o << "],\"hd\":[";
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        if (v != 0) o << ",";
+        o << g_engine.headerFooter(static_cast<HfVariant>(v), false).distance_pt;
+    }
+    o << "],\"fd\":[";
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        if (v != 0) o << ",";
+        o << g_engine.headerFooter(static_cast<HfVariant>(v), true).distance_pt;
+    }
+    o << "]}";
+    return pk::checked(pk::header_footer::kSpec, o.str());
+}
+
+/**
+ * 改一组页眉或页脚。文本空串表示清空；距离单位是磅。
+ */
+bool setHeaderFooter(int variant, bool footer, const std::string& text, float distance_pt) {
+    if (variant < 0 || variant >= kHeaderFooterVariantCount) return false;
+    return finish(
+        g_engine.setHeaderFooter(static_cast<HfVariant>(variant), footer, text, distance_pt));
+}
+
+/**
  * 累计被拒次数。必须有这个直读接口（而不是只走 editStatsJson）：
  * 编辑被拒时不会触发 repaint，而 EditStats 是在 presentInternal 里刷新的 ——
  * 于是"刚刚被拒的"在那个 JSON 里读不到（要等下一次呈现才出现）。
@@ -1876,6 +1921,8 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("setImageLayout", &setImageLayout);
     emscripten::function("watermarkJson", &watermarkJson);
     emscripten::function("setWatermark", &setWatermark);
+    emscripten::function("headerFooterJson", &headerFooterJson);
+    emscripten::function("setHeaderFooter", &setHeaderFooter);
     emscripten::function("select", &select);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);

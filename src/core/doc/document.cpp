@@ -649,19 +649,30 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         return false;
     };
 
-    bool has_hf_node = false;
+    // 页眉页脚内容的支持范围：节下直接挂、孩子只有文字与段落标记。表格、图片、控件与域
+    //   都还没有进片段的绘制路径，装进来就是"排版认得、画面看不见"的半截支持。
+    const auto checkFragment = [&](const Node* root) {
+        std::vector<const Node*> pending{root};
+        while (!pending.empty()) {
+            const Node* n = pending.back();
+            pending.pop_back();
+            if (n == nullptr) return false;
+            if (n->kind != NodeKind::HeaderFooter && n->kind != NodeKind::ParagraphMark &&
+                n->kind != NodeKind::TextRun) {
+                return false;
+            }
+            for (const Ref& c : n->children) pending.push_back(c.get());
+        }
+        return true;
+    };
+
     bool has_field = false;
     std::function<void(const Ref&)> scan = [&](const Ref& n) {
-        if (!n || has_hf_node) return;
-        if (n->kind == NodeKind::HeaderFooter) {
-            has_hf_node = true;
-            return;
-        }
+        if (!n) return;
         if (n->kind == NodeKind::Field) has_field = true;
         for (const Ref& c : n->children) scan(c);
     };
     scan(doc.root);
-    if (has_hf_node) return fail("页眉页脚内容尚未参与排版");
     if (has_field) return fail("域元素尚未进入排版输入");
 
     // 第一节的纸张与页边距：后面的节必须与它相同（整篇一份页度量）。
@@ -671,26 +682,33 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         if (!section || section->kind != NodeKind::Section) continue;
         const auto* spec = std::get_if<SectionSpec>(&section->payload);
         if (spec == nullptr) return fail("节缺少节记录");
+        const bool is_first = (first_spec == nullptr);
 
         // 纸张与页边距按"整篇一份"支持：引擎只有一套页度量，文档里记的那一份由装载时
         //   采用成配置（见 EditorEngine::adoptPageFromDocument）。多节各写各的仍拒绝 ——
         //   那是按节排版，不是现在的支持范围。
-        if (first_spec == nullptr) {
+        if (is_first) {
             first_spec = spec;
         } else if (!(spec->paper == first_spec->paper) || !(spec->margins == first_spec->margins)) {
             return fail("按节页度量尚未参与排版");
         }
 
-        for (const HeaderFooter& hf : spec->headers) {
-            if (hf.root != kInvalidNodeId) return fail("页眉内容尚未参与排版");
-            if (!(hf.distance == Length{}) || !hf.linked_to_previous) {
-                return fail("页眉距离或链接设置尚未参与排版");
-            }
-        }
-        for (const HeaderFooter& hf : spec->footers) {
-            if (hf.root != kInvalidNodeId) return fail("页脚内容尚未参与排版");
-            if (!(hf.distance == Length{}) || !hf.linked_to_previous) {
-                return fail("页脚距离或链接设置尚未参与排版");
+        // 页眉页脚与页度量同一档：引擎只画第一节的记录。其余节必须是"继承前一节"
+        //   （root 无效、距离与链接都是默认值），否则就是按节的不同页眉页脚。
+        for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+            for (int f = 0; f < 2; ++f) {
+                const HeaderFooter& hf = (f == 0) ? spec->headers[v] : spec->footers[v];
+                if (hf.empty() && hf.distance == Length{} && hf.linked_to_previous) continue;
+                if (!is_first) return fail("按节页眉页脚尚未参与排版");
+                if (hf.empty()) continue;
+                const Node* node = findNode(doc, hf.root);
+                if (node == nullptr || node->kind != NodeKind::HeaderFooter) {
+                    return fail("页眉页脚的内容根不是片段容器");
+                }
+                if (parentOf(doc, hf.root) != section.get()) {
+                    return fail("页眉页脚的内容片段必须直接挂在节下");
+                }
+                if (!checkFragment(node)) return fail("页眉页脚只支持文字");
             }
         }
 
@@ -702,6 +720,11 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         // 纸张与页边距在上面按"全篇相同"判过了，这里取本节的同一份，等于不再要求它们是默认值。
         baseline.paper = spec->paper;
         baseline.margins = spec->margins;
+        // 页眉页脚同理：上面逐组判过位置与内容，这里让它们不再要求是默认值。
+        for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+            baseline.headers[v] = spec->headers[v];
+            baseline.footers[v] = spec->footers[v];
+        }
         if (!spec->sameAs(baseline)) return fail("按节页度量尚未参与排版");
     }
     return true;

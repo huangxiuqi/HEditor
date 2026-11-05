@@ -78,6 +78,7 @@ FlowPos mapPos(const Step& step, FlowPos pos, Assoc assoc) {
                           [&](const SetTableSpec&) -> FlowPos { return pos; },
                           [&](const SetImageSize&) -> FlowPos { return pos; },
                           [&](const SetSectionSpec&) -> FlowPos { return pos; },
+                          [&](const SetHeaderFooter&) -> FlowPos { return pos; },
                           [&](const SetImageSpec&) -> FlowPos { return pos; },
                           [&](const SetParaMarkFormat&) -> FlowPos { return pos; },
                           [&](const SetRun&) -> FlowPos { return pos; },

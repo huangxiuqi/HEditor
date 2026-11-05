@@ -264,6 +264,10 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   // 水印跟着节记录走：读一条回填面板，写一条落成 SetSectionSpec（一步撤销）。
   ['watermark',             'r', ['watermarkJson'],                                       'none'],
   ['setWatermark',          'w', ['setWatermark'],                                        'self'],
+  // 页眉页脚同理：内容是节的子树，写一条落成 SetHeaderFooter（摘旧片段、挂新片段与
+  //   记录里的 root 同一步）。它不在正文流里，所以写它不重排正文。
+  ['headerFooter',          'r', ['headerFooterJson'],                                    'none'],
+  ['setHeaderFooter',       'w', ['setHeaderFooter'],                                     'self'],
   // 页度量同理：写一条落成文档的纸张，读一条回填页面设置面板。读这一条是"打开文档之后
   //   面板显示的是文档那张纸"的唯一来源 —— 只在宿主留一份影子，打开 A5 文档还显示 A4。
   ['pageMetrics',           'r', ['pageMetricsJson'],                                     'none'],
@@ -1273,6 +1277,9 @@ const WRITE = collect('w', {
     return mod.setWatermark(!!a.enabled, a.text || '', Number(a.sizePt) || 48,
                             c[0] | 0, c[1] | 0, c[2] | 0, c[3] | 0, Number(a.angle) || 0);
   },
+  // 页眉页脚：距离按磅原样给（0 是合法值，表示贴着页边），变体用下标。
+  setHeaderFooter: (a) =>
+    mod.setHeaderFooter(a.v | 0, !!a.footer, a.text || '', Number(a.dist) || 0),
   setFontCacheConfig: (a) => mod.setFontCacheConfig(a.blockSize | 0, a.blocks | 0),
 
   /**
@@ -1333,6 +1340,11 @@ const READ = collect('r', {
    * 水印记录。键名与 setWatermark 的参数同一套，面板回填不必再翻译一次。
    */
   watermark: () => JSON.parse(mod.watermarkJson()),
+  /**
+   * 六组页眉页脚：h / f 是内容（首页、奇数页、偶数页），hd / fd 是对应的距边界距离（磅）。
+   *   数组形态是为了让引擎那一侧不依赖变体名 —— 名字与下标的对应只在 TS 里有一处。
+   */
+  headerFooter: () => JSON.parse(mod.headerFooterJson()),
   /**
    * 页度量的现状（磅）。打开文档、撤销、改纸张之后宿主用它回填页面设置面板 ——
    *   纸张以文档为准，影子不跟上的后果是面板显示上一张纸。

@@ -545,6 +545,49 @@ struct SetTableSpec {
 };
 
 /**
+ * 改一节的一组页眉或页脚：内容片段整份换掉，距边界距离一起给。
+ *
+ * 与 SetSectionSpec 分开，是因为内容片段是节的子树而不是记录里的一个字段：换内容要同时
+ * 摘掉旧片段、挂上新片段、再把记录里的 root 指过去。三件事必须落在同一步里 —— 分两步做，
+ * 中间那一版记录会指向一个已经摘下来的节点。
+ *
+ * content.children 为空表示"这一组不要了"（root 置空、旧片段摘掉）。
+ *
+ * 位置映射是恒等：片段不在正文流里，换它不改任何正文位置。
+ */
+struct SetHeaderFooter {
+    /**
+     * 改哪一节。
+     */
+    NodeId section = kInvalidNodeId;
+
+    /**
+     * 哪一组变体（首页 / 奇数页 / 偶数页）。
+     */
+    HfVariant variant = HfVariant::First;
+
+    /**
+     * 改页脚还是页眉。
+     */
+    bool footer = false;
+
+    /**
+     * 新的内容片段（空孩子 = 清空这一组）。
+     */
+    NodeSpec content;
+
+    /**
+     * 新的距边界距离（页眉距上边、页脚距下边）。
+     */
+    Length distance;
+
+    /**
+     * 改之前那一组记录（校验与审计用；撤销靠旧修订，不靠逆操作）。
+     */
+    HeaderFooter before;
+};
+
+/**
  * 改一张图片的显示尺寸。
  *
  * 尺寸是作者意图（ImageSpec 的 width / height），改它只动行盒几何、不动流位置，所以位置映射
@@ -628,10 +671,11 @@ struct SetImageSpec {
     ImageSpec before;
 };
 
-using Step = std::variant<InsertText, InsertFragment, DeleteRange, InsertParaMark, RemoveParaMark,
-                          SetParaMarkFormat, SetRun, InsertNode, RemoveNode, UnwrapNode, WrapNode,
-                          SetControlProp, SetControlValue, SetControlSpec, SetCellSpec, SetRowSpec,
-                          SetTableSpec, SetImageSize, SetSectionSpec, SetImageSpec>;
+using Step =
+    std::variant<InsertText, InsertFragment, DeleteRange, InsertParaMark, RemoveParaMark,
+                 SetParaMarkFormat, SetRun, InsertNode, RemoveNode, UnwrapNode, WrapNode,
+                 SetControlProp, SetControlValue, SetControlSpec, SetCellSpec, SetRowSpec,
+                 SetTableSpec, SetImageSize, SetSectionSpec, SetHeaderFooter, SetImageSpec>;
 
 /**
  * 段落标记删除步骤的构造结果。

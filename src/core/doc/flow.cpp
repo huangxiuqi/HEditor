@@ -42,6 +42,9 @@ FlowIndex::FlowIndex(const Doc& doc, FlowVisibility vis) : vis_(vis) {
 
 void FlowIndex::measure(const Ref& n, int& cursor, bool is_root) {
     if (vis_ == FlowVisibility::Display && n->hidden) return;
+    // 页眉页脚是节的另一条内容流：它有自己的一份索引（片段编译时按片段根现建一份），
+    //   在正文里既不算位置也不进查找表。根可以是片段根本身 —— 那时它就是这一份索引的顶层。
+    if (!is_root && !inBodyFlow(n->kind)) return;
 
     const int start = cursor;
     const int idx = static_cast<int>(nodes_.size());

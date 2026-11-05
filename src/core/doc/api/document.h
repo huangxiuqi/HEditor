@@ -683,19 +683,13 @@ public:
     uint64_t aggregateHi() const { return agg_hi_; }
 
     /**
-     * 子树里的段落标记数。
+     * 孩子里的正文段落标记数。页眉页脚的孩子不计（见 inBodyFlow）。
      * @returns 段落标记数
      */
     int paras() const { return paras_; }
 
     /**
-     * 从另一段文本切出一段，共享同一缓冲区。
-     * @param source 源文本
-     * @param offset 起点
-     * @param size 码点数
-     * @returns 切片
-     *//**
-     * 呈现态下的段落标记数。
+     * 呈现态下的正文段落标记数。口径与 paras 同一份，只是隐藏子树不数。
      * @returns 呈现态段落标记数
      */
     int parasDisplay() const { return paras_display_; }
@@ -1036,6 +1030,9 @@ inline void Children::writeChunkSummary(Children& out, size_t index,
     int paras_display = 0;
     for (const Ref& child : *chunk) {
         mixChild(lo, hi, child);
+        // 页眉页脚挂在节下，但不是正文段落：数进来就会让损伤区间的段号与块流错开，
+        //   而那种错位只在按区间搬块的增量排版里现形。判定只此一处（见 inBodyFlow）。
+        if (!inBodyFlow(child->kind)) continue;
         paras += child->paras();
         paras_display += child->parasDisplay();
     }

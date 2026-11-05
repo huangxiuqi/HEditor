@@ -1,0 +1,173 @@
+/**
+ * 页眉页脚：第一节的六组记录、每组内容片段的排版结果，以及"这一页用哪一组"。
+ *
+ * 为什么单独一层：页眉页脚是节的另一条内容流 —— 不在正文块流里，也没有全局段号，
+ * 于是它们的编译（projectFragment）、排版（layoutDocument）与绘制（drawPage 里的字形
+ * 发射）都是同一条实现，只是入口换了一份输入。这里只负责"把那份输入准备好"。
+ *
+ * 坐标口径：片段的 y 从 0 起排（页眉的距上边距离落成排版用的上边距），落页时页脚再整体
+ * 上移 dy_pt —— 页脚的距下边是"最后一行的行底到页底"，内容变多时朝上长。
+ */
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "core/doc/api/document.h"
+#include "core/doc/api/section_spec.h"
+#include "core/doc/api/style.h"
+#include "core/layout/api/layout.h"
+
+namespace heditor {
+
+class FontLibrary;
+
+/**
+ * 新建一组页眉页脚时的默认距边界距离（磅）= 1.25 厘米。
+ *
+ * 与 Word 的默认档同量级：贴着页边画出来的那一行看起来不像页眉，而 0 在模型里是
+ * 合法值（"就贴住页边"），所以默认值只能由命令层补。
+ */
+inline constexpr float kDefaultHfDistancePt = 35.433f;
+
+/**
+ * 一组页眉或页脚排好之后的样子。坐标是页内磅。
+ */
+struct HfFragment {
+    /**
+     * 内容片段根；无效值表示这一组没有内容。
+     */
+    NodeId root = kInvalidNodeId;
+
+    /**
+     * 片段的块流（读文本、算行版本要用）。
+     */
+    std::vector<BlockSpec> blocks;
+
+    /**
+     * 片段的排版结果（单页，页号恒 0）。
+     */
+    LayoutResult layout;
+
+    /**
+     * 片段坐标到页内坐标的纵向位移（页眉 0，页脚由距下边距离反推）。
+     */
+    float dy_pt = 0.0f;
+
+    /**
+     * 这一组画到的页内纵向范围（含墨迹余量）。场景项的脏矩形用它。
+     */
+    float band_lo_pt = 0.0f;
+
+    /**
+     * 同上，上界。
+     */
+    float band_hi_pt = 0.0f;
+
+    /**
+     * 绘制摘要：每一行的行版本、页度量与位移。内容、字体或位置变了它就变。
+     */
+    uint64_t version = 0;
+
+    /**
+     * 建这一份时用的页度量（比较"要不要重排"）。
+     */
+    PageMetrics metrics;
+
+    /**
+     * 建这一份时用的距边界距离（页脚的高度由它反推，所以它与页度量一样要进比较）。
+     */
+    float distance_pt = 0.0f;
+
+    /**
+     * 建这一份时的内容指纹（块哈希的汇总）。换了同内容的片段不重排。
+     */
+    uint64_t content_sig = 0;
+
+    /**
+     * 这一组有没有东西可画（有内容且有行）。
+     * @returns true = 至少有一行
+     */
+    bool present() const { return root != kInvalidNodeId && !layout.lines.empty(); }
+};
+
+/**
+ * 一节的六个位置：页眉页脚 × 首页 / 奇数页 / 偶数页。
+ */
+struct HeaderFooterSet {
+    /**
+     * 三组页眉。
+     */
+    HfFragment headers[kHeaderFooterVariantCount];
+
+    /**
+     * 三组页脚。
+     */
+    HfFragment footers[kHeaderFooterVariantCount];
+
+    /**
+     * 建这一份时用的页度量。
+     */
+    PageMetrics metrics;
+
+    /**
+     * 建过没有（没建过时六组都是空的，与"本来就没有页眉页脚"同形）。
+     */
+    bool valid = false;
+};
+
+/**
+ * 片段排版用的页度量：只借页宽与左右页边距，纵向从 0 起排、不分页。
+ *
+ * 片段不知道自己落在第几页，也不该按页高断页 —— 页眉页脚是一段连续的内容，
+ * 排不下时越过正文（与文字处理软件一致），不另起一页。
+ *
+ * @param page 正文的页度量
+ * @returns 片段用的页度量（上下边距为 0、连页、条带足够高）
+ */
+PageMetrics hfPageMetrics(const PageMetrics& page);
+
+/**
+ * 重建六组：记录、内容或页度量变了才重排，其余原样保留。
+ *
+ * 每轮编辑都会调一次，所以"没变就别动"是它的一部分职责：一个没写页眉的文档在这里
+ * 花的是一次空比较。
+ *
+ * @param doc 修订
+ * @param sheet 样式表
+ * @param fonts 字体库
+ * @param page 正文的页度量
+ * @param out 写回六组（就地更新）
+ */
+void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
+                         const PageMetrics& page, HeaderFooterSet* out);
+
+/**
+ * 一组页眉（或页脚）在第 page 页用哪一变体。首页那一组非空就优先，其余按页号奇偶：
+ * 0 基页号偶数 = 奇数页。选中的那一变体是空的就按没有画。
+ *
+ * @param slots 三组同向的片段
+ * @param page 页号（0 基）
+ * @returns 变体下标
+ */
+int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int page);
+
+/**
+ * 六组的汇总摘要：场景输入键用它判断"这一拍的页眉页脚算不算新"。
+ *
+ * 页眉页脚不走正文重排，所以它变了之后"页缓存还能不能复用"只有这一个信号能回答。
+ *
+ * @param set 六组片段
+ * @returns 摘要
+ */
+uint64_t hfSignature(const HeaderFooterSet& set);
+
+/**
+ * 片段内容的纯文本（段落之间换行）。宿主回填面板与判据读它。
+ * @param f 片段
+ * @returns UTF-8 文本
+ */
+std::string hfText(const HfFragment& f);
+
+}  // namespace heditor

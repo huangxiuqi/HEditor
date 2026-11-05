@@ -602,6 +602,54 @@ bool setSectionSpec(Ctx* c, NodeId id, const SectionSpec& spec) {
     return replaceOne(c, id, spec, n->hidden);
 }
 
+/**
+ * 换一节的一组页眉或页脚：摘旧片段、挂新片段、记录里的 root 一起改。
+ *
+ * 摘与挂在同一趟里做：中间那一版记录若还指向已经摘下的节点，树的不变量就断了，
+ *   而下一个读到它的地方（哈希、序列化、能力判定）都不会想到还要防这件事。
+ *
+ * @param c 这批步骤的上下文
+ * @param s 这一步的描述
+ * @returns true = 换成了
+ */
+bool setHeaderFooterAt(Ctx* c, const SetHeaderFooter& s) {
+    const Node* sec = findNode(c->doc, s.section);
+    if (sec == nullptr || sec->kind != NodeKind::Section) return fail(c, "页眉页脚：目标不是节");
+    const auto* cur = std::get_if<SectionSpec>(&sec->payload);
+    if (cur == nullptr) return fail(c, "页眉页脚：节缺少节记录");
+    const int v = static_cast<int>(s.variant);
+    if (v < 0 || v >= kHeaderFooterVariantCount) return fail(c, "页眉页脚：变体越界");
+
+    SectionSpec next = *cur;
+    HeaderFooter& slot = s.footer ? next.footers[v] : next.headers[v];
+    std::vector<Ref> kids = sec->children.toVector();
+    if (slot.root != kInvalidNodeId) {
+        bool removed = false;
+        for (size_t i = 0; i < kids.size(); ++i) {
+            if (kids[i]->id != slot.root) continue;
+            kids.erase(kids.begin() + static_cast<std::ptrdiff_t>(i));
+            removed = true;
+            break;
+        }
+        if (!removed) return fail(c, "页眉页脚：旧内容片段不在节下");
+        slot.root = kInvalidNodeId;
+    }
+    slot.distance = s.distance;
+    if (!s.content.children.empty()) {
+        Ref frag = fromSpec(s.content, &c->doc.next_id, &c->error);
+        if (!frag) return false;
+        slot.root = frag->id;
+        kids.push_back(std::move(frag));
+    }
+
+    Ref repl = makeNode(sec->id, NodeKind::Section, next, std::move(kids), sec->hidden);
+    bool found = false;
+    Ref root = detail::replaceNode(c->doc.root, sec->id, repl, &found);
+    if (!found) return fail(c, "页眉页脚：节不在文档里");
+    c->doc = adopt(std::move(root), c->doc.next_id);
+    return true;
+}
+
 bool setImageSize(Ctx* c, NodeId id, const Length& width, const Length& height) {
     const Node* n = findNode(c->doc, id);
     if (n == nullptr || n->kind != NodeKind::Image) return fail(c, "目标不是图片");
@@ -670,6 +718,8 @@ bool applyOne(Ctx* c, const Step& step) {
                 return setImageSize(c, s.id, s.width, s.height);
             } else if constexpr (std::is_same_v<T, SetSectionSpec>) {
                 return setSectionSpec(c, s.id, s.spec);
+            } else if constexpr (std::is_same_v<T, SetHeaderFooter>) {
+                return setHeaderFooterAt(c, s);
             } else if constexpr (std::is_same_v<T, SetImageSpec>) {
                 return setImageSpec(c, s.id, s.spec);
             }

@@ -208,56 +208,6 @@ uint64_t mixField(uint64_t h, const std::vector<T>& v) {
 }
 
 /**
- * 一行的绘制版本：行盒几何、簇、对象摘要与这一行的字形。
- *
- * 行盒那一段由字段表生成（kLineBoxFields），与自审比对同源：加一个字段只改表，
- * 两处一起认。手写的部分只剩对象表的提示文字与字形 —— 它们不在行盒里。
- *
- * 比只看字形坐标多三样：浮点按位而不做 1/16 磅量化、字体实例与字重进版本、
- * 对象表的提示文字进版本。后两项是“改了但画面不变”的两个已知缺口。
- * @param in 绘制输入
- * @param li 行下标
- * @returns 版本
- */
-uint64_t lineVersion(const RenderInput& in, int li) {
-    const LayoutResult& L = *in.layout;
-    const LineBox& lb = L.lines[static_cast<size_t>(li)];
-    uint64_t h = kFnvBasis;
-    std::apply([&](auto... m) { ((h = mixField(h, lb.*m)), ...); }, kLineBoxFields);
-
-    // 对象表里的提示文字不在簇上：它挂在起始边界旁，绘制时按 owner 回树里取。
-    //   不混字符串的话，换一句等宽的提示文字会被判成“这一行没变”。
-    if (in.blocks != nullptr && lb.paragraph >= 0 &&
-        lb.paragraph < static_cast<int>(in.blocks->size())) {
-        const BlockSpec& b = (*in.blocks)[static_cast<size_t>(lb.paragraph)];
-        for (const InlineObject& o : b.objects) {
-            if (o.cp < lb.first_cp || o.cp > lb.last_cp) continue;
-            h = fnvMix(h, o.content_hash);
-            h = mixString(h, o.hint);
-        }
-    }
-
-    // 字形按 line 单调，二分到这一行；与旧实现的定位口径相同。
-    const std::vector<PlacedGlyph>& gs = L.glyphs;
-    const auto gb = std::lower_bound(gs.begin(), gs.end(), li,
-                                     [](const PlacedGlyph& g, int line) { return g.line < line; });
-    for (auto it = gb; it != gs.end() && it->line == li; ++it) {
-        h = fnvMix(h, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->font)));
-        h = fnvMix(h, static_cast<uint64_t>(it->glyph_id));
-        h = fnvMixFloat(h, it->x_pt);
-        h = fnvMixFloat(h, it->y_pt);
-        h = fnvMixFloat(h, it->advance_pt);
-        h = fnvMixFloat(h, it->rotate_deg);
-        h = fnvMixFloat(h, it->size_pt);
-        h = fnvMixFloat(h, it->weight);
-        h = fnvMix(h, it->italic ? 1ull : 0ull);
-        h = fnvMix(h, it->underline ? 1ull : 0ull);
-        h = mixColor(h, it->color);
-    }
-    return h;
-}
-
-/**
  * 一行表格的版本：表的列边界、这一行的位置与切口、这一行各格的跨度。
  * @param in 绘制输入
  * @param pt 已放置的表
@@ -421,6 +371,65 @@ Rect clipRect(const Rect& r, const Rect& page) {
 }  // namespace
 
 /**
+ * 一行的绘制版本：行盒几何、簇、对象摘要与这一行的字形。
+ *
+ * 行盒那一段由字段表生成（kLineBoxFields），与自审比对同源：加一个字段只改表，
+ * 两处一起认。手写的部分只剩对象表的提示文字与字形 —— 它们不在行盒里。
+ *
+ * 比只看字形坐标多三样：浮点按位而不做 1/16 磅量化、字体实例与字重进版本、
+ * 对象表的提示文字进版本。后两项是“改了但画面不变”的两个已知缺口。
+ * @param layout 排版结果
+ * @param blocks 块流（对象表里的提示文字要用）；可为 nullptr
+ * @param li 行下标
+ * @returns 版本
+ */
+uint64_t lineVersionOf(const LayoutResult& layout, const std::vector<BlockSpec>* blocks, int li) {
+    const LineBox& lb = layout.lines[static_cast<size_t>(li)];
+    uint64_t h = kFnvBasis;
+    std::apply([&](auto... m) { ((h = mixField(h, lb.*m)), ...); }, kLineBoxFields);
+
+    // 对象表里的提示文字不在簇上：它挂在起始边界旁，绘制时按 owner 回树里取。
+    //   不混字符串的话，换一句等宽的提示文字会被判成“这一行没变”。
+    if (blocks != nullptr && lb.paragraph >= 0 && lb.paragraph < static_cast<int>(blocks->size())) {
+        const BlockSpec& b = (*blocks)[static_cast<size_t>(lb.paragraph)];
+        for (const InlineObject& o : b.objects) {
+            if (o.cp < lb.first_cp || o.cp > lb.last_cp) continue;
+            h = fnvMix(h, o.content_hash);
+            h = mixString(h, o.hint);
+        }
+    }
+
+    // 字形按 line 单调，二分到这一行；与旧实现的定位口径相同。
+    const std::vector<PlacedGlyph>& gs = layout.glyphs;
+    const auto gb = std::lower_bound(gs.begin(), gs.end(), li,
+                                     [](const PlacedGlyph& g, int line) { return g.line < line; });
+    for (auto it = gb; it != gs.end() && it->line == li; ++it) {
+        h = fnvMix(h, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(it->font)));
+        h = fnvMix(h, static_cast<uint64_t>(it->glyph_id));
+        h = fnvMixFloat(h, it->x_pt);
+        h = fnvMixFloat(h, it->y_pt);
+        h = fnvMixFloat(h, it->advance_pt);
+        h = fnvMixFloat(h, it->rotate_deg);
+        h = fnvMixFloat(h, it->size_pt);
+        h = fnvMixFloat(h, it->weight);
+        h = fnvMix(h, it->italic ? 1ull : 0ull);
+        h = fnvMix(h, it->underline ? 1ull : 0ull);
+        h = mixColor(h, it->color);
+    }
+    return h;
+}
+
+/**
+ * 绘制输入里的一行版本。行与块流都从输入里取。
+ * @param in 绘制输入
+ * @param li 行下标
+ * @returns 版本
+ */
+uint64_t lineVersion(const RenderInput& in, int li) {
+    return lineVersionOf(*in.layout, in.blocks, li);
+}
+
+/**
  * 一页各行独占的块轴区间（页内磅）。
  *
  * 行带规则：相邻两组的分界取中线（保证擦除范围不啃到相邻行的抗锯齿边）；
@@ -518,6 +527,15 @@ PageScene buildPageScene(const RenderInput& in, int page) {
         addItem(&scene, SceneLayer::Watermark, SceneKind::Watermark, 0, 0, false,
                 pageDecorVersion(in, SceneKind::Watermark), page_rect);
     }
+    // 页眉页脚：按这一页挑出来的那一组，范围取它自己的纵向带。改一次页眉只会把这条带
+    //   记脏，正文那一大片像素不动。变体号进 owner —— 首页那一组换成奇数页那一组时，
+    //   身份一变，diff 就知道这不是"同一项换了版本"。
+    const HfOnPage hf = hfOnPage(in, page);
+    if (hf.header != nullptr) {
+        addItem(&scene, SceneLayer::Glyph, SceneKind::Header, 0, 0, false, hf.header->version,
+                Rect{0.0f, hf.header->band_lo_pt, page_w,
+                     std::max(0.0f, hf.header->band_hi_pt - hf.header->band_lo_pt)});
+    }
     if (in.images != nullptr) {
         addItem(&scene, SceneLayer::Image, SceneKind::ImageState, 0, 0, false,
                 fnvMix(kFnvBasis, in.images->generation()), page_rect);
@@ -579,6 +597,11 @@ PageScene buildPageScene(const RenderInput& in, int page) {
         }
     };
     addFloatsAbove(page, false);
+    if (hf.footer != nullptr) {
+        addItem(&scene, SceneLayer::Glyph, SceneKind::Footer, 0, 0, false, hf.footer->version,
+                Rect{0.0f, hf.footer->band_lo_pt, page_w,
+                     std::max(0.0f, hf.footer->band_hi_pt - hf.footer->band_lo_pt)});
+    }
 
     // 连续模式的接缝：上一页越过带底的那一份在本页顶部再画一遍。整页作为范围，
     //   接缝上的变化宁可多画一页，也不要在下一页留半行旧墨。

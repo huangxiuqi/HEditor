@@ -244,6 +244,9 @@ void EditorEngine::installDocument(doc::Doc doc) {
     impl_->loaded_ = true;
     impl_->caret_.setCaretAtFlow(0);
     impl_->pages_.clear();
+    // 页眉页脚的缓存在上一份文档上建的：根节点号与内容都不作数了。
+    //   这里只作废，真正重建留给第一拍排版（或第一次查询按需建）。
+    impl_->hf_ = HeaderFooterSet{};
     rebuildProjection();
     adoptPageFromDocument();
     // 整份文档换了：段数与内容都可能全变，没有可复用的前缀。

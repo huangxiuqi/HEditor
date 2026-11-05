@@ -51,6 +51,8 @@ enum class SceneKind : uint16_t {
     TableRow,
     GlyphLine,
     Float,
+    Header,
+    Footer,
     ControlMarks,
     EditingMarks,
 };
@@ -432,6 +434,19 @@ struct SceneDiff {
  * @returns 这一页的场景（页号越界时为空场景）
  */
 PageScene buildPageScene(const RenderInput& in, int page);
+
+/**
+ * 一行的绘制版本：行盒几何、簇、对象摘要与这一行的字形。
+ *
+ * 页眉页脚也要用它：那里的行不在 in.layout 里，但"这一行画出来是什么"是同一件事，
+ * 两份摘要会分叉，一份就不会。blocks 给 nullptr 时跳过对象表那一段。
+ *
+ * @param layout 这份行盒与字形所在的排版结果
+ * @param blocks 与 layout 对应的块流（对象表里的提示文字要用）
+ * @param li 行下标（layout.lines 的下标）
+ * @returns 版本
+ */
+uint64_t lineVersionOf(const LayoutResult& layout, const std::vector<BlockSpec>* blocks, int li);
 
 /**
  * 这一页每一行独占的块轴区间（页内磅），下标与 layout->lines 同长。

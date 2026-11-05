@@ -172,6 +172,57 @@ bool EditCommand::setWatermark(const WatermarkSpec& w) {
 }
 
 /**
+ * 改第一节的一组页眉或页脚。内容按纯文本折行，与粘贴纯文本共用同一份节点序列。
+ *
+ * 脏段取第 0 段只是形式：片段不在正文流里，损伤区间是空的，正文不会因此重排
+ * （见 Impl::commitSteps）。文本没变时命令仍然提交一次，由修订哈希判成"没改"。
+ */
+bool EditCommand::setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
+                                  const Length& distance) {
+    if (!hasFlow()) return false;
+    if (mode() != EditMode::Document) {
+        noteModeBlocked();
+        return false;
+    }
+    const doc::Doc& d = doc();
+    if (!d.root || d.root->children.empty()) return false;
+    const doc::Node* sec = d.root->children.front().get();
+    if (sec == nullptr || sec->kind != NodeKind::Section) return false;
+    const auto* cur = std::get_if<SectionSpec>(&sec->payload);
+    if (cur == nullptr) return false;
+    const int v = static_cast<int>(variant);
+    if (v < 0 || v >= kHeaderFooterVariantCount) return false;
+
+    SetHeaderFooter s;
+    s.section = sec->id;
+    s.variant = variant;
+    s.footer = footer;
+    s.distance = distance;
+    s.before = footer ? cur->footers[v] : cur->headers[v];
+    if (!text.empty()) {
+        s.content.kind = NodeKind::HeaderFooter;
+        s.content.children = nodesFromPlainText(text);
+        // 片段的最后一段要有结束标记：纯文本折行只在换行处产出标记（那一枚属于后面那一段），
+        //   末尾这一段没有标记的话，片段里就少一位流位置、也少一个正式的段落。
+        if (!s.content.children.empty() &&
+            s.content.children.back().kind != NodeKind::ParagraphMark) {
+            NodeSpec end;
+            end.kind = NodeKind::ParagraphMark;
+            s.content.children.push_back(std::move(end));
+        }
+    }
+    std::vector<Step> steps;
+    steps.push_back(Step{s});
+    pending_before_ = pos().selection();
+    pending_after_ = pos().selection();
+    if (!commit(std::move(steps), 0)) {
+        noteBlocked(doc::BlockReason::HostRefused);
+        return false;
+    }
+    return true;
+}
+
+/**
  * 改第一节的纸张与页边距。脏段取第 0 段：它们决定整篇的页度量，没有更窄的影响面。
  */
 bool EditCommand::setSectionPaper(const Paper& paper, const SectionMargins& margins) {

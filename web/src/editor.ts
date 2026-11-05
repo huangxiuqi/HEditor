@@ -40,6 +40,10 @@ import type {
   RejectedEdit,
   WatermarkOptions,
   WatermarkState,
+  HeaderFooterOptions,
+  HeaderFooterSet,
+  HeaderFooterSlot,
+  HeaderFooterVariant,
 } from './types';
 import {
   ALIGN_CODES,
@@ -1008,6 +1012,40 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     async watermark() {
       alive();
       return (await link.fresh('watermark')) as WatermarkState;
+    },
+
+    async headerFooter(): Promise<HeaderFooterSet> {
+      alive();
+      // 引擎那一侧按数组给（不认变体名）：名字与下标的对应只在这里有一处。
+      const raw = (await link.fresh('headerFooter')) as {
+        h?: string[];
+        f?: string[];
+        hd?: number[];
+        fd?: number[];
+      };
+      const slots = (texts?: string[], dists?: number[]): HeaderFooterSlot[] =>
+        [0, 1, 2].map((i) => ({
+          text: String(texts?.[i] ?? ''),
+          distancePt: Number(dists?.[i] ?? 0),
+        }));
+      return { headers: slots(raw?.h, raw?.hd), footers: slots(raw?.f, raw?.fd) };
+    },
+
+    async setHeaderFooter(opts: HeaderFooterOptions) {
+      alive();
+      const part = opts.part === 'footer' ? 'footer' : 'header';
+      const variant: HeaderFooterVariant =
+        opts.variant === 'first' || opts.variant === 'even' ? opts.variant : 'odd';
+      const index = variant === 'first' ? 0 : variant === 'odd' ? 1 : 2;
+      // 只给要改的项：没给的沿用现状，命令表那一侧收的是完整的一组。
+      const cur = await editor.headerFooter();
+      const slot = (part === 'footer' ? cur.footers : cur.headers)[index];
+      return edit('setHeaderFooter', {
+        v: index,
+        footer: part === 'footer',
+        text: opts.text === undefined ? slot.text : String(opts.text),
+        dist: opts.distancePt === undefined ? slot.distancePt : Number(opts.distancePt),
+      });
     },
 
     async setImageLayout(index, layout) {

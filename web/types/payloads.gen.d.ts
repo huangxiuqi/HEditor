@@ -118,6 +118,13 @@ export interface Watermark {
   angle: number;
 }
 
+export interface HeaderFooter {
+  h: unknown[];
+  f: unknown[];
+  hd: unknown[];
+  fd: unknown[];
+}
+
 export interface Rejection {
   reason: number;
   detail: string;
@@ -359,6 +366,7 @@ export interface Payloads {
   imageList: ImageList;
   imageHit: ImageHit;
   watermark: Watermark;
+  headerFooter: HeaderFooter;
   rejection: Rejection;
   controls: Controls;
   lines: Lines;

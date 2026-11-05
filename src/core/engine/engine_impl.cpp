@@ -34,7 +34,11 @@ bool EditorEngine::Impl::commitSteps(std::vector<Step> steps, int dirty_para,
     // 起点取两者更早的那个：dirty_para 是命令层按编辑计划算的落点，damage.lo 是内容上
     //   第一处真实差异 —— 计划可能比差异更早（保守），反过来不该发生，取小就是安全的。
     //   右端只有损伤区间知道，交给后缀复用当"被换掉几段"。
-    owner->markLayoutDirtyRange(std::min(dirty_para, dmg.range.lo), dmg.range.hi);
+    // 损伤区间空 = 这一批步骤没有动到任何正文块（页眉页脚这类不在块流里的内容）。
+    //   这时不能落"从第 0 段起脏"：正文一个字节都没变，重排它只是白花一次排版。
+    if (!dmg.range.empty()) {
+        owner->markLayoutDirtyRange(std::min(dirty_para, dmg.range.lo), dmg.range.hi);
+    }
     // 页面设置也是一步：文档里的纸张变了就按它重排，否则屏幕按新纸、文档按旧纸。
     if (owner->adoptPageFromDocument()) owner->markAllLayoutDirty();
     return true;

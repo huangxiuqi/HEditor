@@ -239,6 +239,7 @@ RenderInput EditorEngine::renderInput() {
     in.cfg = &impl_->cfg_;
     in.mode = impl_->mode_;
     in.watermark = watermark();
+    in.hf = &impl_->hf_;
     in.marks_shown = marksShown();
     in.control_geometry = &impl_->control_geometry_;
     in.float_preview = floatPreview();
@@ -506,6 +507,9 @@ uint64_t EditorEngine::sceneInputKey(const RenderInput& in) const {
     key = fnvMixFloat(key, in.float_preview.dx_pt);
     key = fnvMixFloat(key, in.float_preview.dy_pt);
     key = fnvMix(key, in.float_preview.placed ? 1ull : 0ull);
+    // 页眉页脚不走正文重排：它变了之后"这一页的场景还算不算数"只能靠这一个摘要回答。
+    //   漏了它，改完页眉的画面会停在旧像素上，而排版、修订与命令回执都是对的。
+    key = fnvMix(key, hfSignature(impl_->hf_));
     return key;
 }
 

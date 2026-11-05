@@ -1183,6 +1183,71 @@ export interface WatermarkState {
 }
 
 /**
+ * 页眉页脚的三组变体：首页、奇数页、偶数页。与文档模型里的顺序一致。
+ */
+export type HeaderFooterVariant = 'first' | 'odd' | 'even';
+
+/**
+ * 一组页眉或页脚此刻的样子。
+ */
+export interface HeaderFooterSlot {
+  /**
+   * 内容（段落之间换行）。空串表示这一组没有内容。
+   */
+  text: string;
+
+  /**
+   * 距页边界的距离（磅）：页眉距上边、页脚距下边。
+   */
+  distancePt: number;
+}
+
+/**
+ * 六组页眉页脚：三组页眉在前，三组页脚在后，各自的顺序是首页、奇数页、偶数页。
+ *
+ * 一次读全是有意的：面板要同时显示六组，分六次问会拿到六个不同时刻的状态。
+ */
+export interface HeaderFooterSet {
+  /**
+   * 三组页眉。
+   */
+  headers: HeaderFooterSlot[];
+
+  /**
+   * 三组页脚。
+   */
+  footers: HeaderFooterSlot[];
+}
+
+/**
+ * 改一组页眉或页脚。只给要改的项，其余保持现状。
+ *
+ * 文本按纯文本折行（换行分段）；空串表示清空这一组。新建一组时距离省略按默认档
+ * （1.25 厘米）；已经有内容时省略就是保持现状。
+ */
+export interface HeaderFooterOptions {
+  /**
+   * 改页眉还是页脚。
+   */
+  part: 'header' | 'footer';
+
+  /**
+   * 哪一组变体。省略按奇数页那一组。
+   */
+  variant?: HeaderFooterVariant;
+
+  /**
+   * 新内容（可含换行）。
+   */
+  text?: string;
+
+  /**
+   * 距页边界距离（磅）。
+   */
+  distancePt?: number;
+}
+
+/**
  * 光标所在表格的现状：三层记录 + 整格选区的范围。
  *
  * 一份读全是有意的：属性面板要同时显示表宽、行高与格对齐，分三次问会拿到三个不同时刻
@@ -2316,6 +2381,22 @@ export interface Editor {
    * @returns 水印记录；没有水印时 enabled 为假
    */
   watermark(): Promise<WatermarkState>;
+
+  /**
+   * 六组页眉页脚的内容与距边界距离（第一节）。
+   * @returns 三组页眉与三组页脚，各自的顺序是首页、奇数页、偶数页
+   */
+  headerFooter(): Promise<HeaderFooterSet>;
+
+  /**
+   * 改一组页眉或页脚。只给要改的项，其余保持现状。
+   *
+   * 它是设计动作：只在文档模式生效，一步撤销。页眉页脚不进正文流，所以改它不重排正文，
+   *   只重画页上那一条带。
+   * @param opts 要改的项
+   * @returns 有没有改
+   */
+  setHeaderFooter(opts: HeaderFooterOptions): Promise<boolean>;
 
   /**
    * 把表格现状摊成一张属性表单（表 / 行 / 格三层字段放在一起）。

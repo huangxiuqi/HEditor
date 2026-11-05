@@ -208,6 +208,9 @@ void EditorEngine::relayout() {
     // 混进来的话"增量到底省了多少"就看不出来了（它们的量级能盖过排版本身）。
     // 必须在 syncStatsFromLayout 之前写：统计是从 layout_.stats 抄过去的。
     impl_->layout_.stats.layout_ms = msSince(t_layout0);
+    // 页眉页脚：与正文分开排，内容或页度量变了才重排（见 rebuildHeaderFooter）。
+    //   它不进 layout_.stats —— 那是正文的账。
+    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page, &impl_->hf_);
     syncStatsFromLayout();
     // 页场景在 presentInternal 里按页构建，排版这一侧不再记这一段的耗时。
     //   这里先清零；呈现那一拍会把它覆盖成场景构建与差异比对的时间。

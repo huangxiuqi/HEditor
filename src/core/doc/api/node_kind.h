@@ -79,6 +79,15 @@ bool isParagraphMark(NodeKind kind);
 bool isAtom(NodeKind kind);
 
 /**
+ * 是否参与正文流。页眉页脚内容片段挂在节下，但它们有自己的编译与排版路径：
+ * 不产生正文块、不占正文流位置、不进段落计数。三个派生量读同一份判定，
+ * 分开写就会出现"块流少一段、流位置多一位"这类只在增量排版时才暴露的错位。
+ * @param kind 节点种类
+ * @returns true = 属于正文流
+ */
+bool inBodyFlow(NodeKind kind);
+
+/**
  * 种类名。
  * @param kind 节点种类
  * @returns 名字

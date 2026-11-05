@@ -1,0 +1,249 @@
+/**
+ * 页眉页脚的重建（实现见 header_footer.h）。
+ *
+ * 一条链路：取第一节的记录 → 每组的片段根走 projectFragment → layoutDocument 排成分片 →
+ * 按页度量与距边界算落页位移。绘制不在这里：它读这份结果，与正文共用同一份字形发射。
+ */
+#include "core/engine/header_footer.h"
+
+#include <algorithm>
+
+#include "core/compile/api/project.h"
+#include "core/engine/engine_impl.h"
+#include "core/engine/page_scene.h"
+#include "core/utils/api/hash.h"
+#include "core/utils/api/units.h"
+#include "core/utils/api/utf8.h"
+
+namespace heditor {
+
+namespace {
+
+/**
+ * 片段用的条带高度（磅）。片段不分页，条带只要"足够高到一行都落进第 0 页"。
+ */
+constexpr float kHfSlabPt = 1.0e6f;
+
+/**
+ * 场景范围在墨迹外留的余量（磅）。字形的斜体与下伸部可以越过行盒，宁可多报。
+ */
+constexpr float kHfBandPadPt = 4.0f;
+
+/**
+ * 第一节的节记录。没有文档、或第一个孩子不是节时返回 nullptr。
+ * @param d 修订
+ * @returns 节记录；没有时为空
+ */
+const SectionSpec* firstSectionSpec(const doc::Doc& d) {
+    if (!d.root || d.root->children.empty()) return nullptr;
+    const doc::Node* sec = d.root->children.front().get();
+    if (sec == nullptr || sec->kind != NodeKind::Section) return nullptr;
+    return std::get_if<SectionSpec>(&sec->payload);
+}
+
+/**
+ * 一份投影的内容指纹：每块的哈希按序混进来。根身份不进 —— 换了一个同内容的片段
+ * 不需要重排。
+ * @param p 片段投影
+ * @returns 指纹
+ */
+uint64_t contentSignature(const doc::Projection& p) {
+    uint64_t h = kFnvBasis;
+    h = fnvMix(h, p.keys.size());
+    for (const doc::BlockKey& k : p.keys) {
+        h = fnvMix(h, k.hash.lo);
+        h = fnvMix(h, k.hash.hi);
+    }
+    return h;
+}
+
+/**
+ * 片段墨迹的纵向范围（片段坐标）。没有行时给 0。
+ * @param layout 片段排版结果
+ * @param lo 写回下界
+ * @param hi 写回上界
+ */
+void inkRange(const LayoutResult& layout, float* lo, float* hi) {
+    float a = 0.0f;
+    float b = 0.0f;
+    bool any = false;
+    for (const LineBox& lb : layout.lines) {
+        if (!any) {
+            a = lb.block_lo_pt;
+            b = lb.block_hi_pt;
+            any = true;
+            continue;
+        }
+        a = std::min(a, lb.block_lo_pt);
+        b = std::max(b, lb.block_hi_pt);
+    }
+    *lo = a;
+    *hi = b;
+}
+
+/**
+ * 片段内容 + 版面的摘要。行的部分走 lineVersionOf，与正文行同一份口径。
+ * @param f 片段
+ * @param metrics 它的页度量
+ * @returns 版本
+ */
+uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
+    uint64_t h = kFnvBasis;
+    h = fnvMix(h, f.layout.lines.size());
+    for (size_t li = 0; li < f.layout.lines.size(); ++li) {
+        h = fnvMix(h, lineVersionOf(f.layout, &f.blocks, static_cast<int>(li)));
+    }
+    h = fnvMixFloat(h, metrics.width_pt);
+    h = fnvMixFloat(h, metrics.margins.top);
+    h = fnvMixFloat(h, metrics.margins.left);
+    h = fnvMixFloat(h, metrics.margins.right);
+    h = fnvMixFloat(h, f.dy_pt);
+    return h;
+}
+
+/**
+ * 一次重建里对一组槽位的处理。
+ * @param doc 修订
+ * @param sheet 样式表
+ * @param fonts 字体库
+ * @param page 正文页度量
+ * @param hf 那一组的记录
+ * @param footer 是不是页脚
+ * @param out 写回这一组
+ */
+void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
+                const PageMetrics& page, const HeaderFooter& hf, bool footer, HfFragment* out) {
+    if (hf.empty()) {
+        *out = HfFragment{};
+        return;
+    }
+    const auto pt = [](const Length& l) { return static_cast<float>(emuToPt(l.abs_emu)); };
+    const float distance = pt(hf.distance);
+    PageMetrics metrics = hfPageMetrics(page);
+    // 页眉：距上边距离直接落成片段的上边距，行就从那儿起。页脚：片段从 0 排，
+    //   排完再整体上移（见下面的 dy）。
+    if (!footer) metrics.margins.top = distance;
+
+    const doc::Projection proj = doc::projectFragment(doc, hf.root, sheet);
+    const uint64_t sig = contentSignature(proj);
+    // 三样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
+    //   （页脚的高度由它反推，所以排出来的几何也依赖它）。
+    const bool reusable = out->root != kInvalidNodeId && out->content_sig == sig &&
+                          out->distance_pt == distance && out->metrics == metrics;
+    if (!reusable) {
+        out->blocks = proj.blocks;
+        out->content_sig = sig;
+        out->layout = layoutDocument(fonts, out->blocks, metrics);
+    }
+    out->root = hf.root;
+    out->distance_pt = distance;
+    out->metrics = metrics;
+    float lo = 0.0f;
+    float hi = 0.0f;
+    inkRange(out->layout, &lo, &hi);
+    if (footer) {
+        // 页脚内容朝上长：最后一行的行底落在"页底减距离"处。
+        out->dy_pt = page.height_pt - distance - hi;
+        out->band_lo_pt = std::max(0.0f, lo + out->dy_pt - kHfBandPadPt);
+        out->band_hi_pt = page.height_pt;
+    } else {
+        out->dy_pt = 0.0f;
+        out->band_lo_pt = 0.0f;
+        out->band_hi_pt = std::min(page.height_pt, hi + kHfBandPadPt);
+    }
+    out->version = fragmentVersion(*out, metrics);
+}
+
+}  // namespace
+
+PageMetrics hfPageMetrics(const PageMetrics& page) {
+    PageMetrics m;
+    m.width_pt = page.width_pt;
+    m.height_pt = kHfSlabPt;
+    m.margins.left = page.margins.left;
+    m.margins.right = page.margins.right;
+    m.margins.top = 0.0f;
+    m.margins.bottom = 0.0f;
+    m.continuous = true;
+    m.slab_pt = kHfSlabPt;
+    return m;
+}
+
+void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
+                         const PageMetrics& page, HeaderFooterSet* out) {
+    const SectionSpec* spec = firstSectionSpec(doc);
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        const HeaderFooter hf_header = spec != nullptr ? spec->headers[v] : HeaderFooter{};
+        const HeaderFooter hf_footer = spec != nullptr ? spec->footers[v] : HeaderFooter{};
+        rebuildOne(doc, sheet, fonts, page, hf_header, false, &out->headers[v]);
+        rebuildOne(doc, sheet, fonts, page, hf_footer, true, &out->footers[v]);
+    }
+    out->metrics = page;
+    out->valid = true;
+}
+
+int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int page) {
+    if (page == 0 && slots[static_cast<int>(HfVariant::First)].present()) {
+        return static_cast<int>(HfVariant::First);
+    }
+    return static_cast<int>((page % 2 == 0) ? HfVariant::Odd : HfVariant::Even);
+}
+
+std::string hfText(const HfFragment& f) {
+    std::string out;
+    for (size_t i = 0; i < f.blocks.size(); ++i) {
+        if (i != 0) out.push_back('\n');
+        out += f.blocks[i].textUtf8();
+    }
+    return out;
+}
+
+uint64_t hfSignature(const HeaderFooterSet& set) {
+    uint64_t h = kFnvBasis;
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        h = fnvMix(h, set.headers[v].present() ? 1ull : 0ull);
+        h = fnvMix(h, set.headers[v].version);
+        h = fnvMix(h, set.footers[v].present() ? 1ull : 0ull);
+        h = fnvMix(h, set.footers[v].version);
+    }
+    return h;
+}
+
+void EditorEngine::refreshHeaderFooter() {
+    if (!impl_->session_.has_value()) return;
+    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page, &impl_->hf_);
+}
+
+HeaderFooterState EditorEngine::headerFooter(HfVariant variant, bool footer) const {
+    HeaderFooterState out;
+    const int v = static_cast<int>(variant);
+    if (v < 0 || v >= kHeaderFooterVariantCount) return out;
+    if (!impl_->session_.has_value()) return out;
+    // 第一拍呈现之前也可能被问到（宿主打开文档就读面板）：按需先建一次。
+    if (!impl_->hf_.valid) {
+        rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
+                            &impl_->hf_);
+    }
+    const HfFragment& f = footer ? impl_->hf_.footers[v] : impl_->hf_.headers[v];
+    out.text = hfText(f);
+    out.distance_pt = f.distance_pt;
+    return out;
+}
+
+EditOutcome EditorEngine::setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
+                                          float distance_pt) {
+    if (!impl_->session_.has_value()) return {};
+    // 新建一组时距离给 0 按默认档处理：贴在页顶/页底的那一份不是用户想要的"页眉"。
+    //   已经有内容的组照字面收 —— 0 就是贴着页边。
+    float dist = distance_pt > 0.0f ? distance_pt : 0.0f;
+    if (!text.empty()) {
+        const HeaderFooterState cur = headerFooter(variant, footer);
+        if (cur.text.empty() && dist <= 0.0f) dist = kDefaultHfDistancePt;
+    }
+    if (!impl_->edit_.setHeaderFooter(variant, footer, text, Length::abs(ptToEmu(dist)))) return {};
+    // 片段不进正文流：只重排这一份，正文一行都不动。
+    refreshHeaderFooter();
+    return {true, Present::Repaint, {}};
+}
+
+}  // namespace heditor

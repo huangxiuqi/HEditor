@@ -48,13 +48,27 @@ struct FloatPreview;
 struct PageScene;
 
 /**
+ * 一组页眉或页脚此刻的样子。宿主用它回填页面设置面板。
+ */
+struct HeaderFooterState {
+    /**
+     * 内容（段落之间换行）；空串表示这一组没有内容。
+     */
+    std::string text;
+
+    /**
+     * 距页边界的距离（磅）：页眉距上边、页脚距下边。
+     */
+    float distance_pt = 0.0f;
+};
+
+/**
  * 一次复制的结果：片段文本、它的纯文本投影、实际取用的流区间。
  *
  * 区间可能比选区宽：端点落在容器内部时整块一起复制（半个控件粘不回去）。剪切要删的正是
  * 这一段，所以两个值必须一起交出来，不能各算一次。
  */
-struct ClipCopy {
-    /**
+struct ClipCopy { /**
      * 片段 JSON 文本（跨实例的通道）。
      */
     std::string fragment;
@@ -997,6 +1011,36 @@ public:
      * @return true = 改成了（幂等时也成立）
      */
     EditOutcome setWatermark(const WatermarkSpec& w);
+
+    /**
+     * 第一节里某一组页眉或页脚此刻的内容。
+     *
+     * 没有文档、或这一组没有内容时 text 为空、距离为记录里的值 —— "没有内容"与
+     * "内容为空串"在模型里是同一件事（空串会清掉片段根）。
+     *
+     * @param variant 首页 / 奇数页 / 偶数页
+     * @param footer 查页脚（false = 页眉）
+     * @return 内容与距边界距离
+     */
+    HeaderFooterState headerFooter(HfVariant variant, bool footer) const;
+
+    /**
+     * 改第一节里某一组页眉或页脚。文本按纯文本折行（换行分段），空串表示清空这一组。
+     *
+     * 页眉页脚不进正文流，所以改它不重排正文 —— 只重排这一份片段，再把页上那一条带
+     * 画新。这一步是一步撤销：摘旧片段、挂新片段与记录里的 root 在同一个步骤里。
+     *
+     * 新建一组时距离给 0 按默认档（1.25 厘米）处理；已经有内容的组给 0 就是贴着页边。
+     * 只改第一节：引擎只画第一节的记录（与页度量、水印同一档），其余节继承它。
+     *
+     * @param variant 首页 / 奇数页 / 偶数页
+     * @param footer 改页脚（false = 页眉）
+     * @param text 新内容（UTF-8，可含换行）
+     * @param distance_pt 距页边界距离（磅，页眉距上边、页脚距下边）
+     * @return true = 改成了（幂等时也成立）
+     */
+    EditOutcome setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
+                                float distance_pt);
 
     /**
      * 把页度量记进文档（第一节的纸张与页边距），一步撤销。
@@ -2665,6 +2709,11 @@ private:
      * 后缀该不该变是不知道的（页宽变了、段数变了），只有重排一遍才算数。
      */
     void markAllLayoutDirty();
+
+    /**
+     * 重建页眉页脚的六组片段。不动正文排版：片段与正文是两条流，改一条不该排另一条。
+     */
+    void refreshHeaderFooter();
 
     /**
      * 按损伤区间标脏：从区间起点排起，右端给后缀复用当"被换掉几段"用。

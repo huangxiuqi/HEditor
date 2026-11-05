@@ -390,6 +390,28 @@
         }
       ]
     },
+    "headerFooter": {
+      "cxx": "headerFooterJson",
+      "file": "src/wasm/wasm_main.cpp",
+      "keys": [
+        {
+          "name": "h",
+          "kind": "arr"
+        },
+        {
+          "name": "f",
+          "kind": "arr"
+        },
+        {
+          "name": "hd",
+          "kind": "arr"
+        },
+        {
+          "name": "fd",
+          "kind": "arr"
+        }
+      ]
+    },
     "rejection": {
       "cxx": "rejectionJson",
       "file": "src/wasm/wasm_main.cpp",

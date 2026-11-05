@@ -200,6 +200,7 @@ add_library(heditor_core STATIC
   src/core/engine/edit_command_object.cpp
   src/core/engine/engine_layout.cpp
   src/core/engine/engine_paint.cpp
+  src/core/engine/header_footer.cpp
   src/core/engine/control_geometry.cpp
   src/core/engine/page_geometry.cpp
   src/core/engine/page_cache.cpp

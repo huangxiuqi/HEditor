@@ -46,13 +46,7 @@ public:
     Projection run(const Doc& doc) {
         // 从根的孩子表走：每一节都在里面。段落号在节之间连续，投影按流顺序攒块，
         //   所以"跳过第二节"不会报错，只会少几块 —— 只走第一节是静默丢内容。
-        if (doc.root != nullptr) {
-            for (const Ref& c : doc.root->children) walk(c);
-            // 结尾还没有结束标记的那一段：累积过文本、或只攒下过控件边界的，都要落成一段，
-            // 用默认段落格式。少了后半个条件，"控件从文档开头就开、内容为空"那种文书会连
-            // 一段都产不出来，控件边界于是凭空消失。
-            if (!runs_.empty() || !objects_.empty()) flush(nullptr);
-        }
+        if (doc.root != nullptr) walkChildren(doc.root->children);
         out_.style_version = style_version_;
         if (blocks_ == nullptr) {
             out_.blocks = std::move(fresh_);
@@ -72,10 +66,7 @@ public:
                 prev_end_ = 0;
                 out_ = Projection{};
                 out_.style_version = style_version_;
-                if (doc.root != nullptr) {
-                    for (const Ref& c : doc.root->children) walk(c);
-                    if (!runs_.empty() || !objects_.empty()) flush(nullptr);
-                }
+                if (doc.root != nullptr) walkChildren(doc.root->children);
             }
         }
         if (plan_.active) {
@@ -98,7 +89,38 @@ public:
         return std::move(out_);
     }
 
+    /**
+     * 只排一个片段（页眉页脚）：片段根就是这一份产物的顶层，它的孩子按块级内容走。
+     *
+     * 与 run 的差别只有入口：片段不在正文流里，没有前一节、没有损伤区间、也没有可复用的
+     * 块历史 —— 它每次都整份物化。产物只当绘制输入用，流位置从片段根之后的第一位起算。
+     *
+     * @param children 片段根的孩子
+     * @returns 这一个片段的块流与身份
+     */
+    Projection runFragment(const Children& children) {
+        walkChildren(children);
+        out_.style_version = style_version_;
+        out_.blocks = std::move(fresh_);
+        out_.keys = std::move(fresh_keys_);
+        return std::move(out_);
+    }
+
 private:
+
+    /**
+     * 走一层容器的孩子，并把结尾没落段的那一段收下来。
+     *
+     * 结尾还没有结束标记的那一段：累积过文本、或只攒下过控件边界的，都要落成一段，
+     * 用默认段落格式。少了后半个条件，"控件从文档开头就开、内容为空"那种文书会连
+     * 一段都产不出来，控件边界于是凭空消失。
+     *
+     * @param children 要走的孩子的表
+     */
+    void walkChildren(const Children& children) {
+        for (const Ref& c : children) walk(c);
+        if (!runs_.empty() || !objects_.empty()) flush(nullptr);
+    }
 
     /**
      * 一个节点自身（不含孩子）的哈希。容器几何进块哈希与损伤判定都用它。
@@ -360,6 +382,9 @@ private:
     void walk(const Ref& n) {
         // 与 FlowIndex 同一口径：呈现态下隐藏的子树整棵不在流里，也就不在内容里。
         if (vp_.vis == FlowVisibility::Display && n->hidden) return;
+        // 页眉页脚不产生正文块，也不占正文流位置（判定见 inBodyFlow）。它们由
+        //   projectFragment 单独编一份，正文这一遍连下钻都不做。
+        if (!inBodyFlow(n->kind)) return;
 
         if (n->kind == NodeKind::TextRun) {
             noteFirst(n->id);
@@ -474,10 +499,9 @@ private:
             ++flow_;  // 出控件：结束边界
             return;
         }
-        // 结构外壳：文档、节、页眉页脚只提供层级，边界不进内容，下去即可（与编译同一口径）。
-        //   但节与页眉页脚在流里仍是容器 —— 它们的两端各占一位，与 FlowIndex 同一口径。
-        if (n->kind == NodeKind::Section || n->kind == NodeKind::Document ||
-            n->kind == NodeKind::HeaderFooter) {
+        // 结构外壳：文档与节只提供层级，边界不进内容，下去即可（与编译同一口径）。
+        //   但节在流里仍是容器 —— 它的两端各占一位，与 FlowIndex 同一口径。
+        if (n->kind == NodeKind::Section || n->kind == NodeKind::Document) {
             const bool boundary = (n->kind != NodeKind::Document);
             if (boundary) ++flow_;
             for (const Ref& c : n->children) walk(c);
@@ -817,6 +841,14 @@ Projection project(const Doc& doc, const StyleSheet& sheet, const ViewParams& pa
     return out;
 }
 
+Projection projectFragment(const Doc& doc, NodeId root, const StyleSheet& sheet) {
+    const Node* node = findNode(doc, root);
+    if (node == nullptr || !isContainer(node->kind)) return Projection{};
+    // full = true：片段要的是可排版的块（文本、格式、对象），不是只算哈希那一趟。
+    return Walker(&sheet, ViewParams{}, true, nullptr, nullptr, nullptr, sheet.version())
+        .runFragment(node->children);
+}
+
 std::vector<BlockHash> blockHashes(const Doc& doc, FlowVisibility vis) {
     ViewParams vp;
     vp.vis = vis;
@@ -870,6 +902,8 @@ public:
 
     void walk(const Ref& a, const Ref& b, int& off) {
         ++visited;
+        // 页眉页脚不在正文流里：它变了也不产生正文损伤，段号一格都不许动（判定见 inBodyFlow）。
+        if (!inBodyFlow(a->kind) || !inBodyFlow(b->kind)) return;
         // 两边都不可见：里面的内容怎么变都不产生块。少了这一条，哈希下降会走进隐藏子树，
         //   把它内部的变化记成"某一块的损伤" —— 而那一块在呈现态根本不存在。
         if (vis_ == FlowVisibility::Display && a->hidden && b->hidden) return;
@@ -951,6 +985,16 @@ private:
         size_t j = 0;
         while (i < x.size() || j < y.size()) {
             ++scanned;
+            // 不在正文流里的孩子（页眉页脚）没有块坐标，两侧一起跳过：对齐的是"会产生块的
+            //   那些孩子"，把它们的增删算进来就会把段号推偏。
+            if (i < x.size() && !inBodyFlow(x[i]->kind)) {
+                ++i;
+                continue;
+            }
+            if (j < y.size() && !inBodyFlow(y[j]->kind)) {
+                ++j;
+                continue;
+            }
             if (i >= x.size()) {
                 // 插入：它自己带来的块都算损伤，位置就在当前 off。
                 mark(off, vp(y[j]) > 0 ? vp(y[j]) : 1);
@@ -993,7 +1037,8 @@ private:
 
 /**
  * 给定可见性下，文档流的最后一个叶子。呈现态跳过隐藏子树 —— 一棵隐藏的子树即使长在末尾，
- * 它的内容也不在流里，末尾由它前面那个可见元素决定。
+ * 它的内容也不在流里，末尾由它前面那个可见元素决定。页眉页脚同理：它们常被追加在节的孩子
+ * 末尾，但它们不是正文的末尾。
  *
  * 返回空表示"这棵子树在流里没有任何可见叶子"（整棵被隐藏，或只剩空容器）。
  */
@@ -1001,6 +1046,7 @@ const Node* lastVisibleLeaf(const Ref& n, bool display) {
     for (size_t i = n->children.size(); i > 0; --i) {
         const Ref& child = n->children[i - 1];
         if (display && child->hidden) continue;
+        if (!inBodyFlow(child->kind)) continue;
         if (const Node* r = lastVisibleLeaf(child, display)) return r;
     }
     return n->children.empty() ? n.get() : nullptr;

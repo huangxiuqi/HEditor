@@ -26,6 +26,8 @@ export const PUBLIC_MEMBERS: readonly string[] = [
   'setTableRowBoundary',
   'setWatermark',
   'watermark',
+  'headerFooter',
+  'setHeaderFooter',
   'describeTable',
   'applyTableForm',
   'insertControl',

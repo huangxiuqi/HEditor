@@ -1,0 +1,223 @@
+// 页眉页脚判据：内容落到文档、画在纸上那一条带、正文一行不动，撤销与存盘往返都要成立。
+//
+// 位置不自己换算：页顶那一条带取"页眉距离往下一点"到"正文上边距之前"，正文从页边距
+//   起排，两者之间那条空白由页边距给出。判据只看带里有没有墨，不猜字画在哪一像素。
+import { check } from '../support/check';
+import { test } from '../support/probe';
+
+test.describe('页眉页脚', () => {
+  test('页眉：画在页顶那一条带，正文一个像素不动，一步撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const before = await p.run(async () => {
+      // 页 0 上纵向 [y0, y1) 磅范围内的墨迹数，左右各让开一段避开页框线。
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      await H.setText('正文一二三四五六七八九十');
+      await H.flush();
+      await D.stopBlink();
+      return {
+        hf: await H.headerFooter(),
+        top: await inkOnPage(0, 10, 50),
+        body: await inkOnPage(0, 60, 700),
+        pages: (await H.geometry()).pages,
+        text: await H.text(),
+      };
+    });
+    check('前置：还没有页眉', before.hf.headers[1].text === '', JSON.stringify(before.hf.headers[1]));
+    check('前置：页顶那一条带是白的', before.top === 0, String(before.top));
+    check('前置：正文有墨（否则下面那条恒真）', before.body > 0, String(before.body));
+
+    const changed = await p.run(async () => {
+      const ok = await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '内部资料' });
+      await H.flush();
+      await D.stopBlink();
+      return ok;
+    });
+    check('命令返回 true', changed === true, String(changed));
+
+    const after = await p.run(async () => {
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      return {
+        hf: await H.headerFooter(),
+        top: await inkOnPage(0, 10, 50),
+        body: await inkOnPage(0, 60, 700),
+        pages: (await H.geometry()).pages,
+        text: await H.text(),
+      };
+    });
+    check('★ 页眉读回来就是写进去的那一句', after.hf.headers[1].text === '内部资料',
+          JSON.stringify(after.hf.headers[1]));
+    check('★ 页顶那一条带画出了墨', after.top > 0, String(after.top));
+    check('★ 正文那一片的墨迹一个像素没变', after.body === before.body,
+          before.body + ' 变 ' + after.body);
+    check('正文一字未改', after.text === before.text, after.text);
+    check('页数不变', after.pages === before.pages, before.pages + ' 变 ' + after.pages);
+
+    const undone = await p.run(async () => {
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      await H.undo();
+      await H.flush();
+      await D.stopBlink();
+      return { hf: await H.headerFooter(), top: await inkOnPage(0, 10, 50) };
+    });
+    check('★ 一步撤销把页眉退干净', undone.hf.headers[1].text === '',
+          JSON.stringify(undone.hf.headers[1]));
+    check('★ 撤销之后页顶又变回白的', undone.top === 0, String(undone.top));
+  });
+
+  test('页脚：落在页底那一条带，页顶不留东西', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      await H.setText('正文一二三四五六七八九十');
+      await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: '第 1 页', distancePt: 12 });
+      await H.flush();
+      await D.stopBlink();
+      // 几何报的是 CSS 像素，判据按磅取带：CSSPT 是"一磅等于几个 CSS 像素"。
+      const g = await H.geometry();
+      const heightPt = g.page.h / CSSPT();
+      return {
+        hf: await H.headerFooter(),
+        foot: await inkOnPage(0, heightPt - 50, heightPt - 6),
+        top: await inkOnPage(0, 10, 50),
+      };
+    });
+    check('页脚读回来就是写进去的那一句', r.hf.footers[1].text === '第 1 页',
+          JSON.stringify(r.hf.footers[1]));
+    check('★ 页底那一条带画出了墨', r.foot > 0, String(r.foot));
+    check('页脚不会跑到页顶去', r.top === 0, String(r.top));
+  });
+
+  test('页眉在的时候打字：光标与流位置不被片段顶偏', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      await H.setText('正文');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉' });
+      await H.flush();
+      // 片段挂在节下、不在正文流里：光标按正文流位置摆，最后一位仍然在正文末尾。
+      await H.setCaret(3);
+      await H.type('尾');
+      await H.flush();
+      return { text: await H.text(), hf: await H.headerFooter(), caret: await H.caret() };
+    });
+    check('★ 打进去的字落在正文末尾', r.text === '正文尾', r.text);
+    check('页眉没被正文编辑改掉', r.hf.headers[1].text === '页眉', JSON.stringify(r.hf.headers[1]));
+    check('光标停在刚打的那个字后面', r.caret.flow === 4, JSON.stringify(r.caret));
+  });
+
+  test('首页那一组只管第一页，存盘往返把六组都带回来', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      const lines: string[] = [];
+      for (let i = 0; i < 80; ++i) lines.push('第' + (i + 1) + '行正文');
+      await H.setText(lines.join('\n'));
+      await H.setHeaderFooter({ part: 'header', variant: 'first', text: '首页页眉' });
+      await H.flush();
+      await D.stopBlink();
+      const g = await H.geometry();
+      const first = await inkOnPage(0, 10, 50);
+      const second = await inkOnPage(1, 10, 50);
+      const saved = await window.__demo.save();
+      await H.setHeaderFooter({ part: 'header', variant: 'first', text: '' });
+      await H.flush();
+      await H.open(saved);
+      await H.flush();
+      await D.stopBlink();
+      const reopened = await H.headerFooter();
+      return { pages: g.pages, first, second, saved, reopened };
+    });
+    check('前置：文档有两页以上', r.pages >= 2, String(r.pages));
+    check('★ 第一页的页顶有墨', r.first > 0, String(r.first));
+    check('★ 第二页不画首页那一组', r.second === 0, String(r.second));
+    check('★ 存盘往返把首页页眉带回来', r.reopened.headers[0].text === '首页页眉',
+          JSON.stringify(r.reopened.headers[0]));
+    check('往返之后别的组仍然是空的', r.reopened.headers[1].text === '' &&
+          r.reopened.footers[0].text === '', JSON.stringify(r.reopened));
+  });
+});
