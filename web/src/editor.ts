@@ -1048,6 +1048,16 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       });
     },
 
+    async activeStorySlot(): Promise<number> {
+      alive();
+      return (await link.fresh('activeStorySlot')) as number;
+    },
+
+    async activeStoryPage(): Promise<number> {
+      alive();
+      return (await link.fresh('activeStoryPage')) as number;
+    },
+
     async setImageLayout(index, layout) {
       alive();
       const code = IMAGE_LAYOUT_CODES[layout];

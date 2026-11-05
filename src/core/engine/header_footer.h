@@ -75,6 +75,19 @@ struct HfFragment {
     float band_hi_pt = 0.0f;
 
     /**
+     * 行盒的页内纵向范围（不含余量）。
+     *
+     * 与 band 的区别是它只认行盒：区域指示器的边界、正文可用高度的计算都读它。
+     * 墨迹余量是给脏区留的，多报一点只是多画几行；区域边界多报一点就会把正文推下去。
+     */
+    float content_lo_pt = 0.0f;
+
+    /**
+     * 同上，内容下界。
+     */
+    float content_hi_pt = 0.0f;
+
+    /**
      * 绘制摘要：每一行的行版本、页度量与位移。内容、字体或位置变了它就变。
      */
     uint64_t version = 0;
@@ -178,5 +191,73 @@ uint64_t hfSignature(const HeaderFooterSet& set);
  * @returns UTF-8 文本
  */
 std::string hfText(const HfFragment& f);
+
+/**
+ * 一页上页眉区、正文区、页脚区的分界（页内磅）。
+ *
+ * 这是唯一一套区域判定：进入页眉的热区、区域指示器的边框、正文灰化的范围、
+ * 正文可用高度，四处都读它。分开算就会出现"画到这儿、点到那儿"的错位。
+ *
+ * 三条线与 Word 一致。页眉区上界是距顶端距离（天头之下），不是 0；页眉区下界是
+ * max(上边距, 页眉内容底)，内容高了才把正文推下去；页脚区上界是
+ * min(页高 - 下边距, 页脚内容顶)，下界是页高 - 距底边距离。
+ *
+ * 没有内容的那一侧不参与（has_* 为假，正文边界退回页边距）。
+ */
+struct PageBands {
+    /**
+     * 页眉区上界（距页顶）。等于距顶端距离；天头不在这条带里。
+     */
+    float header_lo = 0.0f;
+
+    /**
+     * 页眉区下界，同时也是正文上界。
+     */
+    float header_hi = 0.0f;
+
+    /**
+     * 页脚区上界，同时也是正文下界。
+     */
+    float footer_lo = 0.0f;
+
+    /**
+     * 页脚区下界（页底往上 distance）。
+     */
+    float footer_hi = 0.0f;
+
+    /**
+     * 这一页有没有页眉可画（有内容且有行）。
+     */
+    bool has_header = false;
+
+    /**
+     * 同上，页脚。
+     */
+    bool has_footer = false;
+
+    /**
+     * 正文上界：有页眉时取页眉内容底，否则就是上边距。
+     * @returns 正文上界（磅）
+     */
+    float bodyTop() const { return header_hi; }
+
+    /**
+     * 正文下界：有页脚时取页脚内容顶，否则就是下边距线。
+     * @returns 正文下界（磅）
+     */
+    float bodyBottom() const { return footer_lo; }
+};
+
+/**
+ * 算出这一页的三条分界。
+ *
+ * 只读片段已经排好的行盒范围，不再重新度量；没有那几组时退回页边距。
+ *
+ * @param set 六组片段（没建过时按"都没有"算）
+ * @param page 正文页度量
+ * @param page_index 页号（0 基）
+ * @returns 这一页的分界
+ */
+PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_index);
 
 }  // namespace heditor

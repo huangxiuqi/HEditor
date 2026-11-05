@@ -9,6 +9,7 @@
 #include "core/engine/api/engine.h"
 #include "core/engine/engine_impl.h"
 
+#include "core/engine/header_footer.h"
 #include "core/engine/page_marks.h"
 #include "core/engine/page_raster.h"
 #include "core/engine/page_recorder.h"
@@ -31,6 +32,47 @@
 
 namespace heditor {
 namespace {
+
+/**
+ * 页眉页脚区域的三个颜色。
+ *
+ * 淡化用的是白色而不是灰色：纸面本来就是白的，压白不改变它，黑字却会变浅 ——
+ * 这正是 Word 的效果（正文淡下去，纸还是白的）。压灰会在页面上糊出一块灰膜。
+ *
+ * 三个值都属于"编辑器界面"而不是文档内容，所以不进页位图、不进配置快照：
+ * 改配色只让覆盖层重算，正文页位图不动。
+ */
+constexpr Color kHfHintLine{178, 186, 198, 255};
+constexpr Color kHfDimColor{255, 255, 255, 160};
+constexpr Color kHfFrameColor{172, 180, 194, 255};
+
+/**
+ * 在页位图上描一圈虚线矩形。
+ *
+ * 光栅层只有实线描边，而"区域边界"这个语义必须用虚线表达：实线会被读成表格边框。
+ * 按固定步长铺短横，像素级对齐全凭整数矩形。
+ *
+ * @param b 目标位图
+ * @param r 矩形（页内像素）
+ * @param c 颜色
+ * @param dash 实线段长度（像素）
+ * @param gap 空白段长度（像素）
+ */
+void dashedRect(Bitmap& b, const Rect& r, Color c, float dash, float gap) {
+    const float x1 = r.x + r.w;
+    const float y1 = r.y + r.h;
+    if (r.w < 1.0f || r.h < 1.0f || dash <= 0.0f) return;
+    for (float x = r.x; x < x1; x += dash + gap) {
+        const float w = std::min(dash, x1 - x);
+        b.fillRect(Rect{x, r.y, w, 1.0f}, c);
+        if (r.h > 1.0f) b.fillRect(Rect{x, y1 - 1.0f, w, 1.0f}, c);
+    }
+    for (float y = r.y; y < y1; y += dash + gap) {
+        const float h = std::min(dash, y1 - y);
+        b.fillRect(Rect{r.x, y, 1.0f, h}, c);
+        if (r.w > 1.0f) b.fillRect(Rect{x1 - 1.0f, y, 1.0f, h}, c);
+    }
+}
 
 /**
  * 覆盖场景的值指纹：层序固定，矩形按位混入。
@@ -240,6 +282,8 @@ RenderInput EditorEngine::renderInput() {
     in.mode = impl_->mode_;
     in.watermark = watermark();
     in.hf = &impl_->hf_;
+    in.story_slot = doc::storySlot(impl_->story_);
+    in.story_page = impl_->story_.isBody() ? -1 : impl_->story_page_;
     in.marks_shown = marksShown();
     in.control_geometry = &impl_->control_geometry_;
     in.float_preview = floatPreview();
@@ -731,6 +775,42 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
         out->items.push_back(OverlayItem{layer, r});
     };
 
+    // 页眉页脚的区域提示。只在分页视图里画 —— 连页没有"页"，也就没有页边界可贴。
+    //   区域与"双击进哪条流"、正文灰化用的是同一份 bandsOn，三处不许各算一次。
+    if (!impl_->cfg_.page.continuous) {
+        const PageBands bands = bandsOn(impl_->hf_, impl_->cfg_.page, page);
+        const float d = impl_->cfg_.density;
+        const float pw = static_cast<float>(pagePxWidth());
+        const float page_h_pt = impl_->cfg_.page.height_pt;
+        const auto strip = [&](float lo_pt, float hi_pt) {
+            const float y0 = std::max(0.0f, lo_pt) * d;
+            const float y1 = std::min(page_h_pt, hi_pt) * d;
+            if (y1 <= y0) return Rect{};
+            return Rect{0.0f, y0, pw, y1 - y0};
+        };
+        const int slot = doc::storySlot(impl_->story_);
+        const bool on_page = slot > 0 && impl_->story_page_ == page;
+        const bool edit_header = on_page && slot == 1 + hfVariantForPage(impl_->hf_.headers, page);
+        const bool edit_footer = on_page && slot == 4 + hfVariantForPage(impl_->hf_.footers, page);
+
+        // 非编辑时只在分界上落一条极淡的虚线。一整块灰底会把页面糊脏，而 Word 在
+        //   非编辑态本来什么也不画 —— 这条线只是"这里有一条界"的最小提示。
+        const auto divider = [&](float y_pt) { return Rect{0.0f, std::round(y_pt * d), pw, 1.0f}; };
+        if (bands.has_header && !edit_header)
+            add(OverlayLayer::RegionHint, divider(bands.header_hi));
+        if (bands.has_footer && !edit_footer)
+            add(OverlayLayer::RegionHint, divider(bands.footer_lo));
+        if (edit_header || edit_footer) {
+            // 正在编辑的那一条带不灰；页顶到它、它到页底两段都压灰 —— 避开而不是
+            //   先整页压灰再挖白，挖白会把带里的内容一起盖掉。
+            const float lo = edit_header ? bands.header_lo : bands.footer_lo;
+            const float hi = edit_header ? bands.header_hi : bands.footer_hi;
+            add(OverlayLayer::RegionScrim, strip(0.0f, lo));
+            add(OverlayLayer::RegionScrim, strip(hi, page_h_pt));
+            add(OverlayLayer::RegionFrame, strip(lo, hi));
+        }
+    }
+
     // 选区在下。
     for (const PageRect& pr : selectionRectsPxIn(page, 1)) add(OverlayLayer::Selection, pr.r_pt);
 
@@ -798,6 +878,16 @@ const uint8_t* EditorEngine::pageDisplayPixels(int page) const {
             impl_->page_export_.fillRect(it.rect, impl_->cfg_.image_mark);
         } else if (it.layer == OverlayLayer::Caret) {
             impl_->page_export_.fillRect(it.rect, impl_->cfg_.caret_color);
+        } else if (it.layer == OverlayLayer::RegionHint) {
+            // 非编辑：界线上一条很淡的虚线，不压任何底色。
+            dashedRect(impl_->page_export_, it.rect, kHfHintLine, 3.0f, 6.0f);
+        } else if (it.layer == OverlayLayer::RegionScrim) {
+            // 淡化正文：压白。纸面本来就是白的，压白不变；黑字被压成浅灰 —— 这就是
+            //   Word 的"正文淡下去"，而不是在页面上糊一层灰。
+            impl_->page_export_.blendRect(it.rect, kHfDimColor);
+        } else if (it.layer == OverlayLayer::RegionFrame) {
+            // 虚线框：Word 用它表示"这里是页眉区，不打印"。实线会被读成表格边框。
+            dashedRect(impl_->page_export_, it.rect, kHfFrameColor, 5.0f, 4.0f);
         }
     }
     return impl_->page_export_.data();

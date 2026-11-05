@@ -293,3 +293,92 @@ test.describe('双击换流', () => {
     check('★ 建页眉这一下不动正文', r.body === '正文', r.body);
   });
 });
+
+// 区域指示器：非编辑时只在分界上有一条极淡的虚线，页面不压灰；编辑页眉时正文淡化
+//   （纸仍是白的），页眉自己保持黑。判据读"最暗像素"：淡化改的是文字，不是背景。
+test.describe('区域指示器', () => {
+  test('非编辑时页面不压灰，只有分界上的一条淡虚线', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉' });
+      await H.flush();
+      await D.stopBlink();
+      const s = CSSPT();
+      const f = await PIX();
+      const minTone = (x0: number, y0: number, x1: number, y1: number) => {
+        let m = 255;
+        for (let y = Math.round(y0 * s); y <= Math.round(y1 * s); ++y) {
+          for (let x = Math.round(x0 * s); x <= Math.round(x1 * s); ++x) {
+            const i = (y * f.w + x) * 4;
+            const t = (f.data[i] + f.data[i + 1] + f.data[i + 2]) / 3;
+            if (t < m) m = t;
+          }
+        }
+        return m;
+      };
+      return {
+        headerText: minTone(60, 36, 450, 54),
+        bodyText: minTone(60, 60, 520, 86),
+        // 分界线上应该有一条淡虚线：介于纸白与文字之间。
+        divider: minTone(60, 54, 520, 60),
+        blank: minTone(500, 8, 560, 20),
+      };
+    });
+
+    check('页眉文字仍是黑的', r.headerText < 120, String(r.headerText));
+    check('正文文字仍是黑的', r.bodyText < 120, String(r.bodyText));
+    check('★ 分界上有一条淡虚线', r.divider > 140 && r.divider < 246, String(r.divider));
+    check('★ 页面空白处是纸白，没有灰膜', r.blank > 250, String(r.blank));
+  });
+
+  test('编辑页眉：正文淡化、页眉仍黑；退出后正文恢复', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉' });
+      await H.flush();
+      await D.stopBlink();
+      const s = CSSPT();
+      const measure = async () => {
+        const f = await PIX();
+        const minTone = (x0: number, y0: number, x1: number, y1: number) => {
+          let m = 255;
+          for (let y = Math.round(y0 * s); y <= Math.round(y1 * s); ++y) {
+            for (let x = Math.round(x0 * s); x <= Math.round(x1 * s); ++x) {
+              const i = (y * f.w + x) * 4;
+              const t = (f.data[i] + f.data[i + 1] + f.data[i + 2]) / 3;
+              if (t < m) m = t;
+            }
+          }
+          return m;
+        };
+        return {
+          headerText: minTone(60, 36, 450, 54),
+          bodyText: minTone(60, 60, 520, 86),
+        };
+      };
+      const before = { ...(await measure()), slot: await H.activeStorySlot() };
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      const editing = { ...(await measure()), slot: await H.activeStorySlot() };
+      const g = await H.geometry();
+      const hPt = g.page.h / CSSPT();
+      await clickAtPt(100, hPt * 0.5);
+      await clickAtPt(100, hPt * 0.5);
+      await H.caret();
+      const after = { ...(await measure()), slot: await H.activeStorySlot() };
+      return { before, editing, after };
+    });
+
+    check('前置：正文是黑的', r.before.bodyText < 120, String(r.before.bodyText));
+    check('★ 进页眉之后正文淡下去', r.editing.bodyText > 130, String(r.editing.bodyText));
+    check('★ 页眉自己仍是黑的', r.editing.headerText < 120, String(r.editing.headerText));
+    check('★ 当前流是奇数页页眉（槽位 2）', r.editing.slot === 2, String(r.editing.slot));
+    check('★ 双击正文退出、回到正文流', r.after.slot === 0, String(r.after.slot));
+    check('★ 退出之后正文恢复黑色', r.after.bodyText < 120, String(r.after.bodyText));
+  });
+});

@@ -1339,6 +1339,19 @@ bool enterStoryAt(float x_pt, float y_pt) { return finish(g_engine.enterStoryAt(
 bool leaveStory() { return finish(g_engine.leaveStory()); }
 
 /**
+ * 当前编辑的内容流槽位：0 正文、1..3 页眉、4..6 页脚。
+ *
+ * 区域指示器与判据都要能问"现在在哪条流"：只凭光标坐标猜，会把"页眉里恰好
+ * 停在正文高度"误判成正文。
+ */
+int activeStorySlot() { return g_engine.activeStorySlot(); }
+
+/**
+ * 片段流钉在哪一页（正文流时是光标所在页）。
+ */
+int activeStoryPage() { return g_engine.activeStoryPage(); }
+
+/**
  * 累计被拒次数。必须有这个直读接口（而不是只走 editStatsJson）：
  * 编辑被拒时不会触发 repaint，而 EditStats 是在 presentInternal 里刷新的 ——
  * 于是"刚刚被拒的"在那个 JSON 里读不到（要等下一次呈现才出现）。
@@ -1935,6 +1948,8 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("setHeaderFooter", &setHeaderFooter);
     emscripten::function("enterStoryAt", &enterStoryAt);
     emscripten::function("leaveStory", &leaveStory);
+    emscripten::function("activeStorySlot", &activeStorySlot);
+    emscripten::function("activeStoryPage", &activeStoryPage);
     emscripten::function("select", &select);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);

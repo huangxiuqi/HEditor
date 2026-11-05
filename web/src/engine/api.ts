@@ -271,6 +271,9 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   // 双击换流：页顶/页底边距里进页眉页脚，点正文退回正文。同一处再点不换（那一下是选词）。
   ['enterStoryAt',          'w', ['enterStoryAt'],                                        'self'],
   ['leaveStory',            'w', ['leaveStory'],                                          'self'],
+  // 当前编辑的是哪条流：区域指示器与判据读它，别从光标坐标反推。
+  ['activeStorySlot',       'r', ['activeStorySlot'],                                     'none'],
+  ['activeStoryPage',       'r', ['activeStoryPage'],                                     'none'],
   // 页度量同理：写一条落成文档的纸张，读一条回填页面设置面板。读这一条是"打开文档之后
   //   面板显示的是文档那张纸"的唯一来源 —— 只在宿主留一份影子，打开 A5 文档还显示 A4。
   ['pageMetrics',           'r', ['pageMetricsJson'],                                     'none'],
@@ -1345,6 +1348,8 @@ const READ = collect('r', {
    * 水印记录。键名与 setWatermark 的参数同一套，面板回填不必再翻译一次。
    */
   watermark: () => JSON.parse(mod.watermarkJson()),
+  activeStorySlot: () => mod.activeStorySlot(),
+  activeStoryPage: () => mod.activeStoryPage(),
   /**
    * 六组页眉页脚：h / f 是内容（首页、奇数页、偶数页），hd / fd 是对应的距边界距离（磅）。
    *   数组形态是为了让引擎那一侧不依赖变体名 —— 名字与下标的对应只在 TS 里有一处。

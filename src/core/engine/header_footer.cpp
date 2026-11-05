@@ -156,11 +156,16 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     if (footer) {
         // 页脚内容朝上长：最后一行的行底落在"页底减距离"处。
         out->dy_pt = page.height_pt - distance - hi;
-        out->band_lo_pt = std::max(0.0f, lo + out->dy_pt - kHfBandPadPt);
+        out->content_lo_pt = lo + out->dy_pt;
+        out->content_hi_pt = hi + out->dy_pt;
+        out->band_lo_pt = std::max(0.0f, out->content_lo_pt - kHfBandPadPt);
         out->band_hi_pt = page.height_pt;
     } else {
+        // 页眉的行从"距顶端"起排：天头（页顶到那里）不属于页眉区，脏区也不该含它。
         out->dy_pt = 0.0f;
-        out->band_lo_pt = 0.0f;
+        out->content_lo_pt = lo;
+        out->content_hi_pt = hi;
+        out->band_lo_pt = std::max(0.0f, distance - kHfBandPadPt);
         out->band_hi_pt = std::min(page.height_pt, hi + kHfBandPadPt);
     }
     out->version = fragmentVersion(*out, metrics);
@@ -179,6 +184,33 @@ PageMetrics hfPageMetrics(const PageMetrics& page) {
     m.continuous = true;
     m.slab_pt = kHfSlabPt;
     return m;
+}
+
+PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_index) {
+    PageBands out;
+    const float top = page.margins.top;
+    const float bottom = page.height_pt - page.margins.bottom;
+    // 没有页眉页脚时：区带退化成两条边距线，正文占满中间。绘制侧按 has_* 判断画不画。
+    out.header_lo = top;
+    out.header_hi = top;
+    out.footer_lo = bottom;
+    out.footer_hi = bottom;
+    if (!set.valid) return out;
+
+    const HfFragment& h = set.headers[hfVariantForPage(set.headers, page_index)];
+    out.header_lo = h.distance_pt;
+    if (h.present()) {
+        // 内容压过上边距才把正文推下去；否则正文仍从上边距起，页眉区就是那条边距带。
+        out.has_header = true;
+        out.header_hi = std::max(top, h.content_hi_pt);
+    }
+    const HfFragment& f = set.footers[hfVariantForPage(set.footers, page_index)];
+    out.footer_hi = page.height_pt - f.distance_pt;
+    if (f.present()) {
+        out.has_footer = true;
+        out.footer_lo = std::min(bottom, f.content_lo_pt);
+    }
+    return out;
 }
 
 void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
@@ -269,18 +301,17 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
     const PageRef ref = pageRefAt(y_pt_doc, PageGeometry{density, pagePxHeight(), pageGapPx()});
     if (!ref.in_page) return {};  // 页间空隙里没有"哪一页的页眉"
     const float local_y = ref.scaled ? (ref.local_px / density) : ref.local_pt;
-    const PageMargins& pm = impl_->cfg_.page.margins;
-    const float page_h = impl_->cfg_.page.height_pt;
+    // 三条分界与指示器、正文可用高度同一份来源：页眉区上界是"距顶端"，下界是上边距
+    //   或页眉内容底；正文占中间。天头（0 到距顶端）落在页眉区一侧，双击也能进。
+    const PageBands bands = bandsOn(impl_->hf_, impl_->cfg_.page, ref.page);
 
-    // 页顶边距是页眉区、页底边距是页脚区，中间是正文。三块由页度量直接切开，与条带里
-    //   画了什么无关 —— 没有内容的那一组也要进得去（进去就建一个空段落）。
     doc::StoryId target = doc::bodyStory();
     HfVariant variant = HfVariant::Odd;
     bool footer = false;
-    if (local_y < pm.top) {
+    if (local_y < bands.header_hi) {
         variant = static_cast<HfVariant>(hfVariantForPage(impl_->hf_.headers, ref.page));
         target = doc::headerFooterStory(doc::StoryKind::Header, 0, variant);
-    } else if (local_y > page_h - pm.bottom) {
+    } else if (local_y > bands.footer_lo) {
         footer = true;
         variant = static_cast<HfVariant>(hfVariantForPage(impl_->hf_.footers, ref.page));
         target = doc::headerFooterStory(doc::StoryKind::Footer, 0, variant);

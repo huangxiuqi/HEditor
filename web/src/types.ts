@@ -2399,6 +2399,21 @@ export interface Editor {
   setHeaderFooter(opts: HeaderFooterOptions): Promise<boolean>;
 
   /**
+   * 当前编辑的是哪条内容流的哪个槽位：0 正文、1..3 页眉（首页/奇数/偶数）、4..6 页脚。
+   *
+   * 页眉页脚与正文是两条流，位置不可比；想知道"光标在不在页眉里"只能读它，
+   *   从坐标反推会在页眉恰好停在正文高度时判错。
+   * @returns 槽位
+   */
+  activeStorySlot(): Promise<number>;
+
+  /**
+   * 片段流钉在哪一页（正文流时是光标所在页）。
+   * @returns 页号（0 起）
+   */
+  activeStoryPage(): Promise<number>;
+
+  /**
    * 把表格现状摊成一张属性表单（表 / 行 / 格三层字段放在一起）。
    *
    * 宽度与行高的"自动"在面板上写 0 而不是 -1：用户不该看到负的磅值。

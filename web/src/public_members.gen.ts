@@ -28,6 +28,8 @@ export const PUBLIC_MEMBERS: readonly string[] = [
   'watermark',
   'headerFooter',
   'setHeaderFooter',
+  'activeStorySlot',
+  'activeStoryPage',
   'describeTable',
   'applyTableForm',
   'insertControl',
