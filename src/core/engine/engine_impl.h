@@ -15,6 +15,8 @@
 
 #include "core/engine/api/engine.h"
 
+#include <array>
+
 #include "core/engine/block_stream.h"
 #include "core/engine/caret.h"
 #include "core/engine/control_geometry.h"
@@ -52,10 +54,27 @@ struct EditorEngine::Impl : public EditHost {
      * @param selection_before 编辑前的选区
      * @param selection_after 编辑后的选区
      * @param merge 与上一次提交的关系
+     * @param story 这批步骤的流位置属于哪条内容流
      * @return false = 这一步没做成
      */
     bool commitSteps(std::vector<Step> steps, int dirty_para, Range selection_before,
-                     Range selection_after, doc::MergeRun merge) override;
+                     Range selection_after, doc::MergeRun merge, doc::StoryId story) override;
+
+    /**
+     * 这条流的那份片段；正文、或者还没有内容时为空。
+     * @param story 流
+     * @return 片段；正文为 nullptr，没有内容时指向一份空片段
+     */
+    const HfFragment* fragmentOf(doc::StoryId story) const;
+
+    /**
+     * 换一条编辑流：保存当前光标，摆上目标流的光标，再按新流重绑视图。
+     *
+     * 只在"目标流有内容"时成立 —— 没有内容的流连一个位置都没有，进不进去都没有含义。
+     * @param story 目标流
+     * @return true = 换过去了
+     */
+    bool setStory(doc::StoryId story);
 
     /**
      * 门面。Impl 调公开入口（重排、呈现）时经它转回去。
@@ -236,6 +255,32 @@ struct EditorEngine::Impl : public EditHost {
      * 整篇排版结果。
      */
     LayoutResult layout_;
+
+    /**
+     * 当前编辑的内容流（正文 / 页眉页脚）。视图、块流与排版按它选 —— 流位置只在这条流里
+     * 有意义，三者必须说的是同一条。
+     */
+    doc::StoryId story_{};
+
+    /**
+     * 片段流钉在哪一页（进入时正文光标所在的那一页）。页眉内容每一页都有，光标只能有一份。
+     */
+    int story_page_ = 0;
+
+    /**
+     * 每条流自己的光标状态（七槽，见 storySlot）。切换流时整份对调：正文与页眉各记各的
+     * 落点，切回去还在原处。
+     */
+    std::array<CaretResolver, 7> caret_stash_;
+
+    /**
+     * 片段流没有的那几张表。空表让命令层查不到控件与表格，而不是拿正文的那一份去对片段的
+     * 流位置 —— 那会改到正文里去。
+     */
+    std::vector<LayoutTable> no_tables_;
+    std::vector<NodeId> no_control_ids_;
+    std::unordered_map<NodeId, int> no_owner_;
+    ControlSet no_controls_;
 
     /**
      * 页眉页脚的六组片段（每轮排版时按第一节的记录重建，见 rebuildHeaderFooter）。

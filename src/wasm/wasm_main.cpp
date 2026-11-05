@@ -1329,6 +1329,16 @@ bool setHeaderFooter(int variant, bool footer, const std::string& text, float di
 }
 
 /**
+ * 双击落点：进页眉页脚编辑，或者退回正文。坐标是文档坐标（磅）。
+ */
+bool enterStoryAt(float x_pt, float y_pt) { return finish(g_engine.enterStoryAt(x_pt, y_pt)); }
+
+/**
+ * 退回正文（Esc）。
+ */
+bool leaveStory() { return finish(g_engine.leaveStory()); }
+
+/**
  * 累计被拒次数。必须有这个直读接口（而不是只走 editStatsJson）：
  * 编辑被拒时不会触发 repaint，而 EditStats 是在 presentInternal 里刷新的 ——
  * 于是"刚刚被拒的"在那个 JSON 里读不到（要等下一次呈现才出现）。
@@ -1923,6 +1933,8 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("setWatermark", &setWatermark);
     emscripten::function("headerFooterJson", &headerFooterJson);
     emscripten::function("setHeaderFooter", &setHeaderFooter);
+    emscripten::function("enterStoryAt", &enterStoryAt);
+    emscripten::function("leaveStory", &leaveStory);
     emscripten::function("select", &select);
     emscripten::function("clearSelection", &clearSelection);
     emscripten::function("selectionReport", &selectionReport);

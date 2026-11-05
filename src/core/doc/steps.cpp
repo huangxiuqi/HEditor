@@ -102,6 +102,11 @@ struct Ctx {
      * 这批步骤的流位置按哪种可见性算。整批同一个口径：批次内部不会换模式。
      */
     FlowVisibility vis = FlowVisibility::Design;
+    /**
+     * 这批步骤的流位置属于哪条内容流（见 story.h）。整批只取一次根：重排、换页、摘挂节点
+     * 都不会换根，而换根的那一步（SetHeaderFooter）不读流位置。
+     */
+    NodeId story_root = kInvalidNodeId;
 };
 
 bool fail(Ctx* c, std::string why) {
@@ -144,7 +149,7 @@ bool replaceOne(Ctx* c, NodeId id, Payload payload, bool hidden) {
  * 只有流位置能活过它。切分会改文档，所以这里吃的是可写的 Ctx。
  */
 bool slotAtFlow(Ctx* c, FlowPos flow, NodeId* container, int* slot) {
-    FlowIndex idx(c->doc, c->vis);
+    FlowIndex idx(c->doc, c->vis, c->story_root);
     if (flow < 0 || flow > idx.size()) return fail(c, "流位置越界");
     const Pos p = idx.posAt(flow);
     const Node* n = findNode(c->doc, p.container);
@@ -167,7 +172,7 @@ bool slotAtFlow(Ctx* c, FlowPos flow, NodeId* container, int* slot) {
         kids.erase(kids.begin() + self);
         kids.insert(kids.begin() + self, repl.begin(), repl.end());
         if (!rewrite(c, path, std::move(kids))) return false;
-        idx = FlowIndex(c->doc, c->vis);
+        idx = FlowIndex(c->doc, c->vis, c->story_root);
     }
 
     const Pos q = idx.posAt(flow);
@@ -195,7 +200,7 @@ bool slotAtFlow(Ctx* c, FlowPos flow, NodeId* container, int* slot) {
 bool insertRunAt(Ctx* c, FlowPos at, const std::vector<uint32_t>& cps, const CharFormat& marks,
                  const std::string& style) {
     if (cps.empty()) return true;
-    FlowIndex idx(c->doc, c->vis);
+    FlowIndex idx(c->doc, c->vis, c->story_root);
     if (at < 0 || at > idx.size()) return fail(c, "插入位置越界");
     const Pos p = idx.posAt(at);
     const Node* n = findNode(c->doc, p.container);
@@ -285,7 +290,7 @@ bool insertRunAt(Ctx* c, FlowPos at, const std::vector<uint32_t>& cps, const Cha
  */
 bool insertMarkAt(Ctx* c, FlowPos at, const ParaFormatPatch& para, const std::string& style,
                   const CharFormat& marks) {
-    FlowIndex idx(c->doc, c->vis);
+    FlowIndex idx(c->doc, c->vis, c->story_root);
     if (at < 0 || at > idx.size()) return fail(c, "分段位置越界");
     const Pos p = idx.posAt(at);
     const Node* n = findNode(c->doc, p.container);
@@ -392,7 +397,7 @@ bool collectCovers(const Doc& doc, const FlowIndex& idx, FlowPos begin, FlowPos 
  */
 bool eraseFlowRange(Ctx* c, FlowPos begin, FlowPos end) {
     if (begin >= end) return true;
-    const FlowIndex idx(c->doc, c->vis);
+    const FlowIndex idx(c->doc, c->vis, c->story_root);
     if (begin < 0 || end > idx.size()) return fail(c, "删除区间越界");
 
     std::vector<Cover> covers;
@@ -441,7 +446,7 @@ bool eraseFlowRange(Ctx* c, FlowPos begin, FlowPos end) {
 }
 
 bool removeParaMarkAt(Ctx* c, FlowPos at) {
-    const FlowIndex idx(c->doc, c->vis);
+    const FlowIndex idx(c->doc, c->vis, c->story_root);
     if (at < 0 || at >= idx.size()) return fail(c, "删除段落标记：流位置越界");
     const Pos p = idx.posAt(at);
     const Node* n = findNode(c->doc, p.container);
@@ -623,6 +628,16 @@ bool setHeaderFooterAt(Ctx* c, const SetHeaderFooter& s) {
     SectionSpec next = *cur;
     HeaderFooter& slot = s.footer ? next.footers[v] : next.headers[v];
     std::vector<Ref> kids = sec->children.toVector();
+    // 确保存在：已经有内容就原样保留（重复进入不该改文档），没有才建一个空段落。
+    if (s.create_empty && s.content.children.empty() && slot.root != kInvalidNodeId) {
+        slot.distance = s.distance;
+        Ref repl = makeNode(sec->id, NodeKind::Section, next, std::move(kids), sec->hidden);
+        bool found = false;
+        Ref root2 = detail::replaceNode(c->doc.root, sec->id, repl, &found);
+        if (!found) return fail(c, "页眉页脚：节不在文档里");
+        c->doc = adopt(std::move(root2), c->doc.next_id);
+        return true;
+    }
     if (slot.root != kInvalidNodeId) {
         bool removed = false;
         for (size_t i = 0; i < kids.size(); ++i) {
@@ -635,8 +650,16 @@ bool setHeaderFooterAt(Ctx* c, const SetHeaderFooter& s) {
         slot.root = kInvalidNodeId;
     }
     slot.distance = s.distance;
-    if (!s.content.children.empty()) {
-        Ref frag = fromSpec(s.content, &c->doc.next_id, &c->error);
+    if (!s.content.children.empty() || s.create_empty) {
+        NodeSpec spec = s.content;
+        if (spec.children.empty()) {
+            // 一个空段落：片段要有一段内容才有"第一段"这个位置，否则光标无处可落。
+            spec.kind = NodeKind::HeaderFooter;
+            NodeSpec mark;
+            mark.kind = NodeKind::ParagraphMark;
+            spec.children.push_back(mark);
+        }
+        Ref frag = fromSpec(spec, &c->doc.next_id, &c->error);
         if (!frag) return false;
         slot.root = frag->id;
         kids.push_back(std::move(frag));
@@ -780,8 +803,16 @@ Doc normalize(const Doc& doc) {
     return adopt(std::move(root), doc.next_id);
 }
 
-EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibility vis) {
-    Ctx c{doc, {}, vis};
+EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibility vis,
+                      StoryId story) {
+    const NodeId root = storyRoot(doc, story);
+    // 页眉页脚没写过内容时没有根，也就没有位置可落。正文永远有根（文档根），不会走到这里。
+    if (!story.isBody() && root == kInvalidNodeId) {
+        EditResult r;
+        r.error = "这条内容流没有内容";
+        return r;
+    }
+    Ctx c{doc, {}, vis, root};
     for (const Step& step : steps) {
         if (!applyOne(&c, step)) {
             EditResult r;

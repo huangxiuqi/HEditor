@@ -414,6 +414,9 @@ Ref runNode(NodeId id, Text text, const CharFormat& marks, const std::string& st
  * 一段文本追加到 cur；遇到段落标记收一段。
  */
 void collectParas(const Ref& n, std::u32string* cur, std::vector<std::u32string>* out) {
+    // 与 paras()、FlowIndex、投影同一口径：页眉页脚是另一条内容流，它们的段落不算正文段落。
+    //   少了这一句，段数与段落文本就对不上，而症状只是"多出一段"。
+    if (!inBodyFlow(n->kind)) return;
     if (n->kind == NodeKind::ParagraphMark) {
         out->push_back(std::move(*cur));
         *cur = std::u32string();

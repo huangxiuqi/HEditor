@@ -31,11 +31,17 @@ std::size_t hashId(NodeId id) {
 
 }  // namespace
 
-FlowIndex::FlowIndex(const Doc& doc, FlowVisibility vis) : vis_(vis) {
-    if (!doc.root) return;
-    root_ = doc.root->id;
+FlowIndex::FlowIndex(const Doc& doc, FlowVisibility vis) : FlowIndex(doc, vis, kInvalidNodeId) {}
+
+FlowIndex::FlowIndex(const Doc& doc, FlowVisibility vis, NodeId root) : vis_(vis) {
+    const Node* top =
+        root == kInvalidNodeId ? (doc.root ? doc.root.get() : nullptr) : findNode(doc, root);
+    if (top == nullptr) return;
+    root_ = top->id;
     int cursor = 0;
-    measure(doc.root, cursor, true);
+    // 非持有引用：索引只存裸指针，与按文档根建的那一条同一份生存期前提（修订活得比索引长）。
+    const Ref entry(top, [](const Node*) {});
+    measure(entry, cursor, true);
     size_ = cursor;
     buildLookup();
 }

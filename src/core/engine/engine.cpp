@@ -247,6 +247,9 @@ void EditorEngine::installDocument(doc::Doc doc) {
     // 页眉页脚的缓存在上一份文档上建的：根节点号与内容都不作数了。
     //   这里只作废，真正重建留给第一拍排版（或第一次查询按需建）。
     impl_->hf_ = HeaderFooterSet{};
+    // 光标回到正文：上一份文档的页眉里那个位置对这份文档没有意义。
+    impl_->story_ = doc::bodyStory();
+    impl_->caret_stash_ = {};
     rebuildProjection();
     adoptPageFromDocument();
     // 整份文档换了：段数与内容都可能全变，没有可复用的前缀。
@@ -859,31 +862,53 @@ int EditorEngine::exportControls(const std::vector<doc::ControlSpan>& spans) {
  * 才有 host。内容的权威只有一份，就是引擎的这些成员，视图一个字节都不拷。
  */
 void EditorEngine::refreshViews() {
+    const doc::StoryId story = impl_->story_;
+    const HfFragment* frag = impl_->fragmentOf(story);
     PositionView v;
-    v.stream = &impl_->stream_;
-    v.flow = &impl_->flow_;
-    v.control_node_ids = &impl_->control_node_ids_;
-    v.structure = &impl_->structure_;
-    v.owner_index = &impl_->owner_index_;
-    v.layout = &impl_->layout_;
+    EditView e;
+    if (frag == nullptr) {
+        v.stream = &impl_->stream_;
+        v.flow = &impl_->flow_;
+        v.control_node_ids = &impl_->control_node_ids_;
+        v.structure = &impl_->structure_;
+        v.owner_index = &impl_->owner_index_;
+        v.layout = &impl_->layout_;
+        e.tables = &impl_->tables_;
+        e.controls = &impl_->controls_;
+        e.structure = &impl_->structure_;
+        e.control_node_ids = &impl_->control_node_ids_;
+    } else {
+        // 片段是一条独立的内容流：块流、流索引与排版都换成它自己的那一份，控件与表格换成
+        //   空表 —— 拿正文的那一份去对片段的流位置，改的就是正文。
+        v.stream = &frag->stream;
+        v.flow = &frag->flow;
+        v.control_node_ids = &impl_->no_control_ids_;
+        v.structure = nullptr;
+        v.owner_index = &impl_->no_owner_;
+        v.layout = &frag->layout;
+        v.origin_y = frag->dy_pt;
+        v.pinned_page = impl_->story_page_;
+        e.tables = &impl_->no_tables_;
+        e.controls = &impl_->no_controls_;
+        e.structure = nullptr;
+        e.control_node_ids = &impl_->no_control_ids_;
+    }
     impl_->caret_.setView(v);
-    impl_->control_geometry_.bind(&impl_->controls_, &impl_->layout_, &impl_->owner_index_,
+    impl_->control_geometry_.bind(frag == nullptr ? &impl_->controls_ : &impl_->no_controls_,
+                                  frag == nullptr ? &impl_->layout_ : &frag->layout,
+                                  frag == nullptr ? &impl_->owner_index_ : &impl_->no_owner_,
                                   &impl_->caret_);
     impl_->caret_.setCaretWidthPt(impl_->cfg_.caret_width_pt);
 
-    EditView e;
     e.host = impl_.get();
     e.doc = &document();
     e.caret = &impl_->caret_;
-    e.flow = &impl_->flow_;
-    e.stream = &impl_->stream_;
-    e.tables = &impl_->tables_;
-    e.controls = &impl_->controls_;
-    e.structure = &impl_->structure_;
-    e.control_node_ids = &impl_->control_node_ids_;
+    e.flow = v.flow;
+    e.stream = v.stream;
     e.mode = &impl_->mode_;
     e.tab_spaces = &impl_->cfg_.tab_spaces;
     e.rejections = &impl_->rejections_;
+    e.story = story;
     impl_->edit_.setView(e);
 }
 
@@ -910,6 +935,26 @@ bool EditorEngine::restoreFromSession(bool redo) {
     rebuildProjection(&dmg.range);
     // 换到哪一段由损伤区间回答：两份修订一减就是它，不必整篇重排。
     markLayoutDirtyForDamage(dmg.range);
+    // 撤销/重做可能整组撤掉页眉页脚，也可能把落点换回另一条流。位置只在它自己那条流里
+    //   有意义，所以先按新修订重建片段，再决定光标属于哪条流，最后才摆两端。
+    refreshHeaderFooter();
+    const auto alive = [&](doc::StoryId s) {
+        return s.isBody() || doc::storyRoot(document(), s) != kInvalidNodeId;
+    };
+    if (!alive(impl_->story_)) {
+        // 正在编辑的那条流被撤销掉了：退回正文，并把正文那一槽光标放回来。
+        const int slot = doc::storySlot(impl_->story_);
+        impl_->story_ = doc::bodyStory();
+        impl_->caret_ = impl_->caret_stash_[0];
+        if (slot > 0) impl_->caret_stash_[slot] = CaretResolver{};
+        refreshViews();
+    }
+    if (alive(restored_selection.story) && restored_selection.story != impl_->story_) {
+        impl_->setStory(restored_selection.story);
+    } else {
+        // 片段内容换过：落页位移与流索引都变了，视图要重绑。
+        refreshViews();
+    }
     // 恢复的是整个区间，不是只看焦点端：换修订前那一对快照本来就是 Range。
     setSelection(Range{restored_selection.anchor, restored_selection.focus});
     restoreImageSelection(image_before);
@@ -1992,6 +2037,34 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
             if (x_pt_doc < 0.0f || x_pt_doc > page_w) return r;
         }
         local_y = local_px / density;
+    }
+
+    // 片段流：没有页号、也没有格与控件，只有一条从 0 起排的行数组。先减落页位移，
+    //   再按行槽找最近的一行，行内那一半与正文共用同一个势力范围（hitTestInLine）。
+    if (!impl_->story_.isBody()) {
+        const HfFragment* frag = impl_->fragmentOf(impl_->story_);
+        if (frag == nullptr) return r;
+        const float fy = local_y - frag->dy_pt;
+        const LineBox* near = nullptr;
+        float near_d = 1e30f;
+        for (const LineBox& lb : frag->layout.lines) {
+            const float lo = lb.slotLoPt();
+            const float hi = lo + lb.slotSpanPt();
+            const float d = fy < lo ? (lo - fy) : (fy > hi ? fy - hi : 0.0f);
+            if (d < near_d) {
+                near_d = d;
+                near = &lb;
+            }
+        }
+        if (near == nullptr) return r;
+        uint32_t cp = 0;
+        int side = 0;
+        impl_->caret_.hitTestInLine(*near, near->vertical ? fy : x_pt_doc, &cp, &side);
+        r.ok = true;
+        r.pos = impl_->caret_.flowInBlock(near->paragraph, cp, side);
+        r.line_aff = (cp == near->first_cp && near->first_cp != 0) ? 1 : 0;
+        r.owner = LineBox::kInlineOffsetOuter;
+        return r;
     }
 
     // 块轴：找最近的一行。

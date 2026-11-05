@@ -2,8 +2,8 @@
  * 页眉页脚：第一节的六组记录、每组内容片段的排版结果，以及"这一页用哪一组"。
  *
  * 为什么单独一层：页眉页脚是节的另一条内容流 —— 不在正文块流里，也没有全局段号，
- * 于是它们的编译（projectFragment）、排版（layoutDocument）与绘制（drawPage 里的字形
- * 发射）都是同一条实现，只是入口换了一份输入。这里只负责"把那份输入准备好"。
+ * 于是它们的编译（project 以片段根为顶层）、排版（layoutDocument）与绘制（drawPage 里的
+ * 字形发射）都是同一条实现，只是入口换了一份输入。这里只负责"把那份输入准备好"。
  *
  * 坐标口径：片段的 y 从 0 起排（页眉的距上边距离落成排版用的上边距），落页时页脚再整体
  * 上移 dy_pt —— 页脚的距下边是"最后一行的行底到页底"，内容变多时朝上长。
@@ -11,12 +11,15 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "core/doc/api/document.h"
+#include "core/doc/api/flow.h"
 #include "core/doc/api/section_spec.h"
 #include "core/doc/api/style.h"
+#include "core/engine/block_stream.h"
 #include "core/layout/api/layout.h"
 
 namespace heditor {
@@ -41,9 +44,15 @@ struct HfFragment {
     NodeId root = kInvalidNodeId;
 
     /**
-     * 片段的块流（读文本、算行版本要用）。
+     * 片段的块流。与正文那一份同一个类型、同一个写入口（BlockStream::project），
+     * 于是光标、命中与编辑在片段上走的是同一条实现。
      */
-    std::vector<BlockSpec> blocks;
+    BlockStream stream;
+
+    /**
+     * 这条流的流位置索引（片段根是它的顶层）。光标与步骤坐标换算用它。
+     */
+    std::optional<doc::FlowIndex> flow;
 
     /**
      * 片段的排版结果（单页，页号恒 0）。

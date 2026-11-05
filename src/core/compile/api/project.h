@@ -10,7 +10,7 @@
  * 样式表的版本号单独一并给出：块哈希表达内容，解析出来的格式还依赖样式表，缓存键要两样都带。
  *
  * 支持范围：文字、段落标记、控件、表格（含嵌套）、图片与公式；节只提供层级，页眉页脚
- * 走 projectFragment 单独编一份（它们不在正文流里，见 inBodyFlow）。
+ * 不在正文流里（见 inBodyFlow），它们以片段根为顶层另走一轮 project。
  * 尚未进入投影的元素（目前是域）记一条诊断并让 ok() 变假，容器仍下钻取文本 —— 诊断不静默：
  * 调用方拿到的产物若 ok() 为假，就不是完整的排版输入。
  */
@@ -357,19 +357,6 @@ Projection project(const Doc& doc, const StyleSheet& sheet, const ViewParams& pa
  */
 Projection project(const Doc& doc, const StyleSheet& sheet, const ViewParams& params = {},
                    std::vector<BlockSpec>* blocks = nullptr);
-
-/**
- * 只投影一个内容片段（页眉页脚）：片段根的孩子按块级内容排，正文一个字都不看。
- *
- * 片段不在正文流里，所以它没有"第几段"的全局坐标，也没有上一轮可比 —— 每次都整份物化。
- * 产物只当绘制与排版输入用（blocks 与 keys），调用方不拿它去改文档。
- *
- * @param doc 修订
- * @param root 片段根（页眉页脚的 HeaderFooter 节点）
- * @param sheet 样式表
- * @return 片段的块流与身份；根不存在时为空产物
- */
-Projection projectFragment(const Doc& doc, NodeId root, const StyleSheet& sheet);
 
 /**
  * 只要每块的内容哈希，不要排版输入。开销与块数成正比、与文本长度无关 —— 排版层每轮先用

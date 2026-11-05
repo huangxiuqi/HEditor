@@ -221,3 +221,75 @@ test.describe('页眉页脚', () => {
           r.reopened.footers[0].text === '', JSON.stringify(r.reopened));
   });
 });
+
+// 双击换流：页顶边距进页眉、页底进页脚、正文区退回正文。光标与打字都跟着当前流走，
+//   正文那一条是反向臂 —— 页眉打字时正文一个字都不许变。
+test.describe('双击换流', () => {
+  test('双击页顶进页眉，打字落在页眉；双击正文回正文', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉' });
+      await H.flush();
+      await D.stopBlink();
+      const body0 = await H.text();
+
+      // 页顶那一条带（页边距之内）：连点两下就是双击。打字排在那条链后面 ——
+      //   双击自己会先换流、再把落点摆好，断言只看"这个字落进了哪条流"。
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      // 光标挪到页顶那一条带里，才算真的换了流（这一下是异步的）。
+      await until(async () => (await H.caret()).rect.y < 60);
+      await TYPE('甲');
+      await H.flush();
+      const inHeader = await H.headerFooter();
+      const body1 = await H.text();
+
+      // 正文区双击：退回正文，再打字。
+      await clickAtPt(100, 300);
+      await clickAtPt(100, 300);
+      await until(async () => (await H.caret()).rect.y > 60);
+      await TYPE('乙');
+      await H.flush();
+      return {
+        body0,
+        inHeader,
+        body1,
+        body2: await H.text(),
+        after: await H.headerFooter(),
+      };
+    });
+
+    check('前置：正文就位', r.body0 === '正文一二三四', r.body0);
+    check('★ 进页眉之后打的那个字落在页眉里', r.inHeader.headers[1].text.includes('甲'),
+          JSON.stringify(r.inHeader.headers[1]));
+    check('★ 在页眉里打字，正文一个字都不动', r.body1 === r.body0, r.body1);
+    check('★ 双击正文之后打的那个字落在正文里', r.body2.includes('乙'), r.body2);
+    check('★ 回正文之后再打字，页眉不再变', r.after.headers[1].text ===
+          r.inHeader.headers[1].text, JSON.stringify(r.after.headers[1]));
+  });
+
+  test('没有页眉的文档：双击页顶先建一个空段落，字打得进去', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文');
+      await H.flush();
+      await D.stopBlink();
+      const before = await H.headerFooter();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await until(async () => (await H.caret()).rect.y < 60);
+      await TYPE('空');
+      await H.flush();
+      return { before, after: await H.headerFooter(), body: await H.text() };
+    });
+
+    check('前置：这份文档没有页眉', r.before.headers[1].text === '',
+          JSON.stringify(r.before.headers[1]));
+    check('★ 双击页顶之后字打得进页眉', r.after.headers[1].text.includes('空'),
+          JSON.stringify(r.after.headers[1]));
+    check('★ 建页眉这一下不动正文', r.body === '正文', r.body);
+  });
+});

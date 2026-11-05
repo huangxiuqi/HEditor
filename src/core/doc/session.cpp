@@ -61,14 +61,15 @@ bool Session::redoSelection(SelectionSnapshot* out) {
     return true;
 }
 
-Applied Session::applySteps(const std::vector<Step>& steps, FlowVisibility vis, MergeRun merge) {
+Applied Session::applySteps(const std::vector<Step>& steps, FlowVisibility vis, MergeRun merge,
+                            StoryId story) {
     Applied out;
     if (steps.empty()) {
         out.ok = true;
         return out;
     }
     // 限定到命名空间：Session 自己的 applySteps 会把同名函数藏起来。
-    const EditResult r = ::heditor::doc::applySteps(doc_, steps, vis);
+    const EditResult r = ::heditor::doc::applySteps(doc_, steps, vis, story);
     if (!r.ok) {
         out.error = r.error;
         return out;

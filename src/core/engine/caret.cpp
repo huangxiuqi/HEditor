@@ -683,6 +683,13 @@ bool CaretResolver::caretRectResolved(FlowPos pos, int line_aff, int side, int* 
         r.w = std::max(0.0f, lb->slotSpanPt());
         r.h = t;
     }
+    if (view_.isPinned()) {
+        // 片段是独立内容流：行盒从 0 起排、页号恒 0，落页要加位移、页号取钉住的那一页。
+        r.y += view_.origin_y;
+        if (page_out) *page_out = view_.pinned_page;
+        if (out) *out = r;
+        return true;
+    }
     if (page_out) *page_out = lb->page;
     if (out) *out = r;
     return true;
@@ -758,6 +765,11 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
     //   按 sel_.empty() 一律返回空，空格就永远没有一像素高亮。
     const bool cell_sel_span = sel_cell_ && !cell_blocks_.empty();
     if (sel_.empty() && !cell_sel_span) return out;
+    // 片段整条流都在钉住的那一页上：行盒的页号是它自己的 0，按窗口筛一条都筛不出来。
+    if (view_.isPinned()) {
+        first_page = 0;
+        count = 0;
+    }
     // 整格反白按表的几何铺，不按行盒：跨页切开的一行里，内容已经在上一页结束的格
     //   在续排片段上没有行盒 —— 按行盒铺，那半截格子就一条高亮都没有。
     //   一格在每一页上的那一段各出一条矩形，于是跨页的格是两条、单页的格仍是一条。
@@ -928,6 +940,12 @@ std::vector<PageRect> CaretResolver::selectionRectsIn(int first_page, int count)
                 r.h = seg.second - seg.first;
             }
             out.push_back(PageRect{lb.page, r});
+        }
+    }
+    if (view_.isPinned()) {
+        for (PageRect& pr : out) {
+            pr.r_pt.y += view_.origin_y;
+            pr.page = view_.pinned_page;
         }
     }
     return out;

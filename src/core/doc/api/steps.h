@@ -15,6 +15,7 @@
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/step_types.h"
+#include "core/doc/api/story.h"
 
 namespace heditor::doc {
 /**
@@ -26,8 +27,12 @@ namespace heditor::doc {
  * vis 是这批步骤的流位置按哪种可见性算出来的，必须由调用方给：呈现态下隐藏子树整棵不在
  * 流里，同一个整数在两种可见性下是两个落点。省略它不是"默认文档模式"，而是把口径丢了 ——
  * 所以没有默认值（TRAPS 123）。
+ *
+ * story 说明这批步骤的流位置属于哪一条内容流（见 story.h）。整批只能是同一条：它的根在
+ * 批次开始时取一次，中途换根的那些步骤（SetHeaderFooter）不读流位置。
  */
-EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibility vis);
+EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibility vis,
+                      StoryId story = bodyStory());
 
 /**
  * 规范化：删掉空 run、合并相邻同字符属性的 run。与模型层的 normalizeDocument 同一条规则，

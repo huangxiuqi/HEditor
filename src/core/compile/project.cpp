@@ -98,14 +98,6 @@ public:
      * @param children 片段根的孩子
      * @returns 这一个片段的块流与身份
      */
-    Projection runFragment(const Children& children) {
-        walkChildren(children);
-        out_.style_version = style_version_;
-        out_.blocks = std::move(fresh_);
-        out_.keys = std::move(fresh_keys_);
-        return std::move(out_);
-    }
-
 private:
 
     /**
@@ -382,8 +374,8 @@ private:
     void walk(const Ref& n) {
         // 与 FlowIndex 同一口径：呈现态下隐藏的子树整棵不在流里，也就不在内容里。
         if (vp_.vis == FlowVisibility::Display && n->hidden) return;
-        // 页眉页脚不产生正文块，也不占正文流位置（判定见 inBodyFlow）。它们由
-        //   projectFragment 单独编一份，正文这一遍连下钻都不做。
+        // 页眉页脚不产生正文块，也不占正文流位置（判定见 inBodyFlow）。片段以自己为
+        //   顶层另走一轮 project，正文这一遍连下钻都不做。
         if (!inBodyFlow(n->kind)) return;
 
         if (n->kind == NodeKind::TextRun) {
@@ -839,14 +831,6 @@ Projection project(const Doc& doc, const StyleSheet& sheet, const ViewParams& pa
     Projection out = Walker(&sheet, params, true, blocks, nullptr, nullptr, v).run(doc);
     fillSlots(&out, blocks != nullptr ? *blocks : out.blocks);
     return out;
-}
-
-Projection projectFragment(const Doc& doc, NodeId root, const StyleSheet& sheet) {
-    const Node* node = findNode(doc, root);
-    if (node == nullptr || !isContainer(node->kind)) return Projection{};
-    // full = true：片段要的是可排版的块（文本、格式、对象），不是只算哈希那一趟。
-    return Walker(&sheet, ViewParams{}, true, nullptr, nullptr, nullptr, sheet.version())
-        .runFragment(node->children);
 }
 
 std::vector<BlockHash> blockHashes(const Doc& doc, FlowVisibility vis) {

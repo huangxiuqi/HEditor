@@ -178,7 +178,7 @@ bool EditCommand::setWatermark(const WatermarkSpec& w) {
  * （见 Impl::commitSteps）。文本没变时命令仍然提交一次，由修订哈希判成"没改"。
  */
 bool EditCommand::setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
-                                  const Length& distance) {
+                                  const Length& distance, bool create_empty) {
     if (!hasFlow()) return false;
     if (mode() != EditMode::Document) {
         noteModeBlocked();
@@ -199,6 +199,7 @@ bool EditCommand::setHeaderFooter(HfVariant variant, bool footer, const std::str
     s.footer = footer;
     s.distance = distance;
     s.before = footer ? cur->footers[v] : cur->headers[v];
+    s.create_empty = create_empty && text.empty();
     if (!text.empty()) {
         s.content.kind = NodeKind::HeaderFooter;
         s.content.children = nodesFromPlainText(text);

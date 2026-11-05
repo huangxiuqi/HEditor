@@ -19,6 +19,7 @@
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/step_types.h"
+#include "core/doc/api/story.h"
 
 namespace heditor::doc {
 /**
@@ -50,6 +51,9 @@ struct Applied {
 
 /**
  * 与一步修订对应的选区快照。修订不记光标，撤销/重做要把两端一起恢复。
+ *
+ * 两端是这条流内的位置，所以快照必须带上流：撤销一步页眉里的编辑时，那两端只在页眉那条流
+ * 里有意义，拿它们去摆正文光标会落到别处。
  */
 struct SelectionSnapshot {
     /**
@@ -61,6 +65,11 @@ struct SelectionSnapshot {
      * 跟着光标走的那一端。
      */
     int focus = 0;
+
+    /**
+     * 两端属于哪条内容流。
+     */
+    StoryId story{};
 };
 
 /**
@@ -98,10 +107,11 @@ public:
      * @param steps 一批步骤（整批算一步撤销）
      * @param vis 步骤坐标的可见性口径
      * @param merge 与上一次提交的关系（见 MergeRun）
+     * @param story 这批步骤的流位置属于哪条内容流（整批只能是同一条）
      * @return 提交结果
      */
     Applied applySteps(const std::vector<Step>& steps, FlowVisibility vis,
-                       MergeRun merge = MergeRun::None);
+                       MergeRun merge = MergeRun::None, StoryId story = bodyStory());
 
     /**
      * 回到上一份修订。没有历史时返回 false（不动状态）。

@@ -797,6 +797,52 @@ std::optional<T> recordRoundTrip(const char* what, const T& proto, WriteFn write
     return back;
 }
 
+/**
+ * 带一条页眉的文档：正文一段（"正文"），第一节奇数页的页眉片段一段（"眉"）。
+ *
+ * 片段挂在节的孩子里 —— 它是一棵内容子树，但不在正文流里（见 inBodyFlow）。
+ * @returns 修订
+ */
+doc::Doc makeHeaderDoc() {
+    int id = 3;
+    const auto run = [&](const std::u32string& text) {
+        return doc::makeNode(id++, NodeKind::TextRun,
+                             doc::RunPayload{cpsOf(text), CharFormat{}, {}}, {});
+    };
+    const auto mark = [&]() {
+        return doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+    };
+    const NodeId frag_id = 200;
+    const doc::Ref frag = doc::makeNode(frag_id, NodeKind::HeaderFooter, {}, {run(U"眉"), mark()});
+    SectionSpec spec;
+    spec.headers[static_cast<int>(HfVariant::Odd)].root = frag_id;
+    const doc::Ref section =
+        doc::makeNode(2, NodeKind::Section, spec, {run(U"正文"), mark(), frag});
+    return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 300);
+}
+
+/**
+ * 片段子树里的文字（按孩子顺序拼，段落之间补换行）。
+ * @param doc 修订
+ * @param root 片段根
+ * @returns 片段文本
+ */
+std::u32string fragText(const Doc& doc, NodeId root) {
+    std::u32string out;
+    const doc::Node* n = doc::findNode(doc, root);
+    if (n == nullptr) return out;
+    for (const doc::Ref& c : n->children) {
+        if (isText(c->kind)) {
+            const auto* run = std::get_if<doc::RunPayload>(&c->payload);
+            if (run == nullptr) continue;
+            for (uint32_t cp : run->text) out.push_back(static_cast<char32_t>(cp));
+        } else if (isParagraphMark(c->kind)) {
+            out.push_back(U'\n');
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 int main() {
@@ -3140,6 +3186,64 @@ int main() {
                 }
             }
         }
+    });
+
+    testutil::runCase("[31] 内容流：位置只在同一条流里有意义", [&] {
+        const Doc d = makeHeaderDoc();
+        const doc::StoryId hdr = doc::headerFooterStory(doc::StoryKind::Header, 0, HfVariant::Odd);
+        expectTrue(hdr != doc::bodyStory(), "页眉流与正文流不是同一条");
+        const NodeId root = doc::storyRoot(d, hdr);
+        expectTrue(root != kInvalidNodeId, "第一节奇数页的页眉有根");
+
+        const doc::FlowIndex body_flow(d, FlowVisibility::Design);
+        const doc::FlowIndex frag(d, FlowVisibility::Design, root);
+        expectTrue(frag.size() == 2, "片段流：一个字加一枚段落标记，容器边界不算");
+        int lo = -1;
+        int hi = -1;
+        expectTrue(!body_flow.intervalOf(root, &lo, &hi), "正文流里查不到片段根");
+
+        // 同一个整数 1，落在两条不同的流上是两个地方 —— 这就是"流位置不跨流比较"的意思。
+        std::vector<Step> steps;
+        InsertText ins;
+        ins.at = 1;
+        ins.cps = cpsOf(U"头");
+        steps.push_back(ins);
+
+        const doc::EditResult in_header = doc::applySteps(d, steps, FlowVisibility::Design, hdr);
+        expectTrue(in_header.ok, "按页眉的流位置插字成功");
+        expectTrue(fragText(in_header.doc, root) == U"眉头\n", "字进了页眉片段");
+        expectTrue(doc::paraTexts(in_header.doc) == doc::paraTexts(d), "正文一个段都没变");
+
+        const doc::EditResult in_body = doc::applySteps(d, steps, FlowVisibility::Design);
+        expectTrue(in_body.ok && doc::paraTexts(in_body.doc).front() == U"头正文",
+                   "同一个位置落在正文上改的是正文");
+
+        // 没写过内容的那条流没有根：编辑被拒，而不是落到别处去。
+        const doc::StoryId first =
+            doc::headerFooterStory(doc::StoryKind::Header, 0, HfVariant::First);
+        expectTrue(doc::storyRoot(d, first) == kInvalidNodeId, "首页那组没写过内容");
+        expectTrue(!doc::applySteps(d, steps, FlowVisibility::Design, first).ok,
+                   "对没有内容的流提交步骤被拒");
+
+        expectTrue(doc::storySlot(doc::bodyStory()) == 0 && doc::storySlot(first) == 1 &&
+                       doc::storySlot(hdr) == 2 &&
+                       doc::storySlot(
+                           doc::headerFooterStory(doc::StoryKind::Footer, 0, HfVariant::Even)) == 6,
+                   "七条流的槽位不重叠");
+        expectTrue(
+            doc::storySlot(doc::headerFooterStory(doc::StoryKind::Header, 1, HfVariant::Odd)) == -1,
+            "按节展开之前，非第一节没有槽位");
+
+        // 撤销快照带回流身份：否则撤销一步页眉编辑会拿页眉的编号去摆正文光标。
+        doc::Session s(d, 10);
+        const doc::Applied ap =
+            s.applySteps(steps, FlowVisibility::Design, doc::MergeRun::None, hdr);
+        expectTrue(ap.ok && ap.changed, "会话接受页眉流上的提交");
+        s.recordSelection(doc::SelectionSnapshot{0, 0, hdr}, doc::SelectionSnapshot{2, 2, hdr},
+                          false);
+        expectTrue(s.undo(), "撤销一步");
+        doc::SelectionSnapshot out;
+        expectTrue(s.undoSelection(&out) && out.story == hdr, "撤销快照带回流身份");
     });
 
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);

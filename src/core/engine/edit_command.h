@@ -63,10 +63,11 @@ public:
      * @param selection_before 编辑前的选区
      * @param selection_after 编辑后的选区
      * @param merge 与上一次提交的关系（连续拖拽只留一步，见 doc::MergeRun）
+     * @param story 这批步骤的流位置属于哪条内容流（见 story.h）；整批只能是同一条
      * @return false = 这一步没做成（步骤没落地、产物没重建）
      */
     virtual bool commitSteps(std::vector<Step> steps, int dirty_para, Range selection_before,
-                             Range selection_after, doc::MergeRun merge) = 0;
+                             Range selection_after, doc::MergeRun merge, doc::StoryId story) = 0;
 };
 
 /**
@@ -92,6 +93,14 @@ struct EditView {
      * 落点与选区的写口。
      */
     CaretResolver* caret = nullptr;
+
+    /**
+     * 这一拍编辑的是哪条内容流（正文 / 页眉页脚）。
+     *
+     * 流位置只在同一条流里有意义：光标、流索引、块流三者必须说的是同一条。命令层不判断它
+     * 对不对，只把它随步骤一起交出去 —— 落了哪条流由视图决定，不由命令猜。
+     */
+    doc::StoryId story{};
 
     /**
      * 流索引（树 → 流位置）。没持树时它为空。
@@ -474,10 +483,11 @@ public:
      * @param footer 改页脚（false = 页眉）
      * @param text 新内容（UTF-8，可含换行）
      * @param distance 距页边界距离（页眉距上边、页脚距下边）
+     * @param create_empty 空文本时确保这一组存在（建一个空段落），而不是清空它
      * @return true = 改成了（或本来就是这个值）
      */
     bool setHeaderFooter(HfVariant variant, bool footer, const std::string& text,
-                         const Length& distance);
+                         const Length& distance, bool create_empty = false);
 
     /**
      * 改第一节的纸张与四边页边距。
@@ -942,7 +952,7 @@ private:
     bool commit(std::vector<Step> steps, int dirty_para, doc::MergeRun merge) const {
         return view_.host != nullptr &&
                view_.host->commitSteps(std::move(steps), dirty_para, pending_before_,
-                                       pending_after_, merge);
+                                       pending_after_, merge, view_.story);
     }
 
     /**

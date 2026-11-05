@@ -12,7 +12,9 @@ DocumentSession::CommitOutcome DocumentSession::commitSteps(const std::vector<St
         return out;
     }
     const doc::Doc old = impl_->doc();
-    out.applied = impl_->applySteps(steps, vis, merge);
+    // 这批步骤落在哪条流，由编辑前光标所在的那条决定（见 SelectionSnapshot::story）：
+    //   命令层算落点用的就是那条流的编号，两者必须是同一个数。
+    out.applied = impl_->applySteps(steps, vis, merge, before.story);
     if (!out.applied.ok || !out.applied.changed) return out;
     out.damage = doc::damage(old, impl_->doc(), vis);
     impl_->recordSelection(before, after, out.applied.merged);

@@ -1,7 +1,7 @@
 /**
  * 页眉页脚的重建（实现见 header_footer.h）。
  *
- * 一条链路：取第一节的记录 → 每组的片段根走 projectFragment → layoutDocument 排成分片 →
+ * 一条链路：取第一节的记录 → 每组的片段根当顶层走一轮 project → layoutDocument 排成分片 →
  * 按页度量与距边界算落页位移。绘制不在这里：它读这份结果，与正文共用同一份字形发射。
  */
 #include "core/engine/header_footer.h"
@@ -10,6 +10,7 @@
 
 #include "core/compile/api/project.h"
 #include "core/engine/engine_impl.h"
+#include "core/engine/page_geometry.h"
 #include "core/engine/page_scene.h"
 #include "core/utils/api/hash.h"
 #include "core/utils/api/units.h"
@@ -91,7 +92,7 @@ uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
     uint64_t h = kFnvBasis;
     h = fnvMix(h, f.layout.lines.size());
     for (size_t li = 0; li < f.layout.lines.size(); ++li) {
-        h = fnvMix(h, lineVersionOf(f.layout, &f.blocks, static_cast<int>(li)));
+        h = fnvMix(h, lineVersionOf(f.layout, &f.stream.full(), static_cast<int>(li)));
     }
     h = fnvMixFloat(h, metrics.width_pt);
     h = fnvMixFloat(h, metrics.margins.top);
@@ -124,17 +125,28 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     //   排完再整体上移（见下面的 dy）。
     if (!footer) metrics.margins.top = distance;
 
-    const doc::Projection proj = doc::projectFragment(doc, hf.root, sheet);
+    // 片段以自己为顶层走一轮整篇投影：块流、块起点与身份账都按这一棵子树算，
+    //   与正文共用同一个写入口。
+    const doc::Node* frag = doc::findNode(doc, hf.root);
+    if (frag == nullptr) {
+        *out = HfFragment{};
+        return;
+    }
+    doc::Doc frag_doc;
+    frag_doc.root = doc::Ref(frag, [](const doc::Node*) {});
+    const doc::Projection proj =
+        out->stream.project(frag_doc, sheet, doc::ViewParams{}, nullptr, nullptr);
     const uint64_t sig = contentSignature(proj);
     // 三样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
     //   （页脚的高度由它反推，所以排出来的几何也依赖它）。
     const bool reusable = out->root != kInvalidNodeId && out->content_sig == sig &&
                           out->distance_pt == distance && out->metrics == metrics;
     if (!reusable) {
-        out->blocks = proj.blocks;
         out->content_sig = sig;
-        out->layout = layoutDocument(fonts, out->blocks, metrics);
+        out->layout = layoutDocument(fonts, out->stream.full(), metrics);
     }
+    // 位置换算与编辑要这条流自己的索引：根换了、内容换了都得重来一遍。
+    out->flow.emplace(doc, FlowVisibility::Design, hf.root);
     out->root = hf.root;
     out->distance_pt = distance;
     out->metrics = metrics;
@@ -191,9 +203,10 @@ int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int p
 
 std::string hfText(const HfFragment& f) {
     std::string out;
-    for (size_t i = 0; i < f.blocks.size(); ++i) {
+    const std::vector<BlockSpec>& blocks = f.stream.full();
+    for (size_t i = 0; i < blocks.size(); ++i) {
         if (i != 0) out.push_back('\n');
-        out += f.blocks[i].textUtf8();
+        out += blocks[i].textUtf8();
     }
     return out;
 }
@@ -244,6 +257,65 @@ EditOutcome EditorEngine::setHeaderFooter(HfVariant variant, bool footer, const 
     // 片段不进正文流：只重排这一份，正文一行都不动。
     refreshHeaderFooter();
     return {true, Present::Repaint, {}};
+}
+
+EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
+    if (!impl_->loaded_ || !impl_->session_.has_value()) return {};
+    // 页眉页脚是设计动作：表单与只读里双击不进（与改节记录同一档）。
+    if (impl_->mode_ != EditMode::Document) return {};
+    if (!impl_->hf_.valid) refreshHeaderFooter();
+
+    const float density = impl_->cfg_.density;
+    const PageRef ref = pageRefAt(y_pt_doc, PageGeometry{density, pagePxHeight(), pageGapPx()});
+    if (!ref.in_page) return {};  // 页间空隙里没有"哪一页的页眉"
+    const float local_y = ref.scaled ? (ref.local_px / density) : ref.local_pt;
+    const PageMargins& pm = impl_->cfg_.page.margins;
+    const float page_h = impl_->cfg_.page.height_pt;
+
+    // 页顶边距是页眉区、页底边距是页脚区，中间是正文。三块由页度量直接切开，与条带里
+    //   画了什么无关 —— 没有内容的那一组也要进得去（进去就建一个空段落）。
+    doc::StoryId target = doc::bodyStory();
+    HfVariant variant = HfVariant::Odd;
+    bool footer = false;
+    if (local_y < pm.top) {
+        variant = static_cast<HfVariant>(hfVariantForPage(impl_->hf_.headers, ref.page));
+        target = doc::headerFooterStory(doc::StoryKind::Header, 0, variant);
+    } else if (local_y > page_h - pm.bottom) {
+        footer = true;
+        variant = static_cast<HfVariant>(hfVariantForPage(impl_->hf_.footers, ref.page));
+        target = doc::headerFooterStory(doc::StoryKind::Footer, 0, variant);
+    }
+    // 已经在这一处了：这一下是选词，不是换流。
+    if (target == impl_->story_) return {};
+
+    if (!target.isBody() && doc::storyRoot(document(), target) == kInvalidNodeId) {
+        // 第一次进这一组：先给它一个空段落，否则没有位置可放光标。
+        if (!impl_->edit_.setHeaderFooter(variant, footer, std::string(),
+                                          Length::abs(ptToEmu(kDefaultHfDistancePt)), true)) {
+            return {};
+        }
+        refreshHeaderFooter();
+    }
+    if (!target.isBody()) impl_->story_page_ = ref.page;
+    if (!impl_->setStory(target)) return {};
+    // 换流之后再命中：这一下落在哪一行哪一码点，由新流自己的排版回答。
+    const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, false);
+    if (hit.ok) impl_->caret_.setCaretAtFlow(hit.pos, true, hit.line_aff);
+    return {true, Present::Repaint, {}};
+}
+
+EditOutcome EditorEngine::leaveStory() {
+    if (impl_->story_.isBody()) return {};
+    if (!impl_->setStory(doc::bodyStory())) return {};
+    return {true, Present::Repaint, {}};
+}
+
+int EditorEngine::activeStorySlot() const { return doc::storySlot(impl_->story_); }
+
+int EditorEngine::activeStoryPage() const {
+    if (!impl_->story_.isBody()) return impl_->story_page_;
+    const int page = impl_->caret_.caretPage();
+    return page >= 0 ? page : impl_->story_page_;
 }
 
 }  // namespace heditor

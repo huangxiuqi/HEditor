@@ -172,6 +172,7 @@ add_library(heditor_core STATIC
   src/core/doc/fragment_value.cpp
   src/core/doc/session.cpp
   src/core/doc/flow.cpp
+  src/core/doc/story.cpp
   src/core/doc/steps.cpp
   src/core/doc/clip_fragment.cpp
   src/core/doc/capability.cpp

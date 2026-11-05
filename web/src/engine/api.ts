@@ -268,6 +268,9 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   //   记录里的 root 同一步）。它不在正文流里，所以写它不重排正文。
   ['headerFooter',          'r', ['headerFooterJson'],                                    'none'],
   ['setHeaderFooter',       'w', ['setHeaderFooter'],                                     'self'],
+  // 双击换流：页顶/页底边距里进页眉页脚，点正文退回正文。同一处再点不换（那一下是选词）。
+  ['enterStoryAt',          'w', ['enterStoryAt'],                                        'self'],
+  ['leaveStory',            'w', ['leaveStory'],                                          'self'],
   // 页度量同理：写一条落成文档的纸张，读一条回填页面设置面板。读这一条是"打开文档之后
   //   面板显示的是文档那张纸"的唯一来源 —— 只在宿主留一份影子，打开 A5 文档还显示 A4。
   ['pageMetrics',           'r', ['pageMetricsJson'],                                     'none'],
@@ -1104,6 +1107,8 @@ const WRITE = collect('w', {
   // 双击选词 / 三击选段：与 cellSelectAt 同一档（会重画帧，必须走命令表）。
   //   返回 false 表示这一下没得选（点不在正文上、空段落），宿主退回落光标。
   selectWord: (a) => mod.selectWordAt(a.x, a.y),
+  enterStoryAt: (a) => mod.enterStoryAt(a.x, a.y),
+  leaveStory: () => mod.leaveStory(),
   selectPara: (a) => mod.selectParaAt(a.x, a.y),
   // 拖拽移动的两条落地命令。
   moveSelection: (a) => mod.moveSelectionTo(Number(a.x), Number(a.y)),

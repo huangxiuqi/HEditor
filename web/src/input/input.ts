@@ -603,6 +603,17 @@ export function createInput(env: InputEnv): InputLayer {
       else env.zoomBy?.(zoom);
       return Promise.resolve(true);
     }
+    // Esc：从页眉页脚退回正文。正文里这条命令是空操作（不重画），所以不必先问一句
+    //   "现在在哪条流里"—— 那要多一次往返，而 Esc 只在换流时才有意义。
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      return keep(
+        env.write('leaveStory').then((changed: boolean) => {
+          if (changed) env.commit(true);
+          return changed;
+        }),
+      );
+    }
     const op = keyToOp(ev, env.hot());
     if (!op) return Promise.resolve(undefined); // 不认识的键（含 IME 的 Process 键）放行
     ev.preventDefault();
@@ -718,23 +729,32 @@ export function createInput(env: InputEnv): InputLayer {
         });
       }
     } else if (count === 2) {
-      // 双击：按词选。同样先避开控件与图片 —— 双击选项在 Word 里也不是选词。
-      if (hitsInlineObject(h)) {
-        armDrag(true);
-        chain = placeAt(pt, h);
-      } else {
-        chain = env.write('selectWord', env.docPt(pt)).then((ok) => {
+      // 双击：先换流（页顶/页底边距进页眉页脚，正文区退回正文），再按词选。
+      //   换过去了，先前那份命中作废 —— 它说的是另一条流里的行与控件。
+      const p = env.docPt(pt);
+      const pickWord = (hh: Hit | null): Promise<any> => {
+        // 按词选要避开控件与图片 —— 双击选项在 Word 里也不是选词。
+        if (hitsInlineObject(hh)) {
+          armDrag(true);
+          return placeAt(pt, hh);
+        }
+        return env.write('selectWord', p).then((ok) => {
           if (ok) {
             // 选中之后照样起拖：双击是"选一个词"，双击再往外拖是"从这儿开始选"。
             //   挂上拖选还兼着一个作用：连点两下之后再拖不能只当成第二击 —— 否则
             //   "按下不拖"与"按下就拖"混成一件事，拖选再也起不来。
             armDrag(true);
-            return h;
+            return hh;
           }
           armDrag(true);
-          return placeAt(pt, h);
+          return placeAt(pt, hh);
         });
-      }
+      };
+      chain = env.write('enterStoryAt', p).then((switched: boolean) => {
+        if (!switched) return pickWord(h);
+        env.commit(true);
+        return env.hit(pt.x, pt.y).then((h2) => pickWord(h2 as Hit | null));
+      });
     } else {
       chain = placeAt(pt, h);
     }

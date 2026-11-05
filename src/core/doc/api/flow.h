@@ -32,6 +32,17 @@ public:
     FlowIndex(const Doc& doc, FlowVisibility vis);
 
     /**
+     * 从某个节点起展开的一条内容流（见 story.h）：编号从 0 起，该节点是这一份的顶层。
+     *
+     * 页眉页脚用它 —— 片段不在正文流里，它的位置只在它自己这一条流里有意义。其余节点
+     * 只要是一棵内容子树都可以当根；根无效时索引为空。
+     * @param doc 修订
+     * @param vis 可见性口径
+     * @param root 这条流的根；kInvalidNodeId 表示文档根（与两参构造同义）
+     */
+    FlowIndex(const Doc& doc, FlowVisibility vis, NodeId root);
+
+    /**
      * 流位置的个数 = 最后一个合法位置 + 1。
      * @return 流位置个数
      */

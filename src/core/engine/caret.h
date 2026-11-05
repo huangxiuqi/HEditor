@@ -80,6 +80,24 @@ struct PositionView {
     const LayoutResult* layout = nullptr;
 
     /**
+     * 这条流的内容原点（页面磅）。正文是 0；片段从 0 起排，落页要加上落页位移。
+     */
+    float origin_y = 0.0f;
+
+    /**
+     * 这条流画在哪一页。片段恒为"进入时那一页"；正文用行盒自己的页号。
+     *
+     * 页眉内容每一页都有，光标只能有一份 —— 不钉住的话，滚动到下一页时光标就换了地方。
+     */
+    int pinned_page = -1;
+
+    /**
+     * 页号钉住了没有（见 pinned_page）。为真时行盒的页号不算数。
+     * @return true = 这条流的内容全在 pinned_page 这一页上
+     */
+    bool isPinned() const { return pinned_page >= 0; }
+
+    /**
      * 流索引建好了没有。
      * @return true = 视图里有流索引
      */
