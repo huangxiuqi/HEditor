@@ -16,6 +16,13 @@ const char* controlKindName(ControlKind k) {
     }
 }
 
+ControlKind controlKindFromBusinessType(const std::string& type) {
+    if (type == "number") return ControlKind::NumberField;
+    if (type == "date") return ControlKind::DateField;
+
+    return ControlKind::TextField;
+}
+
 ControlKind controlKindFromCode(int code) {
     switch (code) {
         case 1:

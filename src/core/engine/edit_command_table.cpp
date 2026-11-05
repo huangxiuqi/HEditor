@@ -278,7 +278,8 @@ bool EditCommand::removeTableAtCaret() {
         noteBlocked(doc::BlockReason::WouldEmptyDocument);
         return false;
     }
-    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{lo, hi}); !chk.allowed) {
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{lo, hi}, view_.story);
+        !chk.allowed) {
         noteBlocked(chk);
         return false;
     }

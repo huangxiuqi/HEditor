@@ -35,14 +35,14 @@ const ControlSpec* specOf(const doc::Node* n) {
 std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
     std::vector<ControlView> out;
     if (!impl_->loaded_) return out;
-    out.reserve(impl_->control_node_ids_.size());
-    for (size_t i = 0; i < impl_->control_node_ids_.size(); ++i) {
-        const doc::Node* n = doc::findNode(document(), impl_->control_node_ids_[i]);
+    out.reserve(impl_->body_.control_node_ids.size());
+    for (size_t i = 0; i < impl_->body_.control_node_ids.size(); ++i) {
+        const doc::Node* n = doc::findNode(document(), impl_->body_.control_node_ids[i]);
         const ControlSpec* spec = specOf(n);
         if (spec == nullptr) continue;
         ControlView v;
         v.index = static_cast<int>(i);
-        v.id = impl_->control_node_ids_[i];
+        v.id = impl_->body_.control_node_ids[i];
         v.key = spec->key;
         v.controlType = spec->controlType;
         v.shape = spec->valueShape;
@@ -107,13 +107,13 @@ int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
 
 int EditorEngine::controlOptionAtPos(FlowPos f) const {
     if (!impl_->loaded_ || f < 0) return -1;
-    if (!impl_->flow_.has_value()) return -1;
+    if (!impl_->body_.flow.has_value()) return -1;
     const std::optional<ControlSpanHit> hit = resolveInnermostControl(
-        &impl_->structure_.controls, *impl_->flow_, impl_->control_node_ids_, f);
+        &impl_->body_.structure.controls, *impl_->body_.flow, impl_->body_.control_node_ids, f);
     if (!hit.has_value()) return -1;
     const int index = hit->control;
     const doc::Node* n =
-        doc::findNode(document(), impl_->control_node_ids_[static_cast<size_t>(index)]);
+        doc::findNode(document(), impl_->body_.control_node_ids[static_cast<size_t>(index)]);
     const ControlSpec* spec = specOf(n);
     if (spec == nullptr) return -1;
     std::vector<std::pair<int, int>> spans;

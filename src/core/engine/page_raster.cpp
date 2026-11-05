@@ -121,9 +121,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //   另一种是整行挪到下一页。后一种里"页脚最后一行"没有任何人给它画下边（下一行在
     //   下一页），于是表格在换页处看着没封口 —— 本片是本页最后一片时由它自己补上。
     //   上边不用管：每一片都画自己的上边（见下面那条），续页第一行本来就有。
-    auto emitTables = [&](int page, float dy, bool spill_only) {
-        if (in.layout->placed_tables.empty()) return;
-        for (const PlacedTable& pt : in.layout->placed_tables) {
+    auto emitTables = [&](const LayoutResult& L, int page, float dy, bool spill_only) {
+        if (L.placed_tables.empty()) return;
+        for (const PlacedTable& pt : L.placed_tables) {
             const int cols = std::min(pt.cols, std::max(0, static_cast<int>(pt.col_x.size()) - 1));
             if (cols <= 0 || pt.cells.empty()) continue;
             // 一段横线：列区间取半开，坐标先取整再画（浮点宽 1 磅会被摊成两个像素）。
@@ -349,9 +349,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
 
     // 行内原子的占位框。与字形一样只过这一页的行（见 LayoutResult::page_lines），
     //   也照样按行带筛：一条带的边界就是行的块轴范围，框不会跨出它自己那一行。
-    auto emitAtoms = [&](int page, float dy, bool spill_only) {
-        for (int li : in.layout->linesOnPage(page)) {
-            const LineBox& lb = in.layout->lines[static_cast<size_t>(li)];
+    auto emitAtoms = [&](const LayoutResult& L, int page, float dy, bool spill_only) {
+        for (int li : L.linesOnPage(page)) {
+            const LineBox& lb = L.lines[static_cast<size_t>(li)];
             if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
             const float lo_pt = lb.block_lo_pt + dy / density;
             const float hi_pt = lb.block_hi_pt + dy / density;
@@ -372,8 +372,8 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
 
     // 浮动图。衬于文字下方的那一档画在字形之前，其余（四周型 / 上下型 / 浮于文字上方）
     //   画在字形与原子之后 —— 这个次序就是"环绕方式"在呈现上的全部含义。
-    auto emitFloats = [&](int page, float dy, bool behind) {
-        for (const PlacedFloat& pf : in.layout->placed_floats) {
+    auto emitFloats = [&](const LayoutResult& L, int page, float dy, bool behind) {
+        for (const PlacedFloat& pf : L.placed_floats) {
             if (pf.page != page) continue;
             if ((pf.wrap == ImageWrap::Behind) != behind) continue;
             // 拖动移动的预览：图按位移画在新位置，文字先留在原处（松手才绕排）。
@@ -407,24 +407,31 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //   页眉先画（它在纸的顶端，正文不会盖到它上面去），页脚在正文之后。
     const HfOnPage hf = hfOnPage(in, page_index);
 
+    // 一组页眉页脚就是"另一份排版结果"，五种发射换一份输入即可：字形、表格线、原子框、
+    //   浮动图（衬底与压顶两趟）与正文完全同一份实现。少接一种，画面上就是"能编不能看"。
+    const auto emitFragment = [&](const HfFragment& f) {
+        const float dy = f.dy_pt * density;
+        emitFloats(f.content.layout, 0, dy, true);
+        emitTables(f.content.layout, 0, dy, false);
+        emitGlyphs(f.content.layout, 0, dy, false);
+        emitAtoms(f.content.layout, 0, dy, false);
+        emitFloats(f.content.layout, 0, dy, false);
+    };
+
     const auto t_glyph0 = Clock::now();
-    if (hf.header != nullptr) {
-        emitGlyphs(hf.header->layout, 0, hf.header->dy_pt * density, false);
-    }
-    emitFloats(page_index, 0.0f, true);
-    emitTables(page_index, 0.0f, false);
+    if (hf.header != nullptr) emitFragment(*hf.header);
+    emitFloats(*in.layout, page_index, 0.0f, true);
+    emitTables(*in.layout, page_index, 0.0f, false);
     emitGlyphs(*in.layout, page_index, 0.0f, false);
-    emitAtoms(page_index, 0.0f, false);
-    emitFloats(page_index, 0.0f, false);
-    if (hf.footer != nullptr) {
-        emitGlyphs(hf.footer->layout, 0, hf.footer->dy_pt * density, false);
-    }
+    emitAtoms(*in.layout, page_index, 0.0f, false);
+    emitFloats(*in.layout, page_index, 0.0f, false);
+    if (hf.footer != nullptr) emitFragment(*hf.footer);
     if (spill) {
-        emitFloats(page_index - 1, spill_dy, true);
-        emitTables(page_index - 1, spill_dy, true);
+        emitFloats(*in.layout, page_index - 1, spill_dy, true);
+        emitTables(*in.layout, page_index - 1, spill_dy, true);
         emitGlyphs(*in.layout, page_index - 1, spill_dy, true);
-        emitAtoms(page_index - 1, spill_dy, true);
-        emitFloats(page_index - 1, spill_dy, false);
+        emitAtoms(*in.layout, page_index - 1, spill_dy, true);
+        emitFloats(*in.layout, page_index - 1, spill_dy, false);
     }
     if (cost != nullptr) cost->glyph_ms += msSince(t_glyph0);
 
@@ -433,10 +440,22 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //   编辑标记先画：它是注释性的浅灰，被括号或小点压住不心疼。
     {
         const auto t_mark0 = Clock::now();
-        drawEditingMarks(target, in, page_index, band, 0.0f, false);
-        if (spill) drawEditingMarks(target, in, page_index - 1, band, spill_dy, true);
-        drawControlMarks(target, in, page_index, band, 0.0f, false);
-        if (spill) drawControlMarks(target, in, page_index - 1, band, spill_dy, true);
+        drawEditingMarks(target, in, *in.layout, *in.blocks, page_index, band, 0.0f, false);
+        if (spill)
+            drawEditingMarks(target, in, *in.layout, *in.blocks, page_index - 1, band, spill_dy,
+                             true);
+        drawControlMarks(target, in, *in.layout, page_index, band, 0.0f, false);
+        if (spill) drawControlMarks(target, in, *in.layout, page_index - 1, band, spill_dy, true);
+        // 页眉页脚里的控件与段落标记走同一份实现：换一份排版与块流而已。带筛用的是
+        //   页内坐标（dy 已加），所以它们和正文共用同一条带。
+        const auto markFragment = [&](const HfFragment& f) {
+            const float dy = f.dy_pt * density;
+            drawEditingMarks(target, in, f.content.layout, f.content.stream.full(), 0, band, dy,
+                             false);
+            drawControlMarks(target, in, f.content.layout, 0, band, dy, false);
+        };
+        if (hf.header != nullptr) markFragment(*hf.header);
+        if (hf.footer != nullptr) markFragment(*hf.footer);
         if (cost != nullptr) cost->glyph_ms += msSince(t_mark0);
     }
 }

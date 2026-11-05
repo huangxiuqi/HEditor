@@ -27,6 +27,7 @@
 #include "core/engine/page_cache.h"
 #include "core/engine/page_scene.h"
 #include "core/engine/render_input.h"
+#include "core/engine/story_content.h"
 #include "core/engine/structure_index.h"
 
 #include "core/compile/api/compile_result.h"
@@ -59,6 +60,21 @@ struct EditorEngine::Impl : public EditHost {
      */
     bool commitSteps(std::vector<Step> steps, int dirty_para, Range selection_before,
                      Range selection_after, doc::MergeRun merge, doc::StoryId story) override;
+
+    /**
+     * 当前这一拍的产物：正文那条流，或正在编辑的那组片段。
+     *
+     * 命中、几何读数与表格拖拽都从这里取 —— 它们问的是"画面上这一点的下面是什么"，
+     * 而画面上的正文与页眉页脚是同一套绘制实现画出来的，只是来自不同实例。
+     * @return 产物
+     */
+    const StoryContent& activeContent() const;
+
+    /**
+     * 片段落页的纵向位移（正文为 0）。页内坐标 = 片段坐标 + 它。
+     * @return 位移（磅）
+     */
+    float activeDyPt() const;
 
     /**
      * 这条流的那份片段；正文、或者还没有内容时为空。
@@ -121,34 +137,21 @@ struct EditorEngine::Impl : public EditHost {
     FontLibrary fonts_;
 
     /**
-     * 块流与它的派生量。同长同序由 BlockStream 的收口保证：块流只能经 project 更新
-     * （投影与换账是同一步），筛过的对象表只能经 setFilter 摆。
+     * 正文这条内容流的全部产物。
      *
-     * 从这里到 structure_ 是编译产物的唯一一份。视图（PositionView / EditView /
-     * RenderInput）与排版只借这些容器的地址，内容一个字节都不拷 —— 所以没有"两处要同步"
-     * 的问题，换一轮投影只换内容、不换容器。
+     * 从这里到 layout 都是产物：视图（PositionView / EditView / RenderInput）与排版只借
+     * 这些容器的地址，内容一个字节都不拷 —— 所以没有"两处要同步"的问题，换一轮投影只换
+     * 内容、不换容器。页眉页脚的各组片段持同一种类型（见 HfFragment::content）。
      */
-    BlockStream stream_;
-
-    /**
-     * 表格结构。
-     */
-    std::vector<LayoutTable> tables_;
-
-    /**
-     * 投影槽位。
-     */
-    std::vector<doc::Slot> slots_;
+    StoryContent body_;
 
     /**
      * 块历史：来源身份与样式版本，重建投影时用来复用未改动的块。
+     *
+     * 只有正文有它：片段每次都整份物化（片段小、又不在正文的损伤链路里，增量复用的
+     * 记账成本比省下来的还多）。
      */
     doc::BlockHistory block_history_;
-
-    /**
-     * 结构索引：控件、格与块的归属关系。
-     */
-    StructureIndex structure_;
 
     /**
      * 文档（唯一真相）：一份修订加一条历史。投影产物都是它的派生量，
@@ -168,34 +171,17 @@ struct EditorEngine::Impl : public EditHost {
     bool loaded_ = false;
 
     /**
-     * 浮动图的排版输入（编译产物）。非空时排版只能整篇重排 —— 浮动框的纵向位置取决于
-     * 它前面排了多高，续排拿不到那个上下文（见 layoutDocumentRangeWithTables 的 floats）。
-     */
-    std::vector<LayoutFloat> floats_;
-
-    /**
      * 叠加了拖动位移的那一份浮动图表（只在拖动浮动图时有内容）。
      *
      * 排版吃的是它，于是 placed_floats 直接就是预览位置 —— 文字当场绕开，不用等松手。
-     *   复制一份而不是就地改 floats_：后者是编译产物，取消拖动要恢复原样。
+     *   复制一份而不是就地改 body_.floats：后者是编译产物，取消拖动要恢复原样。
      */
     std::vector<LayoutFloat> floats_preview_;
 
     /**
-     * 控件集合下标 → 控件的节点 id（导出时按同一顺序建）。
-     */
-    std::vector<NodeId> control_node_ids_;
-
-    /**
-     * 产物的 owner（节点 id）→ 控件集合下标。导出时一并建好，命中测试与编辑归属
-     * 靠它把句柄翻译成本层对外的口径。
-     */
-    std::unordered_map<NodeId, int> owner_index_;
-
-    /**
      * 控件几何的只读视图（控件集合 + 排版 + owner 索引三者一起看）。
      *
-     * 它不存状态，只存三个指针，所以与 owner_index_ 一起在 refreshViews 里绑一次就够 ——
+     * 它不存状态，只存三个指针，所以与那三张表一起在 refreshViews 里绑一次就够 ——
      * 那三个容器的地址是稳定的，换的是内容。
      */
     ControlGeometry control_geometry_;
@@ -243,20 +229,6 @@ struct EditorEngine::Impl : public EditHost {
     ImagePreview image_preview_;
 
     /**
-     * 树口径的流索引。可见性与编译同一处取（编辑态是设计态，呈现态摘掉隐藏子树），
-     * 于是"块流里数得到的东西"与"流位置里数得到的位数"始终是同一份文档的两种说法。
-     *
-     * 它是派生量：树一改就过期，所以只在重建块流时一起重建，不单独维护。用 optional
-     * 而不是常驻对象，是因为 FlowIndex 没有默认构造 —— 它一造出来就要一棵树。
-     */
-    std::optional<doc::FlowIndex> flow_;
-
-    /**
-     * 整篇排版结果。
-     */
-    LayoutResult layout_;
-
-    /**
      * 当前编辑的内容流（正文 / 页眉页脚）。视图、块流与排版按它选 —— 流位置只在这条流里
      * 有意义，三者必须说的是同一条。
      */
@@ -272,15 +244,6 @@ struct EditorEngine::Impl : public EditHost {
      * 落点，切回去还在原处。
      */
     std::array<CaretResolver, 7> caret_stash_;
-
-    /**
-     * 片段流没有的那几张表。空表让命令层查不到控件与表格，而不是拿正文的那一份去对片段的
-     * 流位置 —— 那会改到正文里去。
-     */
-    std::vector<LayoutTable> no_tables_;
-    std::vector<NodeId> no_control_ids_;
-    std::unordered_map<NodeId, int> no_owner_;
-    ControlSet no_controls_;
 
     /**
      * 页眉页脚的六组片段（每轮排版时按第一节的记录重建，见 rebuildHeaderFooter）。

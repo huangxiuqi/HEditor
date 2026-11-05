@@ -581,8 +581,8 @@ EditorEngine::TableAudit EditorEngine::auditTablesDetail() const {
     };
     std::vector<Ref> refs;
 
-    for (size_t ti = 0; ti < impl_->tables_.size(); ++ti) {
-        const LayoutTable& t = impl_->tables_[ti];
+    for (size_t ti = 0; ti < impl_->body_.tables.size(); ++ti) {
+        const LayoutTable& t = impl_->body_.tables[ti];
         for (const LayoutCell& c : t.cells) {
             const int ci = static_cast<int>(refs.size());
             ++a.cells;
@@ -625,12 +625,12 @@ EditorEngine::TableAudit EditorEngine::auditTablesDetail() const {
 
     // 文档最后一块可以没有结束标记（末尾未结束），格里的块不行：缺了它这一格就会与
     //   下一格并成一段。
-    const bool marks_known = impl_->stream_.entries().size() == blocks().size();
+    const bool marks_known = impl_->body_.stream.entries().size() == blocks().size();
     if (marks_known) {
         for (int i = 0; i + 1 < n_blocks; ++i) {
             const size_t k = static_cast<size_t>(i);
             if (owner[k] < 0) continue;
-            if (impl_->stream_.entries()[k].src.mark == kInvalidNodeId) ++a.block_without_mark;
+            if (impl_->body_.stream.entries()[k].src.mark == kInvalidNodeId) ++a.block_without_mark;
         }
     }
     return a;
@@ -646,11 +646,11 @@ int EditorEngine::auditLayout() {
     // 对照必须与增量吃同一份输入：浮动图也是排版输入，漏掉它，有图的文档永远对不上 ——
     //   那会让这条审计在有图的场景里失去意义（永远非 0，于是没人看它）。
     LayoutResult ref;
-    layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
-                                  impl_->tables_, 0, static_cast<int>(impl_->stream_.full().size()),
-                                  freshReflowState(impl_->cfg_.page), nullptr, &ref,
-                                  floatsForLayout(), impl_->stream_.objectOverride());
-    return auditLayoutPair(impl_->layout_, ref).total();
+    layoutDocumentRangeWithTables(
+        impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
+        static_cast<int>(impl_->body_.stream.full().size()), freshReflowState(impl_->cfg_.page),
+        nullptr, &ref, floatsForLayout(), impl_->body_.stream.objectOverride());
+    return auditLayoutPair(impl_->body_.layout, ref).total();
 }
 
 std::string EditorEngine::auditLayoutJson() {
@@ -660,12 +660,12 @@ std::string EditorEngine::auditLayoutJson() {
 
     const auto t0 = Clock::now();
     LayoutResult ref;
-    layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
-                                  impl_->tables_, 0, static_cast<int>(impl_->stream_.full().size()),
-                                  freshReflowState(impl_->cfg_.page), nullptr, &ref,
-                                  floatsForLayout(), impl_->stream_.objectOverride());
+    layoutDocumentRangeWithTables(
+        impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
+        static_cast<int>(impl_->body_.stream.full().size()), freshReflowState(impl_->cfg_.page),
+        nullptr, &ref, floatsForLayout(), impl_->body_.stream.objectOverride());
     const double full_ms = msSince(t0);
-    const LayoutAudit a = auditLayoutPair(impl_->layout_, ref);
+    const LayoutAudit a = auditLayoutPair(impl_->body_.layout, ref);
 
     o << "{\"diff\":" << a.total();
     o << ",\"glyphDiff\":" << a.glyph_diff << ",\"lineDiff\":" << a.line_diff;
@@ -674,22 +674,22 @@ std::string EditorEngine::auditLayoutJson() {
     o << ",\"statsSame\":" << (a.stats_same ? "true" : "false");
     o << ",\"first\":{\"glyph\":" << a.glyph_first << ",\"line\":" << a.line_first
       << ",\"para\":" << a.para_first << "}";
-    o << ",\"glyphs\":" << impl_->layout_.glyphs.size()
-      << ",\"lines\":" << impl_->layout_.lines.size();
-    o << ",\"paras\":" << impl_->layout_.para_index.size();
+    o << ",\"glyphs\":" << impl_->body_.layout.glyphs.size()
+      << ",\"lines\":" << impl_->body_.layout.lines.size();
+    o << ",\"paras\":" << impl_->body_.layout.para_index.size();
     o << ",\"relaidParagraphs\":" << impl_->last_relaid_paragraphs_;
     o << ",\"relaidLines\":" << impl_->last_relaid_lines_;
     o << ",\"layoutWasFull\":" << (impl_->last_layout_full_ ? "true" : "false");
     // 两个耗时都来自本次调用：curMs 是刚才那次增量续排，fullMs 是审计顺便做的
     // 全量重排 —— 分母与分子同源，不掺历史数字。
-    o << ",\"curMs\":" << impl_->layout_.stats.layout_ms << ",\"fullMs\":" << full_ms;
+    o << ",\"curMs\":" << impl_->body_.layout.stats.layout_ms << ",\"fullMs\":" << full_ms;
     o << "}";
     return pk::checked(pk::audit_layout::kSpec, o.str());
 }
 
 std::string EditorEngine::auditGlyphPagesJson() const {
-    const std::vector<PlacedGlyph>& gs = impl_->layout_.glyphs;
-    const int pages = std::max(0, impl_->layout_.stats.page_count);
+    const std::vector<PlacedGlyph>& gs = impl_->body_.layout.glyphs;
+    const int pages = std::max(0, impl_->body_.layout.stats.page_count);
     std::ostringstream o;
 
     // 参照物：一次全篇扫描，把每个字形登记到它自己声明的页上。
@@ -711,7 +711,7 @@ std::string EditorEngine::auditGlyphPagesJson() const {
     int missing = 0;
     int extra = 0;
     for (int p = 0; p < pages; ++p) {
-        const std::vector<int>& list = impl_->layout_.glyphsOnPage(p);
+        const std::vector<int>& list = impl_->body_.layout.glyphsOnPage(p);
         const int want = ref[static_cast<size_t>(p)];
         int wrong = 0;
         for (int k : list) {
@@ -743,22 +743,22 @@ int EditorEngine::auditCompile() const {
     //   所以它查的是增量状态有没有漏更新，不承担"两条独立实现互证"的职责。
     const doc::Projection full = doc::project(document(), impl_->sheet_, doc::ViewParams{vis});
     // 段数不同就没法逐段对齐了：报一个大数（不是 1），让"哪里不符"一眼看得出来。
-    if (full.blocks.size() != impl_->stream_.full().size()) return 1000;
+    if (full.blocks.size() != impl_->body_.stream.full().size()) return 1000;
     int d = 0;
     for (size_t i = 0; i < full.blocks.size(); ++i) {
-        d += diffBlockSpec(impl_->stream_.full()[i], full.blocks[i]);
+        d += diffBlockSpec(impl_->body_.stream.full()[i], full.blocks[i]);
     }
     // 控件集合单独数一遍：它是产物的一次派生，而那次派生对"半截边界"是整对丢弃 ——
     //   一条静默降级。产物只错掉一枚边界时，块级差异常常小到看不出来，而界面上控件会
     //   整批消失（"字段没了"就是这么被放大出来的）。独立数一遍，让这一类差异可读。
     {
         const std::vector<ControlRange> want =
-            pairedControlRanges(full.blocks, impl_->stream_.entries());
-        if (want.size() != static_cast<size_t>(impl_->controls_.size())) {
+            pairedControlRanges(full.blocks, impl_->body_.stream.entries());
+        if (want.size() != static_cast<size_t>(impl_->body_.controls.size())) {
             ++d;
         } else {
             for (size_t i = 0; i < want.size(); ++i) {
-                const Control& got = impl_->controls_.at(static_cast<int>(i));
+                const Control& got = impl_->body_.controls.at(static_cast<int>(i));
                 if (got.range.start != want[i].start || got.range.end != want[i].end) ++d;
             }
         }
@@ -769,14 +769,15 @@ int EditorEngine::auditCompile() const {
     //   （与投影重算同一口径，刻意不共享代码），审计的价值就来自独立。
     {
         const doc::FlowIndex idx(document(), vis);
-        for (size_t i = 0; i < impl_->stream_.entries().size(); ++i) {
+        for (size_t i = 0; i < impl_->body_.stream.entries().size(); ++i) {
             int seg_start = -1;
             if (i == 0) {
-                if (!idx.intervalOf(impl_->stream_.entries()[0].src.first, &seg_start, nullptr)) {
+                if (!idx.intervalOf(impl_->body_.stream.entries()[0].src.first, &seg_start,
+                                    nullptr)) {
                     ++d;
                     continue;
                 }
-            } else if (!idx.intervalOf(impl_->stream_.entries()[i - 1].src.mark, nullptr,
+            } else if (!idx.intervalOf(impl_->body_.stream.entries()[i - 1].src.mark, nullptr,
                                        &seg_start)) {
                 ++d;
                 continue;
@@ -787,7 +788,7 @@ int EditorEngine::auditCompile() const {
             //   进入这一格）就夹在两者之间。所以只要求它不越过这个元素的末尾：越过了
             //   说明段起点跑进了下一块的内容里。
             (void)lo;
-            if (!idx.intervalOf(impl_->stream_.entries()[i].src.first, &lo, &hi) ||
+            if (!idx.intervalOf(impl_->body_.stream.entries()[i].src.first, &lo, &hi) ||
                 seg_start >= hi) {
                 ++d;
             }
@@ -797,11 +798,11 @@ int EditorEngine::auditCompile() const {
         //   两条路算同一个数。格边界少算一位、上游变长没跟上，都会在这里现形，而只看
         //   "段起点不越过首元素末尾"那一条是看不出来的。
         // 两条长度（起点表与身份表）已经合成一条记录，只剩"记录数与块数一致"这一条。
-        if (impl_->stream_.entries().size() != blocks().size()) {
+        if (impl_->body_.stream.entries().size() != blocks().size()) {
             ++d;
         } else {
-            for (size_t i = 0; i < impl_->stream_.entries().size(); ++i) {
-                const BlockEntry& e = impl_->stream_.entries()[i];
+            for (size_t i = 0; i < impl_->body_.stream.entries().size(); ++i) {
+                const BlockEntry& e = impl_->body_.stream.entries()[i];
                 if (e.src.mark == kInvalidNodeId) continue;
                 int mark_first = -1;
                 if (!idx.intervalOf(e.src.mark, &mark_first, nullptr)) {
@@ -825,7 +826,7 @@ std::string EditorEngine::auditCompileJson() {
     o.setf(std::ios::fixed);
     o.precision(3);
     // curMs 是本轮提交实际花在投影上的时间，fullMs 是这一次全量投影加自审的耗时。
-    o << "{\"diff\":" << d << ",\"paras\":" << impl_->stream_.full().size()
+    o << "{\"diff\":" << d << ",\"paras\":" << impl_->body_.stream.full().size()
       << ",\"curMs\":" << impl_->edit_stats_.rebuild_projection_ms << ",\"fullMs\":" << full_ms
       << "}";
     return pk::checked(pk::audit_compile::kSpec, o.str());

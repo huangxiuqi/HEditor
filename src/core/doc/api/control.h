@@ -6,7 +6,7 @@
  * 内容控件 w:sdt）。若改成"固定矩形加独立排版"，整套排版管线都要重写。
  *
  * 区间不是独立状态：它是投影产物的派生结果 —— 引擎按产物给的跨度建控件集合
- * （见 EditorEngine::exportControls），而跨度由投影走树时记下。于是"控件内
+ * （见 StoryContent::buildControls），而跨度由投影走树时记下。于是"控件内
  * 打字就变长、控件前插入就整体右移、删掉区间内的字就缩短"这件事不用谁来维护：内容在
  * 树上变，边界跟着变，导出一遍自然就对上了。手工维护区间那一套（编辑之后逐个伸缩端点）
  * 是会脱节的 —— 它要求"每一次内容改动"与"每一次端点适配"永远配对，漏一处就会让控件
@@ -37,6 +37,19 @@ enum class ControlKind : int {
  * @return 名字
  */
 const char* controlKindName(ControlKind k);
+
+/**
+ * 业务类型字符串 → 控件种类。
+ *
+ * 两者层次不同：controlType 是开放的（宿主可以注册一种新的），ControlKind 是封闭的三档 ——
+ * 只够表达"值怎么校验、怎么显示"这一层，界面上的差别（复选、下拉、日期浮层）要等控件类型
+ * 注册表落地。认不出来的类型回落到文本：宁可当一个普通文本框，也不要让一个没登记的类型
+ * 变成一个"打不进去"的字段。空串同理（没写类型的控件就是文本框）。
+ *
+ * @param type 业务类型（节点载荷里的 controlType）
+ * @return 种类
+ */
+ControlKind controlKindFromBusinessType(const std::string& type);
 
 /**
  * 区间：半开 [start, end)

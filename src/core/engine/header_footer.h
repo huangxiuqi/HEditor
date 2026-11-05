@@ -19,8 +19,7 @@
 #include "core/doc/api/flow.h"
 #include "core/doc/api/section_spec.h"
 #include "core/doc/api/style.h"
-#include "core/engine/block_stream.h"
-#include "core/layout/api/layout.h"
+#include "core/engine/story_content.h"
 
 namespace heditor {
 
@@ -44,20 +43,12 @@ struct HfFragment {
     NodeId root = kInvalidNodeId;
 
     /**
-     * 片段的块流。与正文那一份同一个类型、同一个写入口（BlockStream::project），
-     * 于是光标、命中与编辑在片段上走的是同一条实现。
+     * 这条流的全部产物：块流、流索引、表格、槽、浮动图、控件、结构索引、排版。
+     *
+     * 与正文那一份同一种类型（见 StoryContent），于是视图、光标、命中与编辑在片段上
+     * 走的是同一条实现 —— 差别只在"指哪一份"，不在"有没有这一样"。
      */
-    BlockStream stream;
-
-    /**
-     * 这条流的流位置索引（片段根是它的顶层）。光标与步骤坐标换算用它。
-     */
-    std::optional<doc::FlowIndex> flow;
-
-    /**
-     * 片段的排版结果（单页，页号恒 0）。
-     */
-    LayoutResult layout;
+    StoryContent content;
 
     /**
      * 片段坐标到页内坐标的纵向位移（页眉 0，页脚由距下边距离反推）。
@@ -111,7 +102,7 @@ struct HfFragment {
      * 这一组有没有东西可画（有内容且有行）。
      * @returns true = 至少有一行
      */
-    bool present() const { return root != kInvalidNodeId && !layout.lines.empty(); }
+    bool present() const { return root != kInvalidNodeId && !content.layout.lines.empty(); }
 };
 
 /**

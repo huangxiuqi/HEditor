@@ -30,7 +30,7 @@ EditCheck canEditStep(const Doc& doc, EditMode mode, const Step& step);
  * @param dir 方向（负 = 向前）
  * @return 落点；表单模式下找不到可编辑位置时为原地
  */
-FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir);
+FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir, StoryId story);
 
 /**
  * 这个流位置是不是落在"内容不归用户写"的控件里。

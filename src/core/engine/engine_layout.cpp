@@ -33,14 +33,14 @@ namespace heditor {
  */
 
 void EditorEngine::syncStatsFromLayout() {
-    impl_->stats_.page_count = impl_->layout_.stats.page_count;
-    impl_->stats_.glyph_count = impl_->layout_.stats.glyph_count;
-    impl_->stats_.placed_line_count = impl_->layout_.stats.placed_line_count;
-    impl_->stats_.cluster_count = impl_->layout_.stats.cluster_count;
-    impl_->stats_.missing_glyph_count = impl_->layout_.stats.missing_glyph_count;
-    impl_->stats_.font_run_count = impl_->layout_.stats.font_run_count;
-    impl_->stats_.shape_ms = impl_->layout_.stats.shape_ms;
-    impl_->stats_.layout_ms = impl_->layout_.stats.layout_ms;
+    impl_->stats_.page_count = impl_->body_.layout.stats.page_count;
+    impl_->stats_.glyph_count = impl_->body_.layout.stats.glyph_count;
+    impl_->stats_.placed_line_count = impl_->body_.layout.stats.placed_line_count;
+    impl_->stats_.cluster_count = impl_->body_.layout.stats.cluster_count;
+    impl_->stats_.missing_glyph_count = impl_->body_.layout.stats.missing_glyph_count;
+    impl_->stats_.font_run_count = impl_->body_.layout.stats.font_run_count;
+    impl_->stats_.shape_ms = impl_->body_.layout.stats.shape_ms;
+    impl_->stats_.layout_ms = impl_->body_.layout.stats.layout_ms;
     impl_->stats_.face_count = impl_->fonts_.faceCount();
     impl_->stats_.font_instance_count = static_cast<int>(impl_->fonts_.instanceCount());
     const FontCacheTotals fc = impl_->fonts_.cacheTotals();
@@ -58,7 +58,7 @@ void EditorEngine::syncStatsFromLayout() {
 int EditorEngine::contentBottomPx() const {
     const float slab = impl_->cfg_.page.slabHeightPt();
     float bottom_pt = 0.0f;
-    for (const LineBox& lb : impl_->layout_.lines) {
+    for (const LineBox& lb : impl_->body_.layout.lines) {
         // 横排的块轴是 y，竖排的块轴是 x（它的 y 是行内轴）—— 两种朝向取不同的字段。
         const float end = lb.vertical ? (lb.inline_origin_pt + lb.inline_end_pt) : lb.block_hi_pt;
         const float v = static_cast<float>(lb.page) * slab + end;
@@ -119,7 +119,7 @@ void EditorEngine::relayout() {
     // 后缀复用现在也收表格：平移只走到后缀里第一张表为止，剩下的从那张表续排
     //   （表不是行盒折线能算出来的东西，见 trySuffixReuse 的 cut）。
     const bool can_resume = !must_full && from > 0 && from < n_para &&
-                            impl_->layout_.para_index.size() > static_cast<size_t>(from);
+                            impl_->body_.layout.para_index.size() > static_cast<size_t>(from);
 
     impl_->last_reused_paragraphs_ = 0;
     impl_->last_suffix_shifted_ = false;
@@ -129,7 +129,8 @@ void EditorEngine::relayout() {
     if (to >= 0) {
         dirty_count = std::max(1, to - from);
     } else {
-        dirty_count = 1 + std::max(0, n_para - static_cast<int>(impl_->layout_.para_index.size()));
+        dirty_count =
+            1 + std::max(0, n_para - static_cast<int>(impl_->body_.layout.para_index.size()));
     }
     if (from + dirty_count > n_para) dirty_count = n_para - from;
     const auto t_layout0 = Clock::now();  // 只量排版本身：拼接/续排/全量三种走法都算
@@ -146,15 +147,16 @@ void EditorEngine::relayout() {
     //   搬回来的就是带着旧括号的旧行盒。
     // 有浮动图时不走拼接：拼接把后缀原样搬走、只挪页号与行号，而排除带是绝对位置 ——
     //   搬完文字与带之间的相对关系就变了。续排那条路能带上带（见 ReflowState::bands）。
-    const bool splice_ok = (to >= 0) && impl_->floats_.empty();
+    const bool splice_ok = (to >= 0) && impl_->body_.floats.empty();
     if (!must_full && splice_ok && from >= 0 && from < n_para) {
         reuse = trySuffixReuse(from, dirty_count, &relaid_paras, &cut, &cut_state);
     }
     if (reuse != SuffixReuse::None) {
         // 段表的下标先取出来：cut 那一路会 truncate + 续排，段表可能重新分配。
-        const int head_line_begin = impl_->layout_.para_index[static_cast<size_t>(from)].line_begin;
+        const int head_line_begin =
+            impl_->body_.layout.para_index[static_cast<size_t>(from)].line_begin;
         const int tail_line_end =
-            impl_->layout_.para_index[static_cast<size_t>(from + relaid_paras - 1)].line_end;
+            impl_->body_.layout.para_index[static_cast<size_t>(from + relaid_paras - 1)].line_end;
         impl_->last_relaid_paragraphs_ = relaid_paras;
         impl_->last_reused_paragraphs_ = cut - relaid_paras - from;
         impl_->last_suffix_shifted_ = (reuse == SuffixReuse::Shifted);
@@ -164,34 +166,36 @@ void EditorEngine::relayout() {
             // 复用只到后缀里的第一张表：那张表与它之后的内容从表头续排。
             //   截断连表的旧几何一起丢（first_block >= cut），续排重新 openTable 只留一份。
             truncateLayoutAt(cut);
-            layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
-                                          impl_->tables_, cut, n_para, cut_state,
-                                          &impl_->shaping_cache_, &impl_->layout_,
-                                          floatsForLayout(), impl_->stream_.objectOverride());
+            layoutDocumentRangeWithTables(impl_->fonts_, impl_->body_.stream.full(),
+                                          impl_->cfg_.page, impl_->body_.tables, cut, n_para,
+                                          cut_state, &impl_->shaping_cache_, &impl_->body_.layout,
+                                          floatsForLayout(), impl_->body_.stream.objectOverride());
             impl_->last_relaid_paragraphs_ = relaid_paras + (n_para - cut);
-            impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count - head_line_begin;
+            impl_->last_relaid_lines_ =
+                impl_->body_.layout.stats.placed_line_count - head_line_begin;
         }
     } else if (can_resume) {
         // 续排锚点必须在截断之前读出来 —— 截断会把它一起丢掉。
         const ReflowState resume_state =
-            impl_->layout_.para_index[static_cast<size_t>(from)].state_at_start;
-        const int prefix_lines = impl_->layout_.para_index[static_cast<size_t>(from)].line_begin;
+            impl_->body_.layout.para_index[static_cast<size_t>(from)].state_at_start;
+        const int prefix_lines =
+            impl_->body_.layout.para_index[static_cast<size_t>(from)].line_begin;
         truncateLayoutAt(from);
-        layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
-                                      impl_->tables_, from, n_para, resume_state,
-                                      &impl_->shaping_cache_, &impl_->layout_, floatsForLayout(),
-                                      impl_->stream_.objectOverride());
+        layoutDocumentRangeWithTables(impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page,
+                                      impl_->body_.tables, from, n_para, resume_state,
+                                      &impl_->shaping_cache_, &impl_->body_.layout,
+                                      floatsForLayout(), impl_->body_.stream.objectOverride());
         impl_->last_relaid_paragraphs_ = n_para - from;
-        impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count - prefix_lines;
+        impl_->last_relaid_lines_ = impl_->body_.layout.stats.placed_line_count - prefix_lines;
         impl_->last_layout_full_ = false;
     } else {
-        impl_->layout_ = LayoutResult{};
-        layoutDocumentRangeWithTables(impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page,
-                                      impl_->tables_, 0, n_para, freshReflowState(impl_->cfg_.page),
-                                      &impl_->shaping_cache_, &impl_->layout_, floatsForLayout(),
-                                      impl_->stream_.objectOverride());
+        impl_->body_.layout = LayoutResult{};
+        layoutDocumentRangeWithTables(
+            impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
+            n_para, freshReflowState(impl_->cfg_.page), &impl_->shaping_cache_,
+            &impl_->body_.layout, floatsForLayout(), impl_->body_.stream.objectOverride());
         impl_->last_relaid_paragraphs_ = n_para;
-        impl_->last_relaid_lines_ = impl_->layout_.stats.placed_line_count;
+        impl_->last_relaid_lines_ = impl_->body_.layout.stats.placed_line_count;
         impl_->last_layout_full_ = true;
     }
     impl_->layout_dirty_from_ = n_para;  // 已重排到末尾，没有脏段了
@@ -201,13 +205,13 @@ void EditorEngine::relayout() {
     //   它用 erase + insert 换掉脏区，再整段平移后缀（页号、行号都变）。
     //   这一路不补建，索引就带着过期的页号去画：看不见的字、画错页的字，
     //   以及越界的下标。
-    if (reuse != SuffixReuse::None) impl_->layout_.rebuildPageIndex();
+    if (reuse != SuffixReuse::None) impl_->body_.layout.rebuildPageIndex();
 
     // 这一轮排版的耗时。只算排版本身（拼接/续排/全量三种走法都算），
     // 不含页场景记账与统计同步 —— 那两项是 O(全篇) 的固定开销，
     // 混进来的话"增量到底省了多少"就看不出来了（它们的量级能盖过排版本身）。
     // 必须在 syncStatsFromLayout 之前写：统计是从 layout_.stats 抄过去的。
-    impl_->layout_.stats.layout_ms = msSince(t_layout0);
+    impl_->body_.layout.stats.layout_ms = msSince(t_layout0);
     // 页眉页脚：与正文分开排，内容或页度量变了才重排（见 rebuildHeaderFooter）。
     //   它不进 layout_.stats —— 那是正文的账。
     rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page, &impl_->hf_);
@@ -231,7 +235,7 @@ void EditorEngine::relayout() {
 
     // 这一轮排版的真实耗时（含截断/拼接/逐段汇总）—— 有些路径不经过
     // layoutDocumentRange（快路），那里算不出这个数，所以在这里统一收口。
-    impl_->edit_stats_.layout_ms = impl_->layout_.stats.layout_ms;
+    impl_->edit_stats_.layout_ms = impl_->body_.layout.stats.layout_ms;
     // 排版账在这里发布，不在呈现里：这些数字由这一轮排版决定，呈现只是把它读出去。
     //   挂在呈现上有两处读不到 —— 排版之后、呈现之前读到的是上一轮的账；两次呈现之间
     //   再呈现一次会把数字抹成 0，而抹掉的偏偏是刚算出来的那一份。
@@ -245,7 +249,7 @@ void EditorEngine::relayout() {
     impl_->last_relaid_tables_ = tablesFrom(impl_->last_layout_full_ ? 0 : from);
     impl_->edit_stats_.tables_relaid = impl_->last_relaid_tables_;
     impl_->edit_stats_.layout_was_full = impl_->last_layout_full_;
-    impl_->edit_stats_.total_lines = impl_->layout_.stats.placed_line_count;
+    impl_->edit_stats_.total_lines = impl_->body_.layout.stats.placed_line_count;
     // 呈现只需消费"本轮重排过"这一次信号（见 presentInternal）。
     impl_->layout_pending_ = true;
     impl_->stats_.total_ms += msSince(t0);
@@ -258,7 +262,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     *cut = static_cast<int>(blocks().size());
     *cut_state = ReflowState{};
     const int n_para = static_cast<int>(blocks().size());
-    const int n_old = static_cast<int>(impl_->layout_.para_index.size());
+    const int n_old = static_cast<int>(impl_->body_.layout.para_index.size());
     // 段数增量：这一次编辑把旧 [from, from + m_old) 段换成了新 [from, from + m_new) 段。
     //   新版那一段有多长由调用方给（损伤区间的右端），旧版那一段由总段数差反推：
     //   m_old = n_old - n_para + m_new —— 两侧的尾巴因此对齐到同一段。
@@ -279,14 +283,14 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   行内原子不参与：原子的锚点是段内码点、几何是自己的宽高，两样都只属于它自己那一段。
     for (int p = from + m_new; p < n_para; ++p) {
         // 读的是排版输入那一份（筛过的）：被隐藏的括号不进排版，占位也就无从谈起。
-        for (const InlineObject& o : impl_->stream_.objectsFor(static_cast<size_t>(p))) {
+        for (const InlineObject& o : impl_->body_.stream.objectsFor(static_cast<size_t>(p))) {
             if (o.kind == InlineObjectKind::Atom) continue;
             // 控件在流里的区间就是它的两枚括号之间：起点落在后缀里，说明这一段一个字
             //   都没动，括号槽位也一个字都没动。
             FlowPos ctrl_lo = 0;
             FlowPos ctrl_end = 0;
-            if (!impl_->flow_.has_value() ||
-                !impl_->flow_->intervalOf(static_cast<NodeId>(o.owner), &ctrl_lo, &ctrl_end) ||
+            if (!impl_->body_.flow.has_value() ||
+                !impl_->body_.flow->intervalOf(static_cast<NodeId>(o.owner), &ctrl_lo, &ctrl_end) ||
                 ctrl_end < ctrl_lo) {
                 return SuffixReuse::None;
             }
@@ -294,7 +298,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
         }
     }
 
-    const ParaIndex old_first = impl_->layout_.para_index[static_cast<size_t>(from)];
+    const ParaIndex old_first = impl_->body_.layout.para_index[static_cast<size_t>(from)];
     // 脏区自己的续排锚点来自上一轮（前缀一个字都没动）。第 0 段没有前缀，用全篇起点。
     const ReflowState resume =
         (from == 0) ? freshReflowState(impl_->cfg_.page) : old_first.state_at_start;
@@ -310,7 +314,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   （tableAlignedFrom / tableAlignedTo），这条不变式是那两处给的。
     //   剩下的部分从 cut 续排，那一趟与全量重排同构。
     int cut_at = n_para;
-    for (const LayoutTable& t : impl_->tables_) {
+    for (const LayoutTable& t : impl_->body_.tables) {
         for (const LayoutCell& c : t.cells) {
             if (c.first_block >= from + m_new) cut_at = std::min(cut_at, c.first_block);
         }
@@ -320,11 +324,13 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
 
     LayoutResult scratch;
     const ReflowState after = layoutDocumentRangeWithTables(
-        impl_->fonts_, impl_->stream_.full(), impl_->cfg_.page, impl_->tables_, from, from + m_new,
-        resume, &impl_->shaping_cache_, &scratch, {}, impl_->stream_.objectOverride());
+        impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, from,
+        from + m_new, resume, &impl_->shaping_cache_, &scratch, {},
+        impl_->body_.stream.objectOverride());
 
     // 脏区新旧两版的段范围 → 行/字形范围。段在数组里是连续排列的，两端各取一次就是整段。
-    const ParaIndex& old_last = impl_->layout_.para_index[static_cast<size_t>(from + m_old - 1)];
+    const ParaIndex& old_last =
+        impl_->body_.layout.para_index[static_cast<size_t>(from + m_old - 1)];
     const int old_line_lo = old_first.line_begin;
     const int old_line_hi = old_last.line_end;
     const int old_glyph_lo = old_first.glyph_begin;
@@ -344,16 +350,16 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     const int dglyph = new_glyphs - old_glyphs;
 
     // 换掉脏区那一段：erase + insert 各一次 memmove，比重新排一遍后缀便宜一到两个数量级。
-    impl_->layout_.lines.erase(impl_->layout_.lines.begin() + old_line_lo,
-                               impl_->layout_.lines.begin() + old_line_hi);
-    impl_->layout_.lines.insert(impl_->layout_.lines.begin() + old_line_lo,
-                                scratch.lines.begin() + new_line_lo,
-                                scratch.lines.begin() + new_line_hi);
-    impl_->layout_.glyphs.erase(impl_->layout_.glyphs.begin() + old_glyph_lo,
-                                impl_->layout_.glyphs.begin() + old_glyph_hi);
-    impl_->layout_.glyphs.insert(impl_->layout_.glyphs.begin() + old_glyph_lo,
-                                 scratch.glyphs.begin() + new_glyph_lo,
-                                 scratch.glyphs.begin() + new_glyph_hi);
+    impl_->body_.layout.lines.erase(impl_->body_.layout.lines.begin() + old_line_lo,
+                                    impl_->body_.layout.lines.begin() + old_line_hi);
+    impl_->body_.layout.lines.insert(impl_->body_.layout.lines.begin() + old_line_lo,
+                                     scratch.lines.begin() + new_line_lo,
+                                     scratch.lines.begin() + new_line_hi);
+    impl_->body_.layout.glyphs.erase(impl_->body_.layout.glyphs.begin() + old_glyph_lo,
+                                     impl_->body_.layout.glyphs.begin() + old_glyph_hi);
+    impl_->body_.layout.glyphs.insert(impl_->body_.layout.glyphs.begin() + old_glyph_lo,
+                                      scratch.glyphs.begin() + new_glyph_lo,
+                                      scratch.glyphs.begin() + new_glyph_hi);
 
     // 表格的绘制几何一起换：脏区里的表（整张都在脏区里）换成 scratch 这一轮刚排出来的那一份，
     //   后面的表段号跟着平移。不换的话，脏区那张表要么没有几何（画不出来），要么留着旧的一份
@@ -362,15 +368,16 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   所以两端各二分一次就圈出"脏区里的那些表"。
     {
         auto byFirstBlock = [](const PlacedTable& t, int p) { return t.first_block < p; };
-        const auto lo_it = std::lower_bound(impl_->layout_.placed_tables.begin(),
-                                            impl_->layout_.placed_tables.end(), from, byFirstBlock);
-        const auto hi_it =
-            std::lower_bound(lo_it, impl_->layout_.placed_tables.end(), from + m_old, byFirstBlock);
+        const auto lo_it =
+            std::lower_bound(impl_->body_.layout.placed_tables.begin(),
+                             impl_->body_.layout.placed_tables.end(), from, byFirstBlock);
+        const auto hi_it = std::lower_bound(lo_it, impl_->body_.layout.placed_tables.end(),
+                                            from + m_old, byFirstBlock);
         std::vector<PlacedTable> merged;
-        merged.reserve(impl_->layout_.placed_tables.size() + scratch.placed_tables.size());
-        merged.insert(merged.end(), impl_->layout_.placed_tables.begin(), lo_it);
+        merged.reserve(impl_->body_.layout.placed_tables.size() + scratch.placed_tables.size());
+        merged.insert(merged.end(), impl_->body_.layout.placed_tables.begin(), lo_it);
         merged.insert(merged.end(), scratch.placed_tables.begin(), scratch.placed_tables.end());
-        for (auto it = hi_it; it != impl_->layout_.placed_tables.end(); ++it) {
+        for (auto it = hi_it; it != impl_->body_.layout.placed_tables.end(); ++it) {
             PlacedTable t = *it;
             t.first_block += d_para;
             // 格自己的 first_block 也要跟着走：命中测试与单元格选区都按它把段映射回格
@@ -380,7 +387,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
             for (LayoutCell& c : t.cells) c.first_block += d_para;
             merged.push_back(std::move(t));
         }
-        impl_->layout_.placed_tables = std::move(merged);
+        impl_->body_.layout.placed_tables = std::move(merged);
     }
 
     // 段号整体平移：脏区之后那些段的段号全变了，而行盒与字形都把段号记在字段里，
@@ -388,12 +395,12 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   范围从"脏区在新版里占的那些行/字形之后"起。
     if (d_para != 0) {
         for (size_t k = static_cast<size_t>(old_line_lo + new_lines);
-             k < impl_->layout_.lines.size(); ++k) {
-            impl_->layout_.lines[k].paragraph += d_para;
+             k < impl_->body_.layout.lines.size(); ++k) {
+            impl_->body_.layout.lines[k].paragraph += d_para;
         }
         for (size_t k = static_cast<size_t>(old_glyph_lo + new_glyphs);
-             k < impl_->layout_.glyphs.size(); ++k) {
-            impl_->layout_.glyphs[k].paragraph += d_para;
+             k < impl_->body_.layout.glyphs.size(); ++k) {
+            impl_->body_.layout.glyphs[k].paragraph += d_para;
         }
     }
 
@@ -402,23 +409,23 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   往前挪（d_para < 0）要先把项搬到新位置、最后才缩容 —— 反过来会先丢掉末尾那几项，
     //   再读它们就是越界（搬过去的是垃圾，而排版看起来还"成功了"）。
     if (d_para > 0) {
-        impl_->layout_.para_index.resize(static_cast<size_t>(n_para));
-        impl_->layout_.para_cluster_starts.resize(static_cast<size_t>(n_para));
+        impl_->body_.layout.para_index.resize(static_cast<size_t>(n_para));
+        impl_->body_.layout.para_cluster_starts.resize(static_cast<size_t>(n_para));
         for (int j = n_old - 1; j >= from + m_old; --j) {
-            impl_->layout_.para_index[static_cast<size_t>(j + d_para)] =
-                impl_->layout_.para_index[static_cast<size_t>(j)];
-            impl_->layout_.para_cluster_starts[static_cast<size_t>(j + d_para)] =
-                impl_->layout_.para_cluster_starts[static_cast<size_t>(j)];
+            impl_->body_.layout.para_index[static_cast<size_t>(j + d_para)] =
+                impl_->body_.layout.para_index[static_cast<size_t>(j)];
+            impl_->body_.layout.para_cluster_starts[static_cast<size_t>(j + d_para)] =
+                impl_->body_.layout.para_cluster_starts[static_cast<size_t>(j)];
         }
     } else if (d_para < 0) {
         for (int j = from + m_old; j < n_old; ++j) {
-            impl_->layout_.para_index[static_cast<size_t>(j + d_para)] =
-                impl_->layout_.para_index[static_cast<size_t>(j)];
-            impl_->layout_.para_cluster_starts[static_cast<size_t>(j + d_para)] =
-                impl_->layout_.para_cluster_starts[static_cast<size_t>(j)];
+            impl_->body_.layout.para_index[static_cast<size_t>(j + d_para)] =
+                impl_->body_.layout.para_index[static_cast<size_t>(j)];
+            impl_->body_.layout.para_cluster_starts[static_cast<size_t>(j + d_para)] =
+                impl_->body_.layout.para_cluster_starts[static_cast<size_t>(j)];
         }
-        impl_->layout_.para_index.resize(static_cast<size_t>(n_para));
-        impl_->layout_.para_cluster_starts.resize(static_cast<size_t>(n_para));
+        impl_->body_.layout.para_index.resize(static_cast<size_t>(n_para));
+        impl_->body_.layout.para_cluster_starts.resize(static_cast<size_t>(n_para));
     }
 
     // 脏区：m_new 段一段一段填，行/字形下标接着前一段累加（起点仍在原处）。
@@ -437,27 +444,27 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
             p.glyph_end = glyph_cursor + gk;
             line_cursor += lk;
             glyph_cursor += gk;
-            impl_->layout_.para_index[static_cast<size_t>(from + k)] = p;
-            impl_->layout_.para_cluster_starts[static_cast<size_t>(from + k)] =
+            impl_->body_.layout.para_index[static_cast<size_t>(from + k)] = p;
+            impl_->body_.layout.para_cluster_starts[static_cast<size_t>(from + k)] =
                 scratch.para_cluster_starts[static_cast<size_t>(from + k)];
         }
     }
     for (int j = from + m_new; j < n_para; ++j) {
-        ParaIndex& p = impl_->layout_.para_index[static_cast<size_t>(j)];
+        ParaIndex& p = impl_->body_.layout.para_index[static_cast<size_t>(j)];
         p.line_begin += dline;
         p.line_end += dline;
         p.glyph_begin += dglyph;
         p.glyph_end += dglyph;
     }
-    summarizeLayoutStats(&impl_->layout_);
-    impl_->layout_.stats.shape_ms = scratch.stats.shape_ms;
+    summarizeLayoutStats(&impl_->body_.layout);
+    impl_->body_.layout.stats.shape_ms = scratch.stats.shape_ms;
     *relaid_paragraphs = m_new;
 
     // 一级复用：后缀开始时的续排状态逐位相同 → 后缀的断页、全局行号与坐标
     // 都会与上一轮一模一样，一个字节都不用动。
     //   段表挪完槽位之后，新表的第 from+m_new 项就是旧表的第 from+m_old 项
     //   （就是后缀的第一段），它的 state_at_start 被原样搬了过来 —— 直接拿来比。
-    if (after == impl_->layout_.para_index[static_cast<size_t>(from + m_new)].state_at_start) {
+    if (after == impl_->body_.layout.para_index[static_cast<size_t>(from + m_new)].state_at_start) {
         return SuffixReuse::Unchanged;
     }
 
@@ -467,8 +474,8 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   段数变化几乎总落到这一级：段落边界一变就多让（或少让）一次段间距，
     //   后缀必然整体下移 —— 那不是"同状态"，而是"按片段重排"。
     //   重排只走到 cut：那里是第一张表，表的行片段不是折线能推出来的。
-    if (!repaginateSuffix(&impl_->layout_, blocks(), impl_->cfg_.page, from + m_new, cut_at, after,
-                          cut_state)) {
+    if (!repaginateSuffix(&impl_->body_.layout, blocks(), impl_->cfg_.page, from + m_new, cut_at,
+                          after, cut_state)) {
         return SuffixReuse::None;
     }
     *cut = cut_at;
@@ -530,8 +537,8 @@ void EditorEngine::markLayoutDirtyRange(int lo, int hi) {
 
 int EditorEngine::minControlParagraph() const {
     int lo = -1;
-    for (int i = 0; i < impl_->controls_.size(); ++i) {
-        const Control& c = impl_->controls_.at(i);
+    for (int i = 0; i < impl_->body_.controls.size(); ++i) {
+        const Control& c = impl_->body_.controls.at(i);
         if (c.range.start < 0) continue;
         const int block = impl_->caret_.blockForFlow(c.range.start);
         if (lo < 0 || block < lo) lo = block;
@@ -545,12 +552,12 @@ void EditorEngine::markLayoutDirtyForBrackets() {
 }
 
 int EditorEngine::tableAlignedFrom(int from) const {
-    if (impl_->tables_.empty()) return from;
+    if (impl_->body_.tables.empty()) return from;
     const int n = static_cast<int>(blocks().size());
     if (from <= 0 || from >= n) return from;
     // 由最外层表定起点：内层表的行高并进外层格的内容高，只从内层重排算不出外层那一行
     //   该多高（"等所有格排完才结算"是行的性质，不是格的）。
-    const CellIndex& cells = impl_->structure_.cells_index;
+    const CellIndex& cells = impl_->body_.structure.cells_index;
     const int ti = cells.outermostTable(from);
     if (ti < 0) return from;
     const TableSpan& span = cells.spans[static_cast<size_t>(ti)];
@@ -559,10 +566,10 @@ int EditorEngine::tableAlignedFrom(int from) const {
 }
 
 int EditorEngine::tableAlignedTo(int to) const {
-    if (impl_->tables_.empty()) return to;
+    if (impl_->body_.tables.empty()) return to;
     const int n = static_cast<int>(blocks().size());
     if (to <= 0 || to >= n) return to;
-    const CellIndex& cells = impl_->structure_.cells_index;
+    const CellIndex& cells = impl_->body_.structure.cells_index;
     int end = to;
     // 两侧都要看：to-1 是最后一个脏段（可能还在表里），to 是后缀首段（可能已经是同一张表的
     //   下一格）。任一侧落在表里，就得扩到那张最外层表的末尾 —— 表只排一半是个中间态。
@@ -578,7 +585,7 @@ int EditorEngine::tableAlignedTo(int to) const {
 
 int EditorEngine::tablesFrom(int from) const {
     int n = 0;
-    for (const LayoutTable& t : impl_->tables_) {
+    for (const LayoutTable& t : impl_->body_.tables) {
         bool hit = false;
         for (const LayoutCell& c : t.cells) {
             if (c.block_count <= 0 || c.first_block < 0) continue;
@@ -594,46 +601,49 @@ int EditorEngine::tablesFrom(int from) const {
 
 void EditorEngine::truncateLayoutAt(int para) {
     if (para <= 0) {
-        impl_->layout_ = LayoutResult{};
+        impl_->body_.layout = LayoutResult{};
         return;
     }
     const size_t k = static_cast<size_t>(para);
-    if (impl_->layout_.para_index.size() <= k) {
-        impl_->layout_ = LayoutResult{};
+    if (impl_->body_.layout.para_index.size() <= k) {
+        impl_->body_.layout = LayoutResult{};
         return;
     }
-    const ParaIndex& cut = impl_->layout_.para_index[k];
+    const ParaIndex& cut = impl_->body_.layout.para_index[k];
     const size_t line_cut = static_cast<size_t>(std::max(0, cut.line_begin));
     const size_t glyph_cut = static_cast<size_t>(std::max(0, cut.glyph_begin));
-    if (line_cut > impl_->layout_.lines.size() || glyph_cut > impl_->layout_.glyphs.size()) {
-        impl_->layout_ = LayoutResult{};
+    if (line_cut > impl_->body_.layout.lines.size() ||
+        glyph_cut > impl_->body_.layout.glyphs.size()) {
+        impl_->body_.layout = LayoutResult{};
         return;
     }
     // 字形与行盒严格按段序追加，所以"第 para 段的起点"就是安全的切点：
     // [0, para) 的切片与内容一个字节都不用动。
-    impl_->layout_.lines.resize(line_cut);
-    impl_->layout_.glyphs.resize(glyph_cut);
-    impl_->layout_.para_index.resize(k);
-    impl_->layout_.para_cluster_starts.resize(k);
+    impl_->body_.layout.lines.resize(line_cut);
+    impl_->body_.layout.glyphs.resize(glyph_cut);
+    impl_->body_.layout.para_index.resize(k);
+    impl_->body_.layout.para_cluster_starts.resize(k);
     // 表格的绘制几何一起截：起始段 >= para 的那些属于被丢掉的那一半。留下来的话，
     //   续排重新 openTable 会再 push 一条，同一张表就有两份几何（一份是旧的，
     //   绘制时两张都画 —— 症状是表格重影，而像素判据只在"整帧对拍"里才看得见）。
-    impl_->layout_.placed_tables.erase(
-        std::remove_if(impl_->layout_.placed_tables.begin(), impl_->layout_.placed_tables.end(),
+    impl_->body_.layout.placed_tables.erase(
+        std::remove_if(impl_->body_.layout.placed_tables.begin(),
+                       impl_->body_.layout.placed_tables.end(),
                        [para](const PlacedTable& t) { return t.first_block >= para; }),
-        impl_->layout_.placed_tables.end());
+        impl_->body_.layout.placed_tables.end());
     // 浮动图的几何同理：锚点落在被丢掉那一半的图，续排会重新落一遍，留着就是同一张图
     //   两份几何（拖动时看见两张错开的框）。锚点在保留那一半的图不在这里删 —— 它们
     //   已经画在纸上了，续排也不会再产出它们。
-    impl_->layout_.placed_floats.erase(
-        std::remove_if(impl_->layout_.placed_floats.begin(), impl_->layout_.placed_floats.end(),
+    impl_->body_.layout.placed_floats.erase(
+        std::remove_if(impl_->body_.layout.placed_floats.begin(),
+                       impl_->body_.layout.placed_floats.end(),
                        [this, para](const PlacedFloat& pf) {
-                           for (const LayoutFloat& f : impl_->floats_) {
+                           for (const LayoutFloat& f : impl_->body_.floats) {
                                if (f.handle == pf.handle) return f.para >= para;
                            }
                            return false;
                        }),
-        impl_->layout_.placed_floats.end());
+        impl_->body_.layout.placed_floats.end());
 }
 
 /**
@@ -648,7 +658,7 @@ void EditorEngine::truncateLayoutAt(int para) {
 void EditorEngine::syncInlineObjects() {
     // 名单只有"全部或没有"两档（见 EngineConfig::show_brackets）。全部显示是常态，
     //   setFilter(false) 只是清掉那份另算的表。
-    impl_->stream_.setFilter(!bracketsOn());
+    impl_->body_.stream.setFilter(!bracketsOn());
 }
 
 /**
@@ -662,9 +672,9 @@ void EditorEngine::syncInlineObjects() {
  * 而是占位集合整个换了形状（切档、切编辑模式），脏区无从定位。
  */
 void EditorEngine::markLayoutDirtyForBracketPlans(int prev, int cur) {
-    const int n = impl_->controls_.size();
-    const Control* a = (prev >= 0 && prev < n) ? &impl_->controls_.at(prev) : nullptr;
-    const Control* b = (cur >= 0 && cur < n) ? &impl_->controls_.at(cur) : nullptr;
+    const int n = impl_->body_.controls.size();
+    const Control* a = (prev >= 0 && prev < n) ? &impl_->body_.controls.at(prev) : nullptr;
+    const Control* b = (cur >= 0 && cur < n) ? &impl_->body_.controls.at(cur) : nullptr;
     if (prev == -2 || cur == -2 || (prev >= 0 && a == nullptr) || (cur >= 0 && b == nullptr)) {
         markLayoutDirtyForBrackets();
         return;

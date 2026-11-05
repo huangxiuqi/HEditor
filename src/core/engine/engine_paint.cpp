@@ -208,7 +208,7 @@ constexpr float kPrewarmYOffsetPx = 40.0f;
  *   落进这条带里；纵向相位不进缓存键（掩码的纵向落点由 blit 决定）。
  */
 int EditorEngine::prewarmPageGlyphs(int page) {
-    if (impl_->layout_.glyphs.empty() || page < 0) return 0;
+    if (impl_->body_.layout.glyphs.empty() || page < 0) return 0;
     ensureRenderSetup();
     const int page_px_w = pagePxWidth();
     const int page_px_h = pagePxHeight();
@@ -242,8 +242,8 @@ int EditorEngine::prewarmPageGlyphs(int page) {
     };
     int n = 0;
     // 只过这一页的字形，不整篇筛。预热是逐页调用的，整篇筛会让每次预热都付 O(全篇)。
-    for (int k : impl_->layout_.glyphsOnPage(page)) {
-        const PlacedGlyph& pg = impl_->layout_.glyphs[static_cast<size_t>(k)];
+    for (int k : impl_->body_.layout.glyphsOnPage(page)) {
+        const PlacedGlyph& pg = impl_->body_.layout.glyphs[static_cast<size_t>(k)];
         if (!pg.font) continue;
         hb_font_t* f = pg.font->hb();
         if (!ids.empty() && (f != run_font || pg.color != run_color || pg.rotate_deg != run_rot)) {
@@ -271,11 +271,11 @@ bool EditorEngine::pageBitmapUsable(int page) const {
 RenderInput EditorEngine::renderInput() {
     RenderInput in;
     in.doc = &document();
-    in.layout = &impl_->layout_;
-    in.blocks = &impl_->stream_.full();
-    in.control_node_ids = &impl_->control_node_ids_;
+    in.layout = &impl_->body_.layout;
+    in.blocks = &impl_->body_.stream.full();
+    in.control_node_ids = &impl_->body_.control_node_ids;
     in.images = &impl_->images_;
-    in.controls = &impl_->controls_;
+    in.controls = &impl_->body_.controls;
     in.caret = &impl_->caret_;
     in.fonts = &impl_->fonts_;
     in.cfg = &impl_->cfg_;
@@ -544,8 +544,8 @@ void EditorEngine::noteFrameDirty(FrameDirty* led, int page, const Rect& r, int 
 uint64_t EditorEngine::sceneInputKey(const RenderInput& in) const {
     uint64_t key = impl_->pages_.signature();
     key = fnvMix(key, static_cast<uint64_t>(impl_->mode_));
-    for (int ci = 0; ci < impl_->controls_.size(); ++ci) {
-        key = fnvMix(key, impl_->controls_.at(ci).read_only ? 1ull : 0ull);
+    for (int ci = 0; ci < impl_->body_.controls.size(); ++ci) {
+        key = fnvMix(key, impl_->body_.controls.at(ci).read_only ? 1ull : 0ull);
     }
     key = fnvMix(key, static_cast<uint64_t>(in.float_preview.id));
     key = fnvMixFloat(key, in.float_preview.dx_pt);
@@ -603,8 +603,8 @@ void EditorEngine::rasterWindowPages(int first_page, int count, uint64_t scene_k
                               prev_slot->px.width() == page_px_w &&
                               prev_slot->px.height() == page_px_h;
         bool vertical = false;
-        for (int k : impl_->layout_.linesOnPage(page)) {
-            if (impl_->layout_.lines[static_cast<size_t>(k)].vertical) {
+        for (int k : impl_->body_.layout.linesOnPage(page)) {
+            if (impl_->body_.layout.lines[static_cast<size_t>(k)].vertical) {
                 vertical = true;
                 break;
             }

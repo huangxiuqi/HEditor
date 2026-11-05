@@ -23,6 +23,7 @@
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/range.h"
 #include "core/doc/api/step_types.h"
+#include "core/doc/api/story.h"
 #include "core/utils/api/api_codes.h"
 
 namespace heditor::doc {
@@ -133,21 +134,27 @@ struct EditCheck {
 
 /**
  * 某个位置能不能落编辑（表单模式下要落在可编辑集合内）。
+ *
+ * 位置只在它自己那条内容流里有意义，所以要带上流身份：同一个整数在正文与页眉里是
+ *   两个地方。流索引按流的根换算（见 doc::storyRoot）。
+ *
  * @param doc 修订
  * @param mode 编辑模式
- * @param pos 流位置
+ * @param pos 流位置（当前流的编号）
+ * @param story 这条流
  * @return 允许不允许，不允许时带原因
  */
-EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos);
+EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos, StoryId story);
 
 /**
  * 一个区间能不能整段删掉（两端都要在可编辑集合内）。
  * @param doc 修订
  * @param mode 编辑模式
- * @param range 区间
+ * @param range 区间（当前流的编号）
+ * @param story 这条流
  * @return 允许不允许，不允许时带原因
  */
-EditCheck canEditRange(const Doc& doc, EditMode mode, Range range);
+EditCheck canEditRange(const Doc& doc, EditMode mode, Range range, StoryId story);
 
 /**
  * Tab 的目标。
@@ -176,9 +183,10 @@ struct TabStop {
  * @param mode 编辑模式
  * @param from 当前位置
  * @param backward true = Shift+Tab（往前找）
+ * @param story 这条流（位置只在一条流里有意义）
  * @return 消费没有、目标位置与归属
  */
-TabStop tabFrom(const Doc& doc, EditMode mode, FlowPos from, bool backward);
+TabStop tabFrom(const Doc& doc, EditMode mode, FlowPos from, bool backward, StoryId story);
 
 /**
  * 结构操作（删除控件自身这类）能不能做。文档模式放行，只读模式一律拒绝，

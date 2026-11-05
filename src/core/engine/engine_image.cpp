@@ -175,7 +175,7 @@ ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
     const LayoutCell* cell = layoutCellAt(para, nullptr);
     if (cell == nullptr || cell->col_span <= 0) return out;
     float cell_w = 0.0f;
-    for (const PlacedTable& t : impl_->layout_.placed_tables) {
+    for (const PlacedTable& t : impl_->body_.layout.placed_tables) {
         const LayoutCell* hit = nullptr;
         for (const LayoutCell& c : t.cells) {
             if (c.block_count <= 0) continue;
@@ -227,7 +227,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     if (ids.empty()) return out;
 
     std::unordered_map<NodeId, std::vector<PageRect>> rects;
-    for (const LineBox& lb : impl_->layout_.lines) {
+    for (const LineBox& lb : impl_->body_.layout.lines) {
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -240,7 +240,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     }
 
     // 浮动图在行盒里没有几何（它不占版面），矩形从排版的 placed_floats 取。
-    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
+    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
         PageRect pr;
         pr.page = pf.page;
         float fx = pf.x;
@@ -284,7 +284,7 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
 
 EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) const {
     ImageHit hit;
-    if (!impl_->loaded_ || impl_->layout_.lines.empty()) return hit;
+    if (!impl_->loaded_ || impl_->body_.layout.lines.empty()) return hit;
 
     // 文档坐标 → 页号 + 页内磅。
     const PageRef ref =
@@ -305,7 +305,7 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     int body_hit = -1;
 
     // 浮动图优先：它可能盖在文字上，而行盒里根本没有它的几何。
-    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
+    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
         if (pf.page != page) continue;
         float fx = pf.x;
         float fy = pf.y;
@@ -330,8 +330,8 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     }
 
     // 把手先于图身：把手一半在框外，先判图身的话，贴边那几磅永远拖不动。
-    for (const int li : impl_->layout_.linesOnPage(page)) {
-        const LineBox& lb = impl_->layout_.lines[static_cast<size_t>(li)];
+    for (const int li : impl_->body_.layout.linesOnPage(page)) {
+        const LineBox& lb = impl_->body_.layout.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -373,7 +373,7 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
     const float bar = std::max(1.0f, kImageFramePt * density);
 
     // 浮动的图框不在行盒里，几何从 placed_floats 取；预览（拖动改尺寸 / 拖动移动）同样要跟手。
-    for (const PlacedFloat& pf : impl_->layout_.placed_floats) {
+    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
         if (pf.page != page) continue;
         if (static_cast<NodeId>(pf.handle) != impl_->image_sel_) continue;
         float fx = pf.x;
@@ -400,8 +400,8 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
                                 centers[h * 2 + 1] * density - half, half * 2.0f, half * 2.0f});
         }
     }
-    for (const int li : impl_->layout_.linesOnPage(page)) {
-        const LineBox& lb = impl_->layout_.lines[static_cast<size_t>(li)];
+    for (const int li : impl_->body_.layout.linesOnPage(page)) {
+        const LineBox& lb = impl_->body_.layout.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -510,8 +510,8 @@ bool EditorEngine::clearImageResizePreview() {
 
 const std::vector<LayoutFloat>& EditorEngine::floatsForLayout() {
     if (!impl_->image_preview_.placed || impl_->image_preview_.id == kInvalidNodeId)
-        return impl_->floats_;
-    impl_->floats_preview_ = impl_->floats_;
+        return impl_->body_.floats;
+    impl_->floats_preview_ = impl_->body_.floats;
     for (LayoutFloat& f : impl_->floats_preview_) {
         if (f.handle != impl_->image_preview_.id) continue;
         f.dx_pt += impl_->image_preview_.dx_pt;
@@ -611,10 +611,11 @@ int EditorEngine::dragKindAt(FlowPos p, const ImageHit& ih) const {
         // 选区只要压到表格里的块就不搬。跨格选的文字（撤销整格删除之后恢复的正是
         //   这一形态）落不到"搬家"上：搬进另一格要把表结构一起搬，搬进正文要把
         //   表格拆开 —— 两条都没有语义，命令层会拒绝，这里就不该起手。
-        for (size_t i = 0; i < impl_->stream_.full().size() && i < impl_->stream_.entries().size();
+        for (size_t i = 0;
+             i < impl_->body_.stream.full().size() && i < impl_->body_.stream.entries().size();
              ++i) {
-            if (impl_->structure_.cells_index.nodeAt(static_cast<int>(i)) == nullptr) continue;
-            const BlockEntry& e = impl_->stream_.entries()[i];
+            if (impl_->body_.structure.cells_index.nodeAt(static_cast<int>(i)) == nullptr) continue;
+            const BlockEntry& e = impl_->body_.stream.entries()[i];
             const FlowPos lo = e.flow;
             const FlowPos hi = lo + e.extent.span;
             if (hi > sel.begin() && lo < sel.end()) return 0;
@@ -675,9 +676,9 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
     if (spec.anchor == ImageAnchor::Float) {
         float anchor_flow = 0.0f;
         bool anchored = false;
-        for (const LayoutFloat& f : impl_->floats_) {
+        for (const LayoutFloat& f : impl_->body_.floats) {
             if (f.handle != id) continue;
-            for (const LineBox& lb : impl_->layout_.lines) {
+            for (const LineBox& lb : impl_->body_.layout.lines) {
                 if (lb.paragraph != f.para) continue;
                 const float stride = impl_->cfg_.page.continuous ? impl_->cfg_.page.slabHeightPt()
                                                                  : impl_->cfg_.page.height_pt;
@@ -816,14 +817,14 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
     if (dx == nullptr || dy == nullptr || rects.empty()) return false;
     // 锚段：浮动图取编译结果里的锚段，行内图取它所在的那一行。
     int para = -1;
-    for (const LayoutFloat& f : impl_->floats_) {
+    for (const LayoutFloat& f : impl_->body_.floats) {
         if (f.handle == id) {
             para = f.para;
             break;
         }
     }
     if (para < 0) {
-        for (const LineBox& lb : impl_->layout_.lines) {
+        for (const LineBox& lb : impl_->body_.layout.lines) {
             for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
                 Rect r;
                 if (!imageClusterRect(lb, lb.clusters[ci], ci, &r)) continue;
@@ -837,7 +838,7 @@ bool EditorEngine::floatOffsetsFor(NodeId id, const std::vector<PageRect>& rects
     if (para < 0) return false;
     // 锚段第一行：行盒按块轴自上而下，第一条属于这一段的就是它。
     const LineBox* first = nullptr;
-    for (const LineBox& lb : impl_->layout_.lines) {
+    for (const LineBox& lb : impl_->body_.layout.lines) {
         if (lb.paragraph != para) continue;
         if (first == nullptr) {
             first = &lb;

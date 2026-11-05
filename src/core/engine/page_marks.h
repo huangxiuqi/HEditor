@@ -89,7 +89,8 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index,
  * @param dy_px 整笔纵向平移（连页接缝补画那半截时是负的带高）
  * @param spill_only 只画越过带底的那几条行盒
  */
-void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
+void drawEditingMarks(PageSink& target, const RenderInput& in, const LayoutResult& layout,
+                      const std::vector<BlockSpec>& blocks, int page_index,
                       std::optional<Band> band, float dy_px, bool spill_only);
 
 /**
@@ -104,12 +105,13 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
  *
  * @param target 页位图
  * @param in 绘制输入
- * @param page_index 页号
+ * @param layout 这一批标记所在的排版结果（正文，或一组的片段）
+ * @param page_index layout 里的页号（片段恒 0）
  * @param band 只画与这条带相交的行与控件；空 = 整页
  * @param dy_px 整笔纵向平移（设备像素）
  * @param spill_only 只画越过带底的那几条
  */
-void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
-                      std::optional<Band> band, float dy_px, bool spill_only);
+void drawControlMarks(PageSink& target, const RenderInput& in, const LayoutResult& layout,
+                      int page_index, std::optional<Band> band, float dy_px, bool spill_only);
 
 }  // namespace heditor

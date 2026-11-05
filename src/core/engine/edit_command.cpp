@@ -31,7 +31,7 @@ const ControlIndex* EditCommand::controlIndex() const {
  */
 doc::EditCheck EditCommand::policyAtFlow(FlowPos f) const {
     if (f < 0) return doc::EditCheck{false, doc::BlockReason::OutOfRange, "落点不在文档流里"};
-    return doc::canEditAt(doc(), mode(), f);
+    return doc::canEditAt(doc(), mode(), f, view_.story);
 }
 
 doc::EditCheck EditCommand::policyErase(FlowPos from, FlowPos to) const {
@@ -39,7 +39,7 @@ doc::EditCheck EditCommand::policyErase(FlowPos from, FlowPos to) const {
     //   跨段的删除是"合并"，那是另一条命令，不从这里走。
     if (from < 0 || to <= from)
         return doc::EditCheck{false, doc::BlockReason::NotApplicable, "删除区间不成立"};
-    return doc::canEditRange(doc(), mode(), Range{from, to});
+    return doc::canEditRange(doc(), mode(), Range{from, to}, view_.story);
 }
 
 bool EditCommand::insertCodepointsAtFlow(FlowPos at, const std::vector<uint32_t>& cps) {
@@ -156,7 +156,7 @@ bool EditCommand::eraseAtomBeside(FlowPos cur, Direction dir) {
     const Pos p = flowIndex().posAt(f);
     const doc::Node* n = doc::findNode(doc(), p.container);
     if (n == nullptr || !isAtom(n->kind) || p.offset != 0) return false;
-    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{f, f + 1});
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{f, f + 1}, view_.story);
         !chk.allowed) {
         noteBlocked(chk);
         return false;
@@ -202,7 +202,7 @@ bool EditCommand::eraseAtom(NodeId id) {
     if (!flowIndex().intervalOf(id, &at, &end) || end <= at) return false;
     const doc::Node* n = doc::findNode(doc(), id);
     if (n == nullptr || !isAtom(n->kind)) return false;
-    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{at, at + 1});
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{at, at + 1}, view_.story);
         !chk.allowed) {
         noteBlocked(chk);
         return false;
@@ -384,7 +384,7 @@ EditCommand::BracketHit EditCommand::bracketErase(Direction dir, FlowPos* at) {
 bool EditCommand::eraseInControl(Direction dir) {
     const bool left = dir == Direction::Left;
     const FlowPos cur = pos().position().flow;
-    if (const doc::EditCheck chk = doc::canEditAt(doc(), mode(), cur); !chk.allowed) {
+    if (const doc::EditCheck chk = doc::canEditAt(doc(), mode(), cur, view_.story); !chk.allowed) {
         noteBlocked(chk);
         return false;
     }
@@ -628,7 +628,8 @@ bool EditCommand::mergeParagraphInto(int head) {
 
     // 权限按"这枚段落标记能不能被删"判：区间 [at_a, at_a + 1) 就是标记自己那一位。
     //   判的是标记那一位可不可编辑，不是光标落在哪 —— 光标在字段外、标记在字段内时能合。
-    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{at_a, at_a + 1});
+    if (const doc::EditCheck chk =
+            doc::canEditRange(doc(), mode(), Range{at_a, at_a + 1}, view_.story);
         !chk.allowed) {
         noteBlocked(chk);
         return false;

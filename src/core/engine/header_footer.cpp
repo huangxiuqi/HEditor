@@ -55,6 +55,23 @@ uint64_t contentSignature(const doc::Projection& p) {
         h = fnvMix(h, k.hash.lo);
         h = fnvMix(h, k.hash.hi);
     }
+    // 浮动图也要进指纹：它的位移与尺寸改变的是"文字绕开多少"，块哈希一个字都不会变，
+    //   只看块哈希就会让挪过的图停在旧位置。表格与控件同理 —— 它们各自带着几何与文本，
+    //   少混一样就是"改了但画面不变"。
+    h = fnvMix(h, p.floats.size());
+    for (const LayoutFloat& f : p.floats) {
+        h = fnvMix(h, f.handle);
+        h = fnvMix(h, static_cast<uint64_t>(f.para));
+        h = fnvMix(h, f.cp);
+        h = fnvMixFloat(h, f.w_pt);
+        h = fnvMixFloat(h, f.h_pt);
+        h = fnvMixFloat(h, f.dx_pt);
+        h = fnvMixFloat(h, f.dy_pt);
+        h = fnvMix(h, static_cast<uint64_t>(f.wrap));
+        h = fnvMix(h, f.content_hash);
+    }
+    h = fnvMix(h, p.tables.size());
+    h = fnvMix(h, p.controls.size());
     return h;
 }
 
@@ -90,9 +107,10 @@ void inkRange(const LayoutResult& layout, float* lo, float* hi) {
  */
 uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
     uint64_t h = kFnvBasis;
-    h = fnvMix(h, f.layout.lines.size());
-    for (size_t li = 0; li < f.layout.lines.size(); ++li) {
-        h = fnvMix(h, lineVersionOf(f.layout, &f.stream.full(), static_cast<int>(li)));
+    h = fnvMix(h, f.content.layout.lines.size());
+    for (size_t li = 0; li < f.content.layout.lines.size(); ++li) {
+        h = fnvMix(h,
+                   lineVersionOf(f.content.layout, &f.content.stream.full(), static_cast<int>(li)));
     }
     h = fnvMixFloat(h, metrics.width_pt);
     h = fnvMixFloat(h, metrics.margins.top);
@@ -134,25 +152,36 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     }
     doc::Doc frag_doc;
     frag_doc.root = doc::Ref(frag, [](const doc::Node*) {});
-    const doc::Projection proj =
-        out->stream.project(frag_doc, sheet, doc::ViewParams{}, nullptr, nullptr);
+    doc::Projection proj =
+        out->content.stream.project(frag_doc, sheet, doc::ViewParams{}, nullptr, nullptr);
     const uint64_t sig = contentSignature(proj);
     // 三样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
     //   （页脚的高度由它反推，所以排出来的几何也依赖它）。
     const bool reusable = out->root != kInvalidNodeId && out->content_sig == sig &&
                           out->distance_pt == distance && out->metrics == metrics;
+    // 其余产物每轮照收：投影已经算出来了，接一下只是搬指针。不接的代价是"能画不能编" ——
+    //   片段里有表格与控件，却没有能让它们被点中的那几张表。
+    out->content.tables = std::move(proj.tables);
+    out->content.slots = std::move(proj.slots);
+    out->content.floats = std::move(proj.floats);
+    out->content.structure.control_spans = std::move(proj.controls);
     if (!reusable) {
         out->content_sig = sig;
-        out->layout = layoutDocument(fonts, out->stream.full(), metrics);
+        // 表格与浮动图是排版的输入：漏传的话每格的内容会被当成一段普通文字排下去 ——
+        //   画面上是"格线不见了、格里的字竖着排成一列"，而排版本身不报任何错。
+        out->content.layout = layoutDocument(fonts, out->content.stream.full(), metrics,
+                                             out->content.tables, out->content.floats);
     }
     // 位置换算与编辑要这条流自己的索引：根换了、内容换了都得重来一遍。
-    out->flow.emplace(doc, FlowVisibility::Design, hf.root);
+    out->content.flow.emplace(doc, FlowVisibility::Design, hf.root);
+    out->content.buildControls(out->content.structure.control_spans);
+    out->content.rebuildStructure();
     out->root = hf.root;
     out->distance_pt = distance;
     out->metrics = metrics;
     float lo = 0.0f;
     float hi = 0.0f;
-    inkRange(out->layout, &lo, &hi);
+    inkRange(out->content.layout, &lo, &hi);
     if (footer) {
         // 页脚内容朝上长：最后一行的行底落在"页底减距离"处。
         out->dy_pt = page.height_pt - distance - hi;
@@ -235,7 +264,7 @@ int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int p
 
 std::string hfText(const HfFragment& f) {
     std::string out;
-    const std::vector<BlockSpec>& blocks = f.stream.full();
+    const std::vector<BlockSpec>& blocks = f.content.stream.full();
     for (size_t i = 0; i < blocks.size(); ++i) {
         if (i != 0) out.push_back('\n');
         out += blocks[i].textUtf8();

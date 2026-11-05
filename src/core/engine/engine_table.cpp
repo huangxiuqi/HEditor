@@ -106,13 +106,20 @@ std::string EditorEngine::tableGridJson(float x_pt_doc, float y_pt_doc) const {
     std::ostringstream o;
     o.setf(std::ios::fixed);
     o.precision(2);
-    const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
-    if (!ref.in_page) return pk::checked(pk::table_grid::kSpec, "{\"ok\":false}");
-    const int page = ref.page;
-    const float local_y = ref.local_pt;
-    for (const PlacedTable& pt : impl_->layout_.placed_tables) {
-        if (pt.cellAtPt(page, x_pt_doc, local_y, kCellHitTolX, kCellHitTolY) == nullptr) continue;
+    // 页眉页脚里的表与正文同一套读数：换一份排版、把落页位移退掉即可。
+    int page = 0;
+    float local_y = 0.0f;
+    if (!activePageRef(y_pt_doc, &page, &local_y)) {
+        return pk::checked(pk::table_grid::kSpec, "{\"ok\":false}");
+    }
+    // 片段只有一页：排版里的页号恒 0，而对外报的页号是它钉住的那一页；行带位置要加回
+    //   落页位移 —— 宿主拿它画拖拽预览，报片段坐标就会画到页顶上去。
+    const int layout_page = impl_->story_.isBody() ? page : 0;
+    const float dyp = impl_->activeDyPt();
+    for (const PlacedTable& pt : impl_->activeContent().layout.placed_tables) {
+        if (pt.cellAtPt(layout_page, x_pt_doc, local_y, kCellHitTolX, kCellHitTolY) == nullptr) {
+            continue;
+        }
         o << "{\"ok\":true,\"table\":" << pt.handle << ",\"page\":" << page << ",\"x\":" << pt.x
           << ",\"w\":" << pt.w << ",\"cols\":[";
         for (size_t i = 0; i < pt.col_x.size(); ++i) {
@@ -122,10 +129,10 @@ std::string EditorEngine::tableGridJson(float x_pt_doc, float y_pt_doc) const {
         o << "],\"rows\":[";
         bool first_row = true;
         for (const PlacedRow& r : pt.placed) {
-            if (r.page != page) continue;
+            if (r.page != layout_page) continue;
             if (!first_row) o << ",";
             first_row = false;
-            o << "{\"row\":" << r.row << ",\"y\":" << r.y << ",\"h\":" << r.h << "}";
+            o << "{\"row\":" << r.row << ",\"y\":" << (r.y + dyp) << ",\"h\":" << r.h << "}";
         }
         o << "]}";
         return pk::checked(pk::table_grid::kSpec, o.str());
@@ -138,12 +145,11 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
     if (table != nullptr) *table = 0;
     if (col != nullptr) *col = 0;
     if (row != nullptr) *row = -1;
-    const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
-    if (!ref.in_page) return false;
-    const int page = ref.page;
-    const float local_y = ref.local_pt;
-    for (const PlacedTable& pt : impl_->layout_.placed_tables) {
+    int page = 0;
+    float local_y = 0.0f;
+    if (!activePageRef(y_pt_doc, &page, &local_y)) return false;
+    const int layout_page = impl_->story_.isBody() ? page : 0;
+    for (const PlacedTable& pt : impl_->activeContent().layout.placed_tables) {
         if (x_pt_doc < pt.x - 1.0f || x_pt_doc > pt.x + pt.w + 1.0f) continue;
         // 纵向只认本页的行带。不判的话整页高度都是"格线"，表格上方那段空白与页边距
         //   也会给出拖拽光标，而按下去查几何时又找不到可拖的线 —— 鼠标能瞄、拖不动。
@@ -152,7 +158,7 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
         float band_hi = 0.0f;
         bool band_any = false;
         for (const PlacedRow& r : pt.placed) {
-            if (r.page != page) continue;
+            if (r.page != layout_page) continue;
             if (!band_any) {
                 band_lo = r.y;
                 band_hi = r.y + r.h;
@@ -170,7 +176,7 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
         //
         //   先定位指针落在哪一格位，再问"这一行在这里有没有竖线"：合并区内部画面上没有线，
         //   那里就不该出拖拽光标。竖向的位置用 rowIndexAt，与点在格里归哪一行同一个口径。
-        const int row_at = pt.rowIndexAt(page, local_y, kGridLineTolPt);
+        const int row_at = pt.rowIndexAt(layout_page, local_y, kGridLineTolPt);
         int col_at = -1;
         for (int c = 0; c < pt.cols && c + 1 < static_cast<int>(pt.col_x.size()); ++c) {
             const float lo = pt.x + pt.col_x[static_cast<size_t>(c)];
@@ -198,10 +204,11 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
         int hit_row = -1;
         float row_dist = kGridLineTolPt;
         for (size_t i = 0; col_at >= 0 && i < pt.placed.size(); ++i) {
-            if (pt.placed[i].page != page) continue;
+            if (pt.placed[i].page != layout_page) continue;
             if (pt.placed[i].cont_bottom) continue;
             const bool last_row = (pt.placed[i].row == pt.rows - 1);
-            if (!last_row && (i + 1 >= pt.placed.size() || pt.placed[i + 1].page != page)) continue;
+            if (!last_row && (i + 1 >= pt.placed.size() || pt.placed[i + 1].page != layout_page))
+                continue;
             if (!pt.rowLineAt(pt.placed[i].row + 1, col_at)) continue;
             const float d = std::fabs(local_y - (pt.placed[i].y + pt.placed[i].h));
             if (d <= row_dist) {
@@ -219,7 +226,7 @@ bool EditorEngine::tableGridLineAt(float x_pt_doc, float y_pt_doc, uint64_t* tab
 }
 
 bool EditorEngine::tableColWidthsOf(uint64_t handle, std::vector<float>* widths) const {
-    for (const PlacedTable& pt : impl_->layout_.placed_tables) {
+    for (const PlacedTable& pt : impl_->activeContent().layout.placed_tables) {
         if (pt.handle != handle) continue;
         if (pt.col_x.size() < 2) return false;
         widths->clear();
@@ -233,7 +240,7 @@ bool EditorEngine::tableColWidthsOf(uint64_t handle, std::vector<float>* widths)
 }
 
 bool EditorEngine::tableRowHeightOf(uint64_t handle, int row, float* h_pt) const {
-    for (const PlacedTable& pt : impl_->layout_.placed_tables) {
+    for (const PlacedTable& pt : impl_->activeContent().layout.placed_tables) {
         if (pt.handle != handle) continue;
         bool found = false;
         float sum = 0.0f;
@@ -287,7 +294,7 @@ EditOutcome EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy
 }
 
 bool EditorEngine::canTableOp(TableOp op) const {
-    if (!impl_->loaded_ || !impl_->session_ || !impl_->flow_.has_value()) return false;
+    if (!impl_->loaded_ || !impl_->session_ || !impl_->body_.flow.has_value()) return false;
     // 改结构是设计动作：表单模式与只读模式下表格是锁住的。
     if (impl_->mode_ != EditMode::Document) return false;
     const LayoutTable* table = nullptr;
@@ -299,7 +306,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
     if (!doc::cellRefOf(doc, static_cast<NodeId>(table->handle), cell->row, cell->cell, &ref)) {
         return false;
     }
-    const doc::FlowIndex& flow = *impl_->flow_;
+    const doc::FlowIndex& flow = *impl_->body_.flow;
 
     // 干跑：造一批步骤就知道成不成，与真正执行走的是同一批构造函数。
     switch (op) {
@@ -320,10 +327,10 @@ bool EditorEngine::canTableOp(TableOp op) const {
             std::vector<doc::CellRef> cells;
             for (const CaretResolver::CellBlocks& cb : impl_->caret_.cellBlocks()) {
                 if (cb.empty() || cb.first < 0 ||
-                    cb.first >= static_cast<int>(impl_->stream_.full().size())) {
+                    cb.first >= static_cast<int>(impl_->body_.stream.full().size())) {
                     return false;
                 }
-                const CellNode* node = impl_->structure_.cells_index.nodeAt(cb.first);
+                const CellNode* node = impl_->body_.structure.cells_index.nodeAt(cb.first);
                 if (node == nullptr) return false;
                 const CellSlot& slot = node->slot;
                 doc::CellRef one;
@@ -342,7 +349,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
             if (!flow.intervalOf(static_cast<NodeId>(table->handle), &lo, &hi) || hi <= lo) {
                 return false;
             }
-            return doc::canEditRange(doc, impl_->mode_, Range{lo, hi}).allowed;
+            return doc::canEditRange(doc, impl_->mode_, Range{lo, hi}, impl_->story_).allowed;
         }
     }
     return false;
@@ -408,8 +415,8 @@ std::string EditorEngine::tableStateJson() const {
     for (const CaretResolver::CellBlocks& cb : impl_->caret_.cellBlocks()) {
         if (cb.empty()) continue;
         const int para = cb.first;
-        if (para < 0 || para >= static_cast<int>(impl_->stream_.full().size())) continue;
-        const CellNode* node = impl_->structure_.cells_index.nodeAt(para);
+        if (para < 0 || para >= static_cast<int>(impl_->body_.stream.full().size())) continue;
+        const CellNode* node = impl_->body_.structure.cells_index.nodeAt(para);
         if (node == nullptr) continue;
         const CellSlot& slot = node->slot;
         ++sel_cells;

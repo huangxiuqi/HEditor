@@ -652,23 +652,6 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         return false;
     };
 
-    // 页眉页脚内容的支持范围：节下直接挂、孩子只有文字与段落标记。表格、图片、控件与域
-    //   都还没有进片段的绘制路径，装进来就是"排版认得、画面看不见"的半截支持。
-    const auto checkFragment = [&](const Node* root) {
-        std::vector<const Node*> pending{root};
-        while (!pending.empty()) {
-            const Node* n = pending.back();
-            pending.pop_back();
-            if (n == nullptr) return false;
-            if (n->kind != NodeKind::HeaderFooter && n->kind != NodeKind::ParagraphMark &&
-                n->kind != NodeKind::TextRun) {
-                return false;
-            }
-            for (const Ref& c : n->children) pending.push_back(c.get());
-        }
-        return true;
-    };
-
     bool has_field = false;
     std::function<void(const Ref&)> scan = [&](const Ref& n) {
         if (!n) return;
@@ -708,10 +691,12 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
                 if (node == nullptr || node->kind != NodeKind::HeaderFooter) {
                     return fail("页眉页脚的内容根不是片段容器");
                 }
+                // 片段的内容范围与正文完全相同：正文能放的（段落、格式、表格、图片、
+                //   控件、公式）片段就能放。这里不另立一张白名单 —— 两份能力表分开维护，
+                //   以后正文新增一种内容，片段会静默变成例外。
                 if (parentOf(doc, hf.root) != section.get()) {
                     return fail("页眉页脚的内容片段必须直接挂在节下");
                 }
-                if (!checkFragment(node)) return fail("页眉页脚只支持文字");
             }
         }
 

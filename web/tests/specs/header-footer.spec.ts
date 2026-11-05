@@ -382,3 +382,95 @@ test.describe('区域指示器', () => {
     check('★ 退出之后正文恢复黑色', r.after.bodyText < 120, String(r.after.bodyText));
   });
 });
+
+// 页眉里的表格：与正文同一套排版、命中与绘制 —— 换一份产物而已。
+//   判据分三层：文档里真有那张表、格线上报得到、格子里打得进字且正文不动。
+test.describe('页眉里的表格', () => {
+  test('插一张 2×2 表：格线画在页眉区，点得进格、打得进字', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉：' });
+      await H.flush();
+      await D.stopBlink();
+      // 进页眉，把表插在"页眉："那一段下面。
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      const slot = await H.activeStorySlot();
+      await H.insertTable({ rows: 2, cols: 2, header: true });
+      await H.flush();
+      // 表的网格：页眉区里任一点都该报得出一张 2×2。
+      let grid: any = null;
+      for (let y = 40; y < 200 && grid === null; y += 4) {
+        const g = await H.tableGrid(120, y);
+        if (g && g.ok) grid = g;
+      }
+      // 第一行第二格：落点、打字。
+      const x1 = grid ? grid.x + grid.w * 0.75 : 400;
+      const y1 = grid ? grid.rows[0].y + grid.rows[0].h * 0.5 : 65;
+      await clickAtPt(x1, y1);
+      await H.caret();
+      const typed = await H.type('甲');
+      await H.flush();
+      return {
+        slot,
+        grid: grid === null ? null : { cols: grid.cols.length - 1, rows: grid.rows.length },
+        typed,
+        body: await H.text(),
+        hf: (await H.headerFooter()).headers[1].text,
+        saved: await H.save(),
+        hfAfter: await H.headerFooter(),
+      };
+    });
+
+    check('前置：双击进的是奇数页页眉（槽位 2）', r.slot === 2, String(r.slot));
+    check('★ 页眉里那张表是一张 2×2（格线上报得到）',
+          r.grid !== null && r.grid.cols === 2 && r.grid.rows === 2, JSON.stringify(r.grid));
+    check('★ 格子里打得进字', r.typed === true && r.hf.includes('甲'), r.hf);
+    check('★ 在页眉的表格里打字，正文一个字都不动', r.body === '正文一二三四', r.body);
+    check('★ 存盘时表挂在片段根下',
+          /"k":"HeaderFooter"[^]*?"k":"Table"/.test(r.saved), r.saved.slice(0, 120));
+  });
+
+  test('存盘往返：页眉里的表格原样带回来', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+
+    const r = await p.run(async () => {
+      await H.setText('正文');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉：' });
+      await H.flush();
+      await D.stopBlink();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      await H.insertTable({ rows: 2, cols: 2, header: true });
+      await H.flush();
+      const saved = await H.save();
+      await H.open(saved);
+      await H.flush();
+      await D.stopBlink();
+      // 重开之后光标在正文：表格几何只在"正在编辑的那条流"里问得到（与正文同一套口径），
+      //   所以先双击页顶进页眉，再读格线。先点一下正文，让连击从这一下起算。
+      await clickAtPt(100, 300);
+      await H.caret();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      let grid: any = null;
+      for (let y = 40; y < 200 && grid === null; y += 4) {
+        const g = await H.tableGrid(120, y);
+        if (g && g.ok) grid = g;
+      }
+      return { grid: grid === null ? null : { cols: grid.cols.length - 1, rows: grid.rows.length },
+               slot: await H.activeStorySlot(),
+               body: await H.text(), hf: (await H.headerFooter()).headers[1].text };
+    });
+
+    check('★ 重新打开之后页眉里的表还在（2×2）',
+          r.grid !== null && r.grid.cols === 2 && r.grid.rows === 2, JSON.stringify(r.grid));
+    check('重新打开之后正文没被搬进片段', r.body === '正文', r.body);
+    check('重开之后仍能进页眉（槽位 2）', r.slot === 2, String(r.slot));
+  });
+});

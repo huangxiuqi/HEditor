@@ -362,7 +362,8 @@ void drawWatermark(PageSink& target, const RenderInput& in, int page_index,
  * last_cp），空格的中点坐在该簇的 inline_pt 与下一簇的 inline_pt 之间。字体与基线取
  * 行盒的 bracket_font / bracket_axis_pt —— 那是块主字体，标记的粗细与风格才跟正文一致。
  */
-void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
+void drawEditingMarks(PageSink& target, const RenderInput& in, const LayoutResult& layout,
+                      const std::vector<BlockSpec>& blocks, int page_index,
                       std::optional<Band> band, float dy_px, bool spill_only) {
     // 档位与只读态的合成判断（只读是呈现态，标记会被印出来，与表单括号同一条）。
     if (!in.marks_shown) return;
@@ -371,11 +372,11 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
     const float density = in.cfg->density;
     const float units_to_px = density / kFontScalePerPt;
     const float slab_pt = in.cfg->page.slabHeightPt();
-    const std::vector<BlockSpec>& bs = (*in.blocks);
+    const std::vector<BlockSpec>& bs = blocks;
     const bool dot_mode = (mode == MarksMode::All);
 
-    const std::vector<LineBox>& lines = in.layout->lines;
-    for (int k : in.layout->linesOnPage(page_index)) {
+    const std::vector<LineBox>& lines = layout.lines;
+    for (int k : layout.linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
         if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;
@@ -468,8 +469,8 @@ void drawEditingMarks(PageSink& target, const RenderInput& in, int page_index,
  * 画在页位图里而不是帧上：每一次变化都伴随重排或光栅签名变化，不需要"矩形出口"；
  * 跟着内容缓存反而少一份逐帧擦除的账。
  */
-void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
-                      std::optional<Band> band, float dy_px, bool spill_only) {
+void drawControlMarks(PageSink& target, const RenderInput& in, const LayoutResult& layout,
+                      int page_index, std::optional<Band> band, float dy_px, bool spill_only) {
     // 只读不画：它是呈现与打印态，括号落进版面就印出来了。
     if (in.mode == EditMode::ReadOnly) return;
 
@@ -481,8 +482,8 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
 
     // 括号：只过这一页的行（见 LayoutResult::page_lines），带外的行跳过。
     //   与原子框那段同一个走法：一条带的边界就是行的块轴范围。
-    const std::vector<LineBox>& lines = in.layout->lines;
-    for (int k : in.layout->linesOnPage(page_index)) {
+    const std::vector<LineBox>& lines = layout.lines;
+    for (int k : layout.linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
         if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;
@@ -554,7 +555,7 @@ void drawControlMarks(PageSink& target, const RenderInput& in, int page_index,
     //   那一段），字体与基线取括号那一套。它替内容占位，所以用灰色 —— 与正文同色会被
     //   当成已经填好的字读走。
     //   只读态上面已经返回了：提示是编辑期的辅助，印在纸上就是凭空多出一句话。
-    for (int k : in.layout->linesOnPage(page_index)) {
+    for (int k : layout.linesOnPage(page_index)) {
         const LineBox& lb = lines[static_cast<size_t>(k)];
         if (!keepMarkLine(lb, dy_px, density, slab_pt, spill_only, band)) {
             continue;

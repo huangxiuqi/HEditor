@@ -25,17 +25,18 @@ std::string EditorEngine::describeControls() const {
     std::ostringstream os;
     os.setf(std::ios::fixed);
     os.precision(2);
-    os << "edit-mode=" << editModeName(impl_->mode_) << "  controls=" << impl_->controls_.size()
+    os << "edit-mode=" << editModeName(impl_->mode_)
+       << "  controls=" << impl_->body_.controls.size()
        << "  blocked-edits=" << impl_->rejections_.count << "\n";
-    for (int i = 0; i < impl_->controls_.size(); ++i) {
-        const Control& c = impl_->controls_.at(i);
+    for (int i = 0; i < impl_->body_.controls.size(); ++i) {
+        const Control& c = impl_->body_.controls.at(i);
         os << "  #" << i << " " << controlKindName(c.kind) << " id=" << (c.id.empty() ? "-" : c.id)
            << " range=[" << c.range.start << "," << c.range.end << ")"
            << (c.read_only ? " read-only" : " editable") << " depth=" << c.depth
            << " parent=" << c.parent << " boxes=" << controlRects(i).size() << "\n";
     }
-    os << "  caret-control=" << (impl_->controls_.empty() ? -1 : innermostControlAt(caretFlowPos()))
-       << "\n";
+    os << "  caret-control="
+       << (impl_->body_.controls.empty() ? -1 : innermostControlAt(caretFlowPos())) << "\n";
     return os.str();
 }
 
@@ -96,7 +97,7 @@ std::string EditorEngine::describeCaret() const {
  * @return {"blocks":[{flow,span}],"tables":[{rows,cols,cells:[…]}]}
  */
 std::string EditorEngine::docTreeJson() const {
-    const std::vector<BlockEntry>& entries = impl_->stream_.entries();
+    const std::vector<BlockEntry>& entries = impl_->body_.stream.entries();
     std::ostringstream o;
     o << "{\"blocks\":[";
     for (size_t i = 0; i < entries.size(); ++i) {
@@ -104,8 +105,8 @@ std::string EditorEngine::docTreeJson() const {
         o << "{\"flow\":" << entries[i].flow << ",\"span\":" << entries[i].extent.span << "}";
     }
     o << "],\"tables\":[";
-    for (size_t ti = 0; ti < impl_->tables_.size(); ++ti) {
-        const LayoutTable& t = impl_->tables_[ti];
+    for (size_t ti = 0; ti < impl_->body_.tables.size(); ++ti) {
+        const LayoutTable& t = impl_->body_.tables[ti];
         if (ti != 0) o << ",";
         o << "{\"rows\":" << t.rows << ",\"cols\":" << t.cols << ",\"cells\":[";
         for (size_t ci = 0; ci < t.cells.size(); ++ci) {

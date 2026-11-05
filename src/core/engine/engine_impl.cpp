@@ -23,12 +23,22 @@ const HfFragment* EditorEngine::Impl::fragmentOf(doc::StoryId story) const {
     return story.kind == doc::StoryKind::Header ? &hf_.headers[v] : &hf_.footers[v];
 }
 
+const StoryContent& EditorEngine::Impl::activeContent() const {
+    const HfFragment* f = fragmentOf(story_);
+    return f == nullptr ? body_ : f->content;
+}
+
+float EditorEngine::Impl::activeDyPt() const {
+    const HfFragment* f = fragmentOf(story_);
+    return f == nullptr ? 0.0f : f->dy_pt;
+}
+
 bool EditorEngine::Impl::setStory(doc::StoryId story) {
     if (story == story_) return false;
     if (!story.isBody()) {
         const HfFragment* f = fragmentOf(story);
         // 没有内容就没有位置可放：进不去，而不是进到一条空流里、光标无处可落。
-        if (f == nullptr || f->root == kInvalidNodeId || !f->flow.has_value()) return false;
+        if (f == nullptr || f->root == kInvalidNodeId || !f->content.flow.has_value()) return false;
     }
     const int from = doc::storySlot(story_);
     if (from >= 0) caret_stash_[from] = caret_;

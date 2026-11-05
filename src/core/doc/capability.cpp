@@ -111,12 +111,13 @@ bool contentLockedAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
     return false;
 }
 
-EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos) {
+EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos, StoryId story) {
     if (mode == EditMode::ReadOnly)
         return EditCheck{false, BlockReason::ReadOnly, "只读模式：不接受编辑"};
     if (!doc.root) return EditCheck{false, BlockReason::EmptyDocument, "文档为空"};
 
-    const FlowIndex idx(doc, visibilityOf(mode));
+    // 按这条流自己的根换算：同一组整数在正文与页眉里是两个不同的地方。
+    const FlowIndex idx(doc, visibilityOf(mode), storyRoot(doc, story));
     if (pos < 0 || pos > idx.size()) return EditCheck{false, BlockReason::OutOfRange, "位置越界"};
     // 与模式无关：选择类的内容在三档里都不是可写正文（光标可以停在里面）。
     if (contentLockedAt(doc, idx, pos)) {
@@ -126,23 +127,23 @@ EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos) {
     return editableAt(doc, idx, pos);
 }
 
-EditCheck canEditRange(const Doc& doc, EditMode mode, Range range) {
+EditCheck canEditRange(const Doc& doc, EditMode mode, Range range, StoryId story) {
     if (mode == EditMode::ReadOnly)
         return EditCheck{false, BlockReason::ReadOnly, "只读模式：不接受编辑"};
     if (mode == EditMode::Document) {
         // 文档模式不限制位置，但控件内容不归用户写：端点落在那里面就拒绝。
         //   整块盖住控件时两端都在外面，这条放行 —— 那是"删掉整个控件"。
         if (!doc.root || range.empty()) return EditCheck{true};
-        const FlowIndex idx(doc, visibilityOf(mode));
+        const FlowIndex idx(doc, visibilityOf(mode), storyRoot(doc, story));
         if (contentLockedAt(doc, idx, range.begin()) || contentLockedAt(doc, idx, range.end())) {
             return EditCheck{false, BlockReason::NotEditable, "控件内容不接受编辑"};
         }
         return EditCheck{true};
     }
-    if (range.empty()) return canEditAt(doc, mode, range.anchor);
+    if (range.empty()) return canEditAt(doc, mode, range.anchor, story);
     if (!doc.root) return EditCheck{false, BlockReason::EmptyDocument, "文档为空"};
 
-    const FlowIndex idx(doc, visibilityOf(mode));
+    const FlowIndex idx(doc, visibilityOf(mode), storyRoot(doc, story));
     const FlowPos b = range.begin();
     const FlowPos e = range.end();
     if (b < 0 || e > idx.size()) return EditCheck{false, BlockReason::OutOfRange, "位置越界"};
@@ -170,11 +171,11 @@ EditCheck canEditRange(const Doc& doc, EditMode mode, Range range) {
     return EditCheck{true};
 }
 
-FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir) {
+FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir, StoryId story) {
     if (dir == 0) return from;
     const int step = dir > 0 ? 1 : -1;
     if (!doc.root) return from;
-    const FlowIndex idx(doc, visibilityOf(mode));
+    const FlowIndex idx(doc, visibilityOf(mode), storyRoot(doc, story));
 
     if (mode != EditMode::Form) {
         // 文档与只读模式一步一格：选择类的内容也是可停位置，不跨过去。
@@ -191,12 +192,12 @@ FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir) {
     return from;
 }
 
-TabStop tabFrom(const Doc& doc, EditMode mode, FlowPos from, bool backward) {
+TabStop tabFrom(const Doc& doc, EditMode mode, FlowPos from, bool backward, StoryId story) {
     // 文档模式与只读模式都不消费：前者要把 Tab 当制表符，后者要放行给宿主。
     if (mode != EditMode::Form) return TabStop{false, from, kInvalidNodeId};
     if (!doc.root) return TabStop{false, from, kInvalidNodeId};
 
-    const FlowIndex idx(doc, visibilityOf(mode));
+    const FlowIndex idx(doc, visibilityOf(mode), storyRoot(doc, story));
     std::vector<const Node*> all;
     collectAllControls(doc.root, &all);
 
@@ -241,22 +242,26 @@ EditCheck canDoStructureOp(const Doc& doc, EditMode mode, NodeId id) {
     return EditCheck{true};
 }
 
-EditCheck canEditStep(const Doc& doc, EditMode mode, const Step& step) {
+EditCheck canEditStep(const Doc& doc, EditMode mode, const Step& step, StoryId story) {
     if (mode == EditMode::Document) return EditCheck{true};
     if (mode == EditMode::ReadOnly)
         return EditCheck{false, BlockReason::ReadOnly, "只读模式：不接受编辑"};
 
     // 内容级步骤：落在哪个区间就按可编辑集合判。
-    if (const auto* s = std::get_if<InsertText>(&step)) return canEditAt(doc, mode, s->at);
+    if (const auto* s = std::get_if<InsertText>(&step)) {
+        return canEditAt(doc, mode, s->at, story);
+    }
     if (const auto* s = std::get_if<InsertFragment>(&step)) {
-        return canEditRange(doc, mode, Range{s->at, s->at + s->content.span()});
+        return canEditRange(doc, mode, Range{s->at, s->at + s->content.span()}, story);
     }
     if (const auto* s = std::get_if<DeleteRange>(&step)) {
-        return canEditRange(doc, mode, Range{s->begin, s->end});
+        return canEditRange(doc, mode, Range{s->begin, s->end}, story);
     }
-    if (const auto* s = std::get_if<InsertParaMark>(&step)) return canEditAt(doc, mode, s->at);
+    if (const auto* s = std::get_if<InsertParaMark>(&step)) {
+        return canEditAt(doc, mode, s->at, story);
+    }
     if (const auto* s = std::get_if<RemoveParaMark>(&step)) {
-        return canEditRange(doc, mode, Range{s->at, s->at + 1});
+        return canEditRange(doc, mode, Range{s->at, s->at + 1}, story);
     }
 
     // 节点级步骤：表单模式下只允许对声明可删的控件做，其余元素属于编辑态的内容。

@@ -70,7 +70,7 @@ std::vector<Step> EditCommand::eraseFlowSteps(FlowPos from, FlowPos to) const {
             // 只盖住一部分：删的是它的内容，就按"内容能不能编辑"判 —— 选择类的值不在
             //   内容里，删内容等于把一个选项表拆散。
             const doc::EditCheck chk =
-                doc::canEditRange(doc(), mode(), Range{span->lo + 1, span->hi - 1});
+                doc::canEditRange(doc(), mode(), Range{span->lo + 1, span->hi - 1}, view_.story);
             if (!chk.allowed) {
                 noteBlocked(chk);
                 return {};
@@ -258,7 +258,7 @@ EditCommand::SelectionErase EditCommand::planEraseSelection() {
     }
     // 判定与实际删除同一把尺子：判的是整个区间能不能编辑，删的是同一个区间。
     //   跨段的区间在这里第一次被放行 —— 档 1 的 policyErase 只管同段。
-    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{from, to});
+    if (const doc::EditCheck chk = doc::canEditRange(doc(), mode(), Range{from, to}, view_.story);
         !chk.allowed) {
         noteBlocked(chk);
         plan.blocked = true;
@@ -498,7 +498,7 @@ std::vector<Step> EditCommand::eraseWholeTables(FlowPos from, FlowPos to) const 
         int lo = -1;
         if (!flowIndex().intervalOf(w.id, &lo, nullptr)) return {};
         // 整块包住它必然被拒（与删控件同一条口径）：表单结构锁与只读都落在这里。
-        if (!doc::canEditRange(doc(), mode(), Range{w.lo, w.hi}).allowed) return {};
+        if (!doc::canEditRange(doc(), mode(), Range{w.lo, w.hi}, view_.story).allowed) return {};
         RemoveNode r;
         r.at_flow = lo;
         steps.push_back(Step{r});
@@ -565,7 +565,7 @@ std::vector<Step> EditCommand::eraseTablesCoveredByCells(FlowPos* anchor) const 
         const NodeId id = static_cast<NodeId>(t.handle);
         if (!flowIndex().intervalOf(id, &lo, &hi) || hi <= lo) continue;
         // 整块包住它必然被拒（只读、表单结构锁），与 removeTableAtCaret 同一条口径。
-        if (!doc::canEditRange(doc(), mode(), Range{lo, hi}).allowed) continue;
+        if (!doc::canEditRange(doc(), mode(), Range{lo, hi}, view_.story).allowed) continue;
         wholes.push_back(Whole{id, lo, hi, false});
     }
     if (wholes.empty()) return steps;
