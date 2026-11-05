@@ -803,6 +803,34 @@ Doc normalize(const Doc& doc) {
     return adopt(std::move(root), doc.next_id);
 }
 
+/**
+ * 片段至少要留一枚段落标记。
+ *
+ * 把页眉里的内容全选删掉之后，片段会连一个位置都不剩：光标无处可落，打字也没有落点。
+ * 正文没有这条规则 —— 正文的"最后一个段落标记"由删除路径挡，而片段是每次提交后在这里收口。
+ * @param c 这一批步骤的上下文
+ * @return true = 片段里至少有一枚（或者根本没有片段）
+ */
+bool ensureFragmentParagraph(Ctx* c) {
+    const Node* root = findNode(c->doc, c->story_root);
+    if (root == nullptr) return true;
+    std::vector<const Node*> pending{root};
+    while (!pending.empty()) {
+        const Node* n = pending.back();
+        pending.pop_back();
+        if (isParagraphMark(n->kind)) return true;
+        for (const Ref& ch : n->children) pending.push_back(ch.get());
+    }
+    std::vector<Ref> kids = root->children.toVector();
+    kids.push_back(makeNode(c->doc.next_id++, NodeKind::ParagraphMark, MarkPayload{}, {}));
+    Ref repl = makeNode(root->id, root->kind, root->payload, std::move(kids), root->hidden);
+    bool found = false;
+    Ref next = detail::replaceNode(c->doc.root, root->id, repl, &found);
+    if (!found) return fail(c, "片段不在文档里");
+    c->doc = adopt(std::move(next), c->doc.next_id);
+    return true;
+}
+
 EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibility vis,
                       StoryId story) {
     const NodeId root = storyRoot(doc, story);
@@ -822,6 +850,10 @@ EditResult applySteps(const Doc& doc, const std::vector<Step>& steps, FlowVisibi
         }
     }
     c.doc = normalize(c.doc);
+    // 片段至少要有一段：删光之后补一枚段落标记，否则这条流的长度是 0，光标没有落点。
+    if (!story.isBody() && !ensureFragmentParagraph(&c)) {
+        return EditResult{false, doc, c.error};
+    }
     return EditResult{true, std::move(c.doc), {}};
 }
 

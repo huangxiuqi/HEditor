@@ -3234,6 +3234,17 @@ int main() {
             doc::storySlot(doc::headerFooterStory(doc::StoryKind::Header, 1, HfVariant::Odd)) == -1,
             "按节展开之前，非第一节没有槽位");
 
+        // 删光页眉：片段至少要留一枚段落标记，否则这条流的长度是 0、光标没有落点。
+        DeleteRange wipe_step;
+        wipe_step.begin = 0;
+        wipe_step.end = 2;
+        const doc::EditResult wiped =
+            doc::applySteps(d, std::vector<Step>{wipe_step}, FlowVisibility::Design, hdr);
+        expectTrue(wiped.ok, "全选删除页眉的内容");
+        const doc::FlowIndex left(wiped.doc, FlowVisibility::Design, root);
+        expectTrue(left.size() >= 1, "删光之后片段仍有一段可停");
+        expectTrue(fragText(wiped.doc, root) == U"\n", "留下的是一枚空的段落标记");
+
         // 撤销快照带回流身份：否则撤销一步页眉编辑会拿页眉的编号去摆正文光标。
         doc::Session s(d, 10);
         const doc::Applied ap =
