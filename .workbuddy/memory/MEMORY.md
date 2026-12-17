@@ -33,11 +33,19 @@
 - `caret().rect` 是设备像素；`selection().rects` 与控件矩形是磅（乘 `ZOOM`）。空段也有行盒。
 - 块轴两套坐标（分页 = 页内 y，连页 = 累加 y）不能混；`FlowCursor` 只有一份（正文与格内
   共用），各持副本会在跨页处错开。
+- 正文可排范围**按页给**（`BodyAreas` 首页/奇偶三档）：翻页后落到新那一页的上沿。范围变了
+  只能整篇重排（`markBodyDirtyIfBandsChanged`）；改页眉不走 `relayout` 的那两条路要自己补。
 - 删除：落点取被删节点起点（复制同一把尺子 `eraseFlowSteps`）；区间先夹进块流范围（文档
   首尾的容器位不是内容）。**段落标记位置 = 本块 `blockEnd`**，不是"下一块起点减一"；
   格内最后一段的标记不许删，`DeleteRange` 快路与 `RemoveParaMark` 慢路都要挡。
 - 控件：区间只查 `control_spans.h`；提示是排版槽不是流位置；边界每侧**恒占一个流位**，
   边界文本进哈希与绘制摘要。选择类内容可停不可写（`stoppableAtFlow` vs `insertableAtFlow`）。
+- 控件查询（`controlViews` / `controls` / 区间 / 归属 / 可停性 / `confineCaret`）一律读
+  `Impl::activeContent()`，**下标空间是当前那条流**；写死 `body_` 的后果是页眉里点字段
+  切到正文同号控件。`doc::canEditAt` 的控件链必须从 `storyRoot` 往下走（从文档根走
+  在片段里一个区间都取不到）。
+- 页眉页脚区里没有正文落点：`hitTestPt` 按 `bandsOn` 挡住（`has_header/footer` 才挡，
+  拖选那一路不挡）。表单模式进片段只认"落在控件内容里"，不新建、不因只读或选择类拒绝。
 - 表格：右边与底边也是格线；改格整份 `CellSpec`；文档不能以表结尾；块↔格只有 `CellIndex`；
   列号只有 `LayoutCell::col`，格线是**邻接关系**（`colLineAt`/`rowLineAt` 唯一判据）；
   表边上下键按横坐标选格（`stepIntoTable`/`stepOutOfTable`）；纵向合并格的内容属于整个
