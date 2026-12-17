@@ -656,3 +656,321 @@ test.describe('表单模式下的页眉控件', () => {
     check('正文没被搬进片段', r.body === '正文一二三四', r.body);
   });
 });
+
+// 页眉里的表格：结构命令、改列宽与跨页命中。三处都走当前流那条产物，不能拿正文的。
+test.describe('页眉里的表格：结构命令、改列宽与跨页命中', () => {
+  test('页眉表格里插一行：命令成功，表从 2 行变 3 行', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉：' });
+      await H.flush();
+      await D.stopBlink();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      await H.insertTable({ rows: 2, cols: 2, header: true });
+      await H.flush();
+      let grid: any = null;
+      for (let y = 40; y < 200 && grid === null; y += 4) {
+        const g = await H.tableGrid(120, y);
+        if (g && g.ok) grid = g;
+      }
+      if (grid === null) return { slot: await H.activeStorySlot(), ok: false, rows: -1, body: '' };
+      // 点第一格，让光标落进页眉那张表。
+      await clickAtPt(grid.x + 20, grid.rows[0].y + grid.rows[0].h / 2);
+      await H.caret();
+      const st = await H.tableState();
+      const ok = await H.tableOp('insertRowBelow');
+      await H.flush();
+      const after = await H.tableGrid(grid.x + 20, grid.rows[0].y + grid.rows[0].h / 2);
+      return {
+        slot: await H.activeStorySlot(),
+        canInsertRow: st.canInsertRow,
+        ok,
+        rows: after.ok ? after.rows.length : -1,
+        body: await H.text(),
+      };
+    });
+    check('前置：光标在页眉流里（槽位 2）', r.slot === 2, String(r.slot));
+    check('★ 页眉表格里菜单项不置灰（canInsertRow 为真）', r.canInsertRow === true,
+          String(r.canInsertRow));
+    check('★ 页眉表格里插行成功', r.ok === true, String(r.ok));
+    check('★ 表从 2 行变成 3 行', r.rows === 3, String(r.rows));
+    check('正文一个字没动', r.body === '正文一二三四', r.body);
+  });
+
+  test('页眉表格改列宽：格线跟着重排，列边界真的移了', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '页眉：' });
+      await H.flush();
+      await D.stopBlink();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      await H.insertTable({ rows: 2, cols: 2, header: true });
+      await H.flush();
+      let grid: any = null;
+      for (let y = 40; y < 200 && grid === null; y += 4) {
+        const g = await H.tableGrid(120, y);
+        if (g && g.ok) grid = g;
+      }
+      if (grid === null) return { slot: await H.activeStorySlot(), ok: false, before: -1, after: -1, w0: 0, w1: 0 };
+      const w0 = grid.w;
+      const col0 = grid.cols[1] - grid.cols[0];
+      const ok = await H.setTableColBoundary(grid, 1, 40);
+      await H.flush();
+      const again = await H.tableGrid(grid.x + 20, grid.rows[0].y + grid.rows[0].h / 2);
+      return {
+        slot: await H.activeStorySlot(),
+        ok,
+        before: col0,
+        after: again.ok ? again.cols[1] - again.cols[0] : -1,
+        w0,
+        w1: again.ok ? again.w : -1,
+      };
+    });
+    check('前置：光标在页眉流里（槽位 2）', r.slot === 2, String(r.slot));
+    check('★ 改列宽命令成功', r.ok === true, String(r.ok));
+    check('★ 第一列宽了 40 磅（格线跟着重排）', Math.abs((r.after - r.before) - 40) < 2,
+          r.before + ' -> ' + r.after);
+    check('两列之间只换宽度，表宽不变', Math.abs(r.w1 - r.w0) < 1, r.w0 + ' -> ' + r.w1);
+  });
+
+  test('第 2 页页眉里的表格：点空格落在它自己那一格', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const lines: string[] = [];
+      for (let i = 0; i < 80; ++i) lines.push('第' + (i + 1) + '行正文');
+      await H.setText(lines.join('\n'));
+      await H.flush();
+      await H.setHeaderFooter({ part: 'header', variant: 'even', text: '偶页页眉：' });
+      await H.flush();
+      await H.scrollTo({ page: 1 });
+      await H.flush();
+      await D.stopBlink();
+      const px = D.pagePx();
+      const z = ZOOM();
+      const stepPt = (px.h + px.gap) / z;
+      // 第 2 页（下标 1）页顶在帧里的位置：按窗口首页折算，不假设它一定等于 0。
+      const frameY = (local: number) => (1 - D.editStats().windowFirstPage!) * stepPt + local;
+      await clickAtPt(100, frameY(20));
+      await clickAtPt(100, frameY(20));
+      await until(async () => (await H.activeStorySlot()) === 3, 1500);
+      const slot = await H.activeStorySlot();
+      const storyPage = await H.activeStoryPage();
+      await H.insertTable({ rows: 2, cols: 2, header: true });
+      await H.flush();
+      // 表格网格的入参是文档磅：第 2 页页顶 = 一页步距。
+      let grid: any = null;
+      for (let y = 40; y < 220 && grid === null; y += 4) {
+        const g = await H.tableGrid(120, stepPt + y);
+        if (g && g.ok) grid = g;
+      }
+      if (grid === null) return { slot, storyPage, grid: null, typed: false, paras: [] };
+      // 点第 0 行第 1 列（右侧那一格）：格框是页内磅，帧坐标另加页顶。
+      const cx = grid.x + grid.w * 0.75;
+      const cy = grid.rows[0].y + grid.rows[0].h * 0.5;
+      await clickAtPt(cx, frameY(cy));
+      await H.caret();
+      const typed = await H.type('乙');
+      await H.flush();
+      return {
+        slot,
+        storyPage,
+        grid: { cols: grid.cols.length - 1, rows: grid.rows.length },
+        typed,
+        paras: (await H.headerFooter()).headers[2].text.split('\n'),
+        body: await H.text(),
+      };
+    });
+    check('前置：双击第 2 页页顶进偶数页页眉（槽位 3）', r.slot === 3, String(r.slot));
+    check('前置：当前流钉在第 2 页', r.storyPage === 1, String(r.storyPage));
+    check('前置：第 2 页页眉里的表读得到 2x2',
+          r.grid !== null && r.grid.cols === 2 && r.grid.rows === 2, JSON.stringify(r.grid));
+    check('★ 点空格打进去的字落在第二格（不是隔壁第一格）',
+          r.paras.length >= 3 && r.paras[2] === '乙', JSON.stringify(r.paras));
+    check('第一格仍然是空的', r.paras.length >= 2 && r.paras[1] === '', JSON.stringify(r.paras));
+  });
+});
+
+// 片段与正文的边界：页脚控件矩形、切模式之后的重投、页眉页脚合起来超高时的夹取。
+test.describe('页眉页脚的边界', () => {
+  test('页脚里的控件：矩形报在页底那一条带，不是片段局部的几磅', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      await H.setText('正文一二三四');
+      await H.flush();
+      await D.stopBlink();
+      const g = await H.geometry();
+      const hPt = g.page.h / CSSPT();
+      // 双击页底进页脚：没有页脚时先建空段落。
+      await clickAtPt(100, hPt - 20);
+      await clickAtPt(100, hPt - 20);
+      await until(async () => (await H.activeStorySlot()) === 5, 1500);
+      const slot = await H.activeStorySlot();
+      await H.setCaret(9999);
+      await H.flush();
+      await H.insertControl({ type: 'text', label: '甲乙' });
+      await H.flush();
+      await H.type('甲');
+      await H.flush();
+      const items = D.controls().items;
+      const box = items.length > 0 && items[0].rects.length > 0 ? items[0].rects[0] : null;
+      return { slot, box, hPt };
+    });
+    check('前置：双击页底进的是页脚（槽位 5）', r.slot === 5, String(r.slot));
+    check('前置：页脚控件读得到矩形', r.box !== null, JSON.stringify(r.box));
+    check('★ 矩形 y 落在页底那一条带（不是片段局部的几磅）',
+          r.box !== null && r.box.y > r.hPt - 120 && r.box.y < r.hPt,
+          JSON.stringify(r.box) + ' hPt=' + r.hPt);
+    check('页号是第 1 页', r.box !== null && r.box.page === 0, JSON.stringify(r.box));
+  });
+
+  test('切模式之后页眉里的隐藏控件从流里摘除，切回来又回来', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      await H.setText('正文');
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '甲丙' });
+      await H.flush();
+      await D.stopBlink();
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await H.caret();
+      // 光标摆在甲与丙之间（流位置 2），在中间插一个文本控件并填字。
+      await H.setCaret(2);
+      await H.flush();
+      await H.insertControl({ type: 'text', label: '乙' });
+      await H.flush();
+      await H.type('乙');
+      await H.flush();
+      await H.setControlProp(0, 0, true);
+      await H.flush();
+      const snap = async () => ({
+        text: (await H.headerFooter()).headers[1].text,
+        count: D.controls().count,
+      });
+      const design = await snap();
+      await H.configure({ mode: 'form' });
+      await H.flush();
+      const form = await snap();
+      await H.configure({ mode: 'document' });
+      await H.flush();
+      const back = await snap();
+      return { design, form, back };
+    });
+    check('前置：设计态页眉里挂着一个控件，文字含甲与丙',
+          r.design.count === 1 && r.design.text.includes('甲') && r.design.text.includes('丙'),
+          JSON.stringify(r.design));
+    check('★ 表单模式下隐藏控件从页眉流里摘除（文本里少了控件那一段）',
+          r.form.count === 0 && r.form.text.length < r.design.text.length, JSON.stringify(r.form));
+    check('★ 表单模式下控件列表里也没有它', r.form.count === 0, String(r.form.count));
+    check('★ 切回文档模式，控件与文字都回来',
+          r.back.count === 1 && r.back.text === r.design.text, JSON.stringify(r.back));
+  });
+
+  test('页眉页脚合起来超过页高：正文那一条带仍然双击进得去', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const body: string[] = [];
+      for (let i = 0; i < 20; ++i) body.push('正文第' + (i + 1) + '行');
+      await H.setText(body.join('\n'));
+      await H.flush();
+      const head: string[] = [];
+      const foot: string[] = [];
+      for (let i = 0; i < 25; ++i) {
+        head.push('眉' + (i + 1));
+        foot.push('脚' + (i + 1));
+      }
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: head.join('\n') });
+      await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: foot.join('\n'), distancePt: 12 });
+      await H.flush();
+      await D.stopBlink();
+      await H.setCaret(0);
+      await H.flush();
+      const z = ZOOM();
+      const bodyTop = (await H.caret()).rect.y / z;
+      const slot0 = await H.activeStorySlot();
+      // 双击正文带内（首行稍下）：分页按夹过的范围排，命中与指示器也要按同一份。
+      await clickAtPt(100, bodyTop + 5);
+      await clickAtPt(100, bodyTop + 5);
+      await H.caret();
+      return { bodyTop, slot0, slotAfter: await H.activeStorySlot() };
+    });
+    check('前置：光标在正文里', r.slot0 === 0, String(r.slot0));
+    check('前置：正文首行被压到页眉底下（两段加起来超过页高）',
+          r.bodyTop > 200 && r.bodyTop < 800, String(r.bodyTop));
+    check('★ 双击正文带仍进正文（命中与分页同一份夹取范围）', r.slotAfter === 0, String(r.slotAfter));
+  });
+
+  test('同一条流换页：第 3 页页眉双击把落点换到第 3 页', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const lines: string[] = [];
+      for (let i = 0; i < 130; ++i) lines.push('第' + (i + 1) + '行正文');
+      await H.setText(lines.join('\n'));
+      await H.flush();
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '奇数页页眉' });
+      await H.flush();
+      await D.stopBlink();
+      // 第 1 页页眉（页 0）：双击页顶。
+      await clickAtPt(100, 20);
+      await clickAtPt(100, 20);
+      await until(async () => (await H.activeStorySlot()) === 2, 1500);
+      const page0 = await H.activeStoryPage();
+      // 滚到第 3 页（页 2）：奇数页页眉是同一条流，落点要换到这一页。
+      await H.scrollTo({ page: 2 });
+      await H.flush();
+      await D.stopBlink();
+      // 连击计数按时间与位置判：同一坐标的两组双击之间隔开一个连击窗口。
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const px = D.pagePx();
+      const z = ZOOM();
+      const stepPt = (px.h + px.gap) / z;
+      const frameY = (local: number) => (2 - D.editStats().windowFirstPage!) * stepPt + local;
+      await clickAtPt(100, frameY(20));
+      await clickAtPt(100, frameY(20));
+      await H.flush();
+      await H.caret();
+      return { page0, slot: await H.activeStorySlot(), page: await H.activeStoryPage() };
+    });
+    check('前置：进的是奇数页页眉（槽位 2）', r.slot === 2, String(r.slot));
+    check('前置：第一次落在第 1 页', r.page0 === 0, String(r.page0));
+    check('★ 在第 3 页双击同一条页眉流，落点换到第 3 页', r.page === 2, String(r.page));
+  });
+
+  test('上边距小于默认页眉距：双击页顶新建空页眉也把正文推下去', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      // 上边距 20 磅，默认页眉距 35.4 磅：空页眉的第一行就压过上边距。
+      await H.configure({
+        page: { paper: 'A4', landscape: false, margins: { top: 20, right: 56.7, bottom: 56.7, left: 56.7 } },
+      });
+      await H.setText('正文一二三四');
+      await H.flush();
+      await D.stopBlink();
+      await H.setCaret(0);
+      await H.flush();
+      const z = ZOOM();
+      const before = (await H.caret()).rect.y / z;
+      await clickAtPt(100, 10);
+      await clickAtPt(100, 10);
+      await until(async () => (await H.activeStorySlot()) === 2, 1500);
+      // 退出页眉回正文，再读正文首行。
+      await clickAtPt(100, 400);
+      await clickAtPt(100, 400);
+      await until(async () => (await H.activeStorySlot()) === 0, 1500);
+      await H.setCaret(0);
+      await H.flush();
+      const after = (await H.caret()).rect.y / z;
+      const hf = await H.headerFooter();
+      return { before, after, dist: hf.headers[1].distancePt };
+    });
+    check('前置：正文起于上边距 20 磅', Math.abs(r.before - 20) < 1.5, String(r.before));
+    check('前置：双击之后页眉建出来了（默认距 35.4）', r.dist > 30, String(r.dist));
+    check('★ 空页眉那一行压过上边距，正文首行被推到页眉底下',
+          r.after > 45 && r.after < 70, String(r.after));
+  });
+});

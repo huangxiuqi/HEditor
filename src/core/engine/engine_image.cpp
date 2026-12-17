@@ -175,7 +175,7 @@ ImageSpec EditorEngine::clampImageToContainer(const ImageSpec& spec) const {
     const LayoutCell* cell = layoutCellAt(para, nullptr);
     if (cell == nullptr || cell->col_span <= 0) return out;
     float cell_w = 0.0f;
-    for (const PlacedTable& t : impl_->body_.layout.placed_tables) {
+    for (const PlacedTable& t : impl_->activeContent().layout.placed_tables) {
         const LayoutCell* hit = nullptr;
         for (const LayoutCell& c : t.cells) {
             if (c.block_count <= 0) continue;
@@ -226,27 +226,37 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
     const std::vector<NodeId>& ids = imageNodeIds();
     if (ids.empty()) return out;
 
+    // 片段排成一页（排版页号恒 0）：对外报钉住的那一页，纵向加回落页位移。
+    const StoryContent& content = impl_->activeContent();
+    const LayoutResult& lay = content.layout;
+    const bool fragment = !impl_->story_.isBody();
+    const int out_page = fragment ? impl_->story_page_ : 0;
+    const float dy = fragment ? impl_->activeDyPt() : 0.0f;
+
     std::unordered_map<NodeId, std::vector<PageRect>> rects;
-    for (const LineBox& lb : impl_->body_.layout.lines) {
+    for (const LineBox& lb : lay.lines) {
+        if (fragment && lb.page != 0) continue;
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
             if (!imageClusterRect(lb, c, ci, &r)) continue;
             PageRect pr;
-            pr.page = lb.page;
+            pr.page = fragment ? out_page : lb.page;
             pr.r_pt = r;
+            pr.r_pt.y += dy;
             rects[ownerOf(c)].push_back(pr);
         }
     }
 
     // 浮动图在行盒里没有几何（它不占版面），矩形从排版的 placed_floats 取。
-    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
+    for (const PlacedFloat& pf : lay.placed_floats) {
+        if (fragment && pf.page != 0) continue;
         PageRect pr;
-        pr.page = pf.page;
+        pr.page = fragment ? out_page : pf.page;
         float fx = pf.x;
         float fy = pf.y;
         imagePreviewPos(pf, &fx, &fy);
-        pr.r_pt = Rect{fx, fy, pf.w, pf.h};
+        pr.r_pt = Rect{fx, fy + dy, pf.w, pf.h};
         rects[pf.handle].push_back(pr);
     }
 
@@ -284,14 +294,19 @@ std::vector<EditorEngine::ImageBox> EditorEngine::images() const {
 
 EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) const {
     ImageHit hit;
-    if (!impl_->loaded_ || impl_->body_.layout.lines.empty()) return hit;
+    const StoryContent& content = impl_->activeContent();
+    if (!impl_->loaded_ || content.layout.lines.empty()) return hit;
+    const LayoutResult& lay = content.layout;
 
     // 文档坐标 → 页号 + 页内磅。
     const PageRef ref =
         pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
     if (!ref.in_page) return hit;
-    const int page = ref.page;
-    const float local_y = ref.local_pt;
+    // 片段排成一页、钉在一个页号上：别的页上没有它的图片。页内磅退回片段坐标。
+    const bool fragment = !impl_->story_.isBody();
+    if (fragment && ref.page != impl_->story_page_) return hit;
+    const int page = fragment ? 0 : ref.page;
+    const float local_y = fragment ? ref.local_pt - impl_->activeDyPt() : ref.local_pt;
 
     // 节点 id → 文档顺序下标。命中只要这个映射，不必把每张图的页面矩形都算出来。
     const std::vector<NodeId>& ids = imageNodeIds();
@@ -305,7 +320,7 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     int body_hit = -1;
 
     // 浮动图优先：它可能盖在文字上，而行盒里根本没有它的几何。
-    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
+    for (const PlacedFloat& pf : lay.placed_floats) {
         if (pf.page != page) continue;
         float fx = pf.x;
         float fy = pf.y;
@@ -330,8 +345,8 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     }
 
     // 把手先于图身：把手一半在框外，先判图身的话，贴边那几磅永远拖不动。
-    for (const int li : impl_->body_.layout.linesOnPage(page)) {
-        const LineBox& lb = impl_->body_.layout.lines[static_cast<size_t>(li)];
+    for (const int li : lay.linesOnPage(page)) {
+        const LineBox& lb = lay.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
@@ -369,17 +384,24 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
     const float density = impl_->cfg_.density;
     if (!(density > 0.0f)) return;
 
+    // 片段只钉在一页上：别的页没有它的内容。排版页号恒 0，纵向加回落页位移。
+    const StoryContent& content = impl_->activeContent();
+    const bool fragment = !impl_->story_.isBody();
+    if (fragment && page != impl_->story_page_) return;
+    const int layout_page = fragment ? 0 : page;
+    const float dy = fragment ? impl_->activeDyPt() : 0.0f;
+
     const float half = kImageHandlePt * 0.5f * density;
     const float bar = std::max(1.0f, kImageFramePt * density);
 
     // 浮动的图框不在行盒里，几何从 placed_floats 取；预览（拖动改尺寸 / 拖动移动）同样要跟手。
-    for (const PlacedFloat& pf : impl_->body_.layout.placed_floats) {
-        if (pf.page != page) continue;
+    for (const PlacedFloat& pf : content.layout.placed_floats) {
+        if (pf.page != layout_page) continue;
         if (static_cast<NodeId>(pf.handle) != impl_->image_sel_) continue;
         float fx = pf.x;
         float fy = pf.y;
         imagePreviewPos(pf, &fx, &fy);
-        Rect r{fx, fy, pf.w, pf.h};
+        Rect r{fx, fy + dy, pf.w, pf.h};
         if (impl_->image_preview_.id == impl_->image_sel_) {
             const int hd = impl_->image_preview_.handle;
             const bool grow_left = (hd == 0 || hd == 6 || hd == 7);
@@ -400,13 +422,14 @@ void EditorEngine::collectImageUi(int page, std::vector<Rect>* out) const {
                                 centers[h * 2 + 1] * density - half, half * 2.0f, half * 2.0f});
         }
     }
-    for (const int li : impl_->body_.layout.linesOnPage(page)) {
-        const LineBox& lb = impl_->body_.layout.lines[static_cast<size_t>(li)];
+    for (const int li : content.layout.linesOnPage(layout_page)) {
+        const LineBox& lb = content.layout.lines[static_cast<size_t>(li)];
         for (size_t ci = 0; ci < lb.clusters.size(); ++ci) {
             const LineCluster& c = lb.clusters[ci];
             Rect r;
             if (!imageClusterRect(lb, c, ci, &r)) continue;
             if (ownerOf(c) != impl_->image_sel_) continue;
+            r.y += dy;
             // 拖动中：框按"松手会变成多大"画，锚点由把手的方位定 —— 拖左上角时
             //   右下角不动，框往左上长。页位图里那张图还是旧尺寸（预览本来就不重排）。
             if (impl_->image_preview_.id == impl_->image_sel_) {

@@ -795,13 +795,13 @@ bool EditorEngine::activePageRef(float y_pt_doc, int* page, float* local_y) cons
 }
 
 FlowPos EditorEngine::blockFlowStart(int para) const {
-    const std::vector<BlockEntry>& entries = impl_->body_.stream.entries();
+    const std::vector<BlockEntry>& entries = impl_->activeContent().stream.entries();
     if (para < 0 || para >= static_cast<int>(entries.size())) return 0;
     return entries[static_cast<size_t>(para)].flow;
 }
 
 int EditorEngine::blockFlowSpan(int para) const {
-    const std::vector<BlockEntry>& entries = impl_->body_.stream.entries();
+    const std::vector<BlockEntry>& entries = impl_->activeContent().stream.entries();
     if (para < 0 || para >= static_cast<int>(entries.size())) return 0;
     return entries[static_cast<size_t>(para)].extent.span;
 }
@@ -1091,7 +1091,8 @@ void EditorEngine::syncCellSelection() {
         impl_->caret_.clearCellRange();
         return;
     }
-    const int n_blocks = static_cast<int>(blocks().size());
+    const StoryContent& content = impl_->activeContent();
+    const int n_blocks = static_cast<int>(content.stream.full().size());
     if (n_blocks <= 0) {
         impl_->caret_.clearCellRange();
         return;
@@ -1134,7 +1135,7 @@ void EditorEngine::syncCellSelection() {
     FlowPos caret_flow = -1;
     bool focus_done = false;
 
-    for (int ti = 0; ti < static_cast<int>(impl_->body_.tables.size()); ++ti) {
+    for (int ti = 0; ti < static_cast<int>(content.tables.size()); ++ti) {
         const TableSpan& span = cells.spans[static_cast<size_t>(ti)];
         if (span.first_block < 0 || span.last_block < 0) continue;
         if (span.last_block < lo_block || span.first_block > hi_block) continue;
@@ -1145,7 +1146,7 @@ void EditorEngine::syncCellSelection() {
         if (ca == nullptr || cb == nullptr || ca->table != ti || cb->table != ti) continue;
 
         CellRange range;
-        range.table = impl_->body_.tables[static_cast<size_t>(ti)].handle;
+        range.table = content.tables[static_cast<size_t>(ti)].handle;
         range.r0 = std::min(ca->slot.row, cb->slot.row);
         range.r1 = std::max(ca->slot.row + ca->row_span - 1, cb->slot.row + cb->row_span - 1);
         range.c0 = std::min(ca->slot.col, cb->slot.col);
@@ -1274,14 +1275,17 @@ EditOutcome EditorEngine::selectAll() {
  * 流区间退化成一个点，与下一格的第一段共用同一个流位置（见 CaretResolver::CellBlocks）。
  */
 EditOutcome EditorEngine::selectCellAtFlow(FlowPos flow) {
-    if (!impl_->loaded_ || !impl_->body_.flow.has_value()) return {};
+    if (!impl_->loaded_ || !impl_->activeContent().flow.has_value()) return {};
     const int para = impl_->caret_.blockForFlow(flow);
     const LayoutTable* ta = nullptr;
     const LayoutCell* c = layoutCellAt(para, &ta);
     if (c == nullptr || ta == nullptr || c->block_count <= 0) return {};
     const int first = c->first_block;
     const int last_b = first + c->block_count - 1;
-    if (first < 0 || last_b >= static_cast<int>(impl_->body_.stream.entries().size())) return {};
+    if (first < 0 ||
+        last_b >= static_cast<int>(impl_->activeContent().stream.entries().size())) {
+        return {};
+    }
     // 插入点钉在这一格的末尾（整格选区的光标不跟鼠标走）。
     const FlowPos prev_lo = blockFlowStart(first);
     const FlowPos caret_flow = impl_->caret_.blockEnd(last_b);
@@ -1664,7 +1668,18 @@ EditOutcome EditorEngine::setControlProp(int index, ControlProp prop, bool value
 }
 
 std::vector<EditorEngine::ControlRect> EditorEngine::controlRects(int index) const {
-    return impl_->control_geometry_.rects(index);
+    std::vector<ControlRect> out = impl_->control_geometry_.rects(index);
+    // 片段的排版页号恒 0、纵向从 0 起排：对外要换成钉住的那一页并加回落页位移，
+    //   与光标矩形、选区矩形同一处口径。
+    if (!impl_->story_.isBody()) {
+        const float dy = impl_->activeDyPt();
+        const int page = impl_->story_page_;
+        for (ControlRect& r : out) {
+            r.page = page;
+            r.r_pt.y += dy;
+        }
+    }
+    return out;
 }
 
 EditOutcome EditorEngine::focusControl(bool forward) {
@@ -1839,11 +1854,14 @@ bool EditorEngine::structureIndexValid() const {
 
 /**
  * 最内层那一格：同一段可能落在好几格里（外层格包着内层表），取块数最少的那个。
+ *
+ * 读当前流的产物：页眉表格与正文表格共用这一份查法，写死正文会让页眉里的格位全部落空。
  */
 const LayoutCell* EditorEngine::layoutCellAt(int para, const LayoutTable** table_out) const {
-    const CellRef& ref = impl_->body_.structure.cellAt(para);
-    if (ref.table >= 0 && ref.table < static_cast<int>(impl_->body_.tables.size())) {
-        const LayoutTable& t = impl_->body_.tables[static_cast<size_t>(ref.table)];
+    const StoryContent& content = impl_->activeContent();
+    const CellRef& ref = content.structure.cellAt(para);
+    if (ref.table >= 0 && ref.table < static_cast<int>(content.tables.size())) {
+        const LayoutTable& t = content.tables[static_cast<size_t>(ref.table)];
         if (ref.cell >= 0 && ref.cell < static_cast<int>(t.cells.size())) {
             if (table_out != nullptr) *table_out = &t;
             return &t.cells[static_cast<size_t>(ref.cell)];
@@ -2024,11 +2042,12 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
             float cell_area = 1e30f;
             for (const PlacedTable& pt : L.placed_tables) {
                 int hit_row = -1;
+                // 片段连续排成一页：行带的页号恒 0，文档页号只在对外读数里出现。
                 const LayoutCell* lc =
-                    pt.cellAtPt(page, x_pt_doc, fy, kCellHitTolX, kCellHitTolY, &hit_row);
+                    pt.cellAtPt(0, x_pt_doc, fy, kCellHitTolX, kCellHitTolY, &hit_row);
                 if (lc == nullptr) continue;
                 float band_h = 0.0f;
-                if (!pt.rowBandOnPage(page, hit_row, nullptr, &band_h)) continue;
+                if (!pt.rowBandOnPage(0, hit_row, nullptr, &band_h)) continue;
                 const float area = pt.w * band_h;
                 if (area < cell_area) {
                     cell_area = area;
@@ -2296,7 +2315,9 @@ const EngineConfig& EditorEngine::config() const { return impl_->cfg_; }
 
 const std::vector<BlockSpec>& EditorEngine::blocks() const { return impl_->body_.stream.full(); }
 
-const CellIndex& EditorEngine::cellIndex() const { return impl_->body_.structure.cells_index; }
+const CellIndex& EditorEngine::cellIndex() const {
+    return impl_->activeContent().structure.cells_index;
+}
 
 const std::vector<int>& EditorEngine::pagesWrittenThisFrame() const {
     return impl_->last_dirty_pages_;

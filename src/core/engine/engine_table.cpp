@@ -294,7 +294,8 @@ EditOutcome EditorEngine::setTableRowBoundary(uint64_t handle, int row, float dy
 }
 
 bool EditorEngine::canTableOp(TableOp op) const {
-    if (!impl_->loaded_ || !impl_->session_ || !impl_->body_.flow.has_value()) return false;
+    const StoryContent& content = impl_->activeContent();
+    if (!impl_->loaded_ || !impl_->session_ || !content.flow.has_value()) return false;
     // 改结构是设计动作：表单模式与只读模式下表格是锁住的。
     if (impl_->mode_ != EditMode::Document) return false;
     const LayoutTable* table = nullptr;
@@ -306,7 +307,7 @@ bool EditorEngine::canTableOp(TableOp op) const {
     if (!doc::cellRefOf(doc, static_cast<NodeId>(table->handle), cell->row, cell->cell, &ref)) {
         return false;
     }
-    const doc::FlowIndex& flow = *impl_->body_.flow;
+    const doc::FlowIndex& flow = *content.flow;
 
     // 干跑：造一批步骤就知道成不成，与真正执行走的是同一批构造函数。
     switch (op) {
@@ -327,10 +328,10 @@ bool EditorEngine::canTableOp(TableOp op) const {
             std::vector<doc::CellRef> cells;
             for (const CaretResolver::CellBlocks& cb : impl_->caret_.cellBlocks()) {
                 if (cb.empty() || cb.first < 0 ||
-                    cb.first >= static_cast<int>(impl_->body_.stream.full().size())) {
+                    cb.first >= static_cast<int>(content.stream.full().size())) {
                     return false;
                 }
-                const CellNode* node = impl_->body_.structure.cells_index.nodeAt(cb.first);
+                const CellNode* node = content.structure.cells_index.nodeAt(cb.first);
                 if (node == nullptr) return false;
                 const CellSlot& slot = node->slot;
                 doc::CellRef one;

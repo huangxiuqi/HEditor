@@ -206,16 +206,13 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
 }
 
 /**
- * 一页的正文范围：页眉区下界到页脚区上界，再夹一个最小高度。
+ * 一页的正文范围：页眉区下界到页脚区上界。夹取已经在 bandsOn 里做过，这里只取值 ——
+ * 分页、命中与指示器读同一份带，不再各夹一次。
  * @param bands 这一页的三条分界
  * @returns 正文上下沿（磅）
  */
 BodyArea bodyAreaOf(const PageBands& bands) {
-    BodyArea area{bands.bodyTop(), bands.bodyBottom()};
-    if (area.bottom_pt < area.top_pt + kMinBodyAreaPt) {
-        area.bottom_pt = area.top_pt + kMinBodyAreaPt;
-    }
-    return area;
+    return BodyArea{bands.bodyTop(), bands.bodyBottom()};
 }
 
 }  // namespace
@@ -256,6 +253,11 @@ PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_
     if (f.present()) {
         out.has_footer = true;
         out.footer_lo = std::min(bottom, f.content_lo_pt);
+    }
+    // 页眉与页脚合起来压过正文区时保留一条最小正文带：分页按夹过的范围排，
+    //   命中与指示器必须读同一份，否则整页都会被判给页脚、正文没有落点。
+    if (out.header_hi + kMinBodyAreaPt > out.footer_lo) {
+        out.footer_lo = out.header_hi + kMinBodyAreaPt;
     }
     return out;
 }
@@ -385,8 +387,9 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
         variant = static_cast<HfVariant>(hfVariantForPage(impl_->hf_.footers, ref.page));
         target = doc::headerFooterStory(doc::StoryKind::Footer, 0, variant);
     }
-    // 已经在这一处了：这一下是选词，不是换流。
-    if (target == impl_->story_) return {};
+    // 已经在这一处了：这一下是选词，不是换流。同一条流换到另一页不算"这一处" ——
+    //   奇数页页眉在第 1、3、5 页共用一条流，落点要跟着双击的那一页走。
+    if (target == impl_->story_ && (target.isBody() || impl_->story_page_ == ref.page)) return {};
 
     const bool entering_fragment = !target.isBody();
     const bool has_content =
@@ -400,10 +403,19 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
             return {};
         }
         refreshHeaderFooter();
+        // 空页眉的第一行也会压过上边距（上边距小于默认距时）：范围变了就整篇重排，
+        //   否则正文仍按旧上沿排。
+        if (markBodyDirtyIfBandsChanged()) relayout();
     }
     const doc::StoryId from = impl_->story_;
+    const bool same_story = target == from;
     if (entering_fragment) impl_->story_page_ = ref.page;
-    if (!impl_->setStory(target)) return {};
+    if (same_story) {
+        // 同一条流换到另一页：流没换，钉住的页换了 —— 视图的落页位移要跟着重摆。
+        refreshViews();
+    } else if (!impl_->setStory(target)) {
+        return {};
+    }
     // 换流之后再命中：这一下落在哪一行哪一码点，由新流自己的排版回答。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, false);
     // 表单模式只借页眉页脚里已有的控件：点在空白处（不在任何控件的内容里）就退回去 ——
