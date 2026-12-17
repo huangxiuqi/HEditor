@@ -2765,7 +2765,7 @@ export interface Editor {
   setControlProp(index: number, prop: number, value: boolean): Promise<boolean>;
 
   /**
-   * 切换一个开关型字符格式（粗体 / 斜体 / 下划线）。
+   * 切换一个开关型字符格式（粗体 / 斜体 / 下划线 / 删除线）。
    *
    * 取反按"光标处实际生效的值"算，不看宿主那份缓存 —— 缓存什么时候刷新完不该决定
    *   点下去会不会生效。连点两下按顺序落地，不会两次都读到改之前的值。
@@ -2776,7 +2776,7 @@ export interface Editor {
    * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
    * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变（没有选区时为 false）
    */
-  toggleFormat(field: 'bold' | 'italic' | 'underline'): Promise<boolean>;
+  toggleFormat(field: 'bold' | 'italic' | 'underline' | 'strikeout'): Promise<boolean>;
 
   /**
    * 把光标处（或选中范围内）的字号按一份阶梯调大一档或小一档。

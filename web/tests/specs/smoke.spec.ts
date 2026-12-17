@@ -74,19 +74,47 @@ test.describe('工具栏', () => {
       btn('shrink').click();
       out.shrink = await until(async () => (await H.formatAt()).size === 14);
 
-      // 三个开关型字符格式。
-      const flags: Array<[string, 'bold' | 'italic' | 'underline']> =
-        [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline']];
+      // 四个开关型字符格式。
+      const flags: Array<[string, 'bold' | 'italic' | 'underline' | 'strikeout']> =
+        [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline'], ['strikeout', 'strikeout']];
       for (const [act, key] of flags) {
         await reset();
         btn(act).click();
         out[act] = await until(async () => (await H.formatAt())[key] === true);
       }
+      // 开关型按钮点完之后按下态要亮（工具条回显跟着刷新）。
+      out.strikeoutOn = await until(() => btn('strikeout').classList.contains('heditor-ribbon__button--on'));
 
       // 颜色按钮：取色器是浏览器自己的弹窗，点一下不抛错就算接上了。
       await reset();
       btn('color').click();
       out.color = true;
+
+      // 高亮：取色器的 change 直接派发，验证写入与回显；取消按钮写 null 显式清掉。
+      await reset();
+      const hlInput = Q('input[data-act="highlight-input"]') as HTMLInputElement | null;
+      out.highlightInput = !!hlInput;
+      if (hlInput) {
+        hlInput.value = '#ffeb3b';
+        hlInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      out.highlight = await until(async () => {
+        const hl = (await H.formatAt()).highlight;
+        return Array.isArray(hl) && hl[0] === 255 && hl[1] === 235 && hl[2] === 59;
+      });
+      btn('highlight-clear').click();
+      out.highlightClear = await until(async () => (await H.formatAt()).highlight === null);
+
+      // 段落对齐：三档各点一次，回显要跟着变，按下态落在居中的那一格。
+      await reset();
+      btn('align-center').click();
+      out.alignCenter = await until(async () => (await H.paragraphFormatAt()).align === 'center');
+      out.alignCenterOn = await until(() =>
+        btn('align-center').classList.contains('heditor-ribbon__button--on'));
+      btn('align-right').click();
+      out.alignRight = await until(async () => (await H.paragraphFormatAt()).align === 'right');
+      btn('align-left').click();
+      out.alignLeft = await until(async () => (await H.paragraphFormatAt()).align === 'left');
 
       // 段落：行距与段后。
       await reset();
@@ -285,7 +313,9 @@ test.describe('工具栏', () => {
 
     const want = [
       'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline',
-      'color', 'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
+      'strikeout', 'strikeoutOn', 'color', 'highlightInput', 'highlight', 'highlightClear',
+      'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
+      'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
       'marginMarksRedraw',

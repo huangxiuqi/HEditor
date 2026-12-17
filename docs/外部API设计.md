@@ -352,7 +352,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | `configure(patch)` | 唯一配置写入口（§7） |
 | `config()` | 只读快照 |
 | `counts()` | `{ chars, words }`：码点数与非空白码点数。口径在引擎里（换宿主同一个数），读它不额外往返 |
-| `toggleFormat(field)` | 点一下开关（粗体 / 斜体 / 下划线）：按光标处实际生效的值取反，连点两下按顺序落地 |
+| `toggleFormat(field)` | 点一下开关（粗体 / 斜体 / 下划线 / 删除线）：按光标处实际生效的值取反，连点两下按顺序落地 |
 | `stepFontSize(dir, sizes)` | 按宿主给的阶梯把字号调大一档 / 小一档；已在两端时返回 false |
 | `describePageSetup()` | 把页面设置摊成属性面板的字段表（厘米）；固定纸张下宽高两项带 `disabled` |
 | `applyPageSetupForm(values)` | 按一份面板值改页面设置；与现状相同就不调 `configure`（省掉那次整篇重排） |

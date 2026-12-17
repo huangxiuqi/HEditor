@@ -70,8 +70,8 @@ const SIZES = [9, 10, 10.5, 12, 14, 16, 18, 22, 24, 36, 48];
 let mark: CharFormatPatch = {};
 let para: ParaFormatPatch = {};
 
-// 动作的键：三个开关型字符格式。
-type MarkKey = 'bold' | 'italic' | 'underline';
+// 动作的键：开关型字符格式。
+type MarkKey = 'bold' | 'italic' | 'underline' | 'strikeout';
 
 /**
  * 有未保存的改动。
@@ -227,6 +227,27 @@ function makeColorPicker(): () => void {
 }
 
 /**
+ * 造一个"高亮"按钮要用的取色器。
+ *
+ * 取色器本身是页面里的隐藏 input：公开面只收颜色补丁，不关心颜色怎么挑出来。
+ *   data-act 供判据直接派发 change 验证接线，不依赖系统弹窗。
+ * @returns 点一下就会弹出取色器的入口
+ */
+function makeHighlightPicker(): () => void {
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.value = '#ffeb3b';
+  input.dataset.act = 'highlight-input';
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  input.addEventListener('change', () => {
+    const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
+    void writeMark({ highlight: [at(1), at(3), at(5)] });
+  });
+  return () => input.click();
+}
+
+/**
  * 造一个"控件颜色"按钮要用的取色器。
  *
  * 只改光标所在的那个选择类控件：单选、复选、单选组、复选组都走同一条 updateControl，
@@ -267,6 +288,7 @@ function makeControlColorPicker(): () => void {
  */
 function makeTabs(): Tab[] {
   const pickColor = makeColorPicker();
+  const pickHighlight = makeHighlightPicker();
   const pickControlColor = makeControlColorPicker();
 
   const doc: Group = {
@@ -365,7 +387,27 @@ function makeTabs(): Tab[] {
         on: () => !!mark.underline,
         run: () => toggle('underline'),
       },
+      {
+        act: 'strikeout',
+        label: '删除线',
+        icon: 'strikeout',
+        on: () => !!mark.strikeout,
+        run: () => toggle('strikeout'),
+      },
       { act: 'color', label: '字体颜色', icon: 'color', run: pickColor },
+      {
+        act: 'highlight',
+        label: '高亮',
+        icon: 'highlight',
+        on: () => Array.isArray(mark.highlight),
+        run: pickHighlight,
+      },
+      {
+        act: 'highlight-clear',
+        label: '取消高亮',
+        icon: 'highlight-clear',
+        run: () => writeMark({ highlight: null }),
+      },
     ],
   };
 
@@ -421,6 +463,27 @@ function makeTabs(): Tab[] {
           if (!v) return;
           void writePara({ spaceAfter: Number(v) });
         },
+      },
+      {
+        act: 'align-left',
+        label: '左对齐',
+        icon: 'align-left',
+        on: () => (para.align ?? 'left') === 'left',
+        run: () => writePara({ align: 'left' }),
+      },
+      {
+        act: 'align-center',
+        label: '居中',
+        icon: 'align-center',
+        on: () => para.align === 'center',
+        run: () => writePara({ align: 'center' }),
+      },
+      {
+        act: 'align-right',
+        label: '右对齐',
+        icon: 'align-right',
+        on: () => para.align === 'right',
+        run: () => writePara({ align: 'right' }),
       },
       { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
       { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },
