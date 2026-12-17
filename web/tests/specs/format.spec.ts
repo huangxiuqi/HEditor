@@ -120,6 +120,40 @@ test.describe('格式', () => {
           JSON.stringify(r.restored));
   });
 
+  test('高亮：写入、显式取消、幂等与撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.select(1, 3);
+      const ok = await e.format({ highlight: [255, 255, 0] });
+      const again = await e.format({ highlight: [255, 255, 0] });
+      await e.flush();
+      await e.setCaret(2);
+      const mark = await e.formatAt();
+      const text = await e.text();
+      await e.select(1, 3);
+      const off = await e.format({ highlight: null });
+      await e.flush();
+      await e.setCaret(2);
+      const cleared = await e.formatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(2);
+      const restored = await e.formatAt();
+      return { ok, again, mark, text, off, cleared, restored };});
+    check('写入返回 true', r.ok === true, String(r.ok));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显带回高亮色', JSON.stringify(r.mark.highlight) === JSON.stringify([255, 255, 0]),
+          JSON.stringify(r.mark));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+    check('★ 显式取消：回显 null 而不是缺席', r.off === true && r.cleared.highlight === null,
+          JSON.stringify(r.cleared));
+    check('★ 一次撤销回到取消之前（高亮还在）',
+          JSON.stringify(r.restored.highlight) === JSON.stringify([255, 255, 0]),
+          JSON.stringify(r.restored));
+  });
+
   test('字号：字符字号变大之后页数增加', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
@@ -562,7 +596,7 @@ test.describe('格式', () => {
     //   画一条线，单字也不动位置），所以"画出来不一样"只能靠标记本身进页指纹。指纹漏了
     //   它们，就是"命令成功、读回也对、画面停在旧帧"。
     await p.run(async () => {const e = window.__demo;
-      await e.setText('甲\n乙\n丙\n丁');
+      await e.setText('甲\n乙\n丙\n丁\n戊');
       // 光标是瞬态、会闪：设成全透明，截图里只剩内容像素。
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
       await e.setCaret(1);
@@ -573,7 +607,7 @@ test.describe('格式', () => {
       const r = (await e.caret()).rect;
       const pg = EL('.heditor-pages').getBoundingClientRect();
       const d = window.devicePixelRatio || 1;
-      return { x: pg.left + r.x / d - 8, y: pg.top + r.y / d - 10, width: 160, height: 120 };});
+      return { x: pg.left + r.x / d - 8, y: pg.top + r.y / d - 10, width: 160, height: 220 };});
 
     /**
      * 拍一张并算摘要：判据只关心"这一拍和上一拍是不是同一张"，不比绝对像素。
@@ -590,16 +624,20 @@ test.describe('格式', () => {
      * @param key 哪个字段
      * @returns 这一拍与上一拍的两张摘要
      */
-    const apply = async (flow: number, key: string): Promise<{ before: string; after: string }> => {
+    const apply = async (
+      flow: number,
+      key: string,
+      value: unknown = true,
+    ): Promise<{ before: string; after: string }> => {
       await p.run(async (f) => { await H.setCaret(f); await H.flush(); }, flow);
       await p.page.waitForTimeout(300);
       const before = await shot();
       await p.run(async (a) => {
         await H.select(a.flow, a.flow + 1);
-        await H.format({ [a.key]: true });
+        await H.format({ [a.key]: a.value });
         await H.setCaret(a.flow);
         await H.flush();
-      }, { flow, key });
+      }, { flow, key, value });
       await p.page.waitForTimeout(500);
       return { before, after: await shot() };
     };
@@ -612,6 +650,8 @@ test.describe('格式', () => {
     check('★ 下划线之后画面变了', underline.before !== underline.after, '两拍一模一样');
     const strikeout = await apply(7, 'strikeout');
     check('★ 删除线之后画面变了', strikeout.before !== strikeout.after, '两拍一模一样');
+    const highlight = await apply(9, 'highlight', [255, 255, 0]);
+    check('★ 高亮之后画面变了', highlight.before !== highlight.after, '两拍一模一样');
   });
 
   test('敲字继承：段落末尾接字沿用前一个字的格式，已有的字不动', async ({ open }) => {

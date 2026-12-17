@@ -359,6 +359,7 @@ void stampRunMarks(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint
     pg->italic = r->italic;
     pg->underline = r->underline;
     pg->strikeout = r->strikeout;
+    pg->highlight = r->highlight;
     pg->size_pt = r->size_pt;
     pg->weight = r->weight;
 }

@@ -1667,6 +1667,24 @@ std::string parseCharPatch(const std::string& text, CharFormat* out) {
     if (j.contains("i") && j["i"].is_boolean()) out->italic = j["i"].get<bool>();
     if (j.contains("u") && j["u"].is_boolean()) out->underline = j["u"].get<bool>();
     if (j.contains("s") && j["s"].is_boolean()) out->strikeout = j["s"].get<bool>();
+    if (j.contains("hl")) {
+        const auto& hl = j["hl"];
+        if (hl.is_null()) {
+            // 显式取消：写一个 alpha 为 0 的颜色，这样样式层的继承被这一层盖住。
+            out->highlight = Color{0, 0, 0, 0};
+        } else if (hl.is_array() && (hl.size() == 3 || hl.size() == 4)) {
+            int parts[4] = {0, 0, 0, 255};
+            for (size_t i = 0; i < hl.size(); ++i) {
+                if (!hl[i].is_number_integer()) return "hl 必须是 [r,g,b]、[r,g,b,a] 或 null";
+                parts[i] = hl[i].get<int>();
+                if (parts[i] < 0 || parts[i] > 255) return "hl 的通道超出 0~255";
+            }
+            out->highlight = Color{static_cast<uint8_t>(parts[0]), static_cast<uint8_t>(parts[1]),
+                                   static_cast<uint8_t>(parts[2]), static_cast<uint8_t>(parts[3])};
+        } else {
+            return "hl 必须是 [r,g,b]、[r,g,b,a] 或 null";
+        }
+    }
     if (j.contains("fi") && j["fi"].is_number_integer()) out->font_index = j["fi"].get<int>();
     if (j.contains("sz") && j["sz"].is_number())
         out->size = Length::abs(ptToEmu(j["sz"].get<double>()));

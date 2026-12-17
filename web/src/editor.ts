@@ -499,6 +499,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (patch.italic !== undefined) out.i = patch.italic;
     if (patch.underline !== undefined) out.u = patch.underline;
     if (patch.strikeout !== undefined) out.s = patch.strikeout;
+    if (patch.highlight !== undefined) out.hl = patch.highlight;
     if (patch.font !== undefined) out.fi = fontIndexOf(patch.font);
     if (patch.size !== undefined) out.sz = patch.size;
     if (patch.color !== undefined) out.col = patch.color;
@@ -594,6 +595,18 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (typeof o.i === 'boolean') out.italic = o.i;
     if (typeof o.u === 'boolean') out.underline = o.u;
     if (typeof o.s === 'boolean') out.strikeout = o.s;
+    if (o.hl === null) {
+      out.highlight = null;
+    } else if (Array.isArray(o.hl) && o.hl.length === 3) {
+      out.highlight = [Number(o.hl[0]), Number(o.hl[1]), Number(o.hl[2])];
+    } else if (Array.isArray(o.hl) && o.hl.length >= 4) {
+      out.highlight = [
+        Number(o.hl[0]),
+        Number(o.hl[1]),
+        Number(o.hl[2]),
+        Number(o.hl[3]),
+      ];
+    }
     if (typeof o.fi === 'number') out.font = o.fi;
     if (typeof o.sz === 'number') out.size = o.sz;
     if (Array.isArray(o.col) && o.col.length >= 3) {

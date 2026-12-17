@@ -134,6 +134,7 @@ ordered_json marksJson(const CharFormat& m) {
     if (m.italic.has_value()) j["i"] = *m.italic;
     if (m.underline.has_value()) j["u"] = *m.underline;
     if (m.strikeout.has_value()) j["s"] = *m.strikeout;
+    if (m.highlight.has_value()) j["hl"] = colorJson(*m.highlight);
     if (m.font_index.has_value()) j["fi"] = *m.font_index;
     if (m.size.has_value()) j["sz"] = printLength(*m.size);
     if (m.color.has_value()) j["col"] = colorJson(*m.color);
@@ -588,6 +589,11 @@ bool readMarks(const Context& ctx, const ordered_json& j, const char* key, CharF
         bool v = false;
         if (!readBool(m, "s", &v)) return false;
         out->strikeout = v;
+    }
+    if (m.contains("hl")) {
+        Color c;
+        if (!readColor(m, "hl", &c)) return false;
+        out->highlight = c;
     }
     if (m.contains("fi")) {
         int v = 0;

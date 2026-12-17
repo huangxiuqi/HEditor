@@ -2063,7 +2063,8 @@ void summarizeLayoutStats(LayoutResult* out) {
 bool FormatRun::sameFormat(const FormatRun& o) const {
     return font_index == o.font_index && size_pt == o.size_pt && weight == o.weight &&
            italic == o.italic && underline == o.underline && strikeout == o.strikeout &&
-           color == o.color && BlockSpec::sameLanguage(language, o.language) &&
+           highlight == o.highlight && color == o.color &&
+           BlockSpec::sameLanguage(language, o.language) &&
            fallback_font_indices == o.fallback_font_indices;
 }
 

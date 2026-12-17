@@ -329,6 +329,11 @@ struct FormatRun {
     bool strikeout = false;
 
     /**
+     * 高亮（文字背景色）。alpha 0 表示不画。
+     */
+    Color highlight{0, 0, 0, 0};
+
+    /**
      * 字色。
      */
     Color color = Color::rgb(24, 24, 24);
@@ -729,6 +734,11 @@ struct BlockSpec {
     Color color = Color::rgb(24, 24, 24);
 
     /**
+     * 段落默认高亮（同 weight：空段落的字符格式只有这一份来源）。alpha 0 表示不画。
+     */
+    Color highlight{0, 0, 0, 0};
+
+    /**
      * 段落默认字重。空段落（runs 为空）时它就是这一行"接着敲的字"的字重 ——
      * 空单元格改字重只能落在段落标记上，标记的字符格式从这里带进产物。
      */
@@ -818,6 +828,7 @@ struct BlockSpec {
         r.font_index = font_index;
         r.size_pt = size_pt;
         r.color = color;
+        r.highlight = highlight;
         r.weight = weight;
         r.italic = italic;
         r.underline = underline;
@@ -850,7 +861,7 @@ struct BlockSpec {
                space_before_pt == o.space_before_pt && space_after_pt == o.space_after_pt &&
                page_break_before == o.page_break_before && sameLanguage(language, o.language) &&
                color == o.color && weight == o.weight && italic == o.italic &&
-               underline == o.underline && strikeout == o.strikeout &&
+               underline == o.underline && strikeout == o.strikeout && highlight == o.highlight &&
                fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
                objects == o.objects;
     }
@@ -1370,6 +1381,11 @@ struct PlacedGlyph {
      * 这个字形的颜色（来自覆盖它的那个 run）。
      */
     Color color = Color::rgb(0, 0, 0);
+
+    /**
+     * 这个字形的高亮（文字背景色，来自覆盖它的那个 run）。alpha 0 表示不画底纹。
+     */
+    Color highlight{0, 0, 0, 0};
 
     /**
      * 斜体：绘制层做合成倾斜。字宽不变，与字处理软件的合成斜体同一档。

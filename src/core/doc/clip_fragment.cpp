@@ -255,6 +255,12 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
     if (m.strikeout.has_value() && *m.strikeout) {
         add(std::string("text-decoration:line-through"));
     }
+    if (m.highlight.has_value() && m.highlight->a > 0) {
+        char buf[16] = {0};
+        std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", m.highlight->r, m.highlight->g,
+                      m.highlight->b);
+        add(std::string("background-color:") + buf);
+    }
     if (m.font_index.has_value() && opt.font_ref) {
         const FontRef ref = opt.font_ref(*m.font_index);
         if (!ref.postscript.empty()) add("font-family:'" + ref.postscript + "'");

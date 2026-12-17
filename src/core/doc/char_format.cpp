@@ -8,6 +8,7 @@ CharFormat mergeCharFormat(const CharFormat& under, const CharFormat& over) {
     if (over.italic.has_value()) out.italic = over.italic;
     if (over.underline.has_value()) out.underline = over.underline;
     if (over.strikeout.has_value()) out.strikeout = over.strikeout;
+    if (over.highlight.has_value()) out.highlight = over.highlight;
     if (over.font_index.has_value()) out.font_index = over.font_index;
     if (over.size.has_value()) out.size = over.size;
     if (over.color.has_value()) out.color = over.color;
@@ -23,6 +24,7 @@ CharFormat intersectCharFormat(const CharFormat& a, const CharFormat& b) {
     keep(out.italic, b.italic);
     keep(out.underline, b.underline);
     keep(out.strikeout, b.strikeout);
+    keep(out.highlight, b.highlight);
     keep(out.font_index, b.font_index);
     keep(out.size, b.size);
     keep(out.color, b.color);

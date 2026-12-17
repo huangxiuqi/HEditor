@@ -43,6 +43,11 @@ struct CharFormat {
     std::optional<bool> strikeout;
 
     /**
+     * 高亮（文字背景色）。四通道颜色：alpha 0 表示显式取消，未设置表示继承样式层。
+     */
+    std::optional<Color> highlight;
+
+    /**
      * 字体（引擎侧是字体库下标；字体名与回退链到 1.6 的样式表再定）。
      */
     std::optional<int> font_index;
@@ -64,8 +69,8 @@ struct CharFormat {
      */
     bool empty() const {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
-               !strikeout.has_value() && !font_index.has_value() && !size.has_value() &&
-               !color.has_value();
+               !strikeout.has_value() && !highlight.has_value() && !font_index.has_value() &&
+               !size.has_value() && !color.has_value();
     }
 
     /**
@@ -83,8 +88,8 @@ struct CharFormat {
  * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
  */
 inline constexpr auto kCharFormatFields = std::tuple{
-    &CharFormat::bold,       &CharFormat::italic, &CharFormat::underline, &CharFormat::strikeout,
-    &CharFormat::font_index, &CharFormat::size,   &CharFormat::color,
+    &CharFormat::bold,      &CharFormat::italic,     &CharFormat::underline, &CharFormat::strikeout,
+    &CharFormat::highlight, &CharFormat::font_index, &CharFormat::size,      &CharFormat::color,
 };
 
 /**

@@ -285,6 +285,49 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         // 进来时的裁剪栈深度。换行、收尾都无条件退回到这一层：裁剪一旦少退一次，
         //   位图的画布会一直带着它，往后每一拍画出来的字都缺一截。
         const int clip_mark = target.clipMark();
+        // 高亮底纹：画在字形之前、页底色与格线之后。同一行连续的同一高亮色字形合成一个矩形，
+        //   横向取首字形左缘到末字形右缘，纵向取该行的行槽（与插入点、反白同一口径）。
+        {
+            int hl_line = -1;
+            Color hl_color{0, 0, 0, 0};
+            float hl_x0 = 0.0f;
+            float hl_x1 = 0.0f;
+            float hl_y = 0.0f;
+            float hl_h = 0.0f;
+            auto flush_hl = [&]() {
+                if (hl_line < 0) return;
+                const float x0 = std::round(hl_x0 * density);
+                const float x1 = std::round(hl_x1 * density);
+                const float y0 = std::round(hl_y * density + dy);
+                const float y1 = std::round((hl_y + hl_h) * density + dy);
+                if (x1 > x0 && y1 > y0) target.fillRect(Rect{x0, y0, x1 - x0, y1 - y0}, hl_color);
+                hl_line = -1;
+            };
+            for (int k : L.glyphsOnPage(page)) {
+                const PlacedGlyph& pg = L.glyphs[static_cast<size_t>(k)];
+                if (pg.highlight.a == 0 || !pg.font) {
+                    flush_hl();
+                    continue;
+                }
+                if (spill_only && !(pg.y_pt + pg.size_pt > slab_pt - 1.0f)) continue;
+                const float y_pt = pg.y_pt + dy / density;
+                if (band.has_value() && (y_pt < band->lo_pt - 1.0f || y_pt > band->hi_pt + 1.0f)) {
+                    continue;
+                }
+                const LineBox& lb = L.lines[static_cast<size_t>(pg.line)];
+                if (hl_line >= 0 && (pg.line != hl_line || !(pg.highlight == hl_color))) flush_hl();
+                if (hl_line < 0) {
+                    hl_line = pg.line;
+                    hl_color = pg.highlight;
+                    hl_x0 = pg.x_pt;
+                    hl_y = lb.slotLoPt();
+                    hl_h = lb.advance_pt;
+                }
+                const float adv = pg.advance_pt > 0.0f ? pg.advance_pt : pg.size_pt * 0.6f;
+                hl_x1 = pg.x_pt + adv;
+            }
+            flush_hl();
+        }
         // 只过这一页的字形（见 LayoutResult::page_glyphs）。
         //   整篇遍历 + 判页号：2000 段文档约 8 万个字形，每画一页都要过一遍，
         //   反推约 2 ms/页 —— 比真正画这一页的字形（742 个约 0.9 ms）还贵。

@@ -1948,6 +1948,13 @@ export interface CharFormatPatch {
   strikeout?: boolean;
 
   /**
+   * 高亮（文字背景色）：[r,g,b] 或 [r,g,b,a]；null 表示显式取消，不写这一项表示不动。
+   *
+   * 只画在字形背后，不参与断行与排版，不影响字宽与页数。
+   */
+  highlight?: [number, number, number] | [number, number, number, number] | null;
+
+  /**
    * 字体：下标（见 fonts()）或族名 / PostScript 名 / 文件名 / 显示名。
    *
    * 认名字是为了让调用方不必记下标：注册顺序一变，写死的下标就指向另一份字体，

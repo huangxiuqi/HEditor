@@ -1445,6 +1445,7 @@ int main() {
             run.marks.italic = false;
             run.marks.underline = true;
             run.marks.strikeout = true;
+            run.marks.highlight = Color::rgb(255, 255, 0);
             run.marks.font_index = 3;
             run.marks.size = Length::abs(ptToEmu(12.5));
             run.marks.color = Color::rgb(1, 2, 3);
@@ -1483,6 +1484,8 @@ int main() {
                                   rp.marks.italic.has_value() && !*rp.marks.italic &&
                                   rp.marks.underline.has_value() && *rp.marks.underline &&
                                   rp.marks.strikeout.has_value() && *rp.marks.strikeout &&
+                                  rp.marks.highlight.has_value() &&
+                                  *rp.marks.highlight == Color::rgb(255, 255, 0) &&
                                   rp.marks.font_index.has_value() && *rp.marks.font_index == 3 &&
                                   rp.marks.color.has_value() &&
                                   *rp.marks.color == Color::rgb(1, 2, 3) && rp.style == "强调";
@@ -3126,6 +3129,7 @@ int main() {
                 marks.italic = false;
                 marks.underline = true;
                 marks.strikeout = true;
+                marks.highlight = Color{255, 255, 0, 255};
                 marks.font_index = 3;
                 marks.size = Length::abs(ptToEmu(12.5));
                 marks.color = Color{1, 2, 3, 4};
@@ -3139,6 +3143,7 @@ int main() {
                 marks_default.italic = false;
                 marks_default.underline = false;
                 marks_default.strikeout = false;
+                marks_default.highlight = Color{0, 0, 0, 0};
                 marks_default.font_index = 0;
                 marks_default.size = Length::abs(0);
                 marks_default.color = Color{0, 0, 0, 255};
