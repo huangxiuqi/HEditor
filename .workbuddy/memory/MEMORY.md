@@ -53,6 +53,9 @@
 - 选区粒度是选区的投影：任何改两端的入口（含撤销恢复）都要 `syncCellSelection`。
 - 复制：格是单位，表与行只是过道（`pickRoot`）；嵌套表按格宽排。图片字节不进文档，
   浮动图走 `previewImageMove`，`cellAtPt` 是"点 → 格"的唯一实现。
+- 片段：`rebuildOne` 先比片段根整树哈希（`Node::hashLo/hashHi` 含孩子聚合），没变连 `project`
+  都不跑；改片段的三处入口统一走 `syncFragmentsAfterChange`；片段坐标对外加 `dy_pt` 与
+  `story_page_`（光标、选区、控件矩形三处收口）。
 
 ## 分层
 
