@@ -12,15 +12,17 @@ BlockPlan planBlockLines(const std::vector<BrokenLine>& fragments, const BlockPl
     out.lines.reserve(fragments.size());
     out.page_index = in.page_index;
     float cursor_y = in.cursor_y_pt;
+    BodyArea area = in.areas.at(out.page_index, in.continuous);
 
     // 段前分页先于段前距：翻页之后正好落在版心顶，段前距于是不再加。
-    if (!in.continuous && in.page_break_before && cursor_y > in.content_top_pt + 0.01f) {
+    if (!in.continuous && in.page_break_before && cursor_y > area.top_pt + 0.01f) {
         ++out.page_index;
-        cursor_y = in.content_top_pt;
+        area = in.areas.at(out.page_index, in.continuous);
+        cursor_y = area.top_pt;
     }
-    // 页顶那一段不加段前距：页首的空白属于页边距，不属于段落。
+    // 页顶那一段不加段前距：页首的空白属于页边界，不属于段落。
     const bool at_page_top =
-        !in.continuous && out.page_index > 0 && cursor_y <= in.content_top_pt + 0.01f;
+        !in.continuous && out.page_index > 0 && cursor_y <= area.top_pt + 0.01f;
     if (in.space_before_pt > 0.0f && !at_page_top) cursor_y += in.space_before_pt;
 
     float top = cursor_y;
@@ -32,11 +34,11 @@ BlockPlan planBlockLines(const std::vector<BrokenLine>& fragments, const BlockPl
         // 用本行自己的行高判页底：拿段行高估值会漏判下一行更高的情形。
         // 最多重试一次；比整页还高的一行两次判据都不通过，页号连进两格。
         for (int attempt = 0; attempt < 2; ++attempt) {
-            if (in.continuous || in.no_page_break || line_top + line_h <= in.content_bottom_pt)
-                break;
+            if (in.continuous || in.no_page_break || line_top + line_h <= area.bottom_pt) break;
             ++out.page_index;
-            cursor_y = in.content_top_pt;
-            line_top = in.content_top_pt;
+            area = in.areas.at(out.page_index, in.continuous);
+            cursor_y = area.top_pt;
+            line_top = area.top_pt;
             anchor = true;
         }
         top = line_top;
@@ -63,6 +65,7 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
     BlockPlan out;
     int page_index = in.page_index;
     float cursor_y = in.cursor_y_pt;
+    BodyArea area = in.areas.at(page_index, in.continuous);
     float top = cursor_y;
     float prev_line_h = in.base_line_h_pt;
     bool anchor = true;
@@ -86,9 +89,10 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
             if (in.continuous || in.no_page_break) return;
             const int pg = floatFlowPage(in.page_stride_pt, line_flow, page_index);
             const float local = floatFlowLocal(in.page_stride_pt, pg, line_flow);
-            if (pg > page_index || local + in.base_line_h_pt > in.content_bottom_pt) {
+            if (pg > page_index || local + in.base_line_h_pt > area.bottom_pt) {
                 page_index = std::max(page_index + 1, pg);
-                cursor_y = in.content_top_pt;
+                area = in.areas.at(page_index, in.continuous);
+                cursor_y = area.top_pt;
                 line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, cursor_y);
                 anchor = true;
             }
@@ -140,12 +144,12 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
                 fillLineParts(shaped, cluster_metric, start_cl, spans, block.size_pt,
                               block.line_spacing, &parts, &line_h);
             }
-            if (in.continuous || in.no_page_break || line_top + line_h <= in.content_bottom_pt)
-                break;
+            if (in.continuous || in.no_page_break || line_top + line_h <= area.bottom_pt) break;
             ++page_index;
-            cursor_y = in.content_top_pt;
-            line_top = in.content_top_pt;
-            line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, in.content_top_pt);
+            area = in.areas.at(page_index, in.continuous);
+            cursor_y = area.top_pt;
+            line_top = area.top_pt;
+            line_flow = floatFlowY(in.page_stride_pt, in.continuous, page_index, area.top_pt);
             anchor = true;
         }
         top = line_top;
@@ -176,8 +180,8 @@ BlockPlan planBlockColumns(const std::vector<BlockColumn>& columns, const BlockP
     BlockPlan out;
     out.page_index = in.page_index;
     out.line_total = in.line_total;
-    // 竖排块在分页下吃掉本页剩余高度：后续块从版心下沿之后起排。
-    out.cursor_y_pt = in.content_bottom_pt + in.space_after_pt;
+    // 竖排块在分页下吃掉本页剩余高度：后续块从这一页正文范围的下沿之后起排。
+    out.cursor_y_pt = in.areas.at(in.page_index, in.continuous).bottom_pt + in.space_after_pt;
     if (columns.empty()) return out;
 
     // 块首另起的带就是旧循环在这里翻的那一页。连页没有页底，页号只由列顶现算。

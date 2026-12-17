@@ -359,6 +359,11 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
     return bs.clusters.empty() ? nullptr : &bs;
 }
 
+BodyAreas BodyAreas::fromMargins(const PageMetrics& page) {
+    const BodyArea area{page.margins.top, page.height_pt - page.margins.bottom};
+    return BodyAreas::uniform(area);
+}
+
 Point clampFloatBoxToTextArea(const PageMetrics& page, Size box, Point at) {
     const float x_lo = page.margins.left;
     const float x_hi = x_lo + page.contentWidthPt() - box.w;
@@ -383,10 +388,11 @@ class BlockAxis {
 public:
 
     /**
-     * @param page 页度量（页高、页间隙、上边距与连页开关）
+     * @param page 页度量（页高、页间隙与连页开关）
+     * @param areas 每页的正文范围（判"是不是在页顶"要按页取上沿）
      */
-    explicit BlockAxis(const PageMetrics& page)
-        : top_pt_(page.margins.top),
+    BlockAxis(const PageMetrics& page, const BodyAreas& areas)
+        : areas_(areas),
           stride_pt_(page.continuous ? page.slabHeightPt() : page.height_pt),
           continuous_(page.continuous) {}
 
@@ -418,7 +424,8 @@ public:
      * @returns true = 版心顶
      */
     bool atPageTop(bool inside_cell, int page, float y) const {
-        return !continuous_ && !inside_cell && page > 0 && y <= top_pt_ + 0.01f;
+        return !continuous_ && !inside_cell && page > 0 &&
+               y <= areas_.at(page, continuous_).top_pt + 0.01f;
     }
 
     /**
@@ -460,7 +467,7 @@ public:
 
 private:
 
-    float top_pt_ = 0.0f;
+    BodyAreas areas_;
     float stride_pt_ = 0.0f;
     bool continuous_ = false;
 };
@@ -532,21 +539,42 @@ public:
 
     /**
      * @param page 页度量
+     * @param areas 每页的正文范围
      * @param continuous 是否连页（条带）排版
      * @param res 排版结果缓冲（行盒、字形与表格几何都写在这里）
      * @param start_y 起排的块轴纵坐标
      * @param start_page 起排的页号
      */
-    TablePager(const PageMetrics& page, bool continuous, LayoutResult& res, float start_y,
-               int start_page)
+    TablePager(const PageMetrics& page, const BodyAreas& areas, bool continuous, LayoutResult& res,
+               float start_y, int start_page)
         : page_(page),
+          areas_(areas),
           cont_(continuous),
           res_(res),
           flow_{start_y, page.margins.left, page.contentWidthPt(), start_page},
-          page_top_(page.margins.top),
-          content_h_(page.contentHeightPt()),
           content_x_(page.margins.left),
           content_w_(page.contentWidthPt()) {}
+
+    /**
+     * 某一页正文范围的上沿。表格行挪页与切片都落在这里。
+     * @param page 页号
+     * @returns 上沿（页内磅）
+     */
+    float areaTop(int page) const { return areas_.at(page, cont_).top_pt; }
+
+    /**
+     * 某一页正文范围的下沿：行高越过它就溢出。
+     * @param page 页号
+     * @returns 下沿（页内磅）
+     */
+    float areaBottom(int page) const { return areas_.at(page, cont_).bottom_pt; }
+
+    /**
+     * 某一页能给正文多少高度。
+     * @param page 页号
+     * @returns 高度（页内磅）
+     */
+    float areaHeight(int page) const { return areas_.at(page, cont_).heightPt(); }
 
     /**
      * 块流游标。正文排版与表格分页读写同一份。
@@ -917,7 +945,9 @@ private:
      * @param f 当前表帧
      */
     void shiftRowDown(TableFrame& f) {
-        const float dy = page_top_ - f.row_top;
+        // 下一行的落点是下一页的上沿，不是本页那一条：页眉高的那一页上沿更低。
+        const float next_top = areaTop(flow_.page + 1);
+        const float dy = next_top - f.row_top;
         for (size_t k = f.line_begin; k < res_.lines.size(); ++k) {
             LineBox& lb = res_.lines[k];
             lb.block_lo_pt += dy;
@@ -932,8 +962,8 @@ private:
             g.page += 1;
         }
         ++flow_.page;
-        f.row_top = page_top_;
-        flow_.y = page_top_;
+        f.row_top = next_top;
+        flow_.y = next_top;
     }
 
     /**
@@ -967,8 +997,8 @@ private:
 
         std::vector<RowPiece> pieces;
         std::vector<float> starts;
-        const float page_bottom = page_top_ + content_h_;
         int page = flow_.page;
+        float page_bottom = areaBottom(page);
         float start = 0.0f;
         float content_top = row_top;
         RowPiece first;
@@ -985,11 +1015,12 @@ private:
             if (allow_split && it.off > start + 0.01f &&
                 content_top + (it.off - start) + it.h > page_bottom + 0.01f && pieces.size() < 64) {
                 ++page;
+                page_bottom = areaBottom(page);
                 start = it.off;
-                content_top = page_top_ + kTableCellPadYPt;
+                content_top = areaTop(page) + kTableCellPadYPt;
                 RowPiece next;
                 next.page = page;
-                next.box_top = page_top_;
+                next.box_top = areaTop(page);
                 next.content_top = content_top;
                 next.cont_top = true;
                 pieces.back().cont_bottom = true;
@@ -1009,7 +1040,7 @@ private:
         for (size_t k = 0; k < pieces.size(); ++k) {
             RowPiece& p = pieces[k];
             const bool last = (k + 1 == pieces.size());
-            p.box_bottom = last ? (p.content_top + (row_h - starts[k])) : page_bottom;
+            p.box_bottom = last ? (p.content_top + (row_h - starts[k])) : areaBottom(p.page);
             if (p.box_bottom < p.box_top) p.box_bottom = p.box_top;
         }
         // 字形跟着它那一行一起挪：行号（不是下标）是字形的归属键，行号在增量续排之后
@@ -1122,9 +1153,9 @@ private:
         //   排好了，整行平移把它一起带走；留在页底硬切，切出来的上半截是空的、行带却
         //   撑满整页，后面的行还会被挤到再下一页。
         if (!cont_ && span_need > 0.0f) {
-            const float room = page_top_ + content_h_ - f.row_top;
-            if (span_need > room + 0.01f && span_need <= content_h_ + 0.01f &&
-                f.row_top > page_top_ + 0.01f) {
+            const float room = areaBottom(flow_.page) - f.row_top;
+            if (span_need > room + 0.01f && span_need <= areaHeight(flow_.page + 1) + 0.01f &&
+                f.row_top > areaTop(flow_.page) + 0.01f) {
                 shiftRowDown(f);
             }
         }
@@ -1137,11 +1168,11 @@ private:
                 res_.lines[f.line_begin].block_hi_pt - res_.lines[f.line_begin].block_lo_pt;
         }
         const bool allow_split = rs.can_split_by_page && !rs.page_break_before;
-        const bool overflow = (f.row_top + row_h > page_top_ + content_h_ + 0.01f);
+        const bool overflow = (f.row_top + row_h > areaBottom(flow_.page) + 0.01f);
         const bool sliver =
-            (page_top_ + content_h_ - f.row_top) < first_line_h + 2.0f * kTableCellPadYPt;
-        if (!cont_ && (rs.page_break_before || overflow) && f.row_top > page_top_ + 0.01f &&
-            (!allow_split || sliver)) {
+            (areaBottom(flow_.page) - f.row_top) < first_line_h + 2.0f * kTableCellPadYPt;
+        if (!cont_ && (rs.page_break_before || overflow) &&
+            f.row_top > areaTop(flow_.page) + 0.01f && (!allow_split || sliver)) {
             shiftRowDown(f);
         }
         const float top = f.row_top;
@@ -1252,11 +1283,10 @@ private:
     }
 
     const PageMetrics& page_;
+    BodyAreas areas_;
     bool cont_;
     LayoutResult& res_;
     FlowCursor flow_;
-    const float page_top_;
-    const float content_h_;
     const float content_x_;
     const float content_w_;
     std::vector<TableFrame> stack_;
@@ -1269,17 +1299,32 @@ private:
 LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
                             const PageMetrics& page, const std::vector<LayoutTable>& tables,
                             const std::vector<LayoutFloat>& floats) {
+    return layoutDocument(lib, blocks, page, tables, floats, BodyAreas::fromMargins(page));
+}
+
+LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
+                            const PageMetrics& page, const std::vector<LayoutTable>& tables,
+                            const std::vector<LayoutFloat>& floats, const BodyAreas& areas) {
     LayoutResult res;
     layoutDocumentRangeWithTables(lib, blocks, page, tables, 0, static_cast<int>(blocks.size()),
-                                  freshReflowState(page), /*cache=*/nullptr, &res, floats);
+                                  freshReflowState(page, areas), /*cache=*/nullptr, &res, floats,
+                                  nullptr, areas);
     return res;
 }
 
 ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
                                 const PageMetrics& page, int from_para, int to_para,
                                 const ReflowState& state, ShapingCache* cache, LayoutResult* out) {
+    return layoutDocumentRange(lib, blocks, page, from_para, to_para, state, cache, out,
+                               BodyAreas::fromMargins(page));
+}
+
+ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
+                                const PageMetrics& page, int from_para, int to_para,
+                                const ReflowState& state, ShapingCache* cache, LayoutResult* out,
+                                const BodyAreas& areas) {
     return layoutDocumentRangeWithTables(lib, blocks, page, {}, from_para, to_para, state, cache,
-                                         out);
+                                         out, {}, nullptr, areas);
 }
 
 ReflowState layoutDocumentRangeWithTables(
@@ -1287,13 +1332,46 @@ ReflowState layoutDocumentRangeWithTables(
     const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
     ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats,
     const std::vector<std::vector<InlineObject>>* objects_override) {
+    return layoutDocumentRangeWithTables(lib, blocks, page, tables, from_para, to_para, state,
+                                         cache, out, floats, objects_override,
+                                         BodyAreas::fromMargins(page));
+}
+
+ReflowState layoutDocumentRangeWithTables(
+    FontLibrary& lib, const std::vector<BlockSpec>& blocks, const PageMetrics& page,
+    const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
+    ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats,
+    const std::vector<std::vector<InlineObject>>* objects_override, const BodyAreas& areas) {
     const auto t_layout0 = Clock::now();
     LayoutResult& res = *out;
 
     const float cx = page.margins.left;
-    const float cy = page.margins.top;
     const float cw = page.contentWidthPt();
-    const float ch = page.contentHeightPt();
+
+    /**
+     * 某一页正文范围的上沿。分页下游标的"页顶"必须按页取：页眉撑高的那一页更低。
+     * @param page_index_ 页号
+     * @returns 上沿（页内磅）
+     */
+    const auto areaTop = [&](int page_index_) {
+        return areas.at(page_index_, page.continuous).top_pt;
+    };
+    /**
+     * 某一页正文范围的下沿。
+     * @param page_index_ 页号
+     * @returns 下沿（页内磅）
+     */
+    const auto areaBottom = [&](int page_index_) {
+        return areas.at(page_index_, page.continuous).bottom_pt;
+    };
+    /**
+     * 某一页正文范围的高度。竖排的竖带与"整页还放不放得下"都读它。
+     * @param page_index_ 页号
+     * @returns 高度（页内磅）
+     */
+    const auto areaHeight = [&](int page_index_) {
+        return areas.at(page_index_, page.continuous).heightPt();
+    };
 
     const int n_para = static_cast<int>(blocks.size());
     if (from_para < 0) from_para = 0;
@@ -1320,7 +1398,7 @@ ReflowState layoutDocumentRangeWithTables(
     const bool cont = page.continuous;
     const float slab = page.slabHeightPt();
     // 六个块轴换算方向都走它：页号与页内 y 不在这里手算（见 BlockAxis）。
-    const BlockAxis axis(page);
+    const BlockAxis axis(page, areas);
 
     // 取出一段的纯整形结果（优先命中段级缓存）；整形与缓存逻辑在同文件的
     // shapeBlockShaping。pi 是出参，提前返回的路径同样要写好统计值。
@@ -1339,7 +1417,7 @@ ReflowState layoutDocumentRangeWithTables(
 
     // 块流游标与表格分页状态。正文与格内排的是同一条流，游标只有一份：表格跨页会在
     //   一行中间改页号与纵坐标，各持一个副本就会在切页时错开。
-    TablePager pager(page, cont, res, state.cursor_y, state.page_index);
+    TablePager pager(page, areas, cont, res, state.cursor_y, state.page_index);
     FlowCursor& flow = pager.flow();
 
     /**
@@ -1453,14 +1531,15 @@ ReflowState layoutDocumentRangeWithTables(
                 break;
             }
         }
-        // 段前分页是否生效：块首不在版心顶时才翻页（在页顶再翻就是一张空页）。
+        // 段前分页是否生效：块首不在这一页的正文上沿时才翻页（在上沿再翻就是一张空页）。
         auto wantsBreakBefore = [&]() {
-            return !cont && pager.empty() && b.page_break_before && flow.y > cy + 0.01f;
+            return !cont && pager.empty() && b.page_break_before &&
+                   flow.y > areaTop(flow.page) + 0.01f;
         };
         // 段前分页：简单块由分页函数翻；其余块仍在整形之前翻，位置不变。
         auto pageBreakBefore = [&]() {
             if (!wantsBreakBefore()) return;
-            flow.nextPage(cy);
+            flow.nextPage(areaTop(flow.page + 1));
         };
         // 空竖排段的块首列顶：段前分页与段前距与空段旧路径同一判据。先算出来而不直接
         // 改游标，块局部排版万一不受理时旧路径还要用原状态。
@@ -1468,7 +1547,7 @@ ReflowState layoutDocumentRangeWithTables(
             float top = flow.y;
             if (wantsBreakBefore()) {
                 ++*page_out;
-                top = cy;
+                top = areaTop(*page_out);
             }
             if (b.space_before_pt > 0.0f && !axis.atPageTop(!pager.empty(), *page_out, top))
                 top += b.space_before_pt;
@@ -1498,12 +1577,13 @@ ReflowState layoutDocumentRangeWithTables(
                 constraints.width_pt = flow.w;
                 constraints.writing_mode = b.wm;
                 constraints.column.left_pt = cx;
-                constraints.column.bottom_pt = cy + ch;
+                constraints.column.bottom_pt = areaBottom(col_page);
                 constraints.column.first_top_pt = col_top;
                 // 连页的带顶是块轴绝对坐标，第二条带起逐带下移版心高；分页的后续带都从
-                //   版心上沿起排。
-                constraints.column.band_top_pt = cont ? (col_top + ch) : cy;
-                constraints.column.band_step_pt = cont ? ch : 0.0f;
+                //   这一页的正文上沿起排。
+                constraints.column.band_top_pt =
+                    cont ? (col_top + areaHeight(col_page)) : areaTop(col_page);
+                constraints.column.band_step_pt = cont ? areaHeight(col_page) : 0.0f;
                 constraints.column.continuous = cont;
                 constraints.column.slab_pt = slab;
                 const BlockLayout local = layoutBlock(lib, b, constraints, cache, &objs);
@@ -1512,7 +1592,7 @@ ReflowState layoutDocumentRangeWithTables(
                     BlockPlanInput pin;
                     pin.page_index = col_page;
                     pin.line_total = line_total;
-                    pin.content_bottom_pt = cy + ch;
+                    pin.areas = areas;
                     pin.space_after_pt = b.space_after_pt;
                     pin.started_new_band = local.started_new_band;
                     pin.continuous = cont;
@@ -1549,10 +1629,11 @@ ReflowState layoutDocumentRangeWithTables(
                 constraints.writing_mode = b.wm;
                 if (vertical) {
                     constraints.column.left_pt = cx;
-                    constraints.column.bottom_pt = cy + ch;
+                    constraints.column.bottom_pt = areaBottom(flow.page);
                     constraints.column.first_top_pt = flow.y;
-                    constraints.column.band_top_pt = cont ? (flow.y + ch) : cy;
-                    constraints.column.band_step_pt = cont ? ch : 0.0f;
+                    constraints.column.band_top_pt =
+                        cont ? (flow.y + areaHeight(flow.page)) : areaTop(flow.page);
+                    constraints.column.band_step_pt = cont ? areaHeight(flow.page) : 0.0f;
                     constraints.column.continuous = cont;
                     constraints.column.slab_pt = slab;
                 }
@@ -1577,7 +1658,7 @@ ReflowState layoutDocumentRangeWithTables(
                         BlockPlanInput pin;
                         pin.page_index = flow.page;
                         pin.line_total = line_total;
-                        pin.content_bottom_pt = cy + ch;
+                        pin.areas = areas;
                         pin.space_after_pt = b.space_after_pt;
                         pin.started_new_band = local.started_new_band;
                         pin.continuous = cont;
@@ -1603,8 +1684,9 @@ ReflowState layoutDocumentRangeWithTables(
             const float ascent = f ? f->ascenderPt() : b.size_pt * 0.8f;
             const float descent = f ? f->descenderPt() : b.size_pt * 0.2f;
             const float gap = f ? f->lineGapPt() : 0.0f;
-            if (!cont && pager.empty() && b.page_break_before && flow.y > cy + 0.01f) {
-                flow.nextPage(cy);
+            if (!cont && pager.empty() && b.page_break_before &&
+                flow.y > areaTop(flow.page) + 0.01f) {
+                flow.nextPage(areaTop(flow.page + 1));
             }
             // 段前距：页顶那一段不加（页首的空白属于页边距，不属于段落），与段后距各算各的。
             if (b.space_before_pt > 0.0f && !axis.atPageTop(!pager.empty(), flow.page, flow.y))
@@ -1663,8 +1745,8 @@ ReflowState layoutDocumentRangeWithTables(
                 lb.inline_end_pt = ax;
             }
             if (!lb.vertical) {
-                if (!cont && pager.empty() && flow.y + line_h > cy + ch) {
-                    flow.nextPage(cy);
+                if (!cont && pager.empty() && flow.y + line_h > areaBottom(flow.page)) {
+                    flow.nextPage(areaTop(flow.page + 1));
                     lb.page = axis.pageOfCursor(flow.y, flow.page);
                 }
                 lb.page = axis.pageOfCursor(flow.y, flow.page);
@@ -1679,8 +1761,8 @@ ReflowState layoutDocumentRangeWithTables(
                 flow.y += line_h + b.space_after_pt;
             } else {
                 const float col_w = line_h;
-                if (!cont && flow.y + col_w * 2.0f > cy + ch) {
-                    flow.nextPage(cy);
+                if (!cont && flow.y + col_w * 2.0f > areaBottom(flow.page)) {
+                    flow.nextPage(areaTop(flow.page + 1));
                 }
                 lb.page = axis.pageOfCursor(flow.y, flow.page);
                 const float center =
@@ -1690,7 +1772,8 @@ ReflowState layoutDocumentRangeWithTables(
                 lb.inline_origin_pt = axis.localY(lb.page, flow.y);
                 lb.bracket_axis_pt = center;
                 // 竖排块在分页下吃掉本页剩余高度；连页下它占的是一条高 col_w 的横带。
-                flow.y = cont ? (flow.y + col_w + b.space_after_pt) : (cy + ch + b.space_after_pt);
+                flow.y = cont ? (flow.y + col_w + b.space_after_pt)
+                              : (areaBottom(flow.page) + b.space_after_pt);
             }
             res.lines.push_back(std::move(lb));
             ++line_total;
@@ -1813,8 +1896,7 @@ ReflowState layoutDocumentRangeWithTables(
             pin.page_index = flow.page;
             pin.line_total = line_total;
             pin.cursor_y_pt = flow.y;
-            pin.content_top_pt = cy;
-            pin.content_bottom_pt = cy + ch;
+            pin.areas = areas;
             pin.content_x_pt = flow.x;
             pin.content_width_pt = flow.w;
             pin.continuous = cont;
@@ -1887,10 +1969,11 @@ ReflowState layoutDocumentRangeWithTables(
                 constraints.width_pt = blockWidth(cw);
                 constraints.writing_mode = b.wm;
                 constraints.column.left_pt = cx;
-                constraints.column.bottom_pt = cy + ch;
+                constraints.column.bottom_pt = areaBottom(flow.page);
                 constraints.column.first_top_pt = flow.y;
-                constraints.column.band_top_pt = cont ? (flow.y + ch) : cy;
-                constraints.column.band_step_pt = cont ? ch : 0.0f;
+                constraints.column.band_top_pt =
+                    cont ? (flow.y + areaHeight(flow.page)) : areaTop(flow.page);
+                constraints.column.band_step_pt = cont ? areaHeight(flow.page) : 0.0f;
                 constraints.column.continuous = cont;
                 constraints.column.slab_pt = slab;
                 const BlockLayout local_block =
@@ -1899,12 +1982,12 @@ ReflowState layoutDocumentRangeWithTables(
                     BlockPlanInput pin;
                     pin.page_index = flow.page;
                     pin.line_total = line_total;
-                    pin.content_bottom_pt = cy + ch;
+                    pin.areas = areas;
                     pin.space_after_pt = b.space_after_pt;
                     pin.started_new_band = local_block.started_new_band;
                     pin.continuous = cont;
                     pin.slab_pt = slab;
-                    pin.band_height_pt = ch;
+                    pin.band_height_pt = areaHeight(flow.page);
                     const BlockPlan plan = planBlockColumns(local_block.columns, pin);
                     for (const BlockPlanLine& line : plan.lines) {
                         if (line.parts.empty()) continue;

@@ -34,6 +34,15 @@ class FontLibrary;
 inline constexpr float kDefaultHfDistancePt = 35.433f;
 
 /**
+ * 一页正文范围的最小高度（磅）= 两行 12 磅正文。
+ *
+ * 页眉与页脚合起来超过页高时，正文下沿不再跟着上移。再挤下去每一行都要各占一页 ——
+ * 页数按行数翻倍，画面上却一个字都看不见。超出页面的正文由页位图裁掉，与页眉压在
+ * 正文上相比，这是同一件坏事里代价小的那一种。
+ */
+inline constexpr float kMinBodyAreaPt = 24.0f;
+
+/**
  * 一组页眉或页脚排好之后的样子。坐标是页内磅。
  */
 struct HfFragment {
@@ -99,6 +108,12 @@ struct HfFragment {
     uint64_t content_sig = 0;
 
     /**
+     * 建这一份时的可见性口径。隐藏控件在呈现态整棵摘除，块流因此不同 ——
+     * 口径变了要按新口径重排，哪怕块哈希看上去没变。
+     */
+    FlowVisibility vis = FlowVisibility::Design;
+
+    /**
      * 这一组有没有东西可画（有内容且有行）。
      * @returns true = 至少有一行
      */
@@ -142,7 +157,7 @@ struct HeaderFooterSet {
 PageMetrics hfPageMetrics(const PageMetrics& page);
 
 /**
- * 重建六组：记录、内容或页度量变了才重排，其余原样保留。
+ * 重建六组：记录、内容、页度量或可见性口径变了才重排，其余原样保留。
  *
  * 每轮编辑都会调一次，所以"没变就别动"是它的一部分职责：一个没写页眉的文档在这里
  * 花的是一次空比较。
@@ -151,10 +166,11 @@ PageMetrics hfPageMetrics(const PageMetrics& page);
  * @param sheet 样式表
  * @param fonts 字体库
  * @param page 正文的页度量
+ * @param vis 块坐标的可见性口径（随模式变；呈现态下隐藏控件整棵摘除）
  * @param out 写回六组（就地更新）
  */
 void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
-                         const PageMetrics& page, HeaderFooterSet* out);
+                         const PageMetrics& page, FlowVisibility vis, HeaderFooterSet* out);
 
 /**
  * 一组页眉（或页脚）在第 page 页用哪一变体。首页那一组非空就优先，其余按页号奇偶：
@@ -250,5 +266,20 @@ struct PageBands {
  * @returns 这一页的分界
  */
 PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_index);
+
+/**
+ * 正文可排范围的三档取值（首页 / 偶数页 / 奇数页），分页器按页号取。
+ *
+ * 与 bandsOn 同一个几何来源：正文上沿 = 页眉区下界，下沿 = 页脚区上界。分出来是因为
+ * 分页器要的是"页号 → 一对上下沿"的函数，而不是某一页的四条线。
+ *
+ * 页眉页脚合起来把一页挤到没有正文可排时，下沿至少留在 kMinBodyAreaPt 之上：否则
+ * 每一行都要各占一页，页数按行数翻倍，而画面上一个字都看不见。溢出页面的正文由页位图裁掉。
+ *
+ * @param set 六组片段（没建过时按"都没有"算）
+ * @param page 正文页度量
+ * @returns 三档正文范围
+ */
+BodyAreas bodyAreas(const HeaderFooterSet& set, const PageMetrics& page);
 
 }  // namespace heditor

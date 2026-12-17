@@ -102,6 +102,16 @@ void EditorEngine::relayout() {
     syncInlineObjects();
     const int n_para = static_cast<int>(blocks().size());
 
+    // 页眉页脚先于正文排：正文的上沿由页眉内容有多高决定，而片段只认页宽（片段自己不出页），
+    //   两阶段是单向的 —— 先片段、后正文，不会互相追着改。片段不进 layout_.stats，
+    //   那是正文的账。
+    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
+                        flowVisibility(), &impl_->hf_);
+    // 每页的正文范围变了，整篇的断页位置全会挪：没有可定位的影响面，只能整篇重排。
+    //   漏掉这一条的症状是"页眉加了一行，第二页起正文仍从旧的上沿起排"，而排版、
+    //   页数与正文的统计都是自洽的，只有画面叠在一起。
+    markBodyDirtyIfBandsChanged();
+
     // 四档决策，从严到宽：整篇都脏或没有脏段走全量（前者影响面不可定位，后者是保守
     // 回退）；只重排脏段、后缀原样搬回（trySpliceOnly，要求后缀的行结构没变）；
     // 前缀保留加从脏段续排（常规增量）；其余情况全量。
@@ -166,10 +176,10 @@ void EditorEngine::relayout() {
             // 复用只到后缀里的第一张表：那张表与它之后的内容从表头续排。
             //   截断连表的旧几何一起丢（first_block >= cut），续排重新 openTable 只留一份。
             truncateLayoutAt(cut);
-            layoutDocumentRangeWithTables(impl_->fonts_, impl_->body_.stream.full(),
-                                          impl_->cfg_.page, impl_->body_.tables, cut, n_para,
-                                          cut_state, &impl_->shaping_cache_, &impl_->body_.layout,
-                                          floatsForLayout(), impl_->body_.stream.objectOverride());
+            layoutDocumentRangeWithTables(
+                impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables,
+                cut, n_para, cut_state, &impl_->shaping_cache_, &impl_->body_.layout,
+                floatsForLayout(), impl_->body_.stream.objectOverride(), impl_->body_areas_);
             impl_->last_relaid_paragraphs_ = relaid_paras + (n_para - cut);
             impl_->last_relaid_lines_ =
                 impl_->body_.layout.stats.placed_line_count - head_line_begin;
@@ -181,10 +191,10 @@ void EditorEngine::relayout() {
         const int prefix_lines =
             impl_->body_.layout.para_index[static_cast<size_t>(from)].line_begin;
         truncateLayoutAt(from);
-        layoutDocumentRangeWithTables(impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page,
-                                      impl_->body_.tables, from, n_para, resume_state,
-                                      &impl_->shaping_cache_, &impl_->body_.layout,
-                                      floatsForLayout(), impl_->body_.stream.objectOverride());
+        layoutDocumentRangeWithTables(
+            impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, from,
+            n_para, resume_state, &impl_->shaping_cache_, &impl_->body_.layout, floatsForLayout(),
+            impl_->body_.stream.objectOverride(), impl_->body_areas_);
         impl_->last_relaid_paragraphs_ = n_para - from;
         impl_->last_relaid_lines_ = impl_->body_.layout.stats.placed_line_count - prefix_lines;
         impl_->last_layout_full_ = false;
@@ -192,8 +202,9 @@ void EditorEngine::relayout() {
         impl_->body_.layout = LayoutResult{};
         layoutDocumentRangeWithTables(
             impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
-            n_para, freshReflowState(impl_->cfg_.page), &impl_->shaping_cache_,
-            &impl_->body_.layout, floatsForLayout(), impl_->body_.stream.objectOverride());
+            n_para, freshReflowState(impl_->cfg_.page, impl_->body_areas_), &impl_->shaping_cache_,
+            &impl_->body_.layout, floatsForLayout(), impl_->body_.stream.objectOverride(),
+            impl_->body_areas_);
         impl_->last_relaid_paragraphs_ = n_para;
         impl_->last_relaid_lines_ = impl_->body_.layout.stats.placed_line_count;
         impl_->last_layout_full_ = true;
@@ -212,9 +223,6 @@ void EditorEngine::relayout() {
     // 混进来的话"增量到底省了多少"就看不出来了（它们的量级能盖过排版本身）。
     // 必须在 syncStatsFromLayout 之前写：统计是从 layout_.stats 抄过去的。
     impl_->body_.layout.stats.layout_ms = msSince(t_layout0);
-    // 页眉页脚：与正文分开排，内容或页度量变了才重排（见 rebuildHeaderFooter）。
-    //   它不进 layout_.stats —— 那是正文的账。
-    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page, &impl_->hf_);
     syncStatsFromLayout();
     // 页场景在 presentInternal 里按页构建，排版这一侧不再记这一段的耗时。
     //   这里先清零；呈现那一拍会把它覆盖成场景构建与差异比对的时间。
@@ -300,8 +308,8 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
 
     const ParaIndex old_first = impl_->body_.layout.para_index[static_cast<size_t>(from)];
     // 脏区自己的续排锚点来自上一轮（前缀一个字都没动）。第 0 段没有前缀，用全篇起点。
-    const ReflowState resume =
-        (from == 0) ? freshReflowState(impl_->cfg_.page) : old_first.state_at_start;
+    const ReflowState resume = (from == 0) ? freshReflowState(impl_->cfg_.page, impl_->body_areas_)
+                                           : old_first.state_at_start;
 
     // 两端都要还有"下一段"可以拿来对照：新版要够长，旧版也要留得下一段后缀。
     //   m_old <= 0 说明两侧尾巴对不齐（段数差比脏区还宽），那不是后缀能复用的形状。
@@ -326,7 +334,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     const ReflowState after = layoutDocumentRangeWithTables(
         impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, from,
         from + m_new, resume, &impl_->shaping_cache_, &scratch, {},
-        impl_->body_.stream.objectOverride());
+        impl_->body_.stream.objectOverride(), impl_->body_areas_);
 
     // 脏区新旧两版的段范围 → 行/字形范围。段在数组里是连续排列的，两端各取一次就是整段。
     const ParaIndex& old_last =
@@ -475,7 +483,7 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
     //   后缀必然整体下移 —— 那不是"同状态"，而是"按片段重排"。
     //   重排只走到 cut：那里是第一张表，表的行片段不是折线能推出来的。
     if (!repaginateSuffix(&impl_->body_.layout, blocks(), impl_->cfg_.page, from + m_new, cut_at,
-                          after, cut_state)) {
+                          after, cut_state, impl_->body_areas_)) {
         return SuffixReuse::None;
     }
     *cut = cut_at;

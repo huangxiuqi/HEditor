@@ -35,14 +35,17 @@ const ControlSpec* specOf(const doc::Node* n) {
 std::vector<EditorEngine::ControlView> EditorEngine::controlViews() const {
     std::vector<ControlView> out;
     if (!impl_->loaded_) return out;
-    out.reserve(impl_->body_.control_node_ids.size());
-    for (size_t i = 0; i < impl_->body_.control_node_ids.size(); ++i) {
-        const doc::Node* n = doc::findNode(document(), impl_->body_.control_node_ids[i]);
+    // 下标空间是"正在编辑的那条流"：命中给的归属、改值收的序号、几何查的矩形三处
+    //   必须同一个口径。按正文那一份给清单，在页眉里点字段就会切到正文的同号控件。
+    const StoryContent& c = impl_->activeContent();
+    out.reserve(c.control_node_ids.size());
+    for (size_t i = 0; i < c.control_node_ids.size(); ++i) {
+        const doc::Node* n = doc::findNode(document(), c.control_node_ids[i]);
         const ControlSpec* spec = specOf(n);
         if (spec == nullptr) continue;
         ControlView v;
         v.index = static_cast<int>(i);
-        v.id = impl_->body_.control_node_ids[i];
+        v.id = c.control_node_ids[i];
         v.key = spec->key;
         v.controlType = spec->controlType;
         v.shape = spec->valueShape;
@@ -107,13 +110,13 @@ int EditorEngine::controlOptionAtPt(float x_pt_doc, float y_pt_doc) const {
 
 int EditorEngine::controlOptionAtPos(FlowPos f) const {
     if (!impl_->loaded_ || f < 0) return -1;
-    if (!impl_->body_.flow.has_value()) return -1;
-    const std::optional<ControlSpanHit> hit = resolveInnermostControl(
-        &impl_->body_.structure.controls, *impl_->body_.flow, impl_->body_.control_node_ids, f);
+    const StoryContent& c = impl_->activeContent();
+    if (!c.flow.has_value()) return -1;
+    const std::optional<ControlSpanHit> hit =
+        resolveInnermostControl(&c.structure.controls, *c.flow, c.control_node_ids, f);
     if (!hit.has_value()) return -1;
     const int index = hit->control;
-    const doc::Node* n =
-        doc::findNode(document(), impl_->body_.control_node_ids[static_cast<size_t>(index)]);
+    const doc::Node* n = doc::findNode(document(), c.control_node_ids[static_cast<size_t>(index)]);
     const ControlSpec* spec = specOf(n);
     if (spec == nullptr) return -1;
     std::vector<std::pair<int, int>> spans;

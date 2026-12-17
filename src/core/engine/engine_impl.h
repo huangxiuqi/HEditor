@@ -256,6 +256,15 @@ struct EditorEngine::Impl : public EditHost {
     mutable HeaderFooterSet hf_;
 
     /**
+     * 正文这一次排版用的每页正文范围（首页 / 偶数页 / 奇数页）。
+     *
+     * 它由 hf_ 与页度量算出来（见 bodyAreas），本身不独立变化；留一份是为了回答
+     * "页眉变高之后正文要不要整篇重排" —— 两轮的取值不同就必须全排，续排会接着用
+     * 旧版心把后缀排到错的位置上。
+     */
+    BodyAreas body_areas_;
+
+    /**
      * 段级整形缓存。
      */
     ShapingCache shaping_cache_;

@@ -1319,17 +1319,18 @@ int EditorEngine::cpAtFlow(FlowPos flow) const { return impl_->caret_.cpAtFlow(f
 Position EditorEngine::caretPosition() const { return impl_->caret_.position(); }
 
 std::optional<FlowSpan> EditorEngine::controlContentSpan(int index) const {
-    if (!impl_->body_.flow.has_value()) return std::nullopt;
+    if (!impl_->activeContent().flow.has_value()) return std::nullopt;
     // 不退回逐节点线性扫描：结构索引与 flow_ 是同一拍建的（见 finishRebuildProjection 里
     //   flow_.emplace 之后紧跟 rebuildStructureIndex），flow_ 有值而索引为空只可能是
     //   rebuild 漏调 —— 那一刻格与槽同样是旧的。退回线性扫描只会把"漏调"藏成一条慢路径。
-    return impl_->body_.structure.controls.contentSpan(index);
+    return impl_->activeContent().structure.controls.contentSpan(index);
 }
 
 int EditorEngine::innermostControlAt(FlowPos f) const {
-    if (!impl_->body_.flow.has_value()) return -1;
-    const std::optional<ControlSpanHit> hit = resolveInnermostControl(
-        &impl_->body_.structure.controls, *impl_->body_.flow, impl_->body_.control_node_ids, f);
+    const StoryContent& c = impl_->activeContent();
+    if (!c.flow.has_value()) return -1;
+    const std::optional<ControlSpanHit> hit =
+        resolveInnermostControl(&c.structure.controls, *c.flow, c.control_node_ids, f);
     return hit.has_value() ? hit->control : -1;
 }
 
@@ -1343,12 +1344,12 @@ bool EditorEngine::barrierAtFlow(FlowPos f) const { return barrierSpanAt(f).has_
  * 两层得到两个答案 —— 引擎说打不进字，实际却打进去了。
  */
 std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
-    for (int i = 0; i < static_cast<int>(impl_->body_.control_node_ids.size()); ++i) {
+    const StoryContent& c = impl_->activeContent();
+    for (int i = 0; i < static_cast<int>(c.control_node_ids.size()); ++i) {
         const std::optional<FlowSpan> span = controlContentSpan(i);
         if (!span.has_value()) continue;
         if (f <= span->lo || f >= span->hi) continue;
-        const doc::Node* n =
-            doc::findNode(document(), impl_->body_.control_node_ids[static_cast<size_t>(i)]);
+        const doc::Node* n = doc::findNode(document(), c.control_node_ids[static_cast<size_t>(i)]);
         if (n == nullptr) continue;
         const auto* spec = std::get_if<ControlSpec>(&n->payload);
         if (spec == nullptr) continue;
@@ -1359,9 +1360,9 @@ std::optional<FlowSpan> EditorEngine::barrierSpanAt(FlowPos f) const {
 }
 
 bool EditorEngine::controlContentEditable(int index) const {
-    if (index < 0 || index >= static_cast<int>(impl_->body_.control_node_ids.size())) return false;
-    const doc::Node* n =
-        doc::findNode(document(), impl_->body_.control_node_ids[static_cast<size_t>(index)]);
+    const StoryContent& c = impl_->activeContent();
+    if (index < 0 || index >= static_cast<int>(c.control_node_ids.size())) return false;
+    const doc::Node* n = doc::findNode(document(), c.control_node_ids[static_cast<size_t>(index)]);
     if (n == nullptr) return false;
     const auto* spec = std::get_if<ControlSpec>(&n->payload);
     return spec != nullptr && valueIsText(*spec);
@@ -1386,11 +1387,12 @@ bool EditorEngine::stoppableAtFlow(FlowPos f) const {
     const int inner = innermostControlAt(f);
     if (inner < 0) return false;
     // 可停性是交集：包住光标的每一层都要"值在内容里"，且都不是业务只读的。
+    const StoryContent& c = impl_->activeContent();
     for (int k = inner; k >= 0;) {
-        if (impl_->body_.controls.at(k).read_only) return false;
+        if (c.controls.at(k).read_only) return false;
         if (!controlContentEditable(k)) return false;
-        k = !impl_->body_.structure.controls.empty() ? impl_->body_.structure.controls.parentOf(k)
-                                                     : impl_->body_.controls.at(k).parent;
+        k = !c.structure.controls.empty() ? c.structure.controls.parentOf(k)
+                                          : c.controls.at(k).parent;
     }
     return true;
 }
@@ -1449,7 +1451,8 @@ bool EditorEngine::confineCaret(FlowPos before) {
     if (caretInsertable()) return now != before;
 
     std::optional<FlowSpan> inner;
-    for (int i = 0; i < impl_->body_.controls.size(); ++i) {
+    const StoryContent& c = impl_->activeContent();
+    for (int i = 0; i < c.controls.size(); ++i) {
         const std::optional<FlowSpan> span = controlContentSpan(i);
         if (!span.has_value()) continue;
         if (before < span->lo || before > span->hi) continue;
@@ -1611,7 +1614,6 @@ void EditorEngine::setEditMode(EditMode m) {
     if (impl_->mode_ == m) return;
     // 切模式就是切能力：表单与只读模式里没有图片拖拽框，选中的那份也随之作废。
     impl_->image_sel_ = kInvalidNodeId;
-    const int plan_before = bracketPlanId();
     impl_->mode_ = m;
     // 编辑标记只读不画，而只读未必改内容（隐藏字段一个都没有时页面指纹不动）。
     //   所以照"光栅签名是唯一判据"那条（TRAPS 128）重算一次：该作废就作废。
@@ -1621,14 +1623,13 @@ void EditorEngine::setEditMode(EditMode m) {
 
     // 切模式要重编译，而且整篇重排：隐藏控件的可见性口径随模式变（文档模式是设计态、
     //   表单与只读是呈现态），所以块流本身可能变 —— 隐藏字段的子树被摘除或放回，段数都可能
-    //   跟着变。不重编译的话，呈现态下那些内容还留在版面上，而它们已经不可寻址。
-    //   不能走后缀复用：摘除/放回发生在文档任何位置，脏区不是一个后缀。
+    //   跟着变（片段那六条流同理）。不重排的话，呈现态下那些内容还留在版面上，而它们
+    //   已经不可寻址。不能走后缀复用：摘除/放回发生在文档任何位置，脏区不是一个后缀。
     rebuildProjection();
     markAllLayoutDirty();
-
-    // 切模式会改变占位集合本身（只读模式一个都不占，文档与表单都要占），
-    //   所以这里可能也要重排（Focused 档下还有"光标被夹进最近字段"这一层）。
-    relayoutIfBracketPlanChanged(plan_before);
+    // 整篇重排按括号计划那一条走不通：两种模式可能共用同一个计划（都有字段、都显示括号），
+    //   而块流已经换了内容。relayout 自己会按新的可见性口径重建片段。
+    relayout();
 }
 
 int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
@@ -1637,7 +1638,7 @@ int EditorEngine::controlAtPt(float x_pt_doc, float y_pt_doc) const {
     if (!hit.ok) return -1;
     // 只看内容区间：点要落在内容上才算"点进了这个控件"。点在字段末尾之后一位、
     // 视觉上已经在框外，就不该算。
-    return impl_->body_.controls.innermostContentAt(hit.pos);
+    return impl_->activeContent().controls.innermostContentAt(hit.pos);
 }
 
 EditOutcome EditorEngine::removeControl(int index, bool keep_content) {
@@ -1670,11 +1671,12 @@ EditOutcome EditorEngine::focusControl(bool forward) {
     // 起点一律按流位置收集与比较：相邻两个字段的内容起点是同一个 (段, 偏移)，
     //   拿地址排序与判等会把"进到下一个字段"当成"没动"（空字段紧挨着时必定发生）。
     std::vector<FlowPos> starts;
-    for (int i = 0; i < impl_->body_.controls.size(); ++i) {
-        const Control& c = impl_->body_.controls.at(i);
+    const StoryContent& c = impl_->activeContent();
+    for (int i = 0; i < c.controls.size(); ++i) {
+        const Control& ctl = c.controls.at(i);
         // 业务只读的不跳进去；内容只是投影的也不 —— 那里打不进字，跳过去等于没动。
-        if (c.read_only || !controlContentEditable(i)) continue;
-        if (c.range.start >= 0) starts.push_back(c.range.start);
+        if (ctl.read_only || !controlContentEditable(i)) continue;
+        if (ctl.range.start >= 0) starts.push_back(ctl.range.start);
     }
     if (starts.empty()) return {};
     std::sort(starts.begin(), starts.end());
@@ -1726,7 +1728,7 @@ EditOutcome EditorEngine::tabCaret(bool backward) {
     //   由宿主当缩进处理，见 EngineConfig::tab_spaces。
     if (impl_->mode_ != EditMode::Form) return {};
 
-    if (!impl_->body_.flow.has_value()) return {};
+    if (!impl_->activeContent().flow.has_value()) return {};
     const FlowPos before = caretFlowPos();
     const doc::TabStop stop =
         doc::tabFrom(document(), impl_->mode_, before, backward, impl_->story_);
@@ -1956,7 +1958,9 @@ EditOutcome EditorEngine::selectParaAtPt(float x_pt_doc, float y_pt_doc) {
 
 EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, bool clamp) const {
     HitResult r;
-    if (impl_->body_.layout.lines.empty()) return r;
+    // 问的是"当前这条流有没有可落的位置"：页眉页脚没有正文块流，拿正文那一条判会
+    //   把整条片段判成空 —— 双击进去之后点什么都没有落点。
+    if (impl_->activeContent().layout.lines.empty()) return r;
 
     const float page_w = impl_->cfg_.page.width_pt;
     const float density = impl_->cfg_.density;
@@ -1991,6 +1995,17 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
             if (x_pt_doc < 0.0f || x_pt_doc > page_w) return r;
         }
         local_y = local_px / density;
+    }
+
+    // 页眉页脚区里没有正文的位置：那一带的点是"要进那条流"（双击）的意思，不是落光标。
+    //   不挡的话，页眉上的字段会被算成正文最上面那一行的控件 —— 表单模式点谁都不对，
+    //   正文模式也会把光标摆到第一行去。拖选那一路仍夹进内容区，见上面的 clamp。
+    if (!clamp && impl_->story_.isBody() && impl_->hf_.valid) {
+        const PageBands bands = bandsOn(impl_->hf_, impl_->cfg_.page, page);
+        if ((bands.has_header && local_y < bands.header_hi) ||
+            (bands.has_footer && local_y > bands.footer_lo)) {
+            return r;
+        }
     }
 
     // 片段流：没有页号、也没有格与控件，只有一条从 0 起排的行数组。先减落页位移，
@@ -2056,6 +2071,18 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
         r.pos = impl_->caret_.flowInBlock(near->paragraph, cp, side);
         r.line_aff = (cp == near->first_cp && near->first_cp != 0) ? 1 : 0;
         r.owner = LineBox::kInlineOffsetOuter;
+        // 归属与正文同一套：片段里的控件也要认得出，否则表单模式点它切不到值。
+        //   行内范围之外仍按"不在控件里"报（与正文那一段同一个理由）。
+        const float inline_lo = near->inline_origin_pt;
+        const float inline_hi = inline_lo + near->inline_end_pt;
+        const float ipos = near->vertical ? fy : x_pt_doc;
+        if (ipos >= inline_lo - 0.5f && ipos <= inline_hi + 0.5f &&
+            frag->content.flow.has_value()) {
+            const std::optional<ControlSpanHit> own =
+                resolveInnermostControl(&frag->content.structure.controls, *frag->content.flow,
+                                        frag->content.control_node_ids, r.pos);
+            if (own.has_value()) r.owner = own->control;
+        }
         return r;
     }
 
@@ -2291,7 +2318,7 @@ const CellRange& EditorEngine::cellRange() const { return impl_->caret_.cellRang
 
 int EditorEngine::caretLineAffinity() const { return impl_->caret_.lineAffinity(); }
 
-const ControlSet& EditorEngine::controls() const { return impl_->body_.controls; }
+const ControlSet& EditorEngine::controls() const { return impl_->activeContent().controls; }
 
 EditMode EditorEngine::editMode() const { return impl_->mode_; }
 
@@ -2306,8 +2333,9 @@ int EditorEngine::controlIndexOfOwner(NodeId owner) const {
 
 int EditorEngine::slotOwnerOf(int control_index) const {
     if (control_index < 0) return control_index;
-    if (control_index >= static_cast<int>(impl_->body_.control_node_ids.size())) return -1;
-    return static_cast<int>(impl_->body_.control_node_ids[static_cast<size_t>(control_index)]);
+    const std::vector<NodeId>& ids = impl_->activeContent().control_node_ids;
+    if (control_index >= static_cast<int>(ids.size())) return -1;
+    return static_cast<int>(ids[static_cast<size_t>(control_index)]);
 }
 
 bool EditorEngine::bracketsOn() const {

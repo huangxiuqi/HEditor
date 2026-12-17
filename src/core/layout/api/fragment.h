@@ -27,10 +27,11 @@ namespace heditor {
  * @param to 后缀上界（不含）；通常是后缀里第一张表的起始段
  * @param anchor 后缀第一段的起始续排状态（段首分页与段前距生效之前）
  * @param end_anchor 出参：走到 to 时的续排状态
+ * @param areas 每页的正文范围；必须与排前缀那一轮相同（换了版心就翻错了页）
  * @return true = 已改写；false = 后缀含竖排或字形与行号对不上，未改动
  */
 bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks,
                       const PageMetrics& page, int from, int to, const ReflowState& anchor,
-                      ReflowState* end_anchor);
+                      ReflowState* end_anchor, const BodyAreas& areas);
 
 }  // namespace heditor

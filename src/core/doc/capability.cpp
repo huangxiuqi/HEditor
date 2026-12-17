@@ -34,10 +34,19 @@ bool strictlyInside(const FlowIndex& idx, NodeId id, FlowPos pos) {
 
 /**
  * 收集严格包住 pos 的全部内容控件，从外到内。嵌套控件要全部收齐，可编辑集合是它们的交集。
+ *
+ * 从这条流的根往下走：流位置只在它自己的流里有意义，从文档根起走会一个区间都取不到
+ *   （片段根不在文档根那条流里），于是页眉里明明落在控件内也被判成"不在任何控件内"。
+ *
+ * @param doc 修订
+ * @param idx 这条流的索引
+ * @param root 这条流的根
+ * @param pos 流位置
+ * @param out 写回包住它的控件（由外到内）
  */
-void collectControlsAt(const Doc& doc, const FlowIndex& idx, FlowPos pos,
+void collectControlsAt(const Doc& doc, const FlowIndex& idx, NodeId root, FlowPos pos,
                        std::vector<const Node*>* out) {
-    NodeId cur = doc.root ? doc.root->id : kInvalidNodeId;
+    NodeId cur = root;
     while (cur != kInvalidNodeId) {
         const Node* n = findNode(doc, cur);
         if (n == nullptr || !isContainer(n->kind)) return;
@@ -76,10 +85,16 @@ std::string controlName(const Node& n) {
 
 /**
  * 已经知道模式是表单、已经建好索引时，位置是否可编辑。三个公开入口共用它。
+ *
+ * @param doc 修订
+ * @param idx 这条流的索引
+ * @param root 这条流的根（包住位置的控件从它往下找）
+ * @param pos 流位置
+ * @return 允许不允许，不允许时带原因
  */
-EditCheck editableAt(const Doc& doc, const FlowIndex& idx, FlowPos pos) {
+EditCheck editableAt(const Doc& doc, const FlowIndex& idx, NodeId root, FlowPos pos) {
     std::vector<const Node*> chain;
-    collectControlsAt(doc, idx, pos, &chain);
+    collectControlsAt(doc, idx, root, pos, &chain);
     if (chain.empty())
         return EditCheck{false, BlockReason::NotEditable, "落点不在任何可编辑控件内"};
     for (const Node* c : chain) {
@@ -124,7 +139,7 @@ EditCheck canEditAt(const Doc& doc, EditMode mode, FlowPos pos, StoryId story) {
         return EditCheck{false, BlockReason::NotEditable, "选择类控件的内容不接受编辑"};
     }
     if (mode == EditMode::Document) return EditCheck{true};
-    return editableAt(doc, idx, pos);
+    return editableAt(doc, idx, storyRoot(doc, story), pos);
 }
 
 EditCheck canEditRange(const Doc& doc, EditMode mode, Range range, StoryId story) {
@@ -148,9 +163,10 @@ EditCheck canEditRange(const Doc& doc, EditMode mode, Range range, StoryId story
     const FlowPos e = range.end();
     if (b < 0 || e > idx.size()) return EditCheck{false, BlockReason::OutOfRange, "位置越界"};
 
-    const EditCheck at_begin = editableAt(doc, idx, b);
+    const NodeId root = storyRoot(doc, story);
+    const EditCheck at_begin = editableAt(doc, idx, root, b);
     if (!at_begin.allowed) return at_begin;
-    const EditCheck at_end = editableAt(doc, idx, e);
+    const EditCheck at_end = editableAt(doc, idx, root, e);
     if (!at_end.allowed) return at_end;
 
     // 区间内部不能整块包住一个只读控件。只查两端漏掉"跨过只读控件"，而它恰好能删掉只读控件
@@ -187,7 +203,7 @@ FlowPos stepEditable(const Doc& doc, EditMode mode, FlowPos from, int dir, Story
     }
 
     for (FlowPos q = from + step; q >= 0 && q <= idx.size(); q += step) {
-        if (editableAt(doc, idx, q).allowed) return q;
+        if (editableAt(doc, idx, storyRoot(doc, story), q).allowed) return q;
     }
     return from;
 }
@@ -208,7 +224,7 @@ TabStop tabFrom(const Doc& doc, EditMode mode, FlowPos from, bool backward, Stor
         if (start < 0) continue;  // 隐藏，不在流里
         // 可编辑控件的判据就是"内容起点在可编辑集合内"：只读控件、以及只读控件里的可编辑
         // 控件，都在这里被同一个谓词挡掉，不必另写一套嵌套判定。
-        if (!editableAt(doc, idx, start).allowed) continue;
+        if (!editableAt(doc, idx, storyRoot(doc, story), start).allowed) continue;
         int e = 0;
         if (!idx.intervalOf(c->id, nullptr, &e)) continue;
         // 前进取"内容起点在当前位之后"的；后退取"整个控件都在当前位之前"的。后者排除了光标

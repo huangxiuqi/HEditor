@@ -128,10 +128,12 @@ uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
  * @param page 正文页度量
  * @param hf 那一组的记录
  * @param footer 是不是页脚
+ * @param vis 块坐标的可见性口径
  * @param out 写回这一组
  */
 void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
-                const PageMetrics& page, const HeaderFooter& hf, bool footer, HfFragment* out) {
+                const PageMetrics& page, const HeaderFooter& hf, bool footer, FlowVisibility vis,
+                HfFragment* out) {
     if (hf.empty()) {
         *out = HfFragment{};
         return;
@@ -153,12 +155,14 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     doc::Doc frag_doc;
     frag_doc.root = doc::Ref(frag, [](const doc::Node*) {});
     doc::Projection proj =
-        out->content.stream.project(frag_doc, sheet, doc::ViewParams{}, nullptr, nullptr);
+        out->content.stream.project(frag_doc, sheet, doc::ViewParams{vis}, nullptr, nullptr);
     const uint64_t sig = contentSignature(proj);
-    // 三样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
-    //   （页脚的高度由它反推，所以排出来的几何也依赖它）。
+    // 四样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
+    //   （页脚的高度由它反推，所以排出来的几何也依赖它）、可见性口径（呈现态下
+    //   隐藏控件整棵摘除，块流本身就不一样）。
     const bool reusable = out->root != kInvalidNodeId && out->content_sig == sig &&
-                          out->distance_pt == distance && out->metrics == metrics;
+                          out->distance_pt == distance && out->metrics == metrics &&
+                          out->vis == vis;
     // 其余产物每轮照收：投影已经算出来了，接一下只是搬指针。不接的代价是"能画不能编" ——
     //   片段里有表格与控件，却没有能让它们被点中的那几张表。
     out->content.tables = std::move(proj.tables);
@@ -172,13 +176,14 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
         out->content.layout = layoutDocument(fonts, out->content.stream.full(), metrics,
                                              out->content.tables, out->content.floats);
     }
-    // 位置换算与编辑要这条流自己的索引：根换了、内容换了都得重来一遍。
-    out->content.flow.emplace(doc, FlowVisibility::Design, hf.root);
+    // 位置换算与编辑要这条流自己的索引：根换了、内容换了、口径换了都得重来一遍。
+    out->content.flow.emplace(doc, vis, hf.root);
     out->content.buildControls(out->content.structure.control_spans);
     out->content.rebuildStructure();
     out->root = hf.root;
     out->distance_pt = distance;
     out->metrics = metrics;
+    out->vis = vis;
     float lo = 0.0f;
     float hi = 0.0f;
     inkRange(out->content.layout, &lo, &hi);
@@ -198,6 +203,19 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
         out->band_hi_pt = std::min(page.height_pt, hi + kHfBandPadPt);
     }
     out->version = fragmentVersion(*out, metrics);
+}
+
+/**
+ * 一页的正文范围：页眉区下界到页脚区上界，再夹一个最小高度。
+ * @param bands 这一页的三条分界
+ * @returns 正文上下沿（磅）
+ */
+BodyArea bodyAreaOf(const PageBands& bands) {
+    BodyArea area{bands.bodyTop(), bands.bodyBottom()};
+    if (area.bottom_pt < area.top_pt + kMinBodyAreaPt) {
+        area.bottom_pt = area.top_pt + kMinBodyAreaPt;
+    }
+    return area;
 }
 
 }  // namespace
@@ -242,14 +260,21 @@ PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_
     return out;
 }
 
+BodyAreas bodyAreas(const HeaderFooterSet& set, const PageMetrics& page) {
+    // 三档按页号取样：第 0 页可能是"首页不同"那一组，第 2 页是默认（奇数页），
+    //   第 1 页是偶数页。
+    return BodyAreas{bodyAreaOf(bandsOn(set, page, 0)), bodyAreaOf(bandsOn(set, page, 2)),
+                     bodyAreaOf(bandsOn(set, page, 1))};
+}
+
 void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
-                         const PageMetrics& page, HeaderFooterSet* out) {
+                         const PageMetrics& page, FlowVisibility vis, HeaderFooterSet* out) {
     const SectionSpec* spec = firstSectionSpec(doc);
     for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
         const HeaderFooter hf_header = spec != nullptr ? spec->headers[v] : HeaderFooter{};
         const HeaderFooter hf_footer = spec != nullptr ? spec->footers[v] : HeaderFooter{};
-        rebuildOne(doc, sheet, fonts, page, hf_header, false, &out->headers[v]);
-        rebuildOne(doc, sheet, fonts, page, hf_footer, true, &out->footers[v]);
+        rebuildOne(doc, sheet, fonts, page, hf_header, false, vis, &out->headers[v]);
+        rebuildOne(doc, sheet, fonts, page, hf_footer, true, vis, &out->footers[v]);
     }
     out->metrics = page;
     out->valid = true;
@@ -285,7 +310,19 @@ uint64_t hfSignature(const HeaderFooterSet& set) {
 
 void EditorEngine::refreshHeaderFooter() {
     if (!impl_->session_.has_value()) return;
-    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page, &impl_->hf_);
+    rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
+                        flowVisibility(), &impl_->hf_);
+}
+
+bool EditorEngine::markBodyDirtyIfBandsChanged() {
+    const BodyAreas areas = bodyAreas(impl_->hf_, impl_->cfg_.page);
+    if (areas == impl_->body_areas_) return false;
+    // 记在重排之前：这一轮排版就得按新范围落位，而 relayout 与后缀复用都读这一个字段。
+    impl_->body_areas_ = areas;
+    impl_->layout_dirty_from_ = 0;
+    impl_->layout_dirty_to_ = -1;
+    impl_->layout_needs_full_ = true;
+    return true;
 }
 
 HeaderFooterState EditorEngine::headerFooter(HfVariant variant, bool footer) const {
@@ -296,7 +333,7 @@ HeaderFooterState EditorEngine::headerFooter(HfVariant variant, bool footer) con
     // 第一拍呈现之前也可能被问到（宿主打开文档就读面板）：按需先建一次。
     if (!impl_->hf_.valid) {
         rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
-                            &impl_->hf_);
+                            flowVisibility(), &impl_->hf_);
     }
     const HfFragment& f = footer ? impl_->hf_.footers[v] : impl_->hf_.headers[v];
     out.text = hfText(f);
@@ -315,15 +352,18 @@ EditOutcome EditorEngine::setHeaderFooter(HfVariant variant, bool footer, const 
         if (cur.text.empty() && dist <= 0.0f) dist = kDefaultHfDistancePt;
     }
     if (!impl_->edit_.setHeaderFooter(variant, footer, text, Length::abs(ptToEmu(dist)))) return {};
-    // 片段不进正文流：只重排这一份，正文一行都不动。
+    // 片段不进正文流：只重排这一份。但页眉变高会把正文推下去 —— 范围变了就整篇重排，
+    //   否则正文仍按旧的上沿落位，画出来是压在页眉上。
     refreshHeaderFooter();
+    if (markBodyDirtyIfBandsChanged()) relayout();
     return {true, Present::Repaint, {}};
 }
 
 EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
     if (!impl_->loaded_ || !impl_->session_.has_value()) return {};
-    // 页眉页脚是设计动作：表单与只读里双击不进（与改节记录同一档）。
-    if (impl_->mode_ != EditMode::Document) return {};
+    // 页眉页脚是版面：只读态不进。表单态只借它填已有控件的值 —— 进去之后能不能写
+    //   由步骤能力表决定（SetControlValue 放行，改版面被拒），进来这一步只认"控件之内"。
+    if (impl_->mode_ == EditMode::ReadOnly) return {};
     if (!impl_->hf_.valid) refreshHeaderFooter();
 
     const float density = impl_->cfg_.density;
@@ -348,18 +388,33 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
     // 已经在这一处了：这一下是选词，不是换流。
     if (target == impl_->story_) return {};
 
-    if (!target.isBody() && doc::storyRoot(document(), target) == kInvalidNodeId) {
-        // 第一次进这一组：先给它一个空段落，否则没有位置可放光标。
+    const bool entering_fragment = !target.isBody();
+    const bool has_content =
+        !entering_fragment || doc::storyRoot(document(), target) != kInvalidNodeId;
+    if (entering_fragment && !has_content) {
+        // 第一次进这一组：先给它一个空段落，否则没有位置可放光标。表单模式没有这一档 ——
+        //   新建一组是版面设置，填表的人不该借这一下把页眉加出来。
+        if (impl_->mode_ != EditMode::Document) return {};
         if (!impl_->edit_.setHeaderFooter(variant, footer, std::string(),
                                           Length::abs(ptToEmu(kDefaultHfDistancePt)), true)) {
             return {};
         }
         refreshHeaderFooter();
     }
-    if (!target.isBody()) impl_->story_page_ = ref.page;
+    const doc::StoryId from = impl_->story_;
+    if (entering_fragment) impl_->story_page_ = ref.page;
     if (!impl_->setStory(target)) return {};
     // 换流之后再命中：这一下落在哪一行哪一码点，由新流自己的排版回答。
     const HitResult hit = hitTestPt(x_pt_doc, y_pt_doc, false);
+    // 表单模式只借页眉页脚里已有的控件：点在空白处（不在任何控件的内容里）就退回去 ——
+    //   整条片段不是可写正文，进去了光标也放不住，看起来就是"点了没反应却换了区域"。
+    //   控件的类型不在这里判：选择类与业务只读的字段进得去（要能点它、核它），写不写得进
+    //   由步骤能力表回答。
+    if (entering_fragment && impl_->mode_ == EditMode::Form &&
+        (!hit.ok || innermostControlAt(hit.pos) < 0)) {
+        impl_->setStory(from);
+        return {};
+    }
     if (hit.ok) impl_->caret_.setCaretAtFlow(hit.pos, true, hit.line_aff);
     return {true, Present::Repaint, {}};
 }

@@ -648,8 +648,9 @@ int EditorEngine::auditLayout() {
     LayoutResult ref;
     layoutDocumentRangeWithTables(
         impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
-        static_cast<int>(impl_->body_.stream.full().size()), freshReflowState(impl_->cfg_.page),
-        nullptr, &ref, floatsForLayout(), impl_->body_.stream.objectOverride());
+        static_cast<int>(impl_->body_.stream.full().size()),
+        freshReflowState(impl_->cfg_.page, impl_->body_areas_), nullptr, &ref, floatsForLayout(),
+        impl_->body_.stream.objectOverride(), impl_->body_areas_);
     return auditLayoutPair(impl_->body_.layout, ref).total();
 }
 
@@ -662,8 +663,9 @@ std::string EditorEngine::auditLayoutJson() {
     LayoutResult ref;
     layoutDocumentRangeWithTables(
         impl_->fonts_, impl_->body_.stream.full(), impl_->cfg_.page, impl_->body_.tables, 0,
-        static_cast<int>(impl_->body_.stream.full().size()), freshReflowState(impl_->cfg_.page),
-        nullptr, &ref, floatsForLayout(), impl_->body_.stream.objectOverride());
+        static_cast<int>(impl_->body_.stream.full().size()),
+        freshReflowState(impl_->cfg_.page, impl_->body_areas_), nullptr, &ref, floatsForLayout(),
+        impl_->body_.stream.objectOverride(), impl_->body_areas_);
     const double full_ms = msSince(t0);
     const LayoutAudit a = auditLayoutPair(impl_->body_.layout, ref);
 

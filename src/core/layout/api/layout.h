@@ -167,6 +167,94 @@ struct PageMetrics {
 };
 
 /**
+ * 一页上正文可排的纵向范围（页内磅）。
+ *
+ * 它不是页边距：页眉撑高时正文上沿跟着下移，页脚变高时下沿跟着上移。分页器只认这一对
+ * 上下沿，于是"页眉挤压正文"与"页边距"在排版里是同一样东西的两种来源。
+ */
+struct BodyArea {
+    /**
+     * 正文上沿（页内磅）：页眉内容底与上边距取大者。
+     */
+    float top_pt = 0.0f;
+
+    /**
+     * 正文下沿（页内磅）：页脚内容顶与下边距线取小者。
+     */
+    float bottom_pt = 0.0f;
+
+    /**
+     * 这一页能给正文多少高度。
+     * @returns 高度（磅），可能不为正
+     */
+    float heightPt() const { return bottom_pt - top_pt; }
+
+    /**
+     * 逐字段相等。
+     * @param o 另一份
+     * @returns true = 上下沿都相同
+     */
+    bool operator==(const BodyArea& o) const = default;
+};
+
+/**
+ * 按页号取正文范围：首页、奇数页、偶数页可以各不相同。
+ *
+ * 这三档是页面设置能表达的极限（首页不同、奇偶页不同），页眉页脚的三组变体正对着它。
+ * 不给"任意页一个范围"的接口：那不是多一档配置，而是按节页度量，属于另一件事。
+ *
+ * 连页下整篇只有一条带，三档一律取首页那一份（见 at）。
+ */
+struct BodyAreas {
+    /**
+     * 第 0 页。
+     */
+    BodyArea first;
+
+    /**
+     * 偶数页号（正文的第 1、3、5……页）：正文的默认档。
+     */
+    BodyArea odd;
+
+    /**
+     * 奇数页号。
+     */
+    BodyArea even;
+
+    /**
+     * 三档都取同一份。
+     * @param area 唯一的那份范围
+     * @returns 三档相同的取值
+     */
+    static BodyAreas uniform(const BodyArea& area) { return BodyAreas{area, area, area}; }
+
+    /**
+     * 由页边距得到的范围：没有页眉页脚时正文占满版心。
+     * @param page 页度量
+     * @returns 三档都等于上下边距线的取值
+     */
+    static BodyAreas fromMargins(const PageMetrics& page);
+
+    /**
+     * 某一页的正文范围。
+     * @param page 页号（0 基）
+     * @param continuous 连页：没有"第几页"，恒取首页那一份
+     * @returns 这一页的范围
+     */
+    BodyArea at(int page, bool continuous) const {
+        if (continuous || page <= 0) return first;
+        return (page % 2 == 0) ? odd : even;
+    }
+
+    /**
+     * 逐字段相等。
+     * @param o 另一份
+     * @returns true = 三档都相同
+     */
+    bool operator==(const BodyAreas& o) const = default;
+};
+
+/**
  * 把浮动图的框夹进版心（页内坐标）。
  *
  * 版心之外的那一截画不进页位图：图被页边界裁掉一半，看起来像被压扁了。
@@ -1998,11 +2086,14 @@ struct ReflowState {
 
 /**
  * 整篇排版的起始状态（第 0 段之前）。
+ *
+ * 起始纵坐标取首页那一档的正文上沿：页眉撑高时第 0 段就从页眉底下起排。
  * @param page 页度量
+ * @param areas 每页的正文范围
  * @return 第 0 段开始时的续排状态
  */
-inline ReflowState freshReflowState(const PageMetrics& page) {
-    return ReflowState{0, page.margins.top, 0, {}};
+inline ReflowState freshReflowState(const PageMetrics& page, const BodyAreas& areas) {
+    return ReflowState{0, areas.at(0, page.continuous).top_pt, 0, {}};
 }
 
 /**
@@ -2375,6 +2466,20 @@ LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& bloc
                             const std::vector<LayoutFloat>& floats = {});
 
 /**
+ * 同上，正文范围按页给：页眉撑高时正文的上沿低于上边距，正文从那里起排。
+ * @param lib 字体库
+ * @param blocks 块流（排版输入）
+ * @param page 页度量
+ * @param tables 表格结构（空 = 没有表格）
+ * @param floats 浮动图
+ * @param areas 每页的正文范围
+ * @return 字形、行盒、每段切片与这一轮的账
+ */
+LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
+                            const PageMetrics& page, const std::vector<LayoutTable>& tables,
+                            const std::vector<LayoutFloat>& floats, const BodyAreas& areas);
+
+/**
  * 续排入口：把 [from_para, to_para) 排入 @p out，返回结束时的续排状态。
  * 三条硬契约（引擎的增量拼接建立在其上）：
  * 追加语义：out 中 [0, from_para) 段的行盒、字形与 para_cluster_starts 原样保留；
@@ -2396,6 +2501,24 @@ LayoutResult layoutDocument(FontLibrary& lib, const std::vector<BlockSpec>& bloc
 ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
                                 const PageMetrics& page, int from_para, int to_para,
                                 const ReflowState& state, ShapingCache* cache, LayoutResult* out);
+
+/**
+ * 同上，正文范围按页给。
+ * @param lib 字体库
+ * @param blocks 块流
+ * @param page 页度量
+ * @param from_para 起始段（含）
+ * @param to_para 结束段（不含）
+ * @param state 第 from_para 段开始时的续排状态
+ * @param cache 段级整形缓存；nullptr = 不用缓存
+ * @param out 结果写到这里
+ * @param areas 每页的正文范围；必须与排前缀那一轮相同
+ * @return 第 to_para 段开始时的续排状态
+ */
+ReflowState layoutDocumentRange(FontLibrary& lib, const std::vector<BlockSpec>& blocks,
+                                const PageMetrics& page, int from_para, int to_para,
+                                const ReflowState& state, ShapingCache* cache, LayoutResult* out,
+                                const BodyAreas& areas);
 
 /**
  * 带表格结构的续排入口。落在格里的块按格矩形排（格内断行、行高按内容结算），
@@ -2424,6 +2547,29 @@ ReflowState layoutDocumentRangeWithTables(
     const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
     ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats = {},
     const std::vector<std::vector<InlineObject>>* objects_override = nullptr);
+
+/**
+ * 同上，正文范围按页给。续排时它必须与排前缀那一轮相同 —— 它是页号的函数，换了就等于
+ * 换了版心，只有整篇重排才成立（引擎按这一点决定要不要全排）。
+ * @param lib 字体库
+ * @param blocks 块流
+ * @param page 页度量
+ * @param tables 表格结构
+ * @param from_para 起始段（含）
+ * @param to_para 结束段（不含）
+ * @param state 起始续排状态
+ * @param cache 段级整形缓存
+ * @param out 结果写到这里
+ * @param floats 浮动图
+ * @param objects_override 每块的对象表；nullptr = 用块自己的
+ * @param areas 每页的正文范围
+ * @return 第 to_para 段开始时的续排状态
+ */
+ReflowState layoutDocumentRangeWithTables(
+    FontLibrary& lib, const std::vector<BlockSpec>& blocks, const PageMetrics& page,
+    const std::vector<LayoutTable>& tables, int from_para, int to_para, const ReflowState& state,
+    ShapingCache* cache, LayoutResult* out, const std::vector<LayoutFloat>& floats,
+    const std::vector<std::vector<InlineObject>>* objects_override, const BodyAreas& areas);
 
 /**
  * 按 para_index 逐段求和，写回 stats 里的字面量汇总（字形数、行数、簇数、缺字、run 数）。

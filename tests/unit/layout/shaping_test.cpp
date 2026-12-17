@@ -1969,8 +1969,7 @@ int main() {
                 return lines;
             };
             BlockPlanInput in;
-            in.content_top_pt = 10.0f;
-            in.content_bottom_pt = 110.0f;  // 版心高 100
+            in.areas = BodyAreas::uniform(BodyArea{10.0f, 110.0f});  // 版心高 100
             in.page_index = 0;
             in.cursor_y_pt = 10.0f;
 
@@ -2109,8 +2108,7 @@ int main() {
             const BlockLayout local = layoutBlock(lib, long_block, lc, &cache);
             const LayoutResult full = layoutDocument(lib, {long_block}, small_page);
             BlockPlanInput pin;
-            pin.content_top_pt = small_page.margins.top;
-            pin.content_bottom_pt = small_page.margins.top + small_page.contentHeightPt();
+            pin.areas = BodyAreas::fromMargins(small_page);
             pin.page_index = 0;
             pin.cursor_y_pt = small_page.margins.top;
             pin.continuous = small_page.continuous;
@@ -2302,7 +2300,7 @@ int main() {
             BlockPlanInput pin;
             pin.page_index = 0;
             pin.line_total = 0;
-            pin.content_bottom_pt = bottom;
+            pin.areas = BodyAreas::uniform(BodyArea{cy, bottom});
             pin.space_after_pt = 0.0f;
             pin.started_new_band = local.started_new_band;
             const BlockPlan plan = planBlockColumns(local.columns, pin);
@@ -2366,7 +2364,7 @@ int main() {
             BlockPlanInput fresh_pin;
             fresh_pin.page_index = 3;
             fresh_pin.line_total = 5;
-            fresh_pin.content_bottom_pt = tiny_bottom;
+            fresh_pin.areas = BodyAreas::uniform(BodyArea{tiny.margins.top, tiny_bottom});
             fresh_pin.started_new_band = fresh_local.started_new_band;
             const BlockPlan fresh_plan = planBlockColumns(fresh_local.columns, fresh_pin);
             expectTrue(!fresh_plan.lines.empty() && fresh_plan.lines[0].page == 4 &&
@@ -2590,7 +2588,7 @@ int main() {
                 BlockPlanInput pin;
                 pin.page_index = 3;
                 pin.line_total = 5;
-                pin.content_bottom_pt = tiny_bottom;
+                pin.areas = BodyAreas::uniform(BodyArea{tiny.margins.top, tiny_bottom});
                 pin.started_new_band = local.started_new_band;
                 const BlockPlan plan = planBlockColumns(local.columns, pin);
                 expectTrue(plan.lines.size() == 1 && plan.lines[0].page == 4 &&
@@ -2693,7 +2691,7 @@ int main() {
                 BlockPlanInput pin;
                 pin.page_index = 4;
                 pin.line_total = 9;
-                pin.content_bottom_pt = bottom;
+                pin.areas = BodyAreas::uniform(BodyArea{cy, bottom});
                 pin.started_new_band = local.started_new_band;
                 pin.continuous = true;
                 pin.slab_pt = cont_slab;
@@ -2785,7 +2783,7 @@ int main() {
                 pin.page_index = 7;
                 pin.line_total = 5;
                 pin.space_after_pt = 3.0f;
-                pin.content_bottom_pt = 300.0f;
+                pin.areas = BodyAreas::uniform(BodyArea{0.0f, 300.0f});
                 const BlockPlan r = planBlockColumns(cols, pin);
                 expectTrue(r.lines.size() == 3 && r.lines[0].page == 0 && r.lines[1].page == 0 &&
                                r.lines[2].page == 1,
@@ -3777,9 +3775,9 @@ int main() {
 
             LayoutResult by_fragment = full;
             ReflowState fragment_end;
-            expectTrue(
-                repaginateSuffix(&by_fragment, blocks, suffix_page, from, n, anchor, &fragment_end),
-                "repaginateSuffix 接受纯横排后缀");
+            expectTrue(repaginateSuffix(&by_fragment, blocks, suffix_page, from, n, anchor,
+                                        &fragment_end, BodyAreas::fromMargins(suffix_page)),
+                       "repaginateSuffix 接受纯横排后缀");
             expectTrue(by_fragment.lines.size() == full.lines.size() &&
                            by_fragment.glyphs.size() == full.glyphs.size(),
                        "重新分页不改行数与字形数");
@@ -3857,7 +3855,7 @@ int main() {
                            &vertical_copy, with_vertical, suffix_page, from,
                            static_cast<int>(with_vertical.size()),
                            vertical_full.para_index[static_cast<size_t>(from)].state_at_start,
-                           &vertical_end),
+                           &vertical_end, BodyAreas::fromMargins(suffix_page)),
                        "竖排后缀被明确拒绝");
             expectTrue(vertical_copy.lines.size() == vertical_full.lines.size() &&
                            vertical_copy.glyphs.size() == vertical_full.glyphs.size() &&
@@ -3929,6 +3927,55 @@ int main() {
                            spaced.lines[0].advance_pt > single.lines[0].advance_pt + 1.0f &&
                            std::fabs(spaced.lines[0].ascent_pt - single.lines[0].ascent_pt) < 1e-4f,
                        "1.6 倍只把行高拉长，不改墨迹的 ascent");
+        }
+    });
+
+    // 每页的正文范围可以是不同的三档（首页不同、奇偶页不同）：页眉撑高时正文的上沿
+    //   跟着下移，而这只该影响它管的那一页。判的是分页纯函数，与谁撑高无关。
+    testutil::runCase("[18] 按页取正文范围：撑高的那一页把行推下去，其余页不受影响", [&] {
+        {
+            PageMetrics page;
+            page.width_pt = 300.0f;
+            page.height_pt = 300.0f;
+            page.margins = PageMargins::all(10.0f);
+            // 首页的上沿比其余页低 40 磅：正文从 50 起排，而不是 10。
+            BodyAreas areas;
+            areas.first = BodyArea{50.0f, 290.0f};
+            areas.odd = BodyArea{10.0f, 290.0f};
+            areas.even = BodyArea{10.0f, 290.0f};
+
+            BlockSpec b;
+            b.font_index = cjk;
+            b.size_pt = 10.0f;
+            b.line_spacing.factor = 1.0f;
+            b.space_after_pt = 0.0f;
+            b.language = "zh";
+            std::string text;
+            for (int i = 0; i < 1600; ++i) text += "字";
+            b.setText(text);
+
+            const LayoutResult r = layoutDocument(lib, {b}, page, {}, {}, areas);
+            expectTrue(r.lines.size() >= 20, "前提：这一段折成二十行以上");
+
+            // 首页从 50 起；第二页回到 10，第三页仍是 10（偶数页那一档）。
+            const LineBox& first = r.lines.front();
+            expectTrue(std::fabs(first.block_lo_pt - 50.0f) < 1e-3f, "首页首行落在撑高之后的上沿");
+            float p1_top = 1e9f;
+            float p2_top = 1e9f;
+            for (const LineBox& lb : r.lines) {
+                if (lb.page == 1) p1_top = std::min(p1_top, lb.block_lo_pt);
+                if (lb.page == 2) p2_top = std::min(p2_top, lb.block_lo_pt);
+            }
+            expectTrue(p1_top < 1e8f && std::fabs(p1_top - 10.0f) < 1e-3f,
+                       "第二页回到它自己那一档的上沿");
+            expectTrue(p2_top > 1e8f || std::fabs(p2_top - 10.0f) < 1e-3f,
+                       "第三页同理（页数不够时这一条不成立，由上一页兜住）");
+
+            // 反向臂：与"三档一样高"相比，首页少装 40 磅就必须少放几行。
+            //   只看首行落在 50 分不出"这一页让出 40 磅"和"整篇往下平移 40 磅"。
+            const LayoutResult same = layoutDocument(lib, {b}, page);
+            expectTrue(r.linesOnPage(0).size() + 2 <= same.linesOnPage(0).size(),
+                       "首页少放了几行（让出的 40 磅真的没有用来装正文）");
         }
     });
 

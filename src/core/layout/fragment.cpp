@@ -190,7 +190,7 @@ bool FragmentIndex::valid(const std::vector<LineBox>& lines, const std::vector<P
 
 bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks,
                       const PageMetrics& page, int from, int to, const ReflowState& anchor,
-                      ReflowState* end_anchor) {
+                      ReflowState* end_anchor, const BodyAreas& areas) {
     if (layout == nullptr || end_anchor == nullptr) return false;
     const int n = static_cast<int>(layout->para_index.size());
     if (from < 0) from = 0;
@@ -208,8 +208,6 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
         if (blocks[static_cast<size_t>(p)].wm.isVertical()) return false;
     }
 
-    const float cy = page.margins.top;
-    const float ch = page.contentHeightPt();
     const int first_line = layout->para_index[static_cast<size_t>(from)].line_begin;
     // 块行切片是这一层的分页输入：拼接之后后缀块号与行号都变了，先按行盒刷新一遍。
     layout->fragments.rebuildBlockLinesFrom(layout->lines, layout->para_index.size(), from,
@@ -231,9 +229,10 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
         const BlockSpec& block = blocks[static_cast<size_t>(p)];
         if (ids.empty()) {
             // 与整篇循环一致：没有行盒的块只可能翻页，不让段前距与段后距。
-            if (!cont && block.page_break_before && cursor > cy + 0.01f) {
+            if (!cont && block.page_break_before &&
+                cursor > areas.at(page_no, cont).top_pt + 0.01f) {
                 ++page_no;
-                cursor = cy;
+                cursor = areas.at(page_no, cont).top_pt;
             }
             continue;
         }
@@ -248,8 +247,7 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
         BlockPlanInput in;
         in.page_index = page_no;
         in.cursor_y_pt = cursor;
-        in.content_top_pt = cy;
-        in.content_bottom_pt = cy + ch;
+        in.areas = areas;
         in.continuous = cont;
         in.slab_pt = slab;
         in.page_break_before = block.page_break_before;
