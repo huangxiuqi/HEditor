@@ -38,6 +38,11 @@ struct CharFormat {
     std::optional<bool> underline;
 
     /**
+     * 删除线。与下划线同样只由绘制层按行进画线，不参与排版度量。
+     */
+    std::optional<bool> strikeout;
+
+    /**
      * 字体（引擎侧是字体库下标；字体名与回退链到 1.6 的样式表再定）。
      */
     std::optional<int> font_index;
@@ -59,7 +64,8 @@ struct CharFormat {
      */
     bool empty() const {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
-               !font_index.has_value() && !size.has_value() && !color.has_value();
+               !strikeout.has_value() && !font_index.has_value() && !size.has_value() &&
+               !color.has_value();
     }
 
     /**
@@ -77,7 +83,7 @@ struct CharFormat {
  * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
  */
 inline constexpr auto kCharFormatFields = std::tuple{
-    &CharFormat::bold,       &CharFormat::italic, &CharFormat::underline,
+    &CharFormat::bold,       &CharFormat::italic, &CharFormat::underline, &CharFormat::strikeout,
     &CharFormat::font_index, &CharFormat::size,   &CharFormat::color,
 };
 

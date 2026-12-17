@@ -61,6 +61,7 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
     if (cf.bold.has_value()) run->weight = *cf.bold ? kWeightBold : kWeightRegular;
     if (cf.italic.has_value()) run->italic = *cf.italic;
     if (cf.underline.has_value()) run->underline = *cf.underline;
+    if (cf.strikeout.has_value()) run->strikeout = *cf.strikeout;
 }
 
 WidthMapping mapWidth(const Length& len) {

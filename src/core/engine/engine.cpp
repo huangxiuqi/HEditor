@@ -531,6 +531,7 @@ std::string EditorEngine::charFormatAtJson(bool effective) const {
     if (m.bold) j["b"] = *m.bold;
     if (m.italic) j["i"] = *m.italic;
     if (m.underline) j["u"] = *m.underline;
+    if (m.strikeout) j["s"] = *m.strikeout;
     if (m.font_index) j["fi"] = *m.font_index;
     if (m.size && m.size->kind == LengthKind::Abs)
         j["sz"] = static_cast<double>(emuToPt(m.size->abs_emu));
@@ -617,6 +618,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     bool same_b = true;
     bool same_i = true;
     bool same_u = true;
+    bool same_s = true;
     bool same_fi = true;
     bool same_sz = true;
     bool same_col = true;
@@ -624,6 +626,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
         if ((r->weight >= 600.0f) != (f0->weight >= 600.0f)) same_b = false;
         if (r->italic != f0->italic) same_i = false;
         if (r->underline != f0->underline) same_u = false;
+        if (r->strikeout != f0->strikeout) same_s = false;
         if (r->font_index != f0->font_index) same_fi = false;
         if (r->size_pt != f0->size_pt) same_sz = false;
         if (!(r->color == f0->color)) same_col = false;
@@ -633,6 +636,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     if (same_b) j["b"] = f0->weight >= 600.0f;
     if (same_i) j["i"] = f0->italic;
     if (same_u) j["u"] = f0->underline;
+    if (same_s) j["s"] = f0->strikeout;
     if (same_fi) j["fi"] = f0->font_index;
     if (same_sz) j["sz"] = static_cast<double>(f0->size_pt);
     if (same_col) j["col"] = {f0->color.r, f0->color.g, f0->color.b};

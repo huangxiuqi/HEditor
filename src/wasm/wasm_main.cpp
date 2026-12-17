@@ -1666,6 +1666,7 @@ std::string parseCharPatch(const std::string& text, CharFormat* out) {
     if (j.contains("b") && j["b"].is_boolean()) out->bold = j["b"].get<bool>();
     if (j.contains("i") && j["i"].is_boolean()) out->italic = j["i"].get<bool>();
     if (j.contains("u") && j["u"].is_boolean()) out->underline = j["u"].get<bool>();
+    if (j.contains("s") && j["s"].is_boolean()) out->strikeout = j["s"].get<bool>();
     if (j.contains("fi") && j["fi"].is_number_integer()) out->font_index = j["fi"].get<int>();
     if (j.contains("sz") && j["sz"].is_number())
         out->size = Length::abs(ptToEmu(j["sz"].get<double>()));

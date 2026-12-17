@@ -1444,6 +1444,7 @@ int main() {
             run.marks.bold = true;
             run.marks.italic = false;
             run.marks.underline = true;
+            run.marks.strikeout = true;
             run.marks.font_index = 3;
             run.marks.size = Length::abs(ptToEmu(12.5));
             run.marks.color = Color::rgb(1, 2, 3);
@@ -1481,10 +1482,11 @@ int main() {
                 const bool same = rp.marks.bold.has_value() && *rp.marks.bold &&
                                   rp.marks.italic.has_value() && !*rp.marks.italic &&
                                   rp.marks.underline.has_value() && *rp.marks.underline &&
+                                  rp.marks.strikeout.has_value() && *rp.marks.strikeout &&
                                   rp.marks.font_index.has_value() && *rp.marks.font_index == 3 &&
                                   rp.marks.color.has_value() &&
                                   *rp.marks.color == Color::rgb(1, 2, 3) && rp.style == "强调";
-                expectTrue(same, "字符属性逐项读回来（三态、字号、颜色、样式引用）");
+                expectTrue(same, "字符属性逐项读回来（三态、删除线、字号、颜色、样式引用）");
             }
             if (got_mark != nullptr) {
                 const auto& mp = std::get<doc::MarkPayload>(got_mark->payload);
@@ -3123,6 +3125,7 @@ int main() {
                 marks.bold = true;
                 marks.italic = false;
                 marks.underline = true;
+                marks.strikeout = true;
                 marks.font_index = 3;
                 marks.size = Length::abs(ptToEmu(12.5));
                 marks.color = Color{1, 2, 3, 4};
@@ -3135,6 +3138,7 @@ int main() {
                 marks_default.bold = false;
                 marks_default.italic = false;
                 marks_default.underline = false;
+                marks_default.strikeout = false;
                 marks_default.font_index = 0;
                 marks_default.size = Length::abs(0);
                 marks_default.color = Color{0, 0, 0, 255};
@@ -3142,7 +3146,8 @@ int main() {
                     recordRoundTrip("字符属性（设成默认值）", marks_default, recjson::marksJson,
                                     recordReadAtV(ctx, recjson::readMarks));
                 if (md_back) {
-                    expectTrue(*md_back == marks_default, "三个 false 与假字体号都读得回来");
+                    expectTrue(*md_back == marks_default,
+                               "四个 false 与假字体号都读得回来（false 不是缺席）");
                 }
             }
 

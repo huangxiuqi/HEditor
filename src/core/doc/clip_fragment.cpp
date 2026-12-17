@@ -252,6 +252,9 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
     if (m.underline.has_value()) {
         add(std::string("text-decoration:") + (*m.underline ? "underline" : "none"));
     }
+    if (m.strikeout.has_value() && *m.strikeout) {
+        add(std::string("text-decoration:line-through"));
+    }
     if (m.font_index.has_value() && opt.font_ref) {
         const FontRef ref = opt.font_ref(*m.font_index);
         if (!ref.postscript.empty()) add("font-family:'" + ref.postscript + "'");

@@ -324,6 +324,11 @@ struct FormatRun {
     bool underline = false;
 
     /**
+     * 删除线：同样由绘制层按行进画线，位置在字身中部，不参与排版度量。
+     */
+    bool strikeout = false;
+
+    /**
      * 字色。
      */
     Color color = Color::rgb(24, 24, 24);
@@ -740,6 +745,11 @@ struct BlockSpec {
     bool underline = false;
 
     /**
+     * 段落默认删除线（同上）。
+     */
+    bool strikeout = false;
+
+    /**
      * 字体回退链。font_index 排在最前（不用写进来），其后依次尝试。
      * 为空 = 关闭回退，缺字直接出豆腐块。
      * 典型配置：{ 拉丁字体, 蒙文字体 } —— 主字体是中文字体时，
@@ -811,6 +821,7 @@ struct BlockSpec {
         r.weight = weight;
         r.italic = italic;
         r.underline = underline;
+        r.strikeout = strikeout;
         r.language = language;
         r.fallback_font_indices = fallback_font_indices;
         return r;
@@ -839,8 +850,9 @@ struct BlockSpec {
                space_before_pt == o.space_before_pt && space_after_pt == o.space_after_pt &&
                page_break_before == o.page_break_before && sameLanguage(language, o.language) &&
                color == o.color && weight == o.weight && italic == o.italic &&
-               underline == o.underline && fallback_font_indices == o.fallback_font_indices &&
-               runs == o.runs && objects == o.objects;
+               underline == o.underline && strikeout == o.strikeout &&
+               fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
+               objects == o.objects;
     }
 
     /**
@@ -1368,6 +1380,11 @@ struct PlacedGlyph {
      * 下划线：绘制层按行进画线，不参与排版。
      */
     bool underline = false;
+
+    /**
+     * 删除线：绘制层按行进画线，位置在字身中部，不参与排版。
+     */
+    bool strikeout = false;
 
     /**
      * 这个字形自己的字号（磅）：下划线的位置与粗细按它算。

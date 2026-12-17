@@ -253,6 +253,25 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
             }
             ul_line = -1;
         };
+        // 删除线与下划线同样按连续字形合成一条，线落在字身中部（基线上方约 0.28 em）。
+        //   两者各自累积：同一个字可以同时带删除线与下划线，两条线互不影响。
+        int so_line = -1;
+        float so_x0 = 0.0f;
+        float so_x1 = 0.0f;
+        float so_y = 0.0f;
+        float so_size = 0.0f;
+        Color so_color{};
+        auto flush_so = [&]() {
+            if (so_line < 0) return;
+            if (so_x1 > so_x0) {
+                const float thick = std::max(1.0f, std::round(so_size * density * 0.04f));
+                const float y = std::round((so_y - so_size * 0.28f) * density + dy);
+                const float x0 = std::round(so_x0 * density);
+                const float x1 = std::round(so_x1 * density);
+                if (x1 > x0) target.fillRect(Rect{x0, y, x1 - x0, thick}, so_color);
+            }
+            so_line = -1;
+        };
         // 这一页有没有"要裁到行盒"的行。绝大多数文档没有，于是逐字形只多一次布尔比较，
         //   一次 save/restore 都不做 —— 裁字是固定值行距那条少见的路上才付的钱。
         bool any_clip = false;
@@ -286,6 +305,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                 // 上一行的裁剪到此为止：先把攒着的字形画掉，再退回进入时的深度。
                 flush_run();
                 flush_ul();
+                flush_so();
                 target.restoreToMark(clip_mark);
                 if (lb.clip_text) {
                     target.pushClipRect(Rect{0.0f, lb.slotLoPt() * density + dy,
@@ -317,6 +337,20 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
             } else {
                 flush_ul();
             }
+            if (pg.strikeout) {
+                if (so_line >= 0 && pg.line != so_line) flush_so();
+                if (so_line < 0) {
+                    so_line = pg.line;
+                    so_x0 = pg.x_pt;
+                    so_y = pg.y_pt;
+                    so_size = pg.size_pt;
+                    so_color = pg.color;
+                }
+                const float adv = pg.advance_pt > 0.0f ? pg.advance_pt : pg.size_pt * 0.6f;
+                so_x1 = pg.x_pt + adv;
+            } else {
+                flush_so();
+            }
             // 选择类的记号由引擎自己画（方框 + 对勾 / 圆圈），而且要用记号色 ——
             //   它可能与该段文字的颜色不同，所以不能混进这一批按字色画掉。
             bool mark_on = false;
@@ -344,6 +378,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         }
         flush_run();
         flush_ul();
+        flush_so();
         target.restoreToMark(clip_mark);
     };
 

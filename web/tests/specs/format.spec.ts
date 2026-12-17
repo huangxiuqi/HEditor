@@ -87,6 +87,39 @@ test.describe('格式', () => {
     check('★ 显式取消下划线（false 不是继承）', r.b.underline === false, JSON.stringify(r.b));
   });
 
+  test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.select(1, 3);
+      const ok = await e.format({ strikeout: true });
+      // 选区仍停在原处时再设同一个值：幂等，不占撤销记录。
+      const again = await e.format({ strikeout: true });
+      await e.flush();
+      await e.setCaret(2);
+      const mark = await e.formatAt();
+      const text = await e.text();
+      await e.select(1, 3);
+      const off = await e.format({ strikeout: false });
+      await e.flush();
+      await e.setCaret(2);
+      const cleared = await e.formatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(2);
+      const restored = await e.formatAt();
+      return { ok, again, mark, text, off, cleared, restored };});
+    check('写入返回 true', r.ok === true, String(r.ok));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显带删除线', r.mark.strikeout === true, JSON.stringify(r.mark));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+    check('★ 显式取消删除线（false 不是缺席）', r.off === true && r.cleared.strikeout === false,
+          JSON.stringify(r.cleared));
+    check('★ 一次撤销回到取消之前（删除线还在）', r.restored.strikeout === true,
+          JSON.stringify(r.restored));
+  });
+
   test('字号：字符字号变大之后页数增加', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
@@ -529,7 +562,7 @@ test.describe('格式', () => {
     //   画一条线，单字也不动位置），所以"画出来不一样"只能靠标记本身进页指纹。指纹漏了
     //   它们，就是"命令成功、读回也对、画面停在旧帧"。
     await p.run(async () => {const e = window.__demo;
-      await e.setText('甲\n乙\n丙');
+      await e.setText('甲\n乙\n丙\n丁');
       // 光标是瞬态、会闪：设成全透明，截图里只剩内容像素。
       await e.configure({ caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }) });
       await e.setCaret(1);
@@ -577,6 +610,8 @@ test.describe('格式', () => {
     check('★ 斜体之后画面变了', italic.before !== italic.after, '两拍一模一样');
     const underline = await apply(5, 'underline');
     check('★ 下划线之后画面变了', underline.before !== underline.after, '两拍一模一样');
+    const strikeout = await apply(7, 'strikeout');
+    check('★ 删除线之后画面变了', strikeout.before !== strikeout.after, '两拍一模一样');
   });
 
   test('敲字继承：段落末尾接字沿用前一个字的格式，已有的字不动', async ({ open }) => {

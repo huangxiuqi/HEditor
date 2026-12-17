@@ -693,6 +693,7 @@ private:
                     }
                     if (m.italic.has_value()) pb.spec.italic = *m.italic;
                     if (m.underline.has_value()) pb.spec.underline = *m.underline;
+                    if (m.strikeout.has_value()) pb.spec.strikeout = *m.strikeout;
                 }
             }
             // 段落默认字符格式就是刚解析出来的那组块级字段。run 以它为底、三层解析盖在上面。

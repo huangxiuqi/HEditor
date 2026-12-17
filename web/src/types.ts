@@ -1943,6 +1943,11 @@ export interface CharFormatPatch {
   underline?: boolean;
 
   /**
+   * 删除线。与下划线一样由绘制层按行进画线，不参与排版，不影响字宽与页数。
+   */
+  strikeout?: boolean;
+
+  /**
    * 字体：下标（见 fonts()）或族名 / PostScript 名 / 文件名 / 显示名。
    *
    * 认名字是为了让调用方不必记下标：注册顺序一变，写死的下标就指向另一份字体，

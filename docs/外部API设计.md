@@ -152,7 +152,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 
 | 签名 | 备注 |
 | --- | --- |
-| `format(patch)` | 字符格式：`bold` / `italic` / `underline` / `font` / `size`（磅）/ `color`（`[r,g,b]`）；只写补丁里出现的键 |
+| `format(patch)` | 字符格式：`bold` / `italic` / `underline` / `strikeout` / `font` / `size`（磅）/ `color`（`[r,g,b]`）；只写补丁里出现的键 |
 | `paragraphFormat(patch)` | 段落格式：`font` / `size` / `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` |
 | `formatAt(opts?)` | 选区的共同字符格式；字段**缺席 = 没有统一的值**（空选区时是光标处的标记），`false` = 显式取消。`{effective:true}` 改报**实际生效的那一份**（样式链与默认值都算进去，字体字号永远有值） |
 | `paragraphFormatAt()` | 选区起点所在段落的格式覆盖 |
@@ -176,7 +176,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 
 界面这一侧有两条硬要求，写在示例页的 `main.ts` 里：**读改写型动作要排队**（两次点击不排队，
 第二次读到的是第一次写之前的值，于是连点两下只走一档）；**取反现读、不用缓存**（按钮亮不亮
-取决于缓存何时刷新完，不该决定点下去生效不生效）。读写用同一套键名（`b/i/u/fi/sz/col` 与
+取决于缓存何时刷新完，不该决定点下去生效不生效）。读写用同一套键名（`b/i/u/s/fi/sz/col` 与
 `lf/sa/pbb`），与落盘那份是同一套 —— 界面不需要为"显示"再学一种表示。第三条在组件那一侧：
 工具栏按钮**按下时不许抢焦点**（`button.ts` 的 `mousedown` 拦一次），下拉框选完要把焦点交回
 编辑器（外壳那层的 click 收尾必须跳过 select / input / label —— 原生下拉靠焦点展开，
