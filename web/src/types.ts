@@ -1232,7 +1232,7 @@ export interface HeaderFooterOptions {
   part: 'header' | 'footer';
 
   /**
-   * 哪一组变体。省略按奇数页那一组。
+   * 哪一组变体。省略按奇数页那一组；它是默认组，偶数页那一组为空时每页都用它。
    */
   variant?: HeaderFooterVariant;
 

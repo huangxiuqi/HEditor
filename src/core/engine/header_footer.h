@@ -178,8 +178,11 @@ void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibra
                          const PageMetrics& page, FlowVisibility vis, HeaderFooterSet* out);
 
 /**
- * 一组页眉（或页脚）在第 page 页用哪一变体。首页那一组非空就优先，其余按页号奇偶：
- * 0 基页号偶数 = 奇数页。选中的那一变体是空的就按没有画。
+ * 一组页眉（或页脚）在第 page 页用哪一变体。
+ *
+ * 首页那一组非空就管第 0 页；其余页按页号奇偶：0 基页号偶数 = 奇数页，取奇数页那一组；
+ * 0 基页号奇数 = 偶数页，偶数页那一组非空才取它，否则沿用奇数页那一组 —— 没有单独的
+ * "奇偶页不同"开关，偶数页那一组有没有内容就是那个开关。选中的变体是空的就按没有画。
  *
  * @param slots 三组同向的片段
  * @param page 页号（0 基）

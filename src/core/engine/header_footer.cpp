@@ -290,7 +290,13 @@ int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int p
     if (page == 0 && slots[static_cast<int>(HfVariant::First)].present()) {
         return static_cast<int>(HfVariant::First);
     }
-    return static_cast<int>((page % 2 == 0) ? HfVariant::Odd : HfVariant::Even);
+    // 偶数页（1 基）那一组存在才用它；没设就沿用奇数页那一组。模型里没有单独的
+    //   "奇偶页不同"开关，偶数页那一组有没有内容就是那个开关 —— 只写一组页眉的人
+    //   要的是每页都画，而不是偶数页一片空白。
+    if ((page % 2 == 1) && slots[static_cast<int>(HfVariant::Even)].present()) {
+        return static_cast<int>(HfVariant::Even);
+    }
+    return static_cast<int>(HfVariant::Odd);
 }
 
 std::string blocksText(const std::vector<BlockSpec>& blocks) {

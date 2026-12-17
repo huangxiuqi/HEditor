@@ -209,10 +209,11 @@ test.describe('页眉页脚', () => {
         page1: await firstInkRow(1, 0, 300),
         pages: (await H.geometry()).pages,
       };
-      // 六行页眉：内容底在 130 磅上下，远超 2cm 的上边距，非挤不可。
+      // 六行页眉：内容底在 130 磅上下，远超 2cm 的上边距，非挤不可。用首页那一组 ——
+      //   它只管第 0 页，第二页的正文要留在原处当反向臂。
       await H.setHeaderFooter({
         part: 'header',
-        variant: 'odd',
+        variant: 'first',
         text: '甲\n乙\n丙\n丁\n戊\n己',
       });
       await H.flush();
@@ -223,15 +224,16 @@ test.describe('页眉页脚', () => {
         pages: (await H.geometry()).pages,
       };
       // 反向臂：把页眉清掉，正文回到上边距。
-      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '' });
+      await H.setHeaderFooter({ part: 'header', variant: 'first', text: '' });
       await H.flush();
       await D.stopBlink();
       const back = { bodyTop: (await H.caret()).rect.y / z };
       return { before, after, back };
     });
 
-    // A4 + 2cm 上边距 = 56.7 磅。第一页的正文首行必须让到页眉底下，第二页（偶数页那一组
-    //   是空的）的正文仍在边距上 —— 两条互为反向，只看一条都可能是"整篇平移"。
+    // A4 + 2cm 上边距 = 56.7 磅。第一页的正文首行必须让到页眉底下，第二页（首页那一组
+    //   只管第 0 页，奇数页与偶数页两组都是空的）的正文仍在边距上 —— 两条互为反向，
+    //   只看一条都可能是"整篇平移"。
     check('前置：正文首行起于上边距', Math.abs(r.before.bodyTop - 56.7) < 1.0,
           String(r.before.bodyTop));
     // 读的是"第一行有墨的行顶"，比行顶低几个磅（字面盒顶到墨迹顶的间距）。
@@ -296,6 +298,50 @@ test.describe('页眉页脚', () => {
           JSON.stringify(r.reopened.headers[0]));
     check('往返之后别的组仍然是空的', r.reopened.headers[1].text === '' &&
           r.reopened.footers[0].text === '', JSON.stringify(r.reopened));
+  });
+
+  test('只设一组页眉：后面每一页都画（偶数页那一组为空就沿用奇数页）', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const inkOnPage = async (page: number, y0pt: number, y1pt: number): Promise<number> => {
+        const F = await PIX();
+        const px = D.pagePx();
+        const z = ZOOM();
+        const base = page * (px.h + px.gap);
+        const y0 = base + Math.max(0, Math.round(y0pt * z));
+        const y1 = Math.min(base + px.h, base + Math.round(y1pt * z));
+        const x0 = Math.round(58 * z);
+        const x1 = F.w - x0;
+        let n = 0;
+        for (let y = y0; y < y1; ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const o = (y * F.w + x) * 4;
+            if (F.data[o] < 200 || F.data[o + 1] < 200 || F.data[o + 2] < 200) ++n;
+          }
+        }
+        return n;
+      };
+      const lines: string[] = [];
+      for (let i = 0; i < 120; ++i) lines.push('第' + (i + 1) + '行正文');
+      await H.setText(lines.join('\n'));
+      await H.flush();
+      await D.stopBlink();
+      const g = await H.geometry();
+      const before: number[] = [];
+      for (let pg = 0; pg < 3; ++pg) before.push(await inkOnPage(pg, 10, 50));
+      // 只写奇数页那一组（默认组），偶数页那一组留空。
+      await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '内部资料' });
+      await H.flush();
+      await D.stopBlink();
+      const after: number[] = [];
+      for (let pg = 0; pg < 3; ++pg) after.push(await inkOnPage(pg, 10, 50));
+      return { pages: g.pages, before, after };
+    });
+    check('前置：文档至少三页', r.pages >= 3, String(r.pages));
+    check('前置：三页的页顶都是白的', r.before.every((n) => n === 0), JSON.stringify(r.before));
+    check('★ 第 1 页页顶画出了页眉', r.after[0] > 0, JSON.stringify(r.after));
+    check('★ 第 2 页（偶数页）也画同一组页眉', r.after[1] > 0, JSON.stringify(r.after));
+    check('★ 第 3 页也画', r.after[2] > 0, JSON.stringify(r.after));
   });
 });
 
