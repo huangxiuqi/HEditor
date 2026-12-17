@@ -234,6 +234,11 @@ struct BrokenLine {
      * 本行最大字号（磅）。
      */
     float size_pt = 0.0f;
+
+    /**
+     * 本行内容实际占宽（磅）：簇推进之和，对齐据此算余量。
+     */
+    float width_pt = 0.0f;
 };
 
 /**

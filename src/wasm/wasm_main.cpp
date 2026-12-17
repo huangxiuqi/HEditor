@@ -1730,6 +1730,12 @@ std::string parseParaPatch(const std::string& text, ParaFormatPatch* out) {
     if (j.contains("sa") && j["sa"].is_number())
         out->space_after = Length::abs(ptToEmu(j["sa"].get<double>()));
     if (j.contains("pbb") && j["pbb"].is_boolean()) out->page_break_before = j["pbb"].get<bool>();
+    if (j.contains("al") && j["al"].is_string()) {
+        ParaAlign align = ParaAlign::Left;
+        if (!paraAlignFromName(j["al"].get<std::string>(), &align))
+            return "al 只能是 left / center / right";
+        out->align = align;
+    }
     return std::string();
 }
 

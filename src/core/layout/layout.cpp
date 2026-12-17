@@ -1900,6 +1900,7 @@ ReflowState layoutDocumentRangeWithTables(
             pin.areas = areas;
             pin.content_x_pt = flow.x;
             pin.content_width_pt = flow.w;
+            pin.align = b.align;
             pin.continuous = cont;
             pin.slab_pt = slab;
             pin.page_stride_pt = axis.stride();

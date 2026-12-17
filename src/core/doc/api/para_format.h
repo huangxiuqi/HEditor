@@ -101,6 +101,46 @@ inline float lineFactorFloat(int units) {
 }
 
 /**
+ * 段落对齐：左 / 居中 / 右。
+ *
+ * 两端对齐需要按行重分配字间推进，与这三档不是一个量级，单独做。
+ */
+enum class ParaAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+
+/**
+ * 段落对齐的字面量（记录 JSON 与宿主载荷共用）。
+ * @param a 对齐档位
+ * @return left / center / right
+ */
+inline const char* paraAlignName(ParaAlign a) {
+    if (a == ParaAlign::Center) return "center";
+    if (a == ParaAlign::Right) return "right";
+    return "left";
+}
+
+/**
+ * 按字面量认段落对齐。
+ * @param name 字面量
+ * @param out 解析结果（认得出时才写）
+ * @return true = 认得这个名字
+ */
+inline bool paraAlignFromName(const std::string& name, ParaAlign* out) {
+    if (name == "left") {
+        *out = ParaAlign::Left;
+        return true;
+    }
+    if (name == "center") {
+        *out = ParaAlign::Center;
+        return true;
+    }
+    if (name == "right") {
+        *out = ParaAlign::Right;
+        return true;
+    }
+    return false;
+}
+
+/**
  * 段落格式。只对段落结束标记（ParagraphMark）有意义，其余种类读它没有定义。
  *
  * 默认值取自 BlockSpec 的默认值（12 磅字号、单倍行距、6 磅段后距）：于是"末尾还没有
@@ -179,6 +219,11 @@ struct ParaFormat {
      * 字体回退链（在主字体之后依次尝试）。
      */
     std::vector<int> fallback_font_indices;
+
+    /**
+     * 本段的对齐方式。
+     */
+    ParaAlign align = ParaAlign::Left;
 };
 
 /**
@@ -254,6 +299,11 @@ struct ParaFormatPatch {
     std::optional<std::vector<int>> fallback_font_indices;
 
     /**
+     * 覆盖对齐方式。
+     */
+    std::optional<ParaAlign> align;
+
+    /**
      * 一个字段都没设置吗。规范化与诊断靠它判断"这一段有没有内联覆盖"。
      * @return true = 一个字段都没设置（没有内联覆盖）
      */
@@ -262,7 +312,7 @@ struct ParaFormatPatch {
                !line_rule.has_value() && !line_240.has_value() && !line_exact.has_value() &&
                !space_before.has_value() && !space_after.has_value() &&
                !page_break_before.has_value() && !language.has_value() && !color.has_value() &&
-               !fallback_font_indices.has_value();
+               !fallback_font_indices.has_value() && !align.has_value();
     }
 
     bool operator==(const ParaFormatPatch& o) const = default;
@@ -287,6 +337,7 @@ inline constexpr auto kParaFormatPatchFields = std::tuple{
     &ParaFormatPatch::language,
     &ParaFormatPatch::color,
     &ParaFormatPatch::fallback_font_indices,
+    &ParaFormatPatch::align,
 };
 
 /**

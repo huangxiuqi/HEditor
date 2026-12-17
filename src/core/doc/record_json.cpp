@@ -125,6 +125,7 @@ ordered_json paraJson(const ParaFormatPatch& p) {
     }
     if (p.color.has_value()) j["col"] = colorJson(*p.color);
     if (p.fallback_font_indices.has_value()) j["fb"] = *p.fallback_font_indices;
+    if (p.align.has_value()) j["al"] = paraAlignName(*p.align);
     return j;
 }
 
@@ -562,6 +563,13 @@ bool readPara(const Context& ctx, const ordered_json& j, const char* key, ParaFo
         // 回退链也是一串字体下标，与主字体同一个映射。
         for (int& index : fb) index = ctx.mapFontIndex(index);
         out->fallback_font_indices = std::move(fb);
+    }
+    if (p.contains("al")) {
+        std::string name;
+        ParaAlign align = ParaAlign::Left;
+        if (!readString(p, "al", &name)) return false;
+        if (!paraAlignFromName(name, &align)) return false;
+        out->align = align;
     }
     return true;
 }

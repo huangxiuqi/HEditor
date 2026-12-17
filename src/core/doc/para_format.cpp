@@ -38,6 +38,7 @@ void applyParaFormatPatch(const ParaFormatPatch& patch, ParaFormat* base) {
     if (patch.color.has_value()) base->color = *patch.color;
     if (patch.fallback_font_indices.has_value())
         base->fallback_font_indices = *patch.fallback_font_indices;
+    if (patch.align.has_value()) base->align = *patch.align;
 }
 
 ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFormatPatch& over) {
@@ -55,6 +56,7 @@ ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFor
     if (over.color.has_value()) out.color = over.color;
     if (over.fallback_font_indices.has_value())
         out.fallback_font_indices = over.fallback_font_indices;
+    if (over.align.has_value()) out.align = over.align;
     return out;
 }
 

@@ -59,6 +59,11 @@ struct BlockPlanInput {
     float content_width_pt = 0.0f;
 
     /**
+     * 段落对齐：每行的水平偏移由它算，断行不变。
+     */
+    LineAlign align = LineAlign::Left;
+
+    /**
      * 连页：不在页底断开，页号退化成条带号。
      */
     bool continuous = false;

@@ -668,6 +668,12 @@ struct LineSpacing {
 };
 
 /**
+ * 段落对齐（排版层）。与模型层的 ParaAlign 同值域，名字刻意不同：排版层不包含文档层
+ * 的头文件，两层各自表态，编译层做一次映射。
+ */
+enum class LineAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+
+/**
  * 一段的排版输入。
  *
  * 块不记"自己在哪一格"：表格结构里的格用块区间声明自己有哪些块，块到格的归属由
@@ -698,6 +704,11 @@ struct BlockSpec {
      * 书写模式（横排 / 竖排、列序方向）。断行沿哪个轴由它决定。
      */
     WritingMode wm = WritingMode::HorizontalTB();
+
+    /**
+     * 段落对齐。断行不变，只决定每行在版心内的水平偏移；竖排与浮动图绕排的行按左对齐。
+     */
+    LineAlign align = LineAlign::Left;
 
     /**
      * 行距（三态：倍数 / 固定值 / 最小值）。竖排时它决定列宽。
@@ -857,7 +868,7 @@ struct BlockSpec {
      */
     bool operator==(const BlockSpec& o) const {
         return cp_text == o.cp_text && font_index == o.font_index && size_pt == o.size_pt &&
-               wm == o.wm && line_spacing == o.line_spacing &&
+               wm == o.wm && align == o.align && line_spacing == o.line_spacing &&
                space_before_pt == o.space_before_pt && space_after_pt == o.space_after_pt &&
                page_break_before == o.page_break_before && sameLanguage(language, o.language) &&
                color == o.color && weight == o.weight && italic == o.italic &&

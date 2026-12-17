@@ -154,6 +154,49 @@ test.describe('格式', () => {
           JSON.stringify(r.restored));
   });
 
+  test('段落对齐：左中右改变行的几何，回显与撤销一致', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲\n乙');
+      await e.setCaret(1);
+      await e.flush();
+      const left = (await e.caret()).rect.x;
+      const a0 = await e.paragraphFormatAt();
+      const c0 = await e.paragraphFormat({ align: 'center' });
+      const c1 = await e.paragraphFormat({ align: 'center' });
+      await e.flush();
+      await e.setCaret(1);
+      const center = (await e.caret()).rect.x;
+      const atCenter = await e.paragraphFormatAt();
+      await e.paragraphFormat({ align: 'right' });
+      await e.flush();
+      await e.setCaret(1);
+      const right = (await e.caret()).rect.x;
+      const atRight = await e.paragraphFormatAt();
+      await e.setCaret(3);
+      await e.flush();
+      const other = (await e.caret()).rect.x;
+      const otherMark = await e.paragraphFormatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = (await e.caret()).rect.x;
+      return { left, center, right, other, atCenter, atRight, otherMark, undone, a0, c0, c1 };});
+    check('初始没有显式对齐', r.a0.align === undefined, JSON.stringify(r.a0));
+    check('居中写入返回 true', r.c0 === true, String(r.c0));
+    check('★ 回显 align=center', r.atCenter.align === 'center', JSON.stringify(r.atCenter));
+    check('★ 同值再设幂等 false', r.c1 === false, String(r.c1));
+    check('★ 右对齐回显 align=right', r.atRight.align === 'right', JSON.stringify(r.atRight));
+    check('★ 几何：左 < 中 < 右', r.center > r.left + 8 && r.right > r.center + 8,
+          JSON.stringify([r.left, r.center, r.right]));
+    check('第二段不受影响（没有显式对齐，x 与左对齐相同）',
+          r.otherMark.align === undefined && Math.abs(r.other - r.left) <= 1.5,
+          JSON.stringify([r.other, r.left, r.otherMark]));
+    check('★ 撤销一次回到居中（x 回到居中位置）', Math.abs(r.undone - r.center) <= 1.5,
+          JSON.stringify([r.undone, r.center]));
+  });
+
   test('字号：字符字号变大之后页数增加', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

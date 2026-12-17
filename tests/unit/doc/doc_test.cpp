@@ -1458,6 +1458,7 @@ int main() {
             mark.para.line_240 = 300;
             mark.para.space_after = Length::abs(ptToEmu(6.0));
             mark.para.page_break_before = false;
+            mark.para.align = ParaAlign::Center;
             mark.para.language = internLanguage("zh-CN");
             mark.para.color = Color::rgb(9, 8, 7);
             mark.para.fallback_font_indices = {2, 5};
@@ -1493,15 +1494,16 @@ int main() {
             }
             if (got_mark != nullptr) {
                 const auto& mp = std::get<doc::MarkPayload>(got_mark->payload);
-                const bool same = mp.para.font_index.has_value() && *mp.para.font_index == 7 &&
-                                  mp.para.wm.has_value() &&
-                                  mp.para.wm->inline_axis == InlineAxis::Vertical &&
-                                  mp.para.line_240.has_value() && *mp.para.line_240 == 300 &&
-                                  mp.para.fallback_font_indices.has_value() &&
-                                  *mp.para.fallback_font_indices == std::vector<int>({2, 5}) &&
-                                  mp.para.language.has_value() && *mp.para.language != nullptr &&
-                                  std::string(*mp.para.language) == "zh-CN" && mp.style == "正文";
-                expectTrue(same, "段落覆盖逐项读回来（书写模式、行距、回退字体、语言）");
+                const bool same =
+                    mp.para.font_index.has_value() && *mp.para.font_index == 7 &&
+                    mp.para.wm.has_value() && mp.para.wm->inline_axis == InlineAxis::Vertical &&
+                    mp.para.line_240.has_value() && *mp.para.line_240 == 300 &&
+                    mp.para.fallback_font_indices.has_value() &&
+                    *mp.para.fallback_font_indices == std::vector<int>({2, 5}) &&
+                    mp.para.align.has_value() && *mp.para.align == ParaAlign::Center &&
+                    mp.para.language.has_value() && *mp.para.language != nullptr &&
+                    std::string(*mp.para.language) == "zh-CN" && mp.style == "正文";
+                expectTrue(same, "段落覆盖逐项读回来（书写模式、对齐、行距、回退字体、语言）");
             }
 
             // 倍数行距按 240 分之一行的整数落盘：1.3 倍写出去是 312，读回来还是 312，中间
@@ -3095,6 +3097,7 @@ int main() {
                 full.space_before = Length::abs(ptToEmu(3.0));
                 full.space_after = Length::abs(ptToEmu(6.0));
                 full.page_break_before = true;
+                full.align = ParaAlign::Right;
                 full.language = internLanguage("zh-CN");
                 full.color = Color{9, 8, 7, 6};
                 full.fallback_font_indices = {2, 5};

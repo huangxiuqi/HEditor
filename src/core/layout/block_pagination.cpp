@@ -45,7 +45,13 @@ BlockPlan planBlockLines(const std::vector<BrokenLine>& fragments, const BlockPl
         anchor = false;
         BlockPlanLine placed;
         // 不绕排时一行就是一段：起点是内容区左沿，片段原样来自块局部断行。
-        placed.parts.assign(1, LinePart{fragment, in.content_x_pt});
+        //   对齐只把起点向右挪：居中取余量的一半，右对齐取全部；断行与行高都不动。
+        float line_x = in.content_x_pt;
+        if (in.align == LineAlign::Center || in.align == LineAlign::Right) {
+            const float slack = in.content_width_pt - fragment.width_pt;
+            if (slack > 0.0f) line_x += (in.align == LineAlign::Center) ? (slack * 0.5f) : slack;
+        }
+        placed.parts.assign(1, LinePart{fragment, line_x});
         // 连页下页号只由行槽顶现算；分页下就是当前页。
         placed.page =
             in.continuous ? static_cast<int>(std::floor(line_top / in.slab_pt)) : out.page_index;

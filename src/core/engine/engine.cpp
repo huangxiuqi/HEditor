@@ -679,6 +679,7 @@ std::string EditorEngine::paraFormatAtJson() const {
     if (p.space_after && p.space_after->kind == LengthKind::Abs)
         j["sa"] = static_cast<double>(emuToPt(p.space_after->abs_emu));
     if (p.page_break_before) j["pbb"] = *p.page_break_before;
+    if (p.align) j["al"] = paraAlignName(*p.align);
     return j.dump();
 }
 

@@ -2017,6 +2017,11 @@ export interface ParaFormatPatch {
   font?: number | string;
 
   /**
+   * 段落对齐：左 / 居中 / 右。只改行在版心内的水平位置，不改变断行与行高。
+   */
+  align?: 'left' | 'center' | 'right';
+
+  /**
    * 段落字号（磅）。
    */
   size?: number;

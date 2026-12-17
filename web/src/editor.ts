@@ -518,6 +518,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   function paraPatchJson(patch: ParaFormatPatch): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     if (patch.font !== undefined) out.fi = fontIndexOf(patch.font);
+    if (patch.align !== undefined) out.al = patch.align;
     if (patch.size !== undefined) out.sz = patch.size;
     if (patch.lineSpacing !== undefined) {
       out.lr = patch.lineSpacing.rule;
@@ -624,6 +625,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     const o = parseJsonObject(raw);
     const out: ParaFormatPatch = {};
     if (typeof o.fi === 'number') out.font = o.fi;
+    if (o.al === 'left' || o.al === 'center' || o.al === 'right') out.align = o.al;
     if (typeof o.sz === 'number') out.size = o.sz;
     if (typeof o.lr === 'string' || typeof o.lf === 'number' || typeof o.lx === 'number') {
       // 引擎只写出现过的那几个键，两边都不补缺省值：补 0 会让读回与写进去不是一件事

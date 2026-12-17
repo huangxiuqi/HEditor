@@ -161,6 +161,7 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
     float descent = 0.0f;
     float max_size = 0.0f;
     float max_box = 0.0f;
+    float width = 0.0f;
     // 文本自己的度量（不含原子）：行距是文本行之间的距离，由文本的 ascent 与 descent 定。
     float text_ascent = 0.0f;
     float text_descent = 0.0f;
@@ -170,6 +171,7 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
         descent = std::max(descent, cluster_metric[i].descent_pt);
         max_size = std::max(max_size, cluster_metric[i].size_pt);
         max_box = std::max(max_box, cluster_metric[i].box_h_pt);
+        width += bs.cluster_adv_pt[i];
         if (bs.clusters[i].atom == InlineAtom::None) {
             text_ascent = std::max(text_ascent, cluster_metric[i].ascent_pt);
             text_descent = std::max(text_descent, cluster_metric[i].descent_pt);
@@ -191,6 +193,7 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
     out.ascent = ascent;
     out.descent = descent;
     out.size_pt = max_size;
+    out.width_pt = width;
     out.line_h = lineHeightFor(spacing, natural, ascent + descent);
     out.clip = clipTextFor(spacing, ascent, descent);
     return out;
