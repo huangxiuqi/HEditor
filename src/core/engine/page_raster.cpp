@@ -372,14 +372,16 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
 
     // 浮动图。衬于文字下方的那一档画在字形之前，其余（四周型 / 上下型 / 浮于文字上方）
     //   画在字形与原子之后 —— 这个次序就是"环绕方式"在呈现上的全部含义。
-    auto emitFloats = [&](const LayoutResult& L, int page, float dy, bool behind) {
+    auto emitFloats = [&](const LayoutResult& L, int page, float dy, bool behind, bool fragment) {
         for (const PlacedFloat& pf : L.placed_floats) {
             if (pf.page != page) continue;
             if ((pf.wrap == ImageWrap::Behind) != behind) continue;
             // 拖动移动的预览：图按位移画在新位置，文字先留在原处（松手才绕排）。
             float fx = pf.x;
             float fy = pf.y;
-            floatPreviewPos(*in.cfg, in.float_preview, pf, &fx, &fy);
+            const BodyArea area = fragment ? BodyArea{0.0f, hfPageMetrics(in.cfg->page).height_pt}
+                                           : bodyAreaOn(in, pf.page);
+            floatPreviewPos(*in.cfg, area, in.float_preview, pf, &fx, &fy);
             const float lo_pt = fy + dy / density;
             const float hi_pt = lo_pt + pf.h;
             if (band.has_value() && (hi_pt < band->lo_pt - 1.0f || lo_pt > band->hi_pt + 1.0f)) {
@@ -411,27 +413,27 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     //   浮动图（衬底与压顶两趟）与正文完全同一份实现。少接一种，画面上就是"能编不能看"。
     const auto emitFragment = [&](const HfFragment& f) {
         const float dy = f.dy_pt * density;
-        emitFloats(f.content.layout, 0, dy, true);
+        emitFloats(f.content.layout, 0, dy, true, true);
         emitTables(f.content.layout, 0, dy, false);
         emitGlyphs(f.content.layout, 0, dy, false);
         emitAtoms(f.content.layout, 0, dy, false);
-        emitFloats(f.content.layout, 0, dy, false);
+        emitFloats(f.content.layout, 0, dy, false, true);
     };
 
     const auto t_glyph0 = Clock::now();
     if (hf.header != nullptr) emitFragment(*hf.header);
-    emitFloats(*in.layout, page_index, 0.0f, true);
+    emitFloats(*in.layout, page_index, 0.0f, true, false);
     emitTables(*in.layout, page_index, 0.0f, false);
     emitGlyphs(*in.layout, page_index, 0.0f, false);
     emitAtoms(*in.layout, page_index, 0.0f, false);
-    emitFloats(*in.layout, page_index, 0.0f, false);
+    emitFloats(*in.layout, page_index, 0.0f, false, false);
     if (hf.footer != nullptr) emitFragment(*hf.footer);
     if (spill) {
-        emitFloats(*in.layout, page_index - 1, spill_dy, true);
+        emitFloats(*in.layout, page_index - 1, spill_dy, true, false);
         emitTables(*in.layout, page_index - 1, spill_dy, true);
         emitGlyphs(*in.layout, page_index - 1, spill_dy, true);
         emitAtoms(*in.layout, page_index - 1, spill_dy, true);
-        emitFloats(*in.layout, page_index - 1, spill_dy, false);
+        emitFloats(*in.layout, page_index - 1, spill_dy, false, false);
     }
     if (cost != nullptr) cost->glyph_ms += msSince(t_glyph0);
 

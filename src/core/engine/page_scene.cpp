@@ -262,7 +262,7 @@ uint64_t floatVersion(const RenderInput& in, const PlacedFloat& pf) {
     if (in.images != nullptr) h = fnvMix(h, in.images->generation());
     float fx = pf.x;
     float fy = pf.y;
-    floatPreviewPos(*in.cfg, in.float_preview, pf, &fx, &fy);
+    floatPreviewPos(*in.cfg, bodyAreaOn(in, pf.page), in.float_preview, pf, &fx, &fy);
     h = fnvMixFloat(h, fx);
     h = fnvMixFloat(h, fy);
     h = fnvMix(h, in.float_preview.placed ? 1ull : 0ull);

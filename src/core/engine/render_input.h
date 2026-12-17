@@ -24,6 +24,7 @@
 #include "core/engine/control_geometry.h"
 #include "core/engine/header_footer.h"
 #include "core/engine/image_store.h"
+#include "core/engine/page_geometry.h"
 #include "core/layout/api/layout.h"
 #include "core/text/api/font.h"
 
@@ -138,6 +139,12 @@ struct RenderInput {
     const HeaderFooterSet* hf = nullptr;
 
     /**
+     * 正文每页的可排范围（页眉撑高后的上下沿）。绘制侧夹浮动图与排版读同一份；
+     * 空指针 = 退回页边距。
+     */
+    const BodyAreas* body_areas = nullptr;
+
+    /**
      * 此刻在编辑哪一条内容流（0 正文、1..3 页眉、4..6 页脚）。
      *
      * 指示器要按它决定"哪一块不灰化、哪一块画高亮框"，所以它属于绘制输入而不是
@@ -166,8 +173,7 @@ struct RenderInput {
 /**
  * 一页上要画的页眉与页脚。
  */
-struct HfOnPage {
-    /**
+struct HfOnPage { /**
      * 这一页的页眉；nullptr = 没有。
      */
     const HfFragment* header = nullptr;
@@ -224,26 +230,57 @@ inline int pagePxHeightOf(const EngineConfig& cfg) {
 }
 
 /**
+ * 页间隙（设备像素）。
+ * @param cfg 引擎配置
+ * @return 像素
+ */
+inline int pageGapPxOf(const EngineConfig& cfg) {
+    return std::max(0, static_cast<int>(std::lround(cfg.page_gap_pt * cfg.density)));
+}
+
+/**
+ * 折页用的页几何：密度、页位图像素高与页间隙，三样从同一份配置算出来。
+ * @param cfg 引擎配置
+ * @return 页几何
+ */
+inline PageGeometry pageGeometryOf(const EngineConfig& cfg) {
+    return PageGeometry{cfg.density, pagePxHeightOf(cfg), pageGapPxOf(cfg)};
+}
+
+/**
+ * 绘制侧按页取正文范围：与排版同一份（RenderInput::body_areas），没有页眉页脚时退回页边距。
+ * @param in 绘制输入
+ * @param page 页号
+ * @returns 正文上下沿（页内磅）
+ */
+inline BodyArea bodyAreaOn(const RenderInput& in, int page) {
+    if (in.body_areas != nullptr) return in.body_areas->at(page, in.cfg->page.continuous);
+    const PageMetrics& pm = in.cfg->page;
+    return BodyArea{pm.margins.top, pm.height_pt - pm.margins.bottom};
+}
+
+/**
  * 一张浮动图此刻该画在哪：排版位置 + 预览位移，再夹进版心。
  *
  * 夹取在这里而不是排版里：拖动中的位置同样要夹，否则衬于文字上下方那两档（不重排、只挪
  * 绘制）会一路拖出纸外，画出来被页边界切掉一半。
  *
  * @param cfg 引擎配置（页度量与版心）
+ * @param area 这一页的正文范围（页眉撑高后更低）
  * @param pv 拖动预览
  * @param pf 排版给出的位置
  * @param x 写回页内左端（磅），可为空
  * @param y 写回页内上端（磅），可为空
  */
-inline void floatPreviewPos(const EngineConfig& cfg, const FloatPreview& pv, const PlacedFloat& pf,
-                            float* x, float* y) {
+inline void floatPreviewPos(const EngineConfig& cfg, const BodyArea& area, const FloatPreview& pv,
+                            const PlacedFloat& pf, float* x, float* y) {
     float px = pf.x;
     float py = pf.y;
     if (!pv.placed && pv.id != kInvalidNodeId && pv.id == static_cast<NodeId>(pf.handle)) {
         px += pv.dx_pt;
         py += pv.dy_pt;
     }
-    const Point clamped = clampFloatBoxToTextArea(cfg.page, Size{pf.w, pf.h}, Point{px, py});
+    const Point clamped = clampFloatBoxToTextArea(cfg.page, area, Size{pf.w, pf.h}, Point{px, py});
     if (x != nullptr) *x = clamped.x;
     if (y != nullptr) *y = clamped.y;
 }

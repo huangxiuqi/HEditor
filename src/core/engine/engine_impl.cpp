@@ -78,11 +78,8 @@ bool EditorEngine::Impl::commitSteps(std::vector<Step> steps, int dirty_para,
         owner->markLayoutDirtyRange(std::min(dirty_para, dmg.range.lo), dmg.range.hi);
     } else if (!story.isBody()) {
         // 改的是页眉页脚：正文一个块都没动，但这一份片段的内容、流索引与落页位移都变了。
-        //   重排它自己，再把视图重绑一次 —— 指针没换对象，可 origin_y 与流里的位置换了。
-        owner->refreshHeaderFooter();
-        // 内容变高/变矮会改正文的可排范围：那种情况正文必须整篇重排（页眉撑高挤压正文）。
-        if (owner->markBodyDirtyIfBandsChanged()) owner->relayout();
-        owner->refreshViews();
+        //   统一收口里重排片段、按新范围决定正文是否重排、再重绑一次视图。
+        owner->syncFragmentsAfterChange();
     }
     // 页面设置也是一步：文档里的纸张变了就按它重排，否则屏幕按新纸、文档按旧纸。
     if (owner->adoptPageFromDocument()) owner->markAllLayoutDirty();

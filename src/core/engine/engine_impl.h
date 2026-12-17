@@ -84,6 +84,14 @@ struct EditorEngine::Impl : public EditHost {
     const HfFragment* fragmentOf(doc::StoryId story) const;
 
     /**
+     * 折页用的页几何：密度、页位图像素高与页间隙，三样从同一份配置算出来。
+     * @returns 页几何
+     */
+    PageGeometry pageGeometry() const {
+        return PageGeometry{cfg_.density, pagePxHeightOf(cfg_), pageGapPxOf(cfg_)};
+    }
+
+    /**
      * 换一条编辑流：保存当前光标，摆上目标流的光标，再按新流重绑视图。
      *
      * 只在"目标流有内容"时成立 —— 没有内容的流连一个位置都没有，进不进去都没有含义。
@@ -243,12 +251,12 @@ struct EditorEngine::Impl : public EditHost {
      * 每条流自己的光标状态（七槽，见 storySlot）。切换流时整份对调：正文与页眉各记各的
      * 落点，切回去还在原处。
      */
-    std::array<CaretResolver, 7> caret_stash_;
+    std::array<CaretResolver, doc::kStorySlotCount> caret_stash_;
 
     /**
      * 页眉页脚的六组片段（每轮排版时按第一节的记录重建，见 rebuildHeaderFooter）。
      *
-     * 它与 layout_ 并列而不是塞进排版结果：片段有自己的页度量与页号，塞进去之后
+     * 它与正文的产物并列而不是塞进排版结果：片段有自己的页度量与页号，塞进去之后
      * 行号、页号、段号的每一处换算都多一种"这是哪条流"的分支。
      *
      * mutable：查询入口可以在第一拍呈现之前先问一句"页眉写了什么"，那时按需重建一次。

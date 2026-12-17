@@ -212,12 +212,12 @@ struct BodyAreas {
     BodyArea first;
 
     /**
-     * 偶数页号（正文的第 1、3、5……页）：正文的默认档。
+     * 0 基页号为偶数（正文的第 1、3、5……页，奇数页）：正文的默认档。
      */
     BodyArea odd;
 
     /**
-     * 奇数页号。
+     * 0 基页号为奇数（正文的第 2、4、6……页，偶数页）。
      */
     BodyArea even;
 
@@ -259,13 +259,15 @@ struct BodyAreas {
  *
  * 版心之外的那一截画不进页位图：图被页边界裁掉一半，看起来像被压扁了。
  *   比版心还宽的图没有"放进去"这回事，贴住左上角，多出来的部分照旧溢出。
+ *   纵向上下沿取 area（页眉撑高后正文更矮，图不该压到页眉上）；左右仍取页边距。
  *
- * @param page 页度量（版心由它算）
+ * @param page 页度量（左右边距与页宽由它算）
+ * @param area 这一页的正文范围（上下沿）
  * @param box 框的宽高（磅）
  * @param at 框的位置（磅）；返回夹进版心之后的
  * @return 夹过之后的页内位置
  */
-Point clampFloatBoxToTextArea(const PageMetrics& page, Size box, Point at);
+Point clampFloatBoxToTextArea(const PageMetrics& page, const BodyArea& area, Size box, Point at);
 
 /**
  * 两个字重档：正文与加粗。可变字体的 wght 轴上有更细的档位，工具栏暂时只用到这两档。

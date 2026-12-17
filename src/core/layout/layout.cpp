@@ -364,11 +364,11 @@ BodyAreas BodyAreas::fromMargins(const PageMetrics& page) {
     return BodyAreas::uniform(area);
 }
 
-Point clampFloatBoxToTextArea(const PageMetrics& page, Size box, Point at) {
+Point clampFloatBoxToTextArea(const PageMetrics& page, const BodyArea& area, Size box, Point at) {
     const float x_lo = page.margins.left;
     const float x_hi = x_lo + page.contentWidthPt() - box.w;
-    const float y_lo = page.margins.top;
-    const float y_hi = y_lo + page.contentHeightPt() - box.h;
+    const float y_lo = area.top_pt;
+    const float y_hi = area.bottom_pt - box.h;
     at.x = (x_hi < x_lo) ? x_lo : std::min(std::max(at.x, x_lo), x_hi);
     at.y = (y_hi < y_lo) ? y_lo : std::min(std::max(at.y, y_lo), y_hi);
     return at;
@@ -1463,10 +1463,11 @@ ReflowState layoutDocumentRangeWithTables(
             pf.y = axis.flowLocal(pg, f0);
             pf.w = f.w_pt;
             pf.h = f.h_pt;
-            // 框夹进版心：出去的那一截画不进页位图，图会被页边界切掉一半。
+            // 框夹进版心：出去的那一截画不进页位图，图会被页边界切掉一半。上下沿用
+            //   这一页的正文范围，页眉撑高后图不会压到页眉上。
             {
-                const Point clamped =
-                    clampFloatBoxToTextArea(page, Size{pf.w, pf.h}, Point{pf.x, pf.y});
+                const Point clamped = clampFloatBoxToTextArea(page, areas.at(pg, page.continuous),
+                                                              Size{pf.w, pf.h}, Point{pf.x, pf.y});
                 pf.x = clamped.x;
                 pf.y = clamped.y;
             }

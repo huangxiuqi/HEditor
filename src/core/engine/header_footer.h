@@ -108,6 +108,16 @@ struct HfFragment {
     uint64_t content_sig = 0;
 
     /**
+     * 建这一份时的片段根整树哈希（低 64 位）。节点哈希含孩子聚合，子树里改一个字它就变。
+     */
+    uint64_t subtree_lo = 0;
+
+    /**
+     * 同上，高 64 位。
+     */
+    uint64_t subtree_hi = 0;
+
+    /**
      * 建这一份时的可见性口径。隐藏控件在呈现态整棵摘除，块流因此不同 ——
      * 口径变了要按新口径重排，哪怕块哈希看上去没变。
      */
@@ -133,11 +143,6 @@ struct HeaderFooterSet {
      * 三组页脚。
      */
     HfFragment footers[kHeaderFooterVariantCount];
-
-    /**
-     * 建这一份时用的页度量。
-     */
-    PageMetrics metrics;
 
     /**
      * 建过没有（没建过时六组都是空的，与"本来就没有页眉页脚"同形）。
@@ -193,6 +198,13 @@ int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int p
 uint64_t hfSignature(const HeaderFooterSet& set);
 
 /**
+ * 块流拼成纯文本（段落之间换行）。正文与片段共用这一份口径。
+ * @param blocks 块流
+ * @returns UTF-8 文本
+ */
+std::string blocksText(const std::vector<BlockSpec>& blocks);
+
+/**
  * 片段内容的纯文本（段落之间换行）。宿主回填面板与判据读它。
  * @param f 片段
  * @returns UTF-8 文本
@@ -203,11 +215,12 @@ std::string hfText(const HfFragment& f);
  * 一页上页眉区、正文区、页脚区的分界（页内磅）。
  *
  * 这是唯一一套区域判定：进入页眉的热区、区域指示器的边框、正文灰化的范围、
- * 正文可用高度，四处都读它。分开算就会出现"画到这儿、点到那儿"的错位。
+ * 正文可用高度与浮动图夹版心都读它。分开算就会出现"画到这儿、点到那儿"的错位。
  *
  * 三条线与 Word 一致。页眉区上界是距顶端距离（天头之下），不是 0；页眉区下界是
  * max(上边距, 页眉内容底)，内容高了才把正文推下去；页脚区上界是
- * min(页高 - 下边距, 页脚内容顶)，下界是页高 - 距底边距离。
+ * min(页高 - 下边距, 页脚内容顶)，下界是页高 - 距底边距离。页眉页脚合起来压过正文区时
+ * 在此保留一条最小正文带（kMinBodyAreaPt），分页、命中与指示器读同一份。
  *
  * 没有内容的那一侧不参与（has_* 为假，正文边界退回页边距）。
  */

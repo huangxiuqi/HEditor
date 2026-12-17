@@ -628,16 +628,6 @@ bool setHeaderFooterAt(Ctx* c, const SetHeaderFooter& s) {
     SectionSpec next = *cur;
     HeaderFooter& slot = s.footer ? next.footers[v] : next.headers[v];
     std::vector<Ref> kids = sec->children.toVector();
-    // 确保存在：已经有内容就原样保留（重复进入不该改文档），没有才建一个空段落。
-    if (s.create_empty && s.content.children.empty() && slot.root != kInvalidNodeId) {
-        slot.distance = s.distance;
-        Ref repl = makeNode(sec->id, NodeKind::Section, next, std::move(kids), sec->hidden);
-        bool found = false;
-        Ref root2 = detail::replaceNode(c->doc.root, sec->id, repl, &found);
-        if (!found) return fail(c, "页眉页脚：节不在文档里");
-        c->doc = adopt(std::move(root2), c->doc.next_id);
-        return true;
-    }
     if (slot.root != kInvalidNodeId) {
         bool removed = false;
         for (size_t i = 0; i < kids.size(); ++i) {

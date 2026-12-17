@@ -34,6 +34,11 @@ enum class StoryKind : uint8_t {
 };
 
 /**
+ * 槽位数：正文占 0，页眉 1..3，页脚 4..6。
+ */
+inline constexpr int kStorySlotCount = 1 + 2 * kHeaderFooterVariantCount;
+
+/**
  * 一条内容流的身份。
  */
 struct StoryId {

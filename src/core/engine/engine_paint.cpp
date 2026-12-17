@@ -182,10 +182,7 @@ int EditorEngine::pagePxWidth() const { return pagePxWidthOf(impl_->cfg_); }
 
 int EditorEngine::pagePxHeight() const { return pagePxHeightOf(impl_->cfg_); }
 
-int EditorEngine::pageGapPx() const {
-    return std::max(0,
-                    static_cast<int>(std::lround(impl_->cfg_.page_gap_pt * impl_->cfg_.density)));
-}
+int EditorEngine::pageGapPx() const { return pageGapPxOf(impl_->cfg_); }
 
 /**
  * 预热带的像素高度。两行多一点：字形画进去不会被上下裁掉，缓存才存得住。
@@ -282,6 +279,7 @@ RenderInput EditorEngine::renderInput() {
     in.mode = impl_->mode_;
     in.watermark = watermark();
     in.hf = &impl_->hf_;
+    in.body_areas = &impl_->body_areas_;
     in.story_slot = doc::storySlot(impl_->story_);
     in.story_page = impl_->story_.isBody() ? -1 : impl_->story_page_;
     in.marks_shown = marksShown();
@@ -547,6 +545,17 @@ uint64_t EditorEngine::sceneInputKey(const RenderInput& in) const {
     for (int ci = 0; ci < impl_->body_.controls.size(); ++ci) {
         key = fnvMix(key, impl_->body_.controls.at(ci).read_only ? 1ull : 0ull);
     }
+    // 页眉页脚里的控件只读态同样决定括号与控件标记的画法：六组片段各混一遍，
+    //   只混正文的话改页眉里一个字段的只读位既不重建场景也不记脏。
+    for (int v = 0; v < kHeaderFooterVariantCount; ++v) {
+        const ControlSet* sets[2] = {&impl_->hf_.headers[v].content.controls,
+                                     &impl_->hf_.footers[v].content.controls};
+        for (const ControlSet* cs : sets) {
+            for (int ci = 0; ci < cs->size(); ++ci) {
+                key = fnvMix(key, cs->at(ci).read_only ? 1ull : 0ull);
+            }
+        }
+    }
     key = fnvMix(key, static_cast<uint64_t>(in.float_preview.id));
     key = fnvMixFloat(key, in.float_preview.dx_pt);
     key = fnvMixFloat(key, in.float_preview.dy_pt);
@@ -760,9 +769,14 @@ void EditorEngine::recordCaretStats() {
  */
 void EditorEngine::collectTransient(int page, OverlayScene* out) const {
     out->items.clear();
-    // 配色指纹：这三色决定覆盖项画出来的像素。光标色变了而矩形没变时，靠它判这一页脏。
-    const Color colors[3] = {impl_->cfg_.selection_color, impl_->cfg_.image_mark,
-                             impl_->cfg_.caret_color};
+    // 配色指纹：这几色决定覆盖项画出来的像素。颜色变了而矩形没变时，靠它判这一页脏。
+    //   区域指示器的三色目前是常量，一并混进来：将来收进配置时这里不必再补。
+    const Color colors[6] = {impl_->cfg_.selection_color,
+                             impl_->cfg_.image_mark,
+                             impl_->cfg_.caret_color,
+                             kHfHintLine,
+                             kHfDimColor,
+                             kHfFrameColor};
     out->style = kFnvBasis;
     for (const Color& c : colors) {
         out->style = fnvMix(out->style, c.r);
@@ -790,8 +804,14 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
         };
         const int slot = doc::storySlot(impl_->story_);
         const bool on_page = slot > 0 && impl_->story_page_ == page;
-        const bool edit_header = on_page && slot == 1 + hfVariantForPage(impl_->hf_.headers, page);
-        const bool edit_footer = on_page && slot == 4 + hfVariantForPage(impl_->hf_.footers, page);
+        const doc::StoryId hdr_story = doc::headerFooterStory(
+            doc::StoryKind::Header, 0,
+            static_cast<HfVariant>(hfVariantForPage(impl_->hf_.headers, page)));
+        const doc::StoryId ftr_story = doc::headerFooterStory(
+            doc::StoryKind::Footer, 0,
+            static_cast<HfVariant>(hfVariantForPage(impl_->hf_.footers, page)));
+        const bool edit_header = on_page && slot == doc::storySlot(hdr_story);
+        const bool edit_footer = on_page && slot == doc::storySlot(ftr_story);
 
         // 非编辑时只在分界上落一条极淡的虚线。一整块灰底会把页面糊脏，而 Word 在
         //   非编辑态本来什么也不画 —— 这条线只是"这里有一条界"的最小提示。

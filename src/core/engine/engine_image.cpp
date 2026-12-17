@@ -126,8 +126,8 @@ void appendFrameBars(const Rect& r, float t, std::vector<Rect>* out) {
  * @param y_doc 文档纵坐标（磅）
  * @returns 块轴纵坐标（分页下 = 页号 x 页高 + 页内；连页下是那个绝对 y）
  */
-float docToFlowY(const EngineConfig& cfg, int page_px_h, int gap_px, float y_doc) {
-    const PageRef ref = pageRefAt(y_doc, PageGeometry{cfg.density, page_px_h, gap_px});
+float docToFlowY(const EngineConfig& cfg, const PageGeometry& g, float y_doc) {
+    const PageRef ref = pageRefAt(y_doc, g);
     // 连页下的"页"是渲染条带（页高 + 页间隙），分页下就是页高 —— 排版层用的是同一套。
     const float stride = cfg.page.continuous ? cfg.page.slabHeightPt() : cfg.page.height_pt;
     return static_cast<float>(ref.page) * stride + ref.local_pt;
@@ -299,8 +299,7 @@ EditorEngine::ImageHit EditorEngine::imageAtPt(float x_pt_doc, float y_pt_doc) c
     const LayoutResult& lay = content.layout;
 
     // 文档坐标 → 页号 + 页内磅。
-    const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
+    const PageRef ref = pageRefAt(y_pt_doc, impl_->pageGeometry());
     if (!ref.in_page) return hit;
     // 片段排成一页、钉在一个页号上：别的页上没有它的图片。页内磅退回片段坐标。
     const bool fragment = !impl_->story_.isBody();
@@ -545,7 +544,16 @@ const std::vector<LayoutFloat>& EditorEngine::floatsForLayout() {
 }
 
 void EditorEngine::imagePreviewPos(const PlacedFloat& pf, float* x, float* y) const {
-    floatPreviewPos(impl_->cfg_, floatPreview(), pf, x, y);
+    // 夹版心与排版读同一份：正文按当前页的正文范围（页眉撑高后更低），片段用它自己的
+    //   连续页度量（上下无边距、高度是条带）。
+    BodyArea area;
+    if (impl_->story_.isBody()) {
+        area = bodyAreas(impl_->hf_, impl_->cfg_.page).at(pf.page, impl_->cfg_.page.continuous);
+    } else {
+        const PageMetrics m = hfPageMetrics(impl_->cfg_.page);
+        area = BodyArea{m.margins.top, m.height_pt - m.margins.bottom};
+    }
+    floatPreviewPos(impl_->cfg_, area, floatPreview(), pf, x, y);
 }
 
 FloatPreview EditorEngine::floatPreview() const {
@@ -721,8 +729,7 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
             next.dy_pt = spec.dy_pt + dy_pt;
         } else {
             next.dx_pt = x_pt_doc - impl_->cfg_.page.margins.left;
-            next.dy_pt =
-                docToFlowY(impl_->cfg_, pagePxHeight(), pageGapPx(), y_pt_doc) - anchor_flow;
+            next.dy_pt = docToFlowY(impl_->cfg_, impl_->pageGeometry(), y_pt_doc) - anchor_flow;
         }
         // 存进去的偏移也要夹进版心。预览那一侧已经夹过了（排版与绘制都过同一个函数），
         //   这里不夹就会把出界的那一段存进文档 —— 下次拖动要先空走那一段图才动。
@@ -733,8 +740,10 @@ EditOutcome EditorEngine::moveImageToPt(int index, float x_pt_doc, float y_pt_do
             const int pg = static_cast<int>(std::floor(flow / stride));
             float lx = impl_->cfg_.page.margins.left + next.dx_pt;
             float ly = flow - static_cast<float>(pg) * stride;
+            const BodyArea area =
+                bodyAreas(impl_->hf_, impl_->cfg_.page).at(pg, impl_->cfg_.page.continuous);
             const Point clamped =
-                clampFloatBoxToTextArea(impl_->cfg_.page, Size{w_pt, h_pt}, Point{lx, ly});
+                clampFloatBoxToTextArea(impl_->cfg_.page, area, Size{w_pt, h_pt}, Point{lx, ly});
             lx = clamped.x;
             ly = clamped.y;
             next.dx_pt = lx - impl_->cfg_.page.margins.left;

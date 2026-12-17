@@ -56,8 +56,8 @@ uint64_t contentSignature(const doc::Projection& p) {
         h = fnvMix(h, k.hash.hi);
     }
     // 浮动图也要进指纹：它的位移与尺寸改变的是"文字绕开多少"，块哈希一个字都不会变，
-    //   只看块哈希就会让挪过的图停在旧位置。表格与控件同理 —— 它们各自带着几何与文本，
-    //   少混一样就是"改了但画面不变"。
+    //   只看块哈希就会让挪过的图停在旧位置。表格与控件的节点载荷（列宽、合并、外观）
+    //   都已在块哈希里，这里再混一份数量只是冗余校验：投影里的表与控件不会多于块流。
     h = fnvMix(h, p.floats.size());
     for (const LayoutFloat& f : p.floats) {
         h = fnvMix(h, f.handle);
@@ -107,6 +107,8 @@ void inkRange(const LayoutResult& layout, float* lo, float* hi) {
  */
 uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
     uint64_t h = kFnvBasis;
+    // 内容摘要也进版本：行版本覆盖几何与字形，内容摘要兜住"行没动而内容变了"的情形。
+    h = fnvMix(h, f.content_sig);
     h = fnvMix(h, f.content.layout.lines.size());
     for (size_t li = 0; li < f.content.layout.lines.size(); ++li) {
         h = fnvMix(h,
@@ -152,30 +154,30 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
         *out = HfFragment{};
         return;
     }
+    // 整树哈希 + 口径 + 度量 + 距离都没变：整份沿用，连投影都不跑。这一句每轮编辑都会
+    //   走到 —— 六个片段各投一遍是白花。
+    const uint64_t subtree_lo = frag->hashLo();
+    const uint64_t subtree_hi = frag->hashHi();
+    if (out->root == hf.root && out->subtree_lo == subtree_lo && out->subtree_hi == subtree_hi &&
+        out->distance_pt == distance && out->metrics == metrics && out->vis == vis) {
+        return;
+    }
     doc::Doc frag_doc;
     frag_doc.root = doc::Ref(frag, [](const doc::Node*) {});
     doc::Projection proj =
         out->content.stream.project(frag_doc, sheet, doc::ViewParams{vis}, nullptr, nullptr);
     const uint64_t sig = contentSignature(proj);
-    // 四样都没变就整份沿用：内容（块哈希）、页度量（宽与左右边距）、距边界距离
-    //   （页脚的高度由它反推，所以排出来的几何也依赖它）、可见性口径（呈现态下
-    //   隐藏控件整棵摘除，块流本身就不一样）。
-    const bool reusable = out->root != kInvalidNodeId && out->content_sig == sig &&
-                          out->distance_pt == distance && out->metrics == metrics &&
-                          out->vis == vis;
     // 其余产物每轮照收：投影已经算出来了，接一下只是搬指针。不接的代价是"能画不能编" ——
     //   片段里有表格与控件，却没有能让它们被点中的那几张表。
     out->content.tables = std::move(proj.tables);
     out->content.slots = std::move(proj.slots);
     out->content.floats = std::move(proj.floats);
     out->content.structure.control_spans = std::move(proj.controls);
-    if (!reusable) {
-        out->content_sig = sig;
-        // 表格与浮动图是排版的输入：漏传的话每格的内容会被当成一段普通文字排下去 ——
-        //   画面上是"格线不见了、格里的字竖着排成一列"，而排版本身不报任何错。
-        out->content.layout = layoutDocument(fonts, out->content.stream.full(), metrics,
-                                             out->content.tables, out->content.floats);
-    }
+    out->content_sig = sig;
+    // 表格与浮动图是排版的输入：漏传的话每格的内容会被当成一段普通文字排下去 ——
+    //   画面上是"格线不见了、格里的字竖着排成一列"，而排版本身不报任何错。
+    out->content.layout = layoutDocument(fonts, out->content.stream.full(), metrics,
+                                         out->content.tables, out->content.floats);
     // 位置换算与编辑要这条流自己的索引：根换了、内容换了、口径换了都得重来一遍。
     out->content.flow.emplace(doc, vis, hf.root);
     out->content.buildControls(out->content.structure.control_spans);
@@ -184,6 +186,8 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     out->distance_pt = distance;
     out->metrics = metrics;
     out->vis = vis;
+    out->subtree_lo = subtree_lo;
+    out->subtree_hi = subtree_hi;
     float lo = 0.0f;
     float hi = 0.0f;
     inkRange(out->content.layout, &lo, &hi);
@@ -265,8 +269,9 @@ PageBands bandsOn(const HeaderFooterSet& set, const PageMetrics& page, int page_
 BodyAreas bodyAreas(const HeaderFooterSet& set, const PageMetrics& page) {
     // 三档按页号取样：第 0 页可能是"首页不同"那一组，第 2 页是默认（奇数页），
     //   第 1 页是偶数页。
-    return BodyAreas{bodyAreaOf(bandsOn(set, page, 0)), bodyAreaOf(bandsOn(set, page, 2)),
-                     bodyAreaOf(bandsOn(set, page, 1))};
+    return BodyAreas{.first = bodyAreaOf(bandsOn(set, page, 0)),
+                     .odd = bodyAreaOf(bandsOn(set, page, 2)),
+                     .even = bodyAreaOf(bandsOn(set, page, 1))};
 }
 
 void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts,
@@ -278,7 +283,6 @@ void rebuildHeaderFooter(const doc::Doc& doc, const StyleSheet& sheet, FontLibra
         rebuildOne(doc, sheet, fonts, page, hf_header, false, vis, &out->headers[v]);
         rebuildOne(doc, sheet, fonts, page, hf_footer, true, vis, &out->footers[v]);
     }
-    out->metrics = page;
     out->valid = true;
 }
 
@@ -289,15 +293,16 @@ int hfVariantForPage(const HfFragment (&slots)[kHeaderFooterVariantCount], int p
     return static_cast<int>((page % 2 == 0) ? HfVariant::Odd : HfVariant::Even);
 }
 
-std::string hfText(const HfFragment& f) {
+std::string blocksText(const std::vector<BlockSpec>& blocks) {
     std::string out;
-    const std::vector<BlockSpec>& blocks = f.content.stream.full();
     for (size_t i = 0; i < blocks.size(); ++i) {
         if (i != 0) out.push_back('\n');
         out += blocks[i].textUtf8();
     }
     return out;
 }
+
+std::string hfText(const HfFragment& f) { return blocksText(f.content.stream.full()); }
 
 uint64_t hfSignature(const HeaderFooterSet& set) {
     uint64_t h = kFnvBasis;
@@ -314,6 +319,12 @@ void EditorEngine::refreshHeaderFooter() {
     if (!impl_->session_.has_value()) return;
     rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
                         flowVisibility(), &impl_->hf_);
+}
+
+void EditorEngine::syncFragmentsAfterChange() {
+    refreshHeaderFooter();
+    if (markBodyDirtyIfBandsChanged()) relayout();
+    refreshViews();
 }
 
 bool EditorEngine::markBodyDirtyIfBandsChanged() {
@@ -354,10 +365,8 @@ EditOutcome EditorEngine::setHeaderFooter(HfVariant variant, bool footer, const 
         if (cur.text.empty() && dist <= 0.0f) dist = kDefaultHfDistancePt;
     }
     if (!impl_->edit_.setHeaderFooter(variant, footer, text, Length::abs(ptToEmu(dist)))) return {};
-    // 片段不进正文流：只重排这一份。但页眉变高会把正文推下去 —— 范围变了就整篇重排，
-    //   否则正文仍按旧的上沿落位，画出来是压在页眉上。
-    refreshHeaderFooter();
-    if (markBodyDirtyIfBandsChanged()) relayout();
+    // 片段不进正文流：重建它自己；页眉变高会把正文推下去，范围变了就整篇重排。
+    syncFragmentsAfterChange();
     return {true, Present::Repaint, {}};
 }
 
@@ -369,7 +378,7 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
     if (!impl_->hf_.valid) refreshHeaderFooter();
 
     const float density = impl_->cfg_.density;
-    const PageRef ref = pageRefAt(y_pt_doc, PageGeometry{density, pagePxHeight(), pageGapPx()});
+    const PageRef ref = pageRefAt(y_pt_doc, impl_->pageGeometry());
     if (!ref.in_page) return {};  // 页间空隙里没有"哪一页的页眉"
     const float local_y = ref.scaled ? (ref.local_px / density) : ref.local_pt;
     // 三条分界与指示器、正文可用高度同一份来源：页眉区上界是"距顶端"，下界是上边距
@@ -402,10 +411,8 @@ EditOutcome EditorEngine::enterStoryAt(float x_pt_doc, float y_pt_doc) {
                                           Length::abs(ptToEmu(kDefaultHfDistancePt)), true)) {
             return {};
         }
-        refreshHeaderFooter();
-        // 空页眉的第一行也会压过上边距（上边距小于默认距时）：范围变了就整篇重排，
-        //   否则正文仍按旧上沿排。
-        if (markBodyDirtyIfBandsChanged()) relayout();
+        // 空页眉的第一行也会压过上边距（上边距小于默认距时）：范围变了就整篇重排。
+        syncFragmentsAfterChange();
     }
     const doc::StoryId from = impl_->story_;
     const bool same_story = target == from;

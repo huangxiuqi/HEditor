@@ -109,22 +109,6 @@ struct StoryContent {
      * @return 因为不在流里而被跳过的个数（诊断用）
      */
     int buildControls(const std::vector<doc::ControlSpan>& spans);
-
-    /**
-     * 整份作废（换文档、片段被清空）。
-     */
-    void clear() {
-        stream = BlockStream{};
-        flow.reset();
-        tables.clear();
-        slots.clear();
-        floats.clear();
-        structure = StructureIndex{};
-        controls.clear();
-        control_node_ids.clear();
-        owner_index.clear();
-        layout = LayoutResult{};
-    }
 };
 
 }  // namespace heditor

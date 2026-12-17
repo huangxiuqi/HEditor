@@ -669,15 +669,7 @@ std::string EditorEngine::paragraphText(int para) const {
     return bs[static_cast<size_t>(para)].textUtf8();
 }
 
-std::string EditorEngine::textAll() const {
-    const std::vector<BlockSpec>& bs = blocks();
-    std::string out;
-    for (size_t i = 0; i < bs.size(); ++i) {
-        if (i != 0) out.push_back('\n');
-        out += bs[i].textUtf8();
-    }
-    return out;
-}
+std::string EditorEngine::textAll() const { return blocksText(blocks()); }
 
 FlowVisibility EditorEngine::flowVisibility() const {
     // 隐藏控件的可见性口径与投影同一处取值：文档模式是设计态（隐藏的照常参与流，
@@ -779,8 +771,7 @@ int EditorEngine::caretSide() const { return impl_->caret_.caretSide(); }
 int EditorEngine::caretFieldHint() const { return impl_->caret_.caretFieldHint(); }
 
 bool EditorEngine::activePageRef(float y_pt_doc, int* page, float* local_y) const {
-    const PageRef ref =
-        pageRefAt(y_pt_doc, PageGeometry{impl_->cfg_.density, pagePxHeight(), pageGapPx()});
+    const PageRef ref = pageRefAt(y_pt_doc, impl_->pageGeometry());
     if (!ref.in_page) return false;
     if (!impl_->story_.isBody()) {
         if (ref.page != impl_->story_page_) return false;
@@ -1282,8 +1273,7 @@ EditOutcome EditorEngine::selectCellAtFlow(FlowPos flow) {
     if (c == nullptr || ta == nullptr || c->block_count <= 0) return {};
     const int first = c->first_block;
     const int last_b = first + c->block_count - 1;
-    if (first < 0 ||
-        last_b >= static_cast<int>(impl_->activeContent().stream.entries().size())) {
+    if (first < 0 || last_b >= static_cast<int>(impl_->activeContent().stream.entries().size())) {
         return {};
     }
     // 插入点钉在这一格的末尾（整格选区的光标不跟鼠标走）。
@@ -1985,7 +1975,7 @@ EditorEngine::HitResult EditorEngine::hitTestPt(float x_pt_doc, float y_pt_doc, 
     const int page_px_h = pagePxHeight();
     // 行盒的渲染位置也要用它：页号 x 步距 + 页内磅，与折页用同一套映射。
     const int step_px = page_px_h + pageGapPx();
-    const PageRef ref = pageRefAt(y_pt_doc, PageGeometry{density, page_px_h, pageGapPx()});
+    const PageRef ref = pageRefAt(y_pt_doc, impl_->pageGeometry());
 
     int page = ref.page;
     float local_y = ref.local_pt;
