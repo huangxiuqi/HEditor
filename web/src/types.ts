@@ -1560,7 +1560,7 @@ export interface ChangeEvent {
 }
 
 /**
- * 事件表。on() 的键集就是这六个。
+ * 事件表。on() 的键集就是这七个。
  */
 export interface EditorEvents {
   /**

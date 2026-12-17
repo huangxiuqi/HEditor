@@ -4,8 +4,8 @@
 # gitlink，不再依赖"目录名里的版本号加手工解压"这两样都没法核对的东西。判断依据与配套
 # 约定写在 docs/依赖与工具链管理.md。
 #
-# 本脚本执行 git 写入命令（submodule add、fetch、checkout、sparse-checkout），
-# 按本仓库约定只能由人运行，智能体不执行。跑完请自行提交 .gitmodules 与那条 gitlink。
+# 本脚本执行 git 写入命令（submodule add、fetch、checkout、sparse-checkout）。
+# 跑完请按需提交 .gitmodules 与那条 gitlink。
 #
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts\deps_init.ps1
