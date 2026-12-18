@@ -83,7 +83,7 @@ struct CharFormat {
     std::optional<bool> strikeout;
 
     /**
-     * 上标 / 下标。只抬降字形原点，不改字号、推进与行高。
+     * 上标 / 下标。排版权按 0.65 倍字号取字形并抬降原点；模型字号与行高不变。
      */
     std::optional<VertAlign> vert_align;
 

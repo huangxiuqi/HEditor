@@ -820,7 +820,7 @@ test.describe('格式', () => {
           JSON.stringify(r.undone));
   });
 
-  test('上标下标：墨迹整体上移 / 下移，行高与断行不变', async ({ open }) => {
+  test('上标下标：墨迹上移 / 下移并缩小到约 0.65 倍，行高不变', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     await p.run(async () => {
       const e = window.__demo;
@@ -897,6 +897,10 @@ test.describe('格式', () => {
     const normal = await bounds();
     await apply('superscript');
     const sup = await bounds();
+    const supSize = await p.run(async () => {
+      await H.select(1, 2);
+      return (await H.formatAt({ effective: true })).size;
+    });
     await apply('subscript');
     const sub = await bounds();
     await apply('normal');
@@ -905,21 +909,26 @@ test.describe('格式', () => {
 
     check('前提：量到了墨迹（上下沿都在选区附近）',
           Number.isFinite(normal.top) && Number.isFinite(normal.bottom), JSON.stringify(normal));
-    check('★ 上标：墨迹整体上移（顶边比正常小）', sup.top < normal.top - 4,
+    const normalH = normal.bottom - normal.top;
+    const supH = sup.bottom - sup.top;
+    const subH = sub.bottom - sub.top;
+    check('★ 上标：墨迹比正常上移', sup.top < normal.top - 1.5,
           JSON.stringify([normal.top, sup.top]));
-    check('★ 上标：底边同步上移、字高不变',
-          Math.abs((sup.top - normal.top) - (sup.bottom - normal.bottom)) <= 1.5,
-          JSON.stringify([normal, sup]));
-    check('★ 下标：墨迹整体下移（底边比正常大）', sub.bottom > normal.bottom + 2,
+    check('★ 上标：字形明显缩小（约为原字高的 0.65 倍）',
+          supH < normalH * 0.8 && supH > normalH * 0.5,
+          JSON.stringify([normalH, supH, supH / normalH]));
+    check('★ 下标：墨迹比正常下移', sub.bottom > normal.bottom + 2,
           JSON.stringify([normal.bottom, sub.bottom]));
-    check('★ 下标：字高不变',
-          Math.abs((sub.bottom - sub.top) - (normal.bottom - normal.top)) <= 1.5,
-          JSON.stringify([normal, sub]));
+    check('★ 下标：字形明显缩小（约为原字高的 0.65 倍）',
+          subH < normalH * 0.8 && subH > normalH * 0.5,
+          JSON.stringify([normalH, subH, subH / normalH]));
     check('行盒高度不变（上下标不改变行高）',
           Math.abs(normal.lineH - sup.lineH) < 0.01 && Math.abs(normal.lineH - sub.lineH) < 0.01,
           JSON.stringify([normal.lineH, sup.lineH, sub.lineH]));
     check('★ 回到 normal 画面还原', Math.abs(back.top - normal.top) <= 0.5 &&
           Math.abs(back.bottom - normal.bottom) <= 0.5, JSON.stringify([normal, back]));
+    check('★ 生效字号仍是模型字号 48（只缩字形，不缩字号回显）', supSize === 48,
+          String(supSize));
     check('段数与页数没变', par.paras.length === 1 && par.pageCount === 1, JSON.stringify(par));
   });
 

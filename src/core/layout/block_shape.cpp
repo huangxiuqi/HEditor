@@ -354,20 +354,21 @@ Color runColorAt(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32
 
 /**
  * 上下标的基线偏移量（磅）：上标抬 0.35 em，下标沉 0.18 em，正值 = 向下。
- * 只按字号比例算，不改字号本身 —— 推进、断行与行高因此一点不动。
+ * 按原字号算（字形字号已缩为 0.65 倍，这里先还原），移位量不跟着字形一起缩。
  */
-float vertShiftPt(GlyphVertAlign va, float size_pt) {
-    if (va == GlyphVertAlign::Superscript) return -0.35f * size_pt;
-    if (va == GlyphVertAlign::Subscript) return 0.18f * size_pt;
-    return 0.0f;
+float vertShiftPt(GlyphVertAlign va, float glyph_size_pt) {
+    if (va == GlyphVertAlign::Normal) return 0.0f;
+    const float base = glyph_size_pt / kScriptScale;
+    if (va == GlyphVertAlign::Superscript) return -0.35f * base;
+    return 0.18f * base;
 }
 
 void stampRunMarks(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32_t cp,
                    PlacedGlyph* pg) {
     const FormatRun* r = runCovering(fruns, cp);
     if (r == nullptr) {
-        pg->size_pt = b.size_pt;
         pg->vert_align = b.vert_align;
+        pg->size_pt = glyphSizePt(b.size_pt, b.vert_align);
         return;
     }
     pg->italic = r->italic;
@@ -375,7 +376,7 @@ void stampRunMarks(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint
     pg->strikeout = r->strikeout;
     pg->vert_align = r->vert_align;
     pg->highlight = r->highlight;
-    pg->size_pt = r->size_pt;
+    pg->size_pt = glyphSizePt(r->size_pt, r->vert_align);
     pg->weight = r->weight;
 }
 

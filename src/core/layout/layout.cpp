@@ -96,6 +96,7 @@ uint64_t shapingFingerprint(const BlockSpec& b, const std::vector<FormatRun>& ru
         h = fnvMix(h, static_cast<uint64_t>(fr.cp_end));
         h = fnvMix(h, static_cast<uint64_t>(static_cast<uint32_t>(fr.font_index)));
         h = fnvMixFloat(h, fr.size_pt);
+        h = fnvMix(h, static_cast<uint64_t>(fr.vert_align));
         h = fnvMixFloat(h, fr.weight);
         h = fnvMix(h, static_cast<uint64_t>(fr.fallback_font_indices.size()));
         for (int fi : fr.fallback_font_indices)
@@ -280,9 +281,11 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
         for (int fi : fr.fallback_font_indices) {
             if (fi != fr.font_index) chain.push_back(fi);
         }
+        // 上下标按比例取更小的字形实例：推进随之变窄，模型字号本身不动。
+        const float shape_size = glyphSizePt(fr.size_pt, fr.vert_align);
         // itemizeByFont 的区间相对于喂进去的指针，拿回来的边界要加回 fr.cp_begin。
         const std::vector<FontRun> runs = itemizeByFont(lib, b.cp_text.data() + fr.cp_begin,
-                                                        fr.codepointCount(), chain, fr.size_pt);
+                                                        fr.codepointCount(), chain, shape_size);
         stats->font_run_count += static_cast<int>(runs.size());
         for (const FontRun& r : runs) {
             const size_t begin = fr.cp_begin + r.cp_begin;
@@ -291,7 +294,7 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
             // 字重也要跟 run 走：粗体的字形与度量都来自 700 那一份实例。
             FontInstance* rf = font;
             if (r.face_index >= 0) {
-                FontInstance* hit = lib.instance(r.face_index, fr.size_pt, fr.weight);
+                FontInstance* hit = lib.instance(r.face_index, shape_size, fr.weight);
                 if (hit) rf = hit;
             }
             // 传整串指针加区间：HarfBuzz 以区间起点编号 cluster，故 cluster 就是段内

@@ -282,6 +282,21 @@ constexpr float kWeightBold = 700.0f;
 enum class GlyphVertAlign : uint8_t { Normal = 0, Superscript = 1, Subscript = 2 };
 
 /**
+ * 上下标字形的字号比例：模型字号不变，排版按这一比例取字体实例（与 Word 的显示比例同档）。
+ */
+inline constexpr float kScriptScale = 0.65f;
+
+/**
+ * run 字形实际使用的字号：上下标按比例缩小，正文原样。
+ * @param size_pt 模型字号（磅）
+ * @param va 竖向位置档位
+ * @return 排版取字体与字形推进用的字号（磅）
+ */
+inline float glyphSizePt(float size_pt, GlyphVertAlign va) {
+    return va == GlyphVertAlign::Normal ? size_pt : size_pt * kScriptScale;
+}
+
+/**
  * 一段"字符格式相同"的连续码点区间（升序、首尾相接，恰好铺满段落文本）。
  * 名字沿用 OOXML 的 run（w:r：a region of text with a common set of properties）。
  * 它切的是字符格式，与字体回退切出的 FontRun（切的是哪个字体画得出这个字）是两把
@@ -335,7 +350,7 @@ struct FormatRun {
     bool strikeout = false;
 
     /**
-     * 上标 / 下标：只挪字形原点，不改字号、推进与行高。
+     * 上标 / 下标：按 0.65 倍字号取字形并挪原点，模型字号与行高不变。
      */
     GlyphVertAlign vert_align = GlyphVertAlign::Normal;
 
