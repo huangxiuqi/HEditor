@@ -261,6 +261,32 @@ test.describe('工具栏', () => {
         return now.indexOf('\t') >= 0 && now.length === tabBefore.length + 1;
       });
 
+      // 查找替换：工具条入口打开面板，输查找词出计数、下一个选中、替换当前、全部替换、关闭。
+      await H.setText('甲乙\n甲丙');
+      await H.flush();
+      btn('find-replace').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const fIn = Q('input[data-act="find-input"]') as HTMLInputElement | null;
+      const rIn = Q('input[data-act="replace-input"]') as HTMLInputElement | null;
+      const fStatus = Q('[data-act="find-status"]');
+      out.findPanel = !!fIn && !!rIn && !!fStatus;
+      if (fIn && rIn) {
+        fIn.value = '甲';
+        fIn.dispatchEvent(new Event('input', { bubbles: true }));
+        out.findCount = await until(() => (fStatus.textContent || '').indexOf('2') >= 0);
+        Q('[data-act="find-next"]').click();
+        out.findNext = await until(async () => (await H.selection()).empty === false);
+        rIn.value = '乙';
+        rIn.dispatchEvent(new Event('input', { bubbles: true }));
+        Q('[data-act="replace-one"]').click();
+        out.replaceOne = await until(async () => (await H.text()) === '乙乙\n甲丙');
+        Q('[data-act="replace-all"]').click();
+        out.replaceAll = await until(async () => (await H.text()) === '乙乙\n乙丙');
+        Q('[data-act="find-close"]').dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true }));
+        out.findClosed = await until(() => !document.querySelector('[data-act="find-input"]'));
+      }
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -468,6 +494,7 @@ test.describe('工具栏', () => {
       'alignJustify', 'alignJustifyOn', 'heading', 'headingOff',
       'listUl', 'listUlOn', 'listLevel', 'listOl', 'listOlOff',
       'tabStops', 'tabStopsClear', 'tab',
+      'findPanel', 'findCount', 'findNext', 'replaceOne', 'replaceAll', 'findClosed',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -621,6 +648,16 @@ test.describe('公开面', () => {
         outline[0].level === 1 && outline[0].text === '标题段' &&
         outline[0].pos === 1 && outline[0].page === 0;
 
+      // 查找替换：find 列命中、findNext 选中、replaceCurrent / replaceAll 改文、clearSearch 收尾。
+      await e.setText('甲一甲');
+      await settle();
+      const found = await e.find('甲');
+      const foundNext = await e.findNext();
+      const replacedOne = await e.replaceCurrent('乙');
+      const replacedAll = await e.replaceAll('丙');
+      const clearedSearch = await e.clearSearch();
+      const afterFind = await e.text();
+
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
@@ -701,7 +738,7 @@ test.describe('公开面', () => {
         rejected = true;
       }
       const destroyed = rejected;
-      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);
@@ -738,6 +775,12 @@ test.describe('公开面', () => {
           String(r.stepUp) + ' / ' + String(r.stepDown));
     check('★ outline 列出标题段（级别、文本、位置与页码）', r.outlineOk === true,
           JSON.stringify(r.outline));
+    check('★ find / findNext / replaceCurrent / replaceAll / clearSearch 走通',
+          r.found.matches.length === 2 && r.foundNext.current === 0 &&
+            r.replacedOne.replaced === true && r.replacedOne.matches.length === 1 &&
+            r.replacedAll === 1 && r.clearedSearch === true && r.afterFind === '乙一丙',
+          JSON.stringify([r.found.matches.length, r.foundNext.current, r.replacedOne,
+            r.replacedAll, r.clearedSearch, r.afterFind]));
     check('paragraphFormat 写进去了', r.paraFormat === true, String(r.paraFormat));
     check('paragraphFormatAt 读回同一个值', r.paraFormatAt.lineSpacing?.factor === r.paraWant,
           JSON.stringify(r.paraFormatAt));

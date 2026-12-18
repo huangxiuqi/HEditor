@@ -23,6 +23,7 @@
 #include "core/engine/control_spans.h"
 #include "core/engine/document_session.h"
 #include "core/engine/edit_command.h"
+#include "core/engine/find_replace.h"
 #include "core/engine/image_store.h"
 #include "core/engine/page_cache.h"
 #include "core/engine/page_scene.h"
@@ -166,6 +167,16 @@ struct EditorEngine::Impl : public EditHost {
      * 没有第二份可写的树 —— 编辑只产步骤，产物每轮由新修订重算。
      */
     DocumentSession session_;
+
+    /**
+     * 查找替换状态：查找词、全部命中、当前命中、高亮矩形（懒重算，见 find_replace.cpp）。
+     */
+    mutable FindState find_;
+
+    /**
+     * 排版代号：每次 relayout 与片段重建之后自增，命中高亮矩形据此判断几何是否过期。
+     */
+    uint64_t layout_epoch_ = 0;
 
     /**
      * 装载时给的样式表（命名段样式 / 字符样式）。

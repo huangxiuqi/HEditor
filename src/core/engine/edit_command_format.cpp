@@ -438,6 +438,83 @@ bool EditCommand::deleteSelection() {
     return commitErase(plan);
 }
 
+int EditCommand::replaceRanges(const std::vector<Range>& ranges, const std::string& utf8,
+                               doc::MergeRun merge) {
+    if (!hasFlow() || ranges.empty()) return 0;
+    const std::vector<NodeSpec> base = nodesFromPlainText(utf8);
+    std::vector<Step> steps;
+    int count = 0;
+    FlowPos first_lo = -1;
+    FlowPos first_after = -1;
+    // 从右往左落步：右侧的增删不移动左侧坐标，于是各段的步骤可以都按同一份旧坐标算出来。
+    for (size_t ri = ranges.size(); ri-- > 0;) {
+        const FlowPos lo = ranges[ri].begin();
+        const FlowPos hi = ranges[ri].end();
+        if (lo < 0 || hi <= lo) continue;
+        const doc::EditCheck chk = policyErase(lo, hi);
+        if (!chk.allowed) continue;
+        std::vector<Step> del = eraseFlowSteps(lo, hi);
+        if (del.empty()) continue;
+
+        // 替换文本的格式在删除之前取：删完起点上就是旧命中的右侧文字了。
+        const int block = pos().blockForFlow(lo);
+        std::vector<NodeSpec> specs;
+        if (!base.empty()) {
+            specs = base;
+            std::string style_ref;
+            const CharFormat cf = marksAtSelectionStart(lo, hi, &style_ref);
+            // 新段落标记继承原段的段落格式与样式（与回车分段同一条约定）：分段后新段不该
+            //   掉回默认格式。原段没有结束标记（文档末块）时留空补丁，按默认格式解码。
+            ParaFormatPatch para_patch;
+            std::string para_style;
+            CharFormat mark_marks = cf;
+            if (block >= 0 && block < static_cast<int>(blockEntries().size())) {
+                const NodeId mark_id = blockEntries()[static_cast<size_t>(block)].src.mark;
+                const doc::Node* mark_node =
+                    (mark_id != kInvalidNodeId) ? doc::findNode(doc(), mark_id) : nullptr;
+                const auto* mp = (mark_node != nullptr)
+                                     ? std::get_if<doc::MarkPayload>(&mark_node->payload)
+                                     : nullptr;
+                if (mp != nullptr) {
+                    para_patch = mp->para;
+                    para_style = mp->style;
+                    mark_marks = mp->marks;
+                }
+            }
+            for (NodeSpec& spec : specs) {
+                if (spec.kind == NodeKind::TextRun) {
+                    spec.marks = cf;
+                    spec.styleRef = style_ref;
+                } else if (spec.kind == NodeKind::ParagraphMark) {
+                    spec.para = para_patch;
+                    spec.styleRef = para_style;
+                    spec.marks = mark_marks;
+                }
+            }
+        }
+
+        steps.insert(steps.end(), del.begin(), del.end());
+        FlowPos cur = lo;
+        for (const NodeSpec& spec : specs) {
+            InsertNode in;
+            in.at_flow = cur;
+            in.at = flowIndex().posAt(cur);
+            in.subtree = spec;
+            steps.push_back(Step{in});
+            cur += static_cast<FlowPos>(spec.span());
+        }
+        first_lo = lo;
+        first_after = cur;
+        ++count;
+    }
+    if (count == 0) return 0;
+    pending_before_ = Range{first_lo, first_lo};
+    pending_after_ = Range{first_after, first_after};
+    if (!commit(std::move(steps), pos().blockForFlow(first_lo), merge)) return 0;
+    pos().setCaretAtFlow(first_after);
+    return count;
+}
+
 bool EditCommand::pasteNodes(const std::vector<NodeSpec>& nodes) {
     if (nodes.empty() || !hasFlow()) return false;
     // 落点判定与打字同一条：表单模式下控件之外落不进去，被拒时与"按下的那一下没发生"同一口径。

@@ -325,6 +325,8 @@ void EditorEngine::refreshHeaderFooter() {
     if (!impl_->session_.has_value()) return;
     rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
                         flowVisibility(), &impl_->hf_);
+    // 片段排版换过：查找高亮的几何矩形要按新的行盒重算。
+    ++impl_->layout_epoch_;
 }
 
 void EditorEngine::syncFragmentsAfterChange() {

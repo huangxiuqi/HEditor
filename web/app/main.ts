@@ -9,6 +9,7 @@
 import { createEditor } from '../src/index';
 import type { CharFormatPatch, Editor, ParaFormatPatch, UnderlineStyle } from '../src/index';
 import {
+  createFindPanel,
   createGridPicker,
   createLayer,
   createPageSetup,
@@ -807,6 +808,24 @@ function makeTabs(): Tab[] {
     ],
   };
 
+  // 查找替换：面板里输查找词与替换词，命中与高亮由库算；按钮只管调公开面。
+  const find: Group = {
+    label: '查找',
+    items: [
+      {
+        act: 'find-replace',
+        label: '查找替换',
+        icon: 'find-replace',
+        big: true,
+        panel: (dismiss) =>
+          createFindPanel({
+            editor,
+            dismiss,
+          }),
+      },
+    ],
+  };
+
   const show: Group = {
     label: '显示',
     items: [
@@ -1024,7 +1043,7 @@ function makeTabs(): Tab[] {
   };
 
   return [
-    { label: '开始', groups: [doc, clipboard, font, paragraph, edit] },
+    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find] },
     { label: '插入', groups: [insert] },
     { label: '视图', groups: [mode, show, zoom] },
   ];

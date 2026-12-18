@@ -717,6 +717,21 @@ public:
     bool pasteNodes(const std::vector<NodeSpec>& nodes);
 
     /**
+     * 把若干互不相交的区间一并替换成同一段文本（查找替换的批量落地）。
+     *
+     * 区间按流位置升序传入；内部从右往左落步，所以右侧的增删不会移动左侧坐标。每段先过
+     *   删除策略：被拒的跳过，不影响其余区间。替换文本用 nodesFromPlainText 折行，字符格式
+     *   取命中起点的 run 格式，新段落标记继承原段落标记的格式与样式。
+     *
+     * @param ranges 命中区间（当前流内的流位置，升序）
+     * @param utf8 替换文本（可含换行；空串 = 只删）
+     * @param merge 与上一次提交的关系（全部替换跨流时后续流用 Continue 并成一步撤销）
+     * @return 真正替换的区间个数；0 = 一段都没动
+     */
+    int replaceRanges(const std::vector<Range>& ranges, const std::string& utf8,
+                      doc::MergeRun merge = doc::MergeRun::None);
+
+    /**
      * 删掉当前选区。没有选区时返回 false —— 按下的那一下没有可做的动作。
      * @return true = 删掉了
      */

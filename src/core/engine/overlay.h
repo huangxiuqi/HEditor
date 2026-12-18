@@ -14,14 +14,17 @@
 namespace heditor {
 
 /**
- * 覆盖项的层序：区域提示在下、选区、图片手柄、区域框、光标在上。
+ * 覆盖项的层序：区域提示在下、查找高亮、选区、图片手柄、区域框、光标在上。
  *
  * 区域提示是页眉页脚的"这里可编辑"标识，它压在内容之上但只带很低的透明度：
  * 文字因此显得淡一点，正是"非编辑态"的样子；放进页位图反而要改绘制次序。
+ * 查找高亮压在选区之下：当前命中同时是选区时，选区色仍叠在最上面。
  */
 enum class OverlayLayer : uint8_t {
     RegionHint = 0,
     RegionScrim,
+    FindMatch,
+    FindCurrent,
     Selection,
     ImageUi,
     RegionFrame,

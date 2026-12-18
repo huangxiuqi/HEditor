@@ -385,6 +385,74 @@ public:
     std::string outlineJson() const;
 
     /**
+     * 查找：按文本查全部命中并在页面上高亮，不移动光标与选区。
+     *
+     * 命中只落在同一段的连续文字里：不跨段落、表格格、控件边界、行内原子与制表符；
+     *   区间两端是字符槽，不含控件括号占位。空 query 清掉查找状态与高亮。
+     *
+     * @param query 要查找的 UTF-8 文本
+     * @param match_case 是否区分大小写（不区分时只折 ASCII 字母 A-Z）
+     * @return 状态变了没有与呈现方式
+     */
+    EditOutcome findText(const std::string& query, bool match_case);
+
+    /**
+     * 当前查找状态的 JSON：全部命中、当前下标与最近一次替换的处数。
+     *
+     * 形状是 {"matches":[{"story":槽位,"from":流位置,"to":流位置,"page":页号}],"current":下标,
+     * "replaced":处数}。文档、模式或页眉页脚变过之后按新状态重算命中，当前下标归 -1。
+     *
+     * @return 结果 JSON
+     */
+    std::string findResultJson() const;
+
+    /**
+     * 定位下一处命中：选中它并切到它所在的流。
+     *
+     * 还没有当前命中时从光标所在流的流位置往后找第一处，找不到就从头绕回；已有当前命中时
+     *   取下一处，越过末尾绕回第一处。页眉页脚的命中把编辑流切到那一条并钉在显示它的页。
+     *
+     * @return 定位成了没有与呈现方式
+     */
+    EditOutcome findNext();
+
+    /**
+     * 定位上一处命中（方向与 findNext 相反）。
+     *
+     * @return 定位成了没有与呈现方式
+     */
+    EditOutcome findPrev();
+
+    /**
+     * 把当前命中替换成一段文本，并定位到下一处命中。
+     *
+     * 替换文本可含换行（折成段落），字符格式继承命中起点的 run 格式、新段落标记继承原段落
+     *   格式。命中被拒（只读、表单锁住等）时文档不动；一次替换是一步撤销。
+     *
+     * @param text 替换文本（UTF-8；空串 = 删掉命中）
+     * @return 替换成了没有与呈现方式
+     */
+    EditOutcome replaceCurrent(const std::string& text);
+
+    /**
+     * 把全部可编辑命中替换成一段文本。
+     *
+     * 跨流（正文与页眉页脚）的多处替换合并成一步撤销；不可编辑的命中跳过。替换文本里的
+     *   换行折成段落标记，命中本身不跨控件与表格边界，所以不会动这些结构位。
+     *
+     * @param text 替换文本（UTF-8；空串 = 删掉命中）
+     * @return 有命中被替换时为真与呈现方式（处数见 findResultJson 的 replaced）
+     */
+    EditOutcome replaceAll(const std::string& text);
+
+    /**
+     * 清除查找状态与命中高亮（不改文档、不动光标与选区）。
+     *
+     * @return 本来有状态可清时为真与呈现方式
+     */
+    EditOutcome clearSearch();
+
+    /**
      * 重排版：从 layout_dirty_from_ 起的段重排，之前的段原样复用（续排契约见
      * core/layout/layout.h）。没有脏段时按全量处理 —— 宁可多排一次，也不拿旧前缀
      * 去接新后缀。页的内容随之作废，呈现时按页场景增量重画。
@@ -1994,6 +2062,49 @@ private:
      * @return 持有中的修订（未装载时是一份空修订）
      */
     const doc::Doc& document() const;
+
+    /**
+     * 重算查找命中：文档内容、编辑模式或页眉页脚变了就重新算一遍（当前下标归 -1）。
+     */
+    void ensureFindMatches() const;
+
+    /**
+     * 重算命中高亮的几何矩形：排版代号或密度变了就重新算一遍。
+     */
+    void ensureFindRects() const;
+
+    /**
+     * 切到命中所在的流并选中它。
+     *
+     * @param index 命中下标
+     * @return true = 切过去并选中了
+     */
+    bool gotoFindMatch(int index);
+
+    /**
+     * 页眉页脚的一条流显示在哪一页（变体第一次被页用的那一页）。
+     *
+     * @param story 流
+     * @return 页号（0 起）
+     */
+    int findStoryPage(doc::StoryId story) const;
+
+    /**
+     * 一条流在这一页显不显示（正文恒真；页眉页脚看这一页取哪个变体）。
+     *
+     * @param story 流
+     * @param page 页号
+     * @return true = 显示
+     */
+    bool findStoryOnPage(doc::StoryId story, int page) const;
+
+    /**
+     * 第 index 处命中的起始页。
+     *
+     * @param index 命中下标
+     * @return 页号（0 起）
+     */
+    int findMatchPage(int index) const;
 
     /**
      * 落点处实际生效的字符格式（字形真正用的那一份），JSON 文本。

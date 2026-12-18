@@ -771,12 +771,14 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
     out->items.clear();
     // 配色指纹：这几色决定覆盖项画出来的像素。颜色变了而矩形没变时，靠它判这一页脏。
     //   区域指示器的三色目前是常量，一并混进来：将来收进配置时这里不必再补。
-    const Color colors[6] = {impl_->cfg_.selection_color,
+    const Color colors[8] = {impl_->cfg_.selection_color,
                              impl_->cfg_.image_mark,
                              impl_->cfg_.caret_color,
                              kHfHintLine,
                              kHfDimColor,
-                             kHfFrameColor};
+                             kHfFrameColor,
+                             impl_->cfg_.find_match_color,
+                             impl_->cfg_.find_current_color};
     out->style = kFnvBasis;
     for (const Color& c : colors) {
         out->style = fnvMix(out->style, c.r);
@@ -828,6 +830,42 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
             add(OverlayLayer::RegionScrim, strip(0.0f, lo));
             add(OverlayLayer::RegionScrim, strip(hi, page_h_pt));
             add(OverlayLayer::RegionFrame, strip(lo, hi));
+        }
+    }
+
+    // 查找高亮在选区之下：当前命中被选中时选区色盖在它上面。
+    //   其余命中铺 FindMatch，当前命中铺 FindCurrent；片段命中的矩形按变体铺到显示它的页。
+    ensureFindRects();
+    const FindState& find = impl_->find_;
+    const float fdensity = impl_->cfg_.density;
+    const auto findLayer = [&find](int match) {
+        return match == find.current ? OverlayLayer::FindCurrent : OverlayLayer::FindMatch;
+    };
+    for (const FindRect& fr : find.rects) {
+        if (fr.match < 0 || fr.match >= static_cast<int>(find.matches.size())) continue;
+        if (fr.page >= 0) {
+            if (fr.page != page) continue;
+        } else if (!findStoryOnPage(find.matches[static_cast<size_t>(fr.match)].story, page)) {
+            continue;
+        }
+        Rect px;
+        if (!rectPtToPx(fr.r_pt, fdensity, false, &px)) continue;
+        add(findLayer(fr.match), px);
+    }
+    // 连页接缝：与选区同一条规则，上一条带底边溢出的高亮在本带顶部补一段。
+    if (impl_->cfg_.page.continuous && page > 0) {
+        const float slab_px = impl_->cfg_.page.slabHeightPt() * fdensity;
+        const float ph = static_cast<float>(pagePxHeight());
+        for (const FindRect& fr : find.rects) {
+            if (fr.page != page - 1) continue;
+            if (fr.match < 0 || fr.match >= static_cast<int>(find.matches.size())) continue;
+            Rect px;
+            if (!rectPtToPx(fr.r_pt, fdensity, false, &px)) continue;
+            const float bot = px.y + px.h;
+            if (bot <= slab_px) continue;
+            const float y0 = std::max(0.0f, px.y - slab_px);
+            const float y1 = std::min(ph, bot - slab_px);
+            if (y1 > y0) add(findLayer(fr.match), Rect{px.x, y0, px.w, y1 - y0});
         }
     }
 
@@ -892,7 +930,11 @@ const uint8_t* EditorEngine::pageDisplayPixels(int page) const {
     impl_->page_export_.blitFrom(
         pb->px, Rect{0.0f, 0.0f, static_cast<float>(pw), static_cast<float>(ph)}, 0, 0);
     for (const OverlayItem& it : pb->overlay.items) {
-        if (it.layer == OverlayLayer::Selection) {
+        if (it.layer == OverlayLayer::FindMatch) {
+            impl_->page_export_.blendRect(it.rect, impl_->cfg_.find_match_color);
+        } else if (it.layer == OverlayLayer::FindCurrent) {
+            impl_->page_export_.blendRect(it.rect, impl_->cfg_.find_current_color);
+        } else if (it.layer == OverlayLayer::Selection) {
             impl_->page_export_.blendRect(it.rect, impl_->cfg_.selection_color);
         } else if (it.layer == OverlayLayer::ImageUi) {
             impl_->page_export_.fillRect(it.rect, impl_->cfg_.image_mark);

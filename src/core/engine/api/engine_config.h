@@ -98,6 +98,16 @@ struct EngineConfig {
     Color selection_color = Color{178, 214, 255, 90};
 
     /**
+     * 查找命中的底色（其余命中）。同样是半透明：命中区里的字仍然看得见。
+     */
+    Color find_match_color = Color{255, 226, 102, 130};
+
+    /**
+     * 当前查找命中的底色。比其余命中更暖更深，翻下一个时一眼看出停在哪一处。
+     */
+    Color find_current_color = Color{255, 168, 76, 150};
+
+    /**
      * 图片拖拽框与把手的颜色。只画在呈现层（瞬态），不进页位图、不进导出。
      */
     Color image_mark = Color::rgb(43, 127, 255);

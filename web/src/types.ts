@@ -2152,6 +2152,70 @@ export interface OutlineItem {
 }
 
 /**
+ * 一处查找命中：哪条内容流、该流的流区间与起始页。
+ *
+ * 命中只落在同一段的连续文字里：不跨段落、表格格、控件边界、行内原子与制表符，区间两端
+ * 也不含控件括号占位。
+ */
+export interface FindMatch {
+  /**
+   * 内容流槽位：0 正文，1..3 页眉（首页 / 奇数页 / 偶数页），4..6 页脚（同一编号）。
+   * 与 activeStorySlot() 同一套编号。
+   */
+  story: number;
+
+  /**
+   * 命中起点（该流的流位置，含）。
+   */
+  from: number;
+
+  /**
+   * 命中终点（该流的流位置，不含）。
+   */
+  to: number;
+
+  /**
+   * 命中起点所在页（0 起）；页眉页脚取显示该变体的第一页。
+   */
+  page: number;
+}
+
+/**
+ * 查找选项。
+ */
+export interface FindOptions {
+  /**
+   * 是否区分大小写；默认不区分（只折算 ASCII 字母 A-Z，其余字符按原样比较）。
+   */
+  matchCase?: boolean;
+}
+
+/**
+ * 一次查找的现状。
+ */
+export interface FindResult {
+  /**
+   * 全部命中，按文档顺序：正文 → 页眉 → 页脚，流内按流位置升序。
+   */
+  matches: FindMatch[];
+
+  /**
+   * 当前命中的下标；还没有定位或没有命中时为 -1。
+   */
+  current: number;
+}
+
+/**
+ * 替换当前命中的结果。
+ */
+export interface ReplaceResult extends FindResult {
+  /**
+   * 这一下替换成了没有；当前命中被拒时文档不动、命中也保持原状。
+   */
+  replaced: boolean;
+}
+
+/**
  * 属性面板的字段种类。渲染器按它挑控件，七种之外不增。
  */
 export type FormFieldKind =
@@ -2369,6 +2433,58 @@ export interface Editor {
    * @returns 标题列表；没有标题时为空数组
    */
   outline(): Promise<OutlineItem[]>;
+
+  /**
+   * 按文本查找：算出全部命中并在页面上高亮，不移动光标与选区。
+   *
+   * 空串清掉查找状态与高亮。命中覆盖正文、表格格与页眉页脚六条变体；不跨段落、表格格、
+   *   控件边界与行内原子。
+   * @param text 要查找的文本
+   * @param opts 选项
+   * @returns 全部命中与当前下标（本调用不定位，current 为 -1）
+   */
+  find(text: string, opts?: FindOptions): Promise<FindResult>;
+
+  /**
+   * 定位下一处命中：选中它并滚进视野。
+   *
+   * 还没有当前命中时从光标起往后找（当前流内流位置不小于光标的第一处，找不到则从头绕回）；
+   *   已有当前命中时取下一处，越过末尾绕回第一处。命中在页眉页脚里时切到那条流。
+   * @returns 定位之后的现状；没有命中时 current 为 -1
+   */
+  findNext(): Promise<FindResult>;
+
+  /**
+   * 定位上一处命中（与 findNext 方向相反）：从当前命中的前一处开始，越过开头绕回末尾。
+   * @returns 定位之后的现状；没有命中时 current 为 -1
+   */
+  findPrev(): Promise<FindResult>;
+
+  /**
+   * 把当前命中替换成一段文本，然后定位到下一处命中并选中。
+   *
+   * 替换文本可含换行（折成段落），字符格式继承命中起点的格式；一步撤销可回退。命中被拒
+   *   （只读、表单锁住等）时文档不动。没有当前命中时 replaced 为 false。
+   * @param text 替换文本（空串 = 删掉命中）
+   * @returns 替换成没有 + 替换之后的命中现状
+   */
+  replaceCurrent(text: string): Promise<ReplaceResult>;
+
+  /**
+   * 把全部可编辑命中替换成一段文本。
+   *
+   * 跨正文与页眉页脚的多处替换合并为一步撤销；被拒的命中跳过。替换文本里的换行折成段落，
+   *   命中本身不跨控件与表格边界，所以不改这些结构。
+   * @param text 替换文本（空串 = 删掉命中）
+   * @returns 替换的处数
+   */
+  replaceAll(text: string): Promise<number>;
+
+  /**
+   * 清除查找状态与命中高亮（不改文档、不动光标与选区）。
+   * @returns 有没有清掉状态（本来就没有查找时为 false）
+   */
+  clearSearch(): Promise<boolean>;
 
   /**
    * 序列化成 JSON 文本。

@@ -239,6 +239,13 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['indent',                'w', ['indent'],                                              'self'],
   ['insertTab',             'w', ['insertTab'],                                            'self'],
   ['outdent',               'w', ['outdent'],                                             'self'],
+  // 查找替换：写命令改引擎的查找状态与文档（替换走编辑通道），结果另经 findResult 读。
+  ['findText',              'w', ['findText'],                                            'self'],
+  ['findNext',              'w', ['findNextMatch'],                                       'self'],
+  ['findPrev',              'w', ['findPrevMatch'],                                       'self'],
+  ['replaceCurrent',        'w', ['replaceCurrentMatch'],                                 'self'],
+  ['replaceAll',            'w', ['replaceAllMatches'],                                   'self'],
+  ['clearSearch',           'w', ['clearSearchState'],                                    'self'],
   ['tabCaret',              'w', ['tabCaret', 'showCaret'],                               'self'],
   ['undo',                  'w', ['undoEdit'],                                            'self'],
   ['redo',                  'w', ['redoEdit'],                                            'self'],
@@ -337,6 +344,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['textAll',               'r', ['documentTextAll'],                                   'none'],
   ['text',                  'r', ['documentText'],                                        'none'],
   ['outline',               'r', ['outlineJson'],                                       'none'],
+  ['findResult',            'r', ['findResultJson'],                                  'none'],
   ['serialize',             'r', ['serializeDocument'],                                   'none'],
   // 复制是查询（不改状态、不上屏）；粘贴与删选区是命令（自带重排与呈现）。
   //   剪贴板载荷由引擎给，宿主只把它写进系统剪贴板 —— 片段的格式不在 JS 里重建。
@@ -1139,6 +1147,12 @@ const WRITE = collect('w', {
   indent: () => mod.indent(),
   insertTab: () => mod.insertTab(),
   outdent: () => mod.outdent(),
+  findText: (a) => mod.findText(a.text || '', !!a.matchCase),
+  findNext: () => mod.findNextMatch(),
+  findPrev: () => mod.findPrevMatch(),
+  replaceCurrent: (a) => mod.replaceCurrentMatch(a.text || ''),
+  replaceAll: (a) => mod.replaceAllMatches(a.text || ''),
+  clearSearch: () => mod.clearSearchState(),
   tabCaret: (a) => {
     mod.showCaret(true);
     mod.tabCaret(!!a.backward);
@@ -1514,6 +1528,7 @@ const READ = collect('r', {
   charFormatAt: (a) => JSON.parse(mod.charFormatAt(a && a.effective ? 1 : 0)),
   paraFormatAt: () => JSON.parse(mod.paraFormatAt()),
   outline: () => JSON.parse(mod.outlineJson()),
+  findResult: () => JSON.parse(mod.findResultJson()),
 
   // 构建与后端标识：诊断面板与探针报告要用。
   buildStamp: () => (typeof mod.buildStamp === 'function' ? mod.buildStamp() : ''),

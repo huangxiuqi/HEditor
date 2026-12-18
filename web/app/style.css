@@ -850,6 +850,17 @@ body {
   font-size: 11px;
 }
 
+.heditor-find__status {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .heditor-props__row .heditor-select { flex: 1; }
 
 .heditor-props__foot {

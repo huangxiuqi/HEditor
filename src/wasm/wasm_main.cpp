@@ -1865,6 +1865,20 @@ std::string paraFormatAt() { return g_engine.paraFormatAtJson(); }
 std::string outlineJson() { return g_engine.outlineJson(); }
 
 /**
+ * 查找替换：写命令改引擎的查找状态（查找 / 定位 / 替换 / 清空），读命令取结果 JSON。
+ * 与编辑同一条收尾：改状态的那几条走 finish，按引擎给的呈现方式重画覆盖层或整篇。
+ */
+bool findText(const std::string& query, bool match_case) {
+    return finish(g_engine.findText(query, match_case));
+}
+bool findNextMatch() { return finish(g_engine.findNext()); }
+bool findPrevMatch() { return finish(g_engine.findPrev()); }
+bool replaceCurrentMatch(const std::string& text) { return finish(g_engine.replaceCurrent(text)); }
+bool replaceAllMatches(const std::string& text) { return finish(g_engine.replaceAll(text)); }
+bool clearSearchState() { return finish(g_engine.clearSearch()); }
+std::string findResultJson() { return g_engine.findResultJson(); }
+
+/**
  * 对选区覆盖的段落应用段落格式（字体 / 字号 / 行距 / 段后距 / 段前分页）。
  * @param text 补丁 JSON
  * @return 空 = 改了；noop = 没变；其余 = 原因
@@ -2158,6 +2172,13 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("charFormatAt", &charFormatAt);
     emscripten::function("paraFormatAt", &paraFormatAt);
     emscripten::function("outlineJson", &outlineJson);
+    emscripten::function("findText", &findText);
+    emscripten::function("findNextMatch", &findNextMatch);
+    emscripten::function("findPrevMatch", &findPrevMatch);
+    emscripten::function("replaceCurrentMatch", &replaceCurrentMatch);
+    emscripten::function("replaceAllMatches", &replaceAllMatches);
+    emscripten::function("clearSearchState", &clearSearchState);
+    emscripten::function("findResultJson", &findResultJson);
 
     emscripten::function("pageRgba", &pageRgba);
     emscripten::function("pendingRectsJson", &pendingRectsJson);

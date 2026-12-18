@@ -28,6 +28,7 @@ export { mountChrome } from './chrome';
 export { createContextMenu, type ContextMenu, type MenuEntry } from './context-menu';
 export { createControlProps } from './control-props';
 export { createDropdown } from './dropdown';
+export { createFindPanel } from './find-panel';
 export { createGridPicker } from './grid-picker';
 export { createLayer, type Layer } from './layer';
 export { createPageSetup } from './page-setup';

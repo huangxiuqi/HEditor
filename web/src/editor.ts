@@ -29,6 +29,10 @@ import type {
   PageSetup,
   LineSpacingRule,
   OutlineItem,
+  FindMatch,
+  FindOptions,
+  FindResult,
+  ReplaceResult,
   ParaFormatPatch,
   TabAlign,
   TabStop,
@@ -888,6 +892,54 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     return selectionFrom((l.snapshot('selectionReport') ?? {}) as never);
   }
 
+  /**
+   * 读引擎的查找现状（把字段收成契约里的类型）。
+   * @returns 命中、当前下标与最近一次替换的处数
+   */
+  async function readFindResult(): Promise<FindResult & { replaced: number }> {
+    const raw = ((await link.fresh('findResult')) ?? {}) as {
+      matches?: Array<Record<string, unknown>>;
+      current?: number;
+      replaced?: number;
+    };
+    const matches: FindMatch[] = [];
+    for (const it of raw.matches ?? []) {
+      if (!it || typeof it !== 'object') continue;
+      matches.push({
+        story: Number(it.story ?? 0) | 0,
+        from: Number(it.from ?? 0) | 0,
+        to: Number(it.to ?? 0) | 0,
+        page: Number(it.page ?? 0) | 0,
+      });
+    }
+    return {
+      matches,
+      current: typeof raw.current === 'number' ? raw.current | 0 : -1,
+      replaced: Number(raw.replaced ?? 0) | 0,
+    };
+  }
+
+  /**
+   * 查找类写命令的收尾：写、等状态追上、收尾（与 caretOp 同一口径，多回一个有没有改动）。
+   * @param name 命令名
+   * @param args 参数
+   * @param reveal 是否把选区滚进视野
+   * @returns 引擎报的有没有改动
+   */
+  async function findOp(name: string, args?: Args, reveal = false): Promise<boolean> {
+    alive();
+    const changed = await link.write(name, args);
+    await link.settle(name);
+    if (!reveal) {
+      dom.noteCaret();
+      dom.finish();
+      return changed;
+    }
+    await dom.scrollCaretIntoView();
+    dom.finish();
+    return changed;
+  }
+
   const editor: Editor = {
     // 内容
 
@@ -968,6 +1020,43 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       alive();
       const raw = await link.fresh('outline');
       return Array.isArray(raw) ? (raw as OutlineItem[]) : [];
+    },
+
+    async find(text: string, opts?: FindOptions): Promise<FindResult> {
+      const o = opts ?? {};
+      await findOp('findText', { text: String(text ?? ''), matchCase: !!o.matchCase }, false);
+      const res = await readFindResult();
+      return { matches: res.matches, current: res.current };
+    },
+
+    async findNext(): Promise<FindResult> {
+      await findOp('findNext', undefined, true);
+      const res = await readFindResult();
+      return { matches: res.matches, current: res.current };
+    },
+
+    async findPrev(): Promise<FindResult> {
+      await findOp('findPrev', undefined, true);
+      const res = await readFindResult();
+      return { matches: res.matches, current: res.current };
+    },
+
+    async replaceCurrent(text: string): Promise<ReplaceResult> {
+      alive();
+      const replaced = await edit('replaceCurrent', { text: String(text ?? '') });
+      const res = await readFindResult();
+      return { replaced, matches: res.matches, current: res.current };
+    },
+
+    async replaceAll(text: string): Promise<number> {
+      alive();
+      await edit('replaceAll', { text: String(text ?? '') });
+      const res = await readFindResult();
+      return res.replaced;
+    },
+
+    async clearSearch(): Promise<boolean> {
+      return findOp('clearSearch', undefined, false);
     },
 
     async save() {

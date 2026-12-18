@@ -36,6 +36,8 @@
 #include "core/doc/document.h"
 #include "core/doc/para_format.h"
 #include "core/doc/record_json.h"
+#include "core/engine/block_stream.h"
+#include "core/engine/find_text.h"
 #include "support/block_compare.h"
 #include "support/doc_edit.h"
 #include "support/expect.h"
@@ -3756,6 +3758,102 @@ int main() {
             const doc::ClipWriteResult frag = doc::writeFragment(nodes);
             expectTrue(frag.ok && frag.html.find('\t') != std::string::npos,
                        "剪贴板 HTML 投影里 Tab 原子贡献制表符");
+        }
+    });
+
+    testutil::runCase("[36] 查找：块内命中、边界切断、流位置与大小写", [&] {
+        const StyleSheet sheet;
+        const auto project = [&](const doc::Doc& d, BlockStream* bs) {
+            bs->project(d, sheet, doc::ViewParams{}, nullptr, nullptr);
+        };
+        {
+            const doc::Doc d = doc::makeTextDoc({U"甲乙丙甲乙"});
+            BlockStream bs;
+            project(d, &bs);
+            const FlowPos base = bs.entries().empty() ? 0 : bs.entries()[0].flow;
+            const auto a = findTextHits(bs.full(), bs.entries(), cpsOf(U"甲"), false);
+            expectTrue(a.size() == 2 && a[0].block == 0 && a[0].cp_begin == 0 && a[0].cp_end == 1 &&
+                           a[0].lo == base && a[0].hi == base + 1 && a[1].cp_begin == 3 &&
+                           a[1].lo == base + 3 && a[1].hi == base + 4,
+                       "查「甲」命中两处，流位置按块起点与码点算对");
+            const auto b = findTextHits(bs.full(), bs.entries(), cpsOf(U"甲乙"), false);
+            expectTrue(b.size() == 2 && b[0].cp_begin == 0 && b[0].cp_end == 2 && b[0].lo == base &&
+                           b[0].hi == base + 2 && b[1].cp_begin == 3 && b[1].lo == base + 3 &&
+                           b[1].hi == base + 5,
+                       "查「甲乙」命中两处，流区间宽两位");
+        }
+        {
+            const doc::Doc d = doc::makeTextDoc({U"aaa", U"aa"});
+            BlockStream bs;
+            project(d, &bs);
+            const auto r = findTextHits(bs.full(), bs.entries(), cpsOf(U"aa"), false);
+            expectTrue(r.size() == 2 && r[0].block == 0 && r[0].cp_begin == 0 && r[1].block == 1 &&
+                           r[1].cp_begin == 0,
+                       "同块内非重叠（aaa 查 aa 一处），跨段不命中");
+        }
+        {
+            const doc::Doc d = doc::makeTextDoc({U"xABcy"});
+            BlockStream bs;
+            project(d, &bs);
+            const auto loose = findTextHits(bs.full(), bs.entries(), cpsOf(U"abc"), false);
+            const auto strict = findTextHits(bs.full(), bs.entries(), cpsOf(U"abc"), true);
+            expectTrue(loose.size() == 1 && loose[0].cp_begin == 1 && loose[0].cp_end == 4,
+                       "不区分大小写折 ASCII，命中「ABc」");
+            expectTrue(strict.empty(), "区分大小写时不命中");
+        }
+        {
+            // 文本「甲」+ 控件（内容「乙丙」）+ 文本「丁」：内容可命中，跨边界不命中，
+            //   且命中区间不含控件的两枚括号占位。
+            int id = 3;
+            auto run = [&](const std::u32string& t) {
+                return doc::makeNode(id++, NodeKind::TextRun,
+                                     doc::RunPayload{cpsOf(t), CharFormat{}, {}}, {});
+            };
+            ControlSpec control;
+            control.key = "k";
+            control.controlType = "text";
+            const doc::Ref cc =
+                doc::makeNode(id++, NodeKind::ContentControl, control, {run(U"乙丙")});
+            const doc::Ref section = doc::makeNode(
+                id++, NodeKind::Section, SectionSpec{},
+                {run(U"甲"), cc, run(U"丁"),
+                 doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
+            const doc::Doc d = doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+            BlockStream bs;
+            project(d, &bs);
+            const FlowPos base = bs.entries().empty() ? 0 : bs.entries()[0].flow;
+            const auto inside = findTextHits(bs.full(), bs.entries(), cpsOf(U"乙丙"), false);
+            expectTrue(inside.size() == 1 && inside[0].cp_begin == 1 && inside[0].cp_end == 3 &&
+                           inside[0].lo == base + 2 && inside[0].hi == base + 4,
+                       "控件内容命中，流区间跳过起始括号占位");
+            const auto cross_a = findTextHits(bs.full(), bs.entries(), cpsOf(U"甲乙"), false);
+            expectTrue(cross_a.empty(), "跨控件起始边界的候选不命中");
+            const auto cross_b = findTextHits(bs.full(), bs.entries(), cpsOf(U"丙丁"), false);
+            expectTrue(cross_b.empty(), "跨控件结束边界的候选不命中");
+            const auto tail = findTextHits(bs.full(), bs.entries(), cpsOf(U"丁"), false);
+            expectTrue(tail.size() == 1 && tail[0].cp_begin == 3 && tail[0].lo == base + 5 &&
+                           tail[0].hi == base + 6,
+                       "控件之后文字的流位置把两枚括号都算在前面");
+        }
+        {
+            // 制表符不可匹配，也不能被命中跨过。
+            int id = 3;
+            const doc::Ref section = doc::makeNode(
+                id++, NodeKind::Section, SectionSpec{},
+                {doc::makeNode(id++, NodeKind::TextRun,
+                               doc::RunPayload{cpsOf(U"甲"), CharFormat{}, {}}, {}),
+                 doc::makeNode(id++, NodeKind::Tab, doc::Payload{}, {}),
+                 doc::makeNode(id++, NodeKind::TextRun,
+                               doc::RunPayload{cpsOf(U"乙"), CharFormat{}, {}}, {}),
+                 doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {})});
+            const doc::Doc d = doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+            BlockStream bs;
+            project(d, &bs);
+            const auto cross = findTextHits(bs.full(), bs.entries(), cpsOf(U"甲乙"), false);
+            const auto tab = findTextHits(bs.full(), bs.entries(), cpsOf(U"\t"), false);
+            const auto lone = findTextHits(bs.full(), bs.entries(), cpsOf(U"乙"), false);
+            expectTrue(cross.empty() && tab.empty(), "制表符不单独匹配也不被命中跨过");
+            expectTrue(lone.size() == 1, "制表符之后的文字仍可命中");
         }
     });
 

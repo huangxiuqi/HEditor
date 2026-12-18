@@ -232,6 +232,8 @@ void EditorEngine::installDocument(doc::Doc doc) {
     // 页眉页脚的缓存在上一份文档上建的：根节点号与内容都不作数了。
     //   这里只作废，真正重建留给第一拍排版（或第一次查询按需建）。
     impl_->hf_ = HeaderFooterSet{};
+    // 查找状态属于上一份文档：换文档就清掉（高亮不再跟着旧文本走）。
+    impl_->find_ = FindState{};
     // 光标回到正文：上一份文档的页眉里那个位置对这份文档没有意义。
     impl_->story_ = doc::bodyStory();
     impl_->caret_stash_ = {};
@@ -239,6 +241,7 @@ void EditorEngine::installDocument(doc::Doc doc) {
     adoptPageFromDocument();
     // 整份文档换了：段数与内容都可能全变，没有可复用的前缀。
     markAllLayoutDirty();
+    ++impl_->layout_epoch_;
 }
 
 /**

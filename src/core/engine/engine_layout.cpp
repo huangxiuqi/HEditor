@@ -261,6 +261,8 @@ void EditorEngine::relayout() {
     // 呈现只需消费"本轮重排过"这一次信号（见 presentInternal）。
     impl_->layout_pending_ = true;
     impl_->stats_.total_ms += msSince(t0);
+    // 排版代号自增：查找高亮的几何矩形按它判过期。
+    ++impl_->layout_epoch_;
 }
 
 EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count,
