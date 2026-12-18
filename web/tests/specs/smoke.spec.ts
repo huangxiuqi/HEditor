@@ -150,6 +150,13 @@ test.describe('工具栏', () => {
       out.subscriptOff = await until(
         async () => (await H.formatAt({ effective: true })).vertAlign === 'normal');
 
+      // 字间距：下拉选 2 → 回显 2；再选 0 → 显式零。
+      await reset();
+      pick('letter-spacing', '2');
+      out.letterSpacing = await until(async () => (await H.formatAt()).letterSpacing === 2);
+      pick('letter-spacing', '0');
+      out.letterSpacingZero = await until(async () => (await H.formatAt()).letterSpacing === 0);
+
       // 取色器定位：原生取色框以隐藏 input 的包围盒为锚点，必须贴着被点的按钮下沿。
       const anchored = (input: HTMLElement | null, button: HTMLElement): boolean => {
         if (!input) return false;
@@ -399,6 +406,7 @@ test.describe('工具栏', () => {
       'pickersHidden', 'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic',
       'underline', 'underlineOn', 'underlineOff', 'underlineStyle', 'underlineStyleOn',
       'underlineColorInput', 'underlineColor', 'underlineColorEnables', 'underlineColorAuto',
+      'letterSpacing', 'letterSpacingZero',
       'strikeout', 'strikeoutOn', 'superscript', 'superscriptOn', 'subscript', 'subscriptOn',
       'subscriptOff', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',

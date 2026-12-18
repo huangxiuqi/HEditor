@@ -68,6 +68,13 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
     if (cf.strikeout.has_value()) run->strikeout = *cf.strikeout;
     if (cf.vert_align.has_value()) run->vert_align = mapVertAlign(*cf.vert_align);
     if (cf.highlight.has_value()) run->highlight = *cf.highlight;
+    if (cf.letter_spacing.has_value()) {
+        if (cf.letter_spacing->kind != LengthKind::Abs) {
+            diag(CompileDiagnostic{NodeKind::TextRun, node, "字符格式的字间距必须是绝对长度"});
+        } else {
+            run->letter_spacing = static_cast<float>(emuToPt(cf.letter_spacing->abs_emu));
+        }
+    }
 }
 
 UnderlineKind mapUnderlineStyle(UnderlineStyle u) {

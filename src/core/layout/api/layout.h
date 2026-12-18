@@ -406,6 +406,12 @@ struct FormatRun {
     Color color = Color::rgb(24, 24, 24);
 
     /**
+     * 字间距（磅，加在每个字素簇的推进之后）。正值放宽、负值收紧；0 = 不附加。
+     * 参与断行与行宽，不改变行高。
+     */
+    float letter_spacing = 0.0f;
+
+    /**
      * 语言标签（如 zh / mn），整形时用来选 OpenType 语言系统。按内容比，不按指针比。
      */
     const char* language = nullptr;
@@ -807,9 +813,14 @@ struct BlockSpec {
     const char* language = nullptr;
 
     /**
-     * 默认字色。runs 为空或 run 没覆盖到的部分用它。
+     * 段落默认字色。runs 为空或 run 没覆盖到的部分用它。
      */
     Color color = Color::rgb(24, 24, 24);
+
+    /**
+     * 段落默认字间距（磅）。空段落的字符格式只有这一份来源（同 weight）。
+     */
+    float letter_spacing = 0.0f;
 
     /**
      * 段落默认高亮（同 weight：空段落的字符格式只有这一份来源）。alpha 0 表示不画。
@@ -924,6 +935,7 @@ struct BlockSpec {
         r.strikeout = strikeout;
         r.vert_align = vert_align;
         r.language = language;
+        r.letter_spacing = letter_spacing;
         r.fallback_font_indices = fallback_font_indices;
         return r;
     }
@@ -953,6 +965,7 @@ struct BlockSpec {
                color == o.color && weight == o.weight && italic == o.italic &&
                underline == o.underline && underline_color == o.underline_color &&
                strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
+               letter_spacing == o.letter_spacing &&
                fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
                objects == o.objects;
     }
@@ -1512,7 +1525,7 @@ struct PlacedGlyph {
      * 这个字形的推进（磅，沿行内轴）：下划线要靠它量到"这个字的右端"。
      *
      * 不给的话绘制只能按 0.6 em 估，汉字 1 em、拉丁半角 0.5 em —— 一行末尾那一截总是
-     *   短掉一大块。它是排版的产物，不是派生出的估算量。
+     *   短掉一大块。它是排版的产物，不是派生出的估算量。簇内最后一个字形含本簇的字间距。
      */
     float advance_pt = 0.0f;
 

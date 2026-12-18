@@ -289,6 +289,10 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
         const float pt = static_cast<float>(emuToPt(m.size->abs_emu));
         add("font-size:" + recjson::floatText(pt) + "pt");
     }
+    if (m.letter_spacing.has_value() && m.letter_spacing->kind == LengthKind::Abs) {
+        const float pt = static_cast<float>(emuToPt(m.letter_spacing->abs_emu));
+        add("letter-spacing:" + recjson::floatText(pt) + "pt");
+    }
     if (m.color.has_value()) {
         char buf[16] = {0};
         std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", m.color->r, m.color->g, m.color->b);

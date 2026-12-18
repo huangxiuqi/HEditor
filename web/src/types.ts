@@ -1988,6 +1988,13 @@ export interface CharFormatPatch {
    * 字色，[r, g, b]。
    */
   color?: [number, number, number];
+
+  /**
+   * 字间距（磅，加在每个字符之后）：正值放宽、负值收紧，0 是显式取消。
+   *
+   * 参与断行与行宽计算（会改变换行与页数），不改变行高。
+   */
+  letterSpacing?: number;
 }
 
 /**

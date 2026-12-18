@@ -317,6 +317,167 @@ test.describe('格式', () => {
     check('段数与页数没变', par.paras === 1 && par.pages === 1, JSON.stringify(par));
   });
 
+  test('字间距：写入、显式零、负值与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.select(1, 3);
+      const before = await e.formatAt();
+      const effBefore = await e.formatAt({ effective: true });
+      const ok = await e.format({ letterSpacing: 2 });
+      const again = await e.format({ letterSpacing: 2 });
+      await e.flush();
+      await e.setCaret(2);
+      const at = await e.formatAt();
+      const eff = await e.formatAt({ effective: true });
+      await e.undo();
+      await e.flush();
+      await e.setCaret(2);
+      const undone = await e.formatAt();
+      await e.select(1, 3);
+      const zero = await e.format({ letterSpacing: 0 });
+      await e.flush();
+      await e.setCaret(2);
+      const atZero = await e.formatAt();
+      await e.select(1, 3);
+      const neg = await e.format({ letterSpacing: -0.5 });
+      await e.flush();
+      await e.setCaret(2);
+      const atNeg = await e.formatAt();
+      const text = await e.text();
+      return { before, effBefore, ok, again, at, eff, undone, zero, atZero, neg, atNeg, text };});
+    check('初始没有显式字间距', r.before.letterSpacing === undefined, JSON.stringify(r.before));
+    check('实际生效字间距默认是 0（永远有值）', r.effBefore.letterSpacing === 0,
+          JSON.stringify(r.effBefore));
+    check('写入字间距返回 true', r.ok === true, String(r.ok));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显 letterSpacing=2', r.at.letterSpacing === 2, JSON.stringify(r.at));
+    check('★ 实际生效字间距也是 2', r.eff.letterSpacing === 2, JSON.stringify(r.eff));
+    check('★ 一次撤销退回字间距之前', r.undone.letterSpacing === undefined,
+          JSON.stringify(r.undone));
+    check('★ 0 是显式取消（不是缺席）', r.zero === true && r.atZero.letterSpacing === 0,
+          JSON.stringify([r.zero, r.atZero]));
+    check('★ 负值可写：-0.5', r.neg === true && r.atNeg.letterSpacing === -0.5,
+          JSON.stringify([r.neg, r.atNeg]));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+  });
+
+  test('字间距：改变行宽与换行，行高不变，画面跟着重画', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.configure({ showMarks: 'none' });
+      await e.configure({
+        caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }),
+      });
+      await e.configure({ selectionStyle: { color: [0, 0, 0, 0] } });
+      await e.setText('甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸');
+      await e.select(0, 20);
+      await e.format({ size: 16 });
+      await e.flush();
+      await e.select(0, 20);
+      return true;});
+
+    /**
+     * 等两帧再读页画布：呈现挂在 rAF 上，不等会读到上一拍。
+     */
+    const settle = async (): Promise<void> => {
+      await p.page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          }),
+      );
+    };
+
+    /**
+     * 设一个字间距，读出全选选区矩形数与首行行盒高度。
+     */
+    const measure = async (spacing: number) => {
+      await p.run(async (sp) => {
+        await H.select(0, 20);
+        await H.format({ letterSpacing: sp });
+        await H.flush();
+        await H.select(0, 20);
+      }, spacing);
+      return p.run(async () => {
+        const sel = SEL();
+        const r = sel.rects[0];
+        return { rects: sel.rects.length, lineH: r.h };});
+    };
+
+    const base = await measure(0);
+    const spaced = await measure(12);
+
+    check('前提：无字间距时 20 个字占一行', base.rects === 1, JSON.stringify(base));
+    check('★ 加 12 磅字间距后折成两行（选区矩形从一块变两块）', spaced.rects >= 2,
+          JSON.stringify(spaced));
+    check('★ 加字间距后行盒高度不变',
+          Math.abs(spaced.lineH - base.lineH) < 0.01, JSON.stringify([base.lineH, spaced.lineH]));
+    // 第二行只剩两三个字，比较首行墨迹宽度没有意义；改用单行短文本那一份的像素与几何。
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲甲甲');
+      await e.select(0, 3);
+      await e.format({ size: 48 });
+      await e.flush();
+      await e.select(0, 3);
+      return true;});
+
+    const inkOf = async (spacing: number) => {
+      await p.run(async (sp) => {
+        await H.select(0, 3);
+        await H.format({ letterSpacing: sp });
+        await H.flush();
+        await H.select(0, 3);
+      }, spacing);
+      await settle();
+      return p.run(async () => {
+        await H.flush();
+        const z = ZOOM();
+        const r = SEL().rects[0];
+        const step = D.pagePx().h + D.pagePx().gap;
+        const first = D.editStats().windowFirstPage;
+        const F = await PIX();
+        const f = F.data;
+        const w = F.w;
+        const x0 = Math.max(0, Math.floor(r.x * z) - 4);
+        const x1 = Math.min(w, Math.ceil((r.x + r.w) * z) + 2);
+        const top0 = Math.floor((r.page - first) * step + r.y * z);
+        const span = Math.round(90 * z);
+        let minX = 1e9;
+        let maxX = -1;
+        let minY = 1e9;
+        let maxY = -1;
+        for (let y = Math.max(0, top0 - span); y < Math.min(F.h, top0 + span); ++y) {
+          for (let x = x0; x < x1; ++x) {
+            const i = (y * w + x) * 4;
+            if (f[i] < 128 && f[i + 1] < 128 && f[i + 2] < 128) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        return { w: r.w, lineH: r.h, minX, maxX, minY, maxY, z };});
+    };
+    const plain3 = await inkOf(0);
+    const wide3 = await inkOf(6);
+    check('前提：三个 48 磅字量到了墨迹', plain3.maxX > 0 && wide3.maxX > 0,
+          JSON.stringify([plain3, wide3]));
+    const shiftPt = (wide3.maxX - plain3.maxX) / wide3.z;
+    check('★ 三个字的间距让最后一个字右移约 12 磅（两处间隔 × 6 磅）',
+          shiftPt > 8 && shiftPt < 16, JSON.stringify([plain3.maxX, wide3.maxX, shiftPt]));
+    check('★ 选区宽度跟着变大', wide3.w > plain3.w + 10, JSON.stringify([plain3.w, wide3.w]));
+    check('★ 墨迹高度不变（字形没被拉伸）',
+          Math.abs((wide3.maxY - wide3.minY) - (plain3.maxY - plain3.minY)) <= 2,
+          JSON.stringify([plain3.maxY - plain3.minY, wide3.maxY - wide3.minY]));
+    check('行盒高度不变', Math.abs(wide3.lineH - plain3.lineH) < 0.01,
+          JSON.stringify([plain3.lineH, wide3.lineH]));
+  });
+
   test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

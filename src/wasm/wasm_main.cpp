@@ -1731,6 +1731,10 @@ std::string parseCharPatch(const std::string& text, CharFormat* out) {
         if (!c.is_array() || c.size() < 3) return "col 必须是 [r,g,b]";
         out->color = Color::rgb(c[0].get<int>(), c[1].get<int>(), c[2].get<int>());
     }
+    if (j.contains("sp")) {
+        if (!j["sp"].is_number()) return "sp 必须是数字（磅）";
+        out->letter_spacing = Length::abs(ptToEmu(j["sp"].get<double>()));
+    }
     return std::string();
 }
 

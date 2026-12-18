@@ -185,6 +185,12 @@ struct CharFormat {
     std::optional<Color> color;
 
     /**
+     * 字间距（字符之后的附加空白）。未设置 = 继承样式层；0 = 显式取消；正值放宽、负值收紧。
+     * 只接受绝对长度（排版层折成磅；非绝对长度在编译期记诊断）。
+     */
+    std::optional<Length> letter_spacing;
+
+    /**
      * 一个属性都没设置吗。规范化靠它判断"标记集合是否相同"，编译靠它判断"有没有被丢掉的
      * 字符样式"。
      * @return true = 一个属性都没设置（等于"全部继承"）
@@ -193,7 +199,7 @@ struct CharFormat {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
                !underline_color.has_value() && !strikeout.has_value() && !vert_align.has_value() &&
                !highlight.has_value() && !font_index.has_value() && !size.has_value() &&
-               !color.has_value();
+               !color.has_value() && !letter_spacing.has_value();
     }
 
     /**
@@ -211,11 +217,12 @@ struct CharFormat {
  * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
  */
 inline constexpr auto kCharFormatFields = std::tuple{
-    &CharFormat::bold,      &CharFormat::italic,
-    &CharFormat::underline, &CharFormat::underline_color,
-    &CharFormat::strikeout, &CharFormat::vert_align,
-    &CharFormat::highlight, &CharFormat::font_index,
-    &CharFormat::size,      &CharFormat::color,
+    &CharFormat::bold,           &CharFormat::italic,
+    &CharFormat::underline,      &CharFormat::underline_color,
+    &CharFormat::strikeout,      &CharFormat::vert_align,
+    &CharFormat::highlight,      &CharFormat::font_index,
+    &CharFormat::size,           &CharFormat::color,
+    &CharFormat::letter_spacing,
 };
 
 /**

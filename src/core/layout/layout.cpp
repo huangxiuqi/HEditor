@@ -98,6 +98,7 @@ uint64_t shapingFingerprint(const BlockSpec& b, const std::vector<FormatRun>& ru
         h = fnvMixFloat(h, fr.size_pt);
         h = fnvMix(h, static_cast<uint64_t>(fr.vert_align));
         h = fnvMixFloat(h, fr.weight);
+        h = fnvMixFloat(h, fr.letter_spacing);
         h = fnvMix(h, static_cast<uint64_t>(fr.fallback_font_indices.size()));
         for (int fi : fr.fallback_font_indices)
             h = fnvMix(h, static_cast<uint64_t>(static_cast<uint32_t>(fi)));
@@ -338,7 +339,11 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
             adv += bs.st.vertical ? -bs.st.glyphs[g].y_advance * usToPt
                                   : bs.st.glyphs[g].x_advance * usToPt;
         }
-        bs.cluster_adv_pt[i] = adv;
+        // 字间距按簇计：多字形簇只加一次；紧缩不允许把推进压成负数，否则簇位不再单调，
+        //   命中与选区都会错位。
+        const FormatRun* run = runCovering(fruns, bs.clusters[i].cp);
+        const float spacing = (run != nullptr) ? run->letter_spacing : b.letter_spacing;
+        bs.cluster_adv_pt[i] = std::max(adv + spacing, 0.0f);
         // 断行判定按码点查表。
         bs.break_after[i] = canBreakAfter(b.cp_text[bs.clusters[i].cp]);
     }
@@ -2068,7 +2073,8 @@ bool FormatRun::sameFormat(const FormatRun& o) const {
     return font_index == o.font_index && size_pt == o.size_pt && weight == o.weight &&
            italic == o.italic && underline == o.underline && underline_color == o.underline_color &&
            strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
-           color == o.color && BlockSpec::sameLanguage(language, o.language) &&
+           color == o.color && letter_spacing == o.letter_spacing &&
+           BlockSpec::sameLanguage(language, o.language) &&
            fallback_font_indices == o.fallback_font_indices;
 }
 

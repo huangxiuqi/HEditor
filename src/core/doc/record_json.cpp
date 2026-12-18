@@ -141,6 +141,7 @@ ordered_json marksJson(const CharFormat& m) {
     if (m.font_index.has_value()) j["fi"] = *m.font_index;
     if (m.size.has_value()) j["sz"] = printLength(*m.size);
     if (m.color.has_value()) j["col"] = colorJson(*m.color);
+    if (m.letter_spacing.has_value()) j["sp"] = printLength(*m.letter_spacing);
     return j;
 }
 
@@ -633,6 +634,11 @@ bool readMarks(const Context& ctx, const ordered_json& j, const char* key, CharF
         Color c;
         if (!readColor(m, "col", &c)) return false;
         out->color = c;
+    }
+    if (m.contains("sp")) {
+        Length len;
+        if (!readLength(m, "sp", &len)) return false;
+        out->letter_spacing = len;
     }
     return true;
 }

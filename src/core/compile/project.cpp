@@ -698,6 +698,10 @@ private:
                     if (m.strikeout.has_value()) pb.spec.strikeout = *m.strikeout;
                     if (m.vert_align.has_value()) pb.spec.vert_align = mapVertAlign(*m.vert_align);
                     if (m.highlight.has_value()) pb.spec.highlight = *m.highlight;
+                    if (m.letter_spacing.has_value() && m.letter_spacing->kind == LengthKind::Abs) {
+                        pb.spec.letter_spacing =
+                            static_cast<float>(emuToPt(m.letter_spacing->abs_emu));
+                    }
                 }
             }
             // 段落默认字符格式就是刚解析出来的那组块级字段。run 以它为底、三层解析盖在上面。

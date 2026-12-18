@@ -72,6 +72,19 @@ const UNDERLINE_STYLES: Array<{ value: string; text: string }> = [
   { value: 'wavy', text: '波浪线' },
 ];
 
+// 字间距的下拉候选（磅）：第一项是不设置，0 是显式取消。
+const LETTER_SPACINGS: Array<{ value: string; text: string }> = [
+  { value: '', text: '—' },
+  { value: '0', text: '0' },
+  { value: '0.5', text: '0.5' },
+  { value: '1', text: '1' },
+  { value: '1.5', text: '1.5' },
+  { value: '2', text: '2' },
+  { value: '3', text: '3' },
+  { value: '4', text: '4' },
+  { value: '6', text: '6' },
+];
+
 /**
  * 页面缓存的那份格式，供工具条同步回显。
  *
@@ -547,6 +560,16 @@ function makeTabs(): Tab[] {
             return;
           }
           pickHighlight(ev);
+        },
+      },
+      {
+        act: 'letter-spacing',
+        label: '字间距',
+        options: LETTER_SPACINGS,
+        value: () => (mark.letterSpacing === undefined ? '' : String(mark.letterSpacing)),
+        run: (v: string) => {
+          if (!v) return;
+          void writeMark({ letterSpacing: Number(v) });
         },
       },
     ],

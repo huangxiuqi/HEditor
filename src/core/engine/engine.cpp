@@ -556,6 +556,8 @@ std::string EditorEngine::charFormatAtJson(bool effective) const {
     if (m.size && m.size->kind == LengthKind::Abs)
         j["sz"] = static_cast<double>(emuToPt(m.size->abs_emu));
     if (m.color) j["col"] = {m.color->r, m.color->g, m.color->b};
+    if (m.letter_spacing && m.letter_spacing->kind == LengthKind::Abs)
+        j["sp"] = static_cast<double>(emuToPt(m.letter_spacing->abs_emu));
     return j.dump();
 }
 
@@ -645,6 +647,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     bool same_fi = true;
     bool same_sz = true;
     bool same_col = true;
+    bool same_sp = true;
     for (const FormatRun* r : covered) {
         if ((r->weight >= 600.0f) != (f0->weight >= 600.0f)) same_b = false;
         if (r->italic != f0->italic) same_i = false;
@@ -656,6 +659,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
         if (r->font_index != f0->font_index) same_fi = false;
         if (r->size_pt != f0->size_pt) same_sz = false;
         if (!(r->color == f0->color)) same_col = false;
+        if (r->letter_spacing != f0->letter_spacing) same_sp = false;
     }
     // 加粗没有独立字段，它是可变字体的 wght 轴：写入那一侧 true 落成 700。
     //   600 及以上算粗（半粗也读作粗），这样"样式层设了 semi-bold"不会被报成不粗。
@@ -690,6 +694,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     if (same_fi) j["fi"] = f0->font_index;
     if (same_sz) j["sz"] = static_cast<double>(f0->size_pt);
     if (same_col) j["col"] = {f0->color.r, f0->color.g, f0->color.b};
+    if (same_sp) j["sp"] = static_cast<double>(f0->letter_spacing);
     return j.dump();
 }
 

@@ -512,6 +512,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (patch.font !== undefined) out.fi = fontIndexOf(patch.font);
     if (patch.size !== undefined) out.sz = patch.size;
     if (patch.color !== undefined) out.col = patch.color;
+    if (patch.letterSpacing !== undefined) out.sp = patch.letterSpacing;
     return out;
   }
 
@@ -644,6 +645,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (Array.isArray(o.col) && o.col.length >= 3) {
       out.color = [Number(o.col[0]), Number(o.col[1]), Number(o.col[2])];
     }
+    if (typeof o.sp === 'number') out.letterSpacing = o.sp;
     return out;
   }
 

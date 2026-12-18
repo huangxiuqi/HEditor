@@ -3980,6 +3980,140 @@ int main() {
         }
     });
 
+    testutil::runCase("[19] 字间距：簇推进、断行、整形缓存与负值下限", [&] {
+        {
+            // 字间距是参与排版的字符属性：它改变簇推进与行宽，进而改变断行与后续位置；
+            //   只改行高之外的显示不算实现。四段分别钉：行宽与字形位移、换行、整形缓存
+            //   失效、负值下限；最后一段钉 run 级取值只作用于覆盖的那几个码点。
+            PageMetrics page;
+            page.width_pt = 420.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+
+            auto mkBlock = [&](const std::string& text, float spacing) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = 16.0f;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.language = "zh";
+                b.letter_spacing = spacing;
+                b.setText(text);
+                return b;
+            };
+            const std::string four = "甲乙丙丁";
+
+            // (a) 行宽与字形位置：四个字的每个簇之后都加 4 磅，行尾多出 16 磅；
+            //   第 i 个字比无间距右移 i × 4 磅；行高不变。
+            const LayoutResult plain = layoutDocument(lib, {mkBlock(four, 0.0f)}, page);
+            const LayoutResult wide = layoutDocument(lib, {mkBlock(four, 4.0f)}, page);
+            expectTrue(plain.lines.size() == 1 && wide.lines.size() == 1,
+                       "前提：四个字在宽页里各占一行");
+            expectTrue(plain.glyphs.size() == 4 && wide.glyphs.size() == 4,
+                       "前提：四个汉字对应四个字形");
+            if (!plain.lines.empty() && !wide.lines.empty() && plain.glyphs.size() == 4 &&
+                wide.glyphs.size() == 4) {
+                const float d_end = wide.lines[0].inline_end_pt - plain.lines[0].inline_end_pt;
+                expectNear(d_end, 16.0, 0.05, "行尾推进正好多出 4 字 × 4 磅");
+                int bad_x = 0;
+                for (size_t i = 0; i < 4; ++i) {
+                    const float want = static_cast<float>(i) * 4.0f;
+                    const float got = wide.glyphs[i].x_pt - plain.glyphs[i].x_pt;
+                    if (std::fabs(got - want) > 0.05f) ++bad_x;
+                }
+                expectTrue(bad_x == 0, "第 i 个字右移 i × 4 磅（逐字累加，不是只挪行首）");
+                expectTrue(std::fabs(wide.lines[0].advance_pt - plain.lines[0].advance_pt) < 1e-4f,
+                           "行高不变（字间距不改行盒高度）");
+                expectNear(wide.lines[0].inline_end_pt - plain.lines[0].inline_end_pt, 4.0f * 4.0f,
+                           0.05, "行宽包含行尾最后一个簇之后的间距");
+            }
+
+            // (b) 断行：把版心压到"无间距一行放得下、有间距放不下"的临界值。
+            const std::string ten = "甲乙丙丁戊己庚辛壬癸";
+            const LayoutResult base = layoutDocument(lib, {mkBlock(ten, 0.0f)}, page);
+            expectTrue(base.lines.size() == 1 && !base.lines.empty(), "前提：十个字在宽页里排一行");
+            const float base_w = base.lines.empty() ? 0.0f : base.lines[0].inline_end_pt;
+            PageMetrics narrow;
+            narrow.width_pt = base_w + 30.0f + 20.0f;  // 版心 = base_w + 30（每边 10 磅边距）
+            narrow.height_pt = 400.0f;
+            narrow.margins = PageMargins::all(10.0f);
+            const LayoutResult one_line = layoutDocument(lib, {mkBlock(ten, 0.0f)}, narrow);
+            const LayoutResult wrapped = layoutDocument(lib, {mkBlock(ten, 6.0f)}, narrow);
+            expectTrue(one_line.lines.size() == 1, "无字间距时十个字仍是一行");
+            expectTrue(wrapped.lines.size() >= 2, "加 6 磅字间距后行宽越过版心，折成两行以上");
+
+            // (c) 整形缓存：同一份缓存、同一段槽位，文本相同只差字间距，第二块不得命中
+            //   第一块的整形结果（指纹必须混入字间距）。
+            {
+                BlockConstraints c;
+                c.width_pt = 400.0f;
+                ShapingCache cache;
+                const BlockLayout first = layoutBlock(lib, mkBlock(four, 0.0f), c, &cache);
+                const BlockLayout second = layoutBlock(lib, mkBlock(four, 4.0f), c, &cache);
+                bool cached_ok = first.status == BlockLayoutStatus::Ok &&
+                                 second.status == BlockLayoutStatus::Ok &&
+                                 first.lines.size() == 1 && second.lines.size() == 1 &&
+                                 first.glyphs.size() == 4 && second.glyphs.size() == 4;
+                expectTrue(cached_ok, "前提：两次块局部排版都成功");
+                if (cached_ok) {
+                    const float d_end =
+                        second.lines[0].inline_end_pt - first.lines[0].inline_end_pt;
+                    const float d_x2 = second.glyphs[2].x_pt - first.glyphs[2].x_pt;
+                    expectTrue(std::fabs(d_end - 16.0f) < 0.05f,
+                               "第二块的行尾按自己的字间距推进（没有复用第一块的缓存）");
+                    expectTrue(std::fabs(d_x2 - 8.0f) < 0.05f,
+                               "第二块的字形坐标按自己的字间距摆（缓存指纹包含字间距）");
+                }
+            }
+
+            // (d) 负值：间距比字身还宽时簇推进钳到 0，不出现负推进与位置倒退。
+            {
+                const LayoutResult tight = layoutDocument(lib, {mkBlock(four, -30.0f)}, page);
+                expectTrue(tight.lines.size() == 1 && tight.glyphs.size() == 4,
+                           "前提：紧缩后仍是四个字形");
+                if (!tight.lines.empty() && tight.glyphs.size() == 4) {
+                    bool same_x = true;
+                    for (size_t i = 1; i < 4; ++i) {
+                        same_x = same_x &&
+                                 std::fabs(tight.glyphs[i].x_pt - tight.glyphs[0].x_pt) < 1e-3f;
+                    }
+                    expectTrue(same_x, "负间距把簇推进钳到 0：后面的字不倒退也不越界");
+                    expectTrue(tight.lines[0].inline_end_pt >= -1e-4f, "行尾推进不为负");
+                }
+            }
+
+            // (e) run 级取值：只有前两个字设间距，后两个字不受影响。
+            {
+                BlockSpec b = mkBlock(four, 0.0f);
+                FormatRun a;
+                a.cp_begin = 0;
+                a.cp_end = 2;
+                a.font_index = cjk;
+                a.size_pt = 16.0f;
+                a.language = "zh";
+                a.letter_spacing = 4.0f;
+                FormatRun c;
+                c.cp_begin = 2;
+                c.cp_end = 4;
+                c.font_index = cjk;
+                c.size_pt = 16.0f;
+                c.language = "zh";
+                c.letter_spacing = 0.0f;
+                b.runs = {a, c};
+                const LayoutResult r = layoutDocument(lib, {b}, page);
+                expectTrue(r.lines.size() == 1 && r.glyphs.size() == 4, "前提：两个 run 四个字形");
+                if (!r.lines.empty() && r.glyphs.size() == 4) {
+                    expectNear(r.lines[0].inline_end_pt - plain.lines[0].inline_end_pt, 8.0, 0.05,
+                               "只有前两个码点各加 4 磅（run 级取值，不是整段）");
+                    expectNear(r.glyphs[2].x_pt - plain.glyphs[2].x_pt, 8.0, 0.05,
+                               "第三个字之前累计了两个间距");
+                    expectNear(r.glyphs[3].x_pt - plain.glyphs[3].x_pt, 8.0, 0.05,
+                               "第四个 run 的间距为 0，字不再额外右移");
+                }
+            }
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

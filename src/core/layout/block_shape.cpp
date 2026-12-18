@@ -353,6 +353,18 @@ Color runColorAt(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32
 }
 
 /**
+ * 码点处的字间距（磅）：覆盖它的 run 给值，没有 run 时取块级默认。
+ * @param fruns 实际生效的字符格式 run
+ * @param b 块
+ * @param cp 段内码点下标
+ * @return 字间距（磅），正值放宽、负值收紧
+ */
+float letterSpacingAt(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32_t cp) {
+    const FormatRun* r = runCovering(fruns, cp);
+    return r != nullptr ? r->letter_spacing : b.letter_spacing;
+}
+
+/**
  * 上下标的基线偏移量（磅）：上标抬 0.35 em，下标沉 0.18 em，正值 = 向下。
  * 按原字号算（字形字号已缩为 0.65 倍，这里先还原），移位量不跟着字形一起缩。
  */
@@ -522,7 +534,10 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pg.line = ident.line_no;
                 pg.vertical = false;
                 pg.rotate_deg = 0.0f;
+                // 字间距加在簇内最后一个字形上：下划线与底纹的右端正好到下一簇起点。
+                const bool lastGlyph = (g + 1 == bs.clusters[i].g1);
                 pg.advance_pt = sg.x_advance * usToPt;
+                if (lastGlyph) pg.advance_pt += letterSpacingAt(fruns, b, sg.cluster);
                 pg.cluster = sg.cluster;
                 pg.paragraph = ident.para_index;
                 sink.glyphs.push_back(pg);
