@@ -42,6 +42,14 @@ test.describe('工具栏', () => {
       const status = () => Q('#status').textContent || '';
       const out: Record<string, boolean | number> = {};
 
+      // 三个取色器初态必须隐藏：它们挂在 body 上，可见时会在页面左下角露出原生色块。
+      out.pickersHidden = ['color-input', 'highlight-input', 'control-color-input'].every((act) => {
+        const el = Q('input[data-act="' + act + '"]') as HTMLElement | null;
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return getComputedStyle(el).display === 'none' && r.width === 0 && r.height === 0;
+      });
+
       // 剪贴板：先放一段外部文字，粘贴才有东西可粘。
       await reset();
       await navigator.clipboard.writeText('粘贴进来的一段');
@@ -331,7 +339,8 @@ test.describe('工具栏', () => {
       return out;})
 
     const want = [
-      'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline',
+      'pickersHidden', 'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic',
+      'underline',
       'strikeout', 'strikeoutOn', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',

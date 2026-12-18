@@ -229,6 +229,26 @@ function openColorPicker(input: HTMLInputElement, ev?: MouseEvent): void {
 }
 
 /**
+ * 造一个页面级隐藏取色器：初始不占版面、不进 Tab 序。
+ *
+ * 初始的 display:none 不能省：取色器挂在 body 上，可见时会在页面左下角露出原生色块。
+ *   弹出时再由 openColorPicker 临时摆到触发按钮下沿。
+ * @param value 初始颜色（#rrggbb）
+ * @param act 写到 data-act 上供判据定位
+ * @returns 已挂到 body 的原生取色器
+ */
+function createColorInput(value: string, act: string): HTMLInputElement {
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.value = value;
+  input.dataset.act = act;
+  input.tabIndex = -1;
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  return input;
+}
+
+/**
  * 造一个"字体颜色"按钮要用的取色器。
  *
  * 用浏览器自己的取色器而不是画一个调色板：这一条是示例，重点在"公开面能把颜色写进去"，
@@ -236,11 +256,7 @@ function openColorPicker(input: HTMLInputElement, ev?: MouseEvent): void {
  * @returns 点一下就会弹出取色器的入口
  */
 function makeColorPicker(): (ev?: MouseEvent) => void {
-  const input = document.createElement('input');
-  input.type = 'color';
-  input.value = '#000000';
-  input.dataset.act = 'color-input';
-  document.body.appendChild(input);
+  const input = createColorInput('#000000', 'color-input');
   input.addEventListener('change', () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
     void writeMark({ color: [at(1), at(3), at(5)] });
@@ -256,11 +272,7 @@ function makeColorPicker(): (ev?: MouseEvent) => void {
  * @returns 点一下就会弹出取色器的入口
  */
 function makeHighlightPicker(): (ev?: MouseEvent) => void {
-  const input = document.createElement('input');
-  input.type = 'color';
-  input.value = '#ffeb3b';
-  input.dataset.act = 'highlight-input';
-  document.body.appendChild(input);
+  const input = createColorInput('#ffeb3b', 'highlight-input');
   input.addEventListener('change', () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
     void writeMark({ highlight: [at(1), at(3), at(5)] });
@@ -276,11 +288,7 @@ function makeHighlightPicker(): (ev?: MouseEvent) => void {
  * @returns 点一下就会弹出取色器的入口
  */
 function makeControlColorPicker(): (ev?: MouseEvent) => void {
-  const input = document.createElement('input');
-  input.type = 'color';
-  input.value = '#2563eb';
-  input.dataset.act = 'control-color-input';
-  document.body.appendChild(input);
+  const input = createColorInput('#2563eb', 'control-color-input');
   const choiceTypes = new Set(['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']);
   input.addEventListener('change', async () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
