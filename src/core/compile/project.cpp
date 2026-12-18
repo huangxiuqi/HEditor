@@ -140,8 +140,10 @@ private:
      */
     int cpCount() const {
         int n = 0;
-        for (const Ref& r : runs_) {
-            n += static_cast<int>(std::get<RunPayload>(r->payload).text.size());
+        for (const RunPiece& piece : runs_) {
+            n += piece.tab
+                     ? 1
+                     : static_cast<int>(std::get<RunPayload>(piece.node->payload).text.size());
         }
         return n;
     }
@@ -381,7 +383,15 @@ private:
         if (n->kind == NodeKind::TextRun) {
             noteFirst(n->id);
             flow_ += static_cast<int>(std::get<RunPayload>(n->payload).text.size());
-            runs_.push_back(n);
+            runs_.push_back(RunPiece{n, false});
+            return;
+        }
+        // 制表符原子：流里占一位，段落文本里按一个 U+0009 计入 —— 排版层不认节点种类，
+        //   只按段内码点整形与算制表位；字符格式取段落基线（原子本身不带 marks）。
+        if (n->kind == NodeKind::Tab) {
+            noteFirst(n->id);
+            runs_.push_back(RunPiece{n, true});
+            ++flow_;
             return;
         }
         if (n->kind == NodeKind::ParagraphMark) {
@@ -565,7 +575,8 @@ private:
         // 改动那一段的块哈希 —— 增量排版据此判断损伤，不需要任何人上报改了什么。
         Hasher h;
         h.u64(runs_.size());
-        for (const Ref& r : runs_) {
+        for (const RunPiece& piece : runs_) {
+            const Ref& r = piece.node;
             h.u64(r->hashLo());
             h.u64(r->hashHi());
         }
@@ -671,12 +682,22 @@ private:
             pb.spec.objects = std::move(objects_);
             // 正文一次拼好：逐 run insert 每次都整段复制，段内 run 一多就是平方。
             {
-                std::vector<const doc::Text*> run_texts;
-                run_texts.reserve(runs_.size());
-                for (const Ref& r : runs_) {
-                    run_texts.push_back(&std::get<RunPayload>(r->payload).text);
+                if (runs_.size() == 1 && !runs_.front().tab) {
+                    pb.spec.cp_text = std::get<RunPayload>(runs_.front().node->payload).text;
+                } else {
+                    std::vector<uint32_t> cps;
+                    cps.reserve(static_cast<size_t>(cpCount()));
+                    for (const RunPiece& piece : runs_) {
+                        if (piece.tab) {
+                            cps.push_back(0x09u);
+                            continue;
+                        }
+                        const doc::Text& text = std::get<RunPayload>(piece.node->payload).text;
+                        const uint32_t* d = text.data();
+                        cps.insert(cps.end(), d, d + text.size());
+                    }
+                    pb.spec.cp_text = doc::Text(std::move(cps));
                 }
-                pb.spec.cp_text = doc::Text::concat(run_texts);
             }
             if (mark != nullptr) {
                 const MarkPayload& mp = std::get<MarkPayload>(mark->payload);
@@ -711,19 +732,35 @@ private:
             const CharFormat base = paragraphRunBase(*sheet_, para_style, nullptr);
 
             uint32_t cp_at = 0;
-            for (const Ref& r : runs_) {
-                const RunPayload& rp = std::get<RunPayload>(r->payload);
+            CharFormat tab_cf;
+            bool have_tab_cf = false;
+            for (const RunPiece& piece : runs_) {
+                const RunPayload* rp =
+                    piece.tab ? nullptr : &std::get<RunPayload>(piece.node->payload);
                 FormatRun fr = para_default;
                 fr.cp_begin = cp_at;
-                cp_at += static_cast<uint32_t>(rp.text.size());
-                fr.cp_end = cp_at;
-
-                std::vector<std::string> why;
-                const CharFormat cf = resolveRunFormatFrom(*sheet_, base, rp.style, rp.marks, &why);
-                for (const std::string& w : why) note(NodeKind::TextRun, r->id, w);
-                applyCharFormatToRun(cf, r->id, &fr, [this](const CompileDiagnostic& d) {
-                    note(d.kind, d.node, d.detail);
-                });
+                if (piece.tab) {
+                    cp_at += 1;
+                    fr.cp_end = cp_at;
+                    if (!have_tab_cf) {
+                        tab_cf = resolveRunFormatFrom(*sheet_, base, std::string(), CharFormat{},
+                                                      nullptr);
+                        have_tab_cf = true;
+                    }
+                    applyCharFormatToRun(
+                        tab_cf, piece.node->id, &fr,
+                        [this](const CompileDiagnostic& d) { note(d.kind, d.node, d.detail); });
+                } else {
+                    cp_at += static_cast<uint32_t>(rp->text.size());
+                    fr.cp_end = cp_at;
+                    std::vector<std::string> why;
+                    const CharFormat cf =
+                        resolveRunFormatFrom(*sheet_, base, rp->style, rp->marks, &why);
+                    for (const std::string& w : why) note(NodeKind::TextRun, piece.node->id, w);
+                    applyCharFormatToRun(
+                        cf, piece.node->id, &fr,
+                        [this](const CompileDiagnostic& d) { note(d.kind, d.node, d.detail); });
+                }
                 if (!pb.spec.runs.empty() && pb.spec.runs.back().sameFormat(fr)) {
                     pb.spec.runs.back().cp_end = fr.cp_end;
                 } else {
@@ -750,7 +787,14 @@ private:
     const StyleSheet* sheet_;
     ViewParams vp_;
     bool full_;
-    std::vector<Ref> runs_;              // 当前段里按流顺序攒下的 run
+    /**
+     * 一段里按流顺序攒下的内容片：文本节点，或一枚制表符原子（编译成一个 0x09 码点）。
+     */
+    struct RunPiece {
+        Ref node;
+        bool tab = false;
+    };
+    std::vector<RunPiece> runs_;         // 当前段里按流顺序攒下的 run 与制表符
     std::vector<InlineObject> objects_;  // 当前段里攒下的行内对象（控件边界与原子）
     /**
      * 上一次分配序号时的码点偏移，与这个偏移上已分配出去的枚数（-1 = 本段还没有过对象）。

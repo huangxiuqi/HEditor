@@ -1247,6 +1247,7 @@ std::string auditCall(std::string name, int arg) {
  * Tab / Shift+Tab = 缩进 / 反缩进（不是跳字段）。
  * 与其它编辑入口同一口径：命令改状态，收尾交给 finish。
  */
+bool insertTabText() { return finish(g_engine.insertTab()); }
 bool indentText() { return finish(g_engine.indent()); }
 bool outdentText() { return finish(g_engine.outdent()); }
 int controlAtPoint(float x_pt, float y_pt) { return g_engine.controlAtPt(x_pt, y_pt); }
@@ -1803,6 +1804,26 @@ std::string parseParaPatch(const std::string& text, ParaFormatPatch* out) {
         if (v < 1) return "lst 必须是不小于 1 的整数（起始编号）";
         out->list_start = static_cast<int>(v);
     }
+    if (j.contains("tbs")) {
+        if (!j["tbs"].is_array()) return "tbs 必须是 [{p, a}] 数组（制表位）";
+        if (j["tbs"].size() > 64) return "tbs 最多 64 个制表位";
+        std::vector<TabStop> stops;
+        for (const auto& item : j["tbs"]) {
+            if (!item.is_object()) return "tbs 的每一项必须是 {p, a} 对象";
+            if (!item.contains("p") || !item["p"].is_number()) return "tbs 的 p 必须是磅值（数字）";
+            const double pt = item["p"].get<double>();
+            if (!(pt >= 0.0) || pt > 10000.0) return "tbs 的 p 必须在 0 到 10000 磅之间";
+            TabStop stop;
+            stop.pos = Length::abs(ptToEmu(pt));
+            if (item.contains("a")) {
+                if (!item["a"].is_string()) return "tbs 的 a 只能是 left / center / right";
+                if (!tabAlignFromName(item["a"].get<std::string>(), &stop.align))
+                    return "tbs 的 a 只能是 left / center / right";
+            }
+            stops.push_back(stop);
+        }
+        out->tab_stops = std::move(stops);
+    }
     return std::string();
 }
 
@@ -2111,6 +2132,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("tabCaret", &tabCaret);
     emscripten::function("auditCall", &auditCall);
     emscripten::function("indent", &indentText);
+    emscripten::function("insertTab", &insertTabText);
     emscripten::function("outdent", &outdentText);
     emscripten::function("controlAtPoint", &controlAtPoint);
     emscripten::function("controlsJson", &controlsJson);

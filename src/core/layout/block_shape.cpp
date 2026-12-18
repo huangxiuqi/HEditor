@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "core/layout/list_layout.h"
+#include "core/layout/tab_layout.h"
 #include "core/utils/api/hash.h"
 
 namespace heditor {
@@ -53,14 +54,13 @@ struct LineSlice {
  * 边累积边推进，同时记住最后一个可断点；装不下时回退到该可断点。整行内一个可断点
  * 都没有（超长的不可断词）时在该处硬断，保证不会死循环。
  *
- * @param cluster_adv_pt 每个簇的推进
- * @param break_after 每个簇之后是否可断
+ * @param block 块（制表位与书写模式）
+ * @param bs 整形结果
  * @param start 起始簇下标
  * @param avail_pt 可用容量（磅）
  * @return 切出来的一行
  */
-LineSlice takeLine(const std::vector<float>& cluster_adv_pt, const std::vector<bool>& break_after,
-                   size_t start, float avail_pt) {
+LineSlice takeLine(const BlockSpec& block, const BlockShaping& bs, size_t start, float avail_pt) {
     LineSlice s;
     s.begin = start;
 
@@ -68,25 +68,26 @@ LineSlice takeLine(const std::vector<float>& cluster_adv_pt, const std::vector<b
     size_t j = start;
     size_t last_good = start;
 
-    while (j < cluster_adv_pt.size()) {
-        const float adv = cluster_adv_pt[j];
+    while (j < bs.clusters.size()) {
+        // 每簇的推进按当前笔位现算：制表符簇的宽度取决于它落在行内哪个位置。
+        const float adv = clusterAdvanceAt(block, bs, j, used);
         // 至少放一个簇，避免超宽单簇导致空行。
         if (used + adv > avail_pt && j > start) break;
         used += adv;
         ++j;
-        if (break_after[j - 1]) last_good = j;
+        if (bs.break_after[j - 1]) last_good = j;
     }
 
     size_t end;
-    if (j >= cluster_adv_pt.size()) {
-        end = cluster_adv_pt.size();
+    if (j >= bs.clusters.size()) {
+        end = bs.clusters.size();
     } else {
         end = (last_good > start) ? last_good : j;
     }
 
     s.end = end;
     float sum = 0.0f;
-    for (size_t i = s.begin; i < s.end; ++i) sum += cluster_adv_pt[i];
+    for (size_t i = s.begin; i < s.end; ++i) sum += clusterAdvanceAt(block, bs, i, sum);
     s.advance_pt = sum;
     return s;
 }
@@ -150,9 +151,10 @@ bool clipTextFor(const LineSpacing& sp, float ascent, float descent) {
     return sp.exact_pt + 0.01f < ascent + descent;
 }
 
-BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric,
-                     size_t start, float avail, float block_size_pt, const LineSpacing& spacing) {
-    const LineSlice slice = takeLine(bs.cluster_adv_pt, bs.break_after, start, avail);
+BrokenLine breakLine(const BlockSpec& block, const BlockShaping& bs,
+                     const std::vector<LineMetric>& cluster_metric, size_t start, float avail,
+                     float block_size_pt, const LineSpacing& spacing) {
+    const LineSlice slice = takeLine(block, bs, start, avail);
 
     BrokenLine out;
     out.begin = slice.begin;
@@ -162,7 +164,8 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
     float descent = 0.0f;
     float max_size = 0.0f;
     float max_box = 0.0f;
-    float width = 0.0f;
+    // 本行宽度由 takeLine 按动态推进算好（制表符的推进与位置有关），这里不再另加一遍。
+    const float width = slice.advance_pt;
     // 文本自己的度量（不含原子）：行距是文本行之间的距离，由文本的 ascent 与 descent 定。
     float text_ascent = 0.0f;
     float text_descent = 0.0f;
@@ -172,7 +175,6 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
         descent = std::max(descent, cluster_metric[i].descent_pt);
         max_size = std::max(max_size, cluster_metric[i].size_pt);
         max_box = std::max(max_box, cluster_metric[i].box_h_pt);
-        width += bs.cluster_adv_pt[i];
         if (bs.clusters[i].atom == InlineAtom::None) {
             text_ascent = std::max(text_ascent, cluster_metric[i].ascent_pt);
             text_descent = std::max(text_descent, cluster_metric[i].descent_pt);
@@ -200,20 +202,23 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
     return out;
 }
 
-void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric, float width,
-                float block_size_pt, const LineSpacing& spacing, std::vector<BrokenLine>* out) {
+void breakBlock(const BlockSpec& block, const BlockShaping& bs,
+                const std::vector<LineMetric>& cluster_metric, float width, float block_size_pt,
+                const LineSpacing& spacing, std::vector<BrokenLine>* out) {
     out->clear();
     if (bs.clusters.empty()) return;
     size_t start = 0;
     while (start < bs.clusters.size()) {
-        const BrokenLine line = breakLine(bs, cluster_metric, start, width, block_size_pt, spacing);
+        const BrokenLine line =
+            breakLine(block, bs, cluster_metric, start, width, block_size_pt, spacing);
         start = line.end;
         out->push_back(line);
     }
 }
 
-void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric,
-                   size_t start, const std::vector<LineSpan>& spans, float block_size_pt,
+void fillLineParts(const BlockSpec& block, const BlockShaping& bs,
+                   const std::vector<LineMetric>& cluster_metric, size_t start,
+                   const std::vector<LineSpan>& spans, float block_size_pt,
                    const LineSpacing& spacing, std::vector<LinePart>* parts, float* line_h_pt) {
     parts->clear();
     size_t cur = start;
@@ -223,7 +228,7 @@ void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluste
         if (!(span.w > 1.0f)) continue;
         LinePart part;
         part.x = span.x;
-        part.line = breakLine(bs, cluster_metric, cur, span.w, block_size_pt, spacing);
+        part.line = breakLine(block, bs, cluster_metric, cur, span.w, block_size_pt, spacing);
         if (part.line.end <= cur) continue;
         cur = part.line.end;
         h = std::max(h, part.line.line_h);
@@ -488,7 +493,9 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
         const float slack = justify_width_pt - jl->width_pt;
         size_t gaps = 0;
         for (size_t i = jl->begin; i + 1 < jl->end; ++i) {
-            if (bs.break_after[i] && !bs.clusters[i].placeholder) ++gaps;
+            if (bs.break_after[i] && !bs.clusters[i].placeholder && !bs.clusters[i].tab) {
+                ++gaps;
+            }
         }
         if (slack > 0.0f && gaps > 0) {
             justify_extra = slack / static_cast<float>(gaps);
@@ -497,10 +504,13 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
     }
     auto justifyExtraAt = [&](size_t i) -> float {
         if (!(justify_extra > 0.0f) || i + 1 >= justify_end) return 0.0f;
-        if (!bs.break_after[i] || bs.clusters[i].placeholder) return 0.0f;
+        if (!bs.break_after[i] || bs.clusters[i].placeholder || bs.clusters[i].tab) return 0.0f;
         return justify_extra;
     };
-    auto advanceAt = [&](size_t i) -> float { return bs.cluster_adv_pt[i] + justifyExtraAt(i); };
+    // 簇推进按当前笔位现算：制表符簇的宽度取决于它落在行内哪个位置。
+    auto advanceAt = [&](size_t i, float x_pt) -> float {
+        return clusterAdvanceAt(b, bs, i, x_pt) + justifyExtraAt(i);
+    };
     auto lastCpOf = [&](size_t slice_end) -> uint32_t {
         return (slice_end < bs.clusters.size()) ? bs.clusters[slice_end].cp : n_cp;
     };
@@ -551,10 +561,14 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
             // 第二段起点落在图之后：ax 停在上一段末尾，这里一步跳过去。
             const float cur0 = std::max(p.x - lb.inline_origin_pt, ax);
             float cur = cur0;
+            // 制表位按片段起点算：rel 是片段内已推进的笔位，与字形循环用同一个口径。
+            float rel = 0.0f;
             if (multi) spans.push_back(LineBox::Span{cur0, cur0});
             for (size_t i = p.line.begin; i < p.line.end; ++i) {
                 lb.clusters.push_back(lineClusterOf(bs.clusters[i], cur));
-                cur += advanceAt(i);
+                const float adv = advanceAt(i, rel);
+                cur += adv;
+                rel += adv;
             }
             if (multi) spans.back().hi_pt = cur;
             ax = cur;
@@ -610,7 +624,8 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pen_x += sg.x_advance * usToPt;
                 pen_y += sg.y_advance * usToPt;
             }
-            ax += advanceAt(i);
+            const float adv = advanceAt(i, ax);
+            ax += adv;
         }
     }
 }

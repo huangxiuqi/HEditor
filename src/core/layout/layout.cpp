@@ -342,14 +342,24 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
             }
             // 传整串指针加区间：HarfBuzz 以区间起点编号 cluster，故 cluster 就是段内
             // 绝对码点下标，此处不得再做偏移补算。
-            const ShapedText part =
-                shapeTextRange(rf->hb(), b.cp_text.data(), begin, end, b.wm, fr.language);
-            for (const ShapedGlyph& g : part.glyphs) {
-                if (g.glyph_id == 0) ++stats->missing_count;  // 整条链都没兜住的码点
-                bs.st.glyphs.push_back(g);
-                bs.glyph_font.push_back(rf);
+            //
+            // 制表符是控制字符，HarfBuzz 会给它一个 .notdef 字形与推进；按 0x09 把区间
+            //   切开分别整形，制表符只建簇、不出字形（簇在下面按码点补进去）。
+            size_t seg_begin = begin;
+            for (size_t at = begin; at <= end; ++at) {
+                if (at != end && b.cp_text[at] != 0x09u) continue;
+                if (at > seg_begin) {
+                    const ShapedText part = shapeTextRange(rf->hb(), b.cp_text.data(), seg_begin,
+                                                           at, b.wm, fr.language);
+                    for (const ShapedGlyph& g : part.glyphs) {
+                        if (g.glyph_id == 0) ++stats->missing_count;  // 整条链都没兜住的码点
+                        bs.st.glyphs.push_back(g);
+                        bs.glyph_font.push_back(rf);
+                    }
+                    bs.st.inline_advance += part.inline_advance;
+                }
+                seg_begin = at + 1;
             }
-            bs.st.inline_advance += part.inline_advance;
         }
     }
     stats->shape_ms = msSince(t_shape0);
@@ -363,6 +373,21 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
             bs.clusters.push_back(BlockShaping::Cluster{bs.st.glyphs[i].cluster, i, i + 1});
         } else {
             bs.clusters.back().g1 = i + 1;
+        }
+    }
+    // 制表符簇：没有字形，按码点插进簇表（保持 cp 升序）。
+    {
+        size_t insert_at = 0;
+        for (size_t cp = 0; cp < b.cp_text.size(); ++cp) {
+            if (b.cp_text[cp] != 0x09u) continue;
+            while (insert_at < bs.clusters.size() && bs.clusters[insert_at].cp < cp) ++insert_at;
+            BlockShaping::Cluster tc;
+            tc.cp = static_cast<uint32_t>(cp);
+            tc.g0 = 0;
+            tc.g1 = 0;
+            tc.tab = true;
+            bs.clusters.insert(bs.clusters.begin() + static_cast<std::ptrdiff_t>(insert_at), tc);
+            ++insert_at;
         }
     }
     stats->cluster_count = static_cast<int>(bs.clusters.size());
@@ -382,11 +407,11 @@ const BlockShaping* shapeBlockShaping(FontLibrary& lib, const BlockSpec& b,
                                   : bs.st.glyphs[g].x_advance * usToPt;
         }
         // 字间距按簇计：多字形簇只加一次；紧缩不允许把推进压成负数，否则簇位不再单调，
-        //   命中与选区都会错位。
+        //   命中与选区都会错位。制表符簇的推进由制表位现算（见 tab_layout），这里留 0。
         const FormatRun* run = runCovering(fruns, bs.clusters[i].cp);
         const float spacing = (run != nullptr) ? run->letter_spacing : b.letter_spacing;
-        bs.cluster_adv_pt[i] = std::max(adv + spacing, 0.0f);
-        // 断行判定按码点查表。
+        bs.cluster_adv_pt[i] = bs.clusters[i].tab ? 0.0f : std::max(adv + spacing, 0.0f);
+        // 断行判定按码点查表（0x09 之后可断）。
         bs.break_after[i] = canBreakAfter(b.cp_text[bs.clusters[i].cp]);
     }
 

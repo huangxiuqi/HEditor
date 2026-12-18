@@ -4435,6 +4435,140 @@ int main() {
         }
     });
 
+    testutil::runCase("[23] 制表位：默认间隔、显式停靠、对齐与断行", [&] {
+        {
+            PageMetrics page;
+            page.width_pt = 240.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+
+            auto mk = [&](const std::string& text, std::vector<TabStopSpec> stops = {}) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = 12.0f;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.language = "zh";
+                b.setText(text);
+                b.tab_stops = std::move(stops);
+                return b;
+            };
+
+            // 默认制表位：甲 0..12，tab 跳到默认网格 36，乙从 36 起，行宽 48。
+            const LayoutResult r = layoutDocument(lib, {mk("甲\t乙")}, page);
+            expectTrue(r.lines.size() == 1 && r.lines[0].clusters.size() == 3,
+                       "前提：甲、制表符、乙三个簇占一行");
+            if (r.lines.size() == 1 && r.lines[0].clusters.size() == 3) {
+                const LineBox& lb = r.lines[0];
+                expectNear(lb.clusters[0].inline_pt, 0.0f, 0.01f, "甲从行首 0 磅起");
+                expectNear(lb.clusters[1].inline_pt, 12.0f, 0.01f, "制表符簇在甲之后（12 磅）");
+                expectNear(lb.clusters[2].inline_pt, 36.0f, 0.01f,
+                           "默认制表位：乙从 36 磅起（0.5 英寸网格）");
+                expectNear(lb.inline_end_pt, 48.0f, 0.01f, "行总宽 = 12 + 24 + 12 = 48 磅");
+                expectTrue(r.glyphs.size() == 2, "制表符不产生字形（只有甲、乙两枚）");
+            }
+
+            // 显式左制表位 72：乙从 72 起（推进 60 磅）。
+            const LayoutResult s72 =
+                layoutDocument(lib, {mk("甲\t乙", {{72.0f, LineTabAlign::Left}})}, page);
+            expectTrue(s72.lines.size() == 1 && s72.lines[0].clusters.size() == 3,
+                       "前提：左制表位段一行三簇");
+            if (s72.lines.size() == 1 && s72.lines[0].clusters.size() == 3) {
+                expectNear(s72.lines[0].clusters[2].inline_pt, 72.0f, 0.01f,
+                           "显式左制表位 72：乙从 72 磅起");
+                expectNear(s72.lines[0].inline_end_pt, 84.0f, 0.01f, "行总宽撑到 84 磅");
+            }
+
+            // 两个连续制表位 72 / 144；再往后回到默认 36 磅网格（84 → 108）。
+            const LayoutResult two = layoutDocument(
+                lib, {mk("甲\t\t乙", {{72.0f, LineTabAlign::Left}, {144.0f, LineTabAlign::Left}})},
+                page);
+            expectTrue(two.lines.size() == 1 && two.lines[0].clusters.size() == 4,
+                       "前提：两枚制表符一行四簇");
+            if (two.lines.size() == 1 && two.lines[0].clusters.size() == 4) {
+                expectNear(two.lines[0].clusters[2].inline_pt, 72.0f, 0.01f,
+                           "第一枚制表符停在 72 磅");
+                expectNear(two.lines[0].clusters[3].inline_pt, 144.0f, 0.01f,
+                           "第二枚制表符停在 144 磅");
+            }
+            const LayoutResult grid =
+                layoutDocument(lib, {mk("甲\t乙\t丙", {{72.0f, LineTabAlign::Left}})}, page);
+            expectTrue(grid.lines.size() == 1 && grid.lines[0].clusters.size() == 5,
+                       "前提：一格显式制表位 + 一格网格段一行五簇");
+            if (grid.lines.size() == 1 && grid.lines[0].clusters.size() == 5) {
+                expectNear(grid.lines[0].clusters[2].inline_pt, 72.0f, 0.01f,
+                           "第一枚制表符用显式停靠 72");
+                expectNear(grid.lines[0].clusters[4].inline_pt, 108.0f, 0.01f,
+                           "显式停靠都用完之后回到默认网格（84 → 108）");
+            }
+
+            // 居中 / 右对齐：后续文字宽 12，停靠 100 → 起点 94 / 88。
+            const LayoutResult centered =
+                layoutDocument(lib, {mk("甲\t乙", {{100.0f, LineTabAlign::Center}})}, page);
+            expectTrue(centered.lines.size() == 1 && centered.lines[0].clusters.size() == 3,
+                       "前提：居中制表位段一行三簇");
+            if (centered.lines.size() == 1 && centered.lines[0].clusters.size() == 3) {
+                expectNear(centered.lines[0].clusters[2].inline_pt, 94.0f, 0.02f,
+                           "居中制表位：后续文字中点落在停靠位（起点 94）");
+                expectNear(centered.lines[0].inline_end_pt, 106.0f, 0.02f, "居中行宽 94 + 12");
+            }
+            const LayoutResult right =
+                layoutDocument(lib, {mk("甲\t乙", {{100.0f, LineTabAlign::Right}})}, page);
+            if (right.lines.size() == 1 && right.lines[0].clusters.size() == 3) {
+                expectNear(right.lines[0].clusters[2].inline_pt, 88.0f, 0.02f,
+                           "右对齐制表位：后续文字右沿落在停靠位（起点 88）");
+                expectNear(right.lines[0].inline_end_pt, 100.0f, 0.02f, "右对齐行尾正好 100");
+            } else {
+                expectTrue(false, "前提：右对齐制表位段一行三簇");
+            }
+
+            // 断行：可用宽 80 时 12 + 60 + 12 装不下，乙折到下一行，制表符留在上一行行尾。
+            PageMetrics narrow;
+            narrow.width_pt = 100.0f;
+            narrow.height_pt = 400.0f;
+            narrow.margins = PageMargins::all(10.0f);
+            const LayoutResult wrapped =
+                layoutDocument(lib, {mk("甲\t乙", {{72.0f, LineTabAlign::Left}})}, narrow);
+            expectTrue(wrapped.lines.size() == 2 && wrapped.lines[0].clusters.size() == 2 &&
+                           wrapped.lines[1].clusters.size() == 1,
+                       "制表位撑开后后续文字折行：首行甲 + 制表符，次行乙");
+            if (wrapped.lines.size() == 2 && wrapped.lines[0].clusters.size() == 2 &&
+                wrapped.lines[1].clusters.size() == 1) {
+                expectNear(wrapped.lines[0].inline_end_pt, 72.0f, 0.01f,
+                           "首行宽度到制表位 72 为止");
+                expectNear(wrapped.lines[1].clusters[0].inline_pt, 0.0f, 0.01f, "乙折到下一行行首");
+            }
+
+            // 只有制表符的段：一行一簇、总宽 36、无字形。
+            const LayoutResult only = layoutDocument(lib, {mk("\t")}, page);
+            expectTrue(only.lines.size() == 1 && only.lines[0].clusters.size() == 1 &&
+                           only.glyphs.empty() && only.lines[0].clusters[0].inline_pt == 0.0f,
+                       "仅含制表符的段：一行一簇、没有字形");
+            if (only.lines.size() == 1) {
+                expectNear(only.lines[0].inline_end_pt, 36.0f, 0.01f,
+                           "仅含制表符的段宽 36 磅（默认制表位）");
+            }
+
+            // 竖排不参与制表位：制表符簇零推进。
+            {
+                BlockSpec v = mk("甲\t乙", {{72.0f, LineTabAlign::Left}});
+                v.wm = WritingMode::VerticalRL();
+                const LayoutResult vr = layoutDocument(lib, {v}, page);
+                expectTrue(vr.lines.size() >= 1 && vr.lines[0].clusters.size() == 3,
+                           "前提：竖排段一行三簇");
+                if (vr.lines.size() >= 1 && vr.lines[0].clusters.size() == 3) {
+                    expectNear(vr.lines[0].clusters[1].inline_pt, vr.lines[0].clusters[2].inline_pt,
+                               0.01f, "竖排里制表符零推进（乙紧跟甲，不跳制表位）");
+                }
+            }
+
+            expectTrue(!(mk("甲\t乙") == mk("甲\t乙", {{36.0f, LineTabAlign::Left}})) &&
+                           mk("甲\t乙", {{72.0f, LineTabAlign::Left}}) ==
+                               mk("甲\t乙", {{72.0f, LineTabAlign::Left}}),
+                       "BlockSpec 相等覆盖制表位");
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -109,6 +109,43 @@ const LIST_LEVELS: Array<{ value: string; text: string }> = [
   { value: '8', text: '9 级' },
 ];
 
+// 制表位下拉的预设：值和回显反查共用同一张表，写进去的是整表覆盖的制表位数组。
+const TAB_STOP_PRESETS: Array<{
+  value: string;
+  text: string;
+  stops: NonNullable<ParaFormatPatch['tabStops']>;
+}> = [
+  { value: 'clear', text: '清除制表位', stops: [] },
+  { value: 'left-72', text: '左 72 磅', stops: [{ pos: 72, align: 'left' }] },
+  { value: 'left-144', text: '左 144 磅', stops: [{ pos: 144, align: 'left' }] },
+  {
+    value: 'left-72-144',
+    text: '左 72 / 144 磅',
+    stops: [
+      { pos: 72, align: 'left' },
+      { pos: 144, align: 'left' },
+    ],
+  },
+  { value: 'center-144', text: '居中 144 磅', stops: [{ pos: 144, align: 'center' }] },
+  { value: 'right-216', text: '右 216 磅', stops: [{ pos: 216, align: 'right' }] },
+];
+
+/**
+ * 当前段落制表位对应哪个预设；不在预设里（由 API 直接写入的任意表）返回空串。
+ * @param stops 回显里的制表位表；undefined 表示没有覆盖
+ * @returns 预设值或空串
+ */
+function tabStopPresetOf(stops: ParaFormatPatch['tabStops']): string {
+  if (!stops) return '';
+  const norm = (list: NonNullable<ParaFormatPatch['tabStops']>): string =>
+    JSON.stringify(list.map((s) => ({ pos: s.pos, align: s.align ?? 'left' })));
+  const want = norm(stops);
+  for (const p of TAB_STOP_PRESETS) {
+    if (norm(p.stops) === want) return p.value;
+  }
+  return '';
+}
+
 /**
  * 页面缓存的那份格式，供工具条同步回显。
  *
@@ -723,6 +760,22 @@ function makeTabs(): Tab[] {
           void writePara({ listLevel: Number(v) });
         },
       },
+      {
+        act: 'tab-stops',
+        label: '制表位',
+        icon: 'tab-stops',
+        options: () => [
+          { value: '', text: '—' },
+          ...TAB_STOP_PRESETS.map((p) => ({ value: p.value, text: p.text })),
+        ],
+        value: () => tabStopPresetOf(para.tabStops),
+        run: (v: string) => {
+          const preset = TAB_STOP_PRESETS.find((p) => p.value === v);
+          if (!preset) return;
+          void writePara({ tabStops: preset.stops });
+        },
+      },
+      { act: 'tab', label: '制表符', icon: 'tab', run: () => editor.insertTab() },
       { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
       { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },
     ],

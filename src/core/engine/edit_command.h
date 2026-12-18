@@ -260,15 +260,23 @@ public:
     bool mergeWithNextParagraph();
 
     /**
-     * Tab 缩进：在光标处插入 tab_spaces 个空格，走与敲字相同的策略与重排路径。
-     * Shift+Tab 反缩进：删掉光标前最多 tab_spaces 个连续空格。
-     * 不做"跳到下一个字段"：Tab 在正文编辑器里表示缩进，换字段用鼠标点。
-     * @return true = 缩进了
+     * 插入一枚制表符原子（NodeKind::Tab）：走粘贴同一条落点、选区替换与重排路径。
+     * 光标落在原子之后。文档与表单模式都收（制表位宽度由排版按段落制表位算）。
+     * @return true = 插入了
+     */
+    bool insertTab();
+
+    /**
+     * Tab 缩进：在光标处插入一枚制表符（同 insertTab）。
+     * Shift+Tab 反缩进：删掉光标前紧邻的制表符原子，否则删最多 tab_spaces 个连续空格。
+     * 不做"跳到下一个字段"：Tab 在正文编辑器里表示制表符 / 缩进，换字段用鼠标点。
+     * @return true = 插入了制表符
      */
     bool indent();
 
     /**
-     * 反缩进：删掉光标前最多 tab_spaces 个连续空格。前面不是空格时什么都不做。
+     * 反缩进：光标前紧邻制表符原子时删掉它，否则删掉光标前最多 tab_spaces 个连续空格。
+     * 前面既不是制表符也不是空格时什么都不做。
      *
      * @return true = 删了
      */

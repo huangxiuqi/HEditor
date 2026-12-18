@@ -333,20 +333,19 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
 }
 
 /**
- * Tab / Shift+Tab：缩进与反缩进
- * 语义先说清楚：Tab 是缩进，不是"跳到下一个控件"。
- * 表单字段之间用鼠标点、或者方向键（光标本来就会跨字段）。理由写在
- * EngineConfig::tab_spaces 那里。
- * 实现上刻意复用"敲字 / 退格"那两条路径：这样策略检查、区间伸缩、
- * 重排、重绘、记账全部自动一致 —— 缩进不该是一条特权通道，
- * 它必须和手打 4 个空格得到的结果逐字节相同（探针里有这条断言）。
+ * Tab / Shift+Tab：插入制表符与反缩进
+ * 语义先说清楚：Tab 是制表符（不是"跳到下一个控件"），排版层按段落制表位算它的宽度。
+ * 表单字段之间用鼠标点、或者方向键（光标本来就会跨字段）。
+ * 插入走粘贴同一条路径：策略检查、选区替换、重排、重绘、记账全部自动一致。
  */
-bool EditCommand::indent() {
-    const int n = std::max(0, tabSpaces());
-    if (n == 0) return false;
-    std::string spaces(static_cast<size_t>(n), ' ');
-    return typeTextUtf8(spaces);
+bool EditCommand::insertTab() {
+    NodeSpec tab;
+    tab.kind = NodeKind::Tab;
+    const std::vector<NodeSpec> nodes{tab};
+    return pasteNodes(nodes);
 }
+
+bool EditCommand::indent() { return insertTab(); }
 
 bool EditCommand::outdent() {
     if (blocks().empty()) return false;
@@ -359,8 +358,20 @@ bool EditCommand::outdent() {
     const int block = pos().caretBlock();
     if (block < 0 || block >= static_cast<int>(blocks().size())) return false;
     const FlowPos cur = pos().caret();
-    const size_t cp = static_cast<size_t>(pos().cpAtFlow(cur));
 
+    // 光标前紧邻一枚制表符原子：整枚删掉（与退格删原子同一条路径）。
+    if (cur > 0) {
+        const FlowPos f = cur - 1;
+        if (f < flowIndex().size()) {
+            const Pos hit = flowIndex().posAt(f);
+            const doc::Node* node = doc::findNode(doc(), hit.container);
+            if (node != nullptr && node->kind == NodeKind::Tab) {
+                return eraseAtomBeside(cur, Direction::Left);
+            }
+        }
+    }
+
+    const size_t cp = static_cast<size_t>(pos().cpAtFlow(cur));
     const doc::Text& cps = blocks()[static_cast<size_t>(block)].cp_text;
     // 光标前连续空格的起点（最多 tab_spaces 个；只在本段内找，
     // 不跨段回退 —— 跨段删空格会把上一段的段尾吃掉，那是不对的）。

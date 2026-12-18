@@ -56,6 +56,7 @@ export const PUBLIC_MEMBERS: readonly string[] = [
   'copy',
   'cut',
   'paste',
+  'insertTab',
   'setIndent',
   'format',
   'paragraphFormat',

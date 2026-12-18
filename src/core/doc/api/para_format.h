@@ -151,6 +151,64 @@ inline bool paraAlignFromName(const std::string& name, ParaAlign* out) {
 inline constexpr int kMaxHeadingLevel = 6;
 
 /**
+ * 制表位的对齐方式：左对齐 / 居中 / 右对齐。
+ *
+ * 左对齐把后续文字的左沿停在制表位上；居中与右对齐按"制表符之后到下一个制表符（或段尾）"
+ * 那一段文字的宽度反推起点，使文字中点或右沿落在停靠位上。
+ */
+enum class TabAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+
+/**
+ * 制表位对齐的字面量（记录 JSON 与宿主载荷共用）。
+ * @param a 对齐方式
+ * @return left / center / right
+ */
+inline const char* tabAlignName(TabAlign a) {
+    if (a == TabAlign::Center) return "center";
+    if (a == TabAlign::Right) return "right";
+    return "left";
+}
+
+/**
+ * 按字面量认制表位对齐。
+ * @param name 字面量
+ * @param out 解析结果（认得出时才写）
+ * @return true = 认得这个名字
+ */
+inline bool tabAlignFromName(const std::string& name, TabAlign* out) {
+    if (name == "left") {
+        *out = TabAlign::Left;
+        return true;
+    }
+    if (name == "center") {
+        *out = TabAlign::Center;
+        return true;
+    }
+    if (name == "right") {
+        *out = TabAlign::Right;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 一个制表位：位置（自段落内容左沿起算的绝对长度）与对齐方式。
+ */
+struct TabStop {
+    /**
+     * 制表位位置（通常是绝对值；编译期要求绝对长度）。
+     */
+    Length pos = Length::abs(0);
+
+    /**
+     * 对齐方式，默认左对齐。
+     */
+    TabAlign align = TabAlign::Left;
+
+    bool operator==(const TabStop& o) const = default;
+};
+
+/**
  * 列表样式：无列表 / 无序三档 / 有序（阿拉伯数字）。
  *
  * None 是显式取消（三态里的"设成没有"）；Disc / Circle / Square 是无序列表的三种符号，
@@ -338,6 +396,11 @@ struct ParaFormat {
      * 有序列表的起始编号（本段作为所在层级的新首项时采用）。
      */
     int list_start = 1;
+
+    /**
+     * 显式制表位（按作者给定顺序存，编译期按位置排序；空 = 只用默认间隔）。
+     */
+    std::vector<TabStop> tab_stops;
 };
 
 /**
@@ -438,6 +501,11 @@ struct ParaFormatPatch {
     std::optional<int> list_start;
 
     /**
+     * 覆盖显式制表位：整表覆盖；空数组表示显式清除所有显式制表位（只留默认间隔）。
+     */
+    std::optional<std::vector<TabStop>> tab_stops;
+
+    /**
      * 一个字段都没设置吗。规范化与诊断靠它判断"这一段有没有内联覆盖"。
      * @return true = 一个字段都没设置（没有内联覆盖）
      */
@@ -447,7 +515,8 @@ struct ParaFormatPatch {
                !space_before.has_value() && !space_after.has_value() &&
                !page_break_before.has_value() && !language.has_value() && !color.has_value() &&
                !fallback_font_indices.has_value() && !align.has_value() && !heading.has_value() &&
-               !list.has_value() && !list_level.has_value() && !list_start.has_value();
+               !list.has_value() && !list_level.has_value() && !list_start.has_value() &&
+               !tab_stops.has_value();
     }
 
     bool operator==(const ParaFormatPatch& o) const = default;
@@ -477,6 +546,7 @@ inline constexpr auto kParaFormatPatchFields = std::tuple{
     &ParaFormatPatch::list,
     &ParaFormatPatch::list_level,
     &ParaFormatPatch::list_start,
+    &ParaFormatPatch::tab_stops,
 };
 
 /**

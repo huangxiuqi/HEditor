@@ -1,5 +1,6 @@
 #include "core/compile/format_map.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,35 @@ void applyParaFormatToBlock(const StyleSheet& sheet, const std::string& style_re
     }
     block->list_level = f.list_level;
     block->list_start = f.list_start;
+    block->tab_stops.clear();
+    for (const TabStop& stop : f.tab_stops) {
+        if (stop.pos.kind != LengthKind::Abs) {
+            diag(CompileDiagnostic{NodeKind::ParagraphMark, mark, "制表位位置必须是绝对长度"});
+            continue;
+        }
+        const float pt = static_cast<float>(emuToPt(stop.pos.abs_emu));
+        if (!(pt >= 0.0f)) {
+            diag(CompileDiagnostic{NodeKind::ParagraphMark, mark, "制表位位置不能为负"});
+            continue;
+        }
+        TabStopSpec spec;
+        spec.pos_pt = pt;
+        switch (stop.align) {
+            case TabAlign::Left:
+                spec.align = LineTabAlign::Left;
+                break;
+            case TabAlign::Center:
+                spec.align = LineTabAlign::Center;
+                break;
+            case TabAlign::Right:
+                spec.align = LineTabAlign::Right;
+                break;
+        }
+        block->tab_stops.push_back(spec);
+    }
+    std::stable_sort(
+        block->tab_stops.begin(), block->tab_stops.end(),
+        [](const TabStopSpec& a, const TabStopSpec& b) { return a.pos_pt < b.pos_pt; });
 }
 
 void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,

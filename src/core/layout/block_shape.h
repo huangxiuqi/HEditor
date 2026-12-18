@@ -57,6 +57,11 @@ struct BlockShaping {
         size_t g1 = 0;
 
         /**
+         * 制表符簇（段内码点 0x09）：没有字形、推进由制表位现算，不是表单占位。
+         */
+        bool tab = false;
+
+        /**
          * 占位簇是开括号还是闭括号；非占位簇恒为 None。
          */
         BracketSide bracket_side = BracketSide::None;
@@ -283,6 +288,7 @@ struct LinePart {
  * 前一段放不下更多字时，剩下的字进下一段 —— 于是一行可以左边一段、右边一段
  * （四周型图在中间）。宽度不大于 1 磅的段直接跳过：连一个簇都塞不进时，文字不该在那里
  * 排成一列。整行一段都放不下时返回空片段表。
+ * @param block 块（制表位与书写模式）
  * @param bs 整形结果
  * @param cluster_metric 每个簇的行度量
  * @param start 起始簇下标
@@ -292,8 +298,9 @@ struct LinePart {
  * @param parts 出参：本行的片段（先清空）
  * @param line_h_pt 出参：本行行高（各段最大值，磅）
  */
-void fillLineParts(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric,
-                   size_t start, const std::vector<LineSpan>& spans, float block_size_pt,
+void fillLineParts(const BlockSpec& block, const BlockShaping& bs,
+                   const std::vector<LineMetric>& cluster_metric, size_t start,
+                   const std::vector<LineSpan>& spans, float block_size_pt,
                    const LineSpacing& spacing, std::vector<LinePart>* parts, float* line_h_pt);
 
 /**
@@ -344,6 +351,7 @@ bool clipTextFor(const LineSpacing& sp, float ascent, float descent);
 /**
  * 从 start 起断出一行：可用容量为 avail，按最后一个可断点回退。
  *
+ * @param block 块（制表位与书写模式）
  * @param bs 整形结果
  * @param cluster_metric 每个簇的行度量
  * @param start 起始簇下标
@@ -352,8 +360,9 @@ bool clipTextFor(const LineSpacing& sp, float ascent, float descent);
  * @param spacing 行距
  * @return 断出来的行；至少包含一个簇
  */
-BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric,
-                     size_t start, float avail, float block_size_pt, const LineSpacing& spacing);
+BrokenLine breakLine(const BlockSpec& block, const BlockShaping& bs,
+                     const std::vector<LineMetric>& cluster_metric, size_t start, float avail,
+                     float block_size_pt, const LineSpacing& spacing);
 
 /**
  * 整块的断行：横排的容量恒定，一次切完。
@@ -361,6 +370,7 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
  * 竖排不能这样切：一列的容量是这一条带还能放多高，换带由已经排了几列决定，
  * 只能一列一列地断。
  *
+ * @param block 块（制表位与书写模式）
  * @param bs 整形结果
  * @param cluster_metric 每个簇的行度量
  * @param width 可用宽度（磅）
@@ -368,8 +378,9 @@ BrokenLine breakLine(const BlockShaping& bs, const std::vector<LineMetric>& clus
  * @param spacing 行距
  * @param out 结果写到这里（先清空）
  */
-void breakBlock(const BlockShaping& bs, const std::vector<LineMetric>& cluster_metric, float width,
-                float block_size_pt, const LineSpacing& spacing, std::vector<BrokenLine>* out);
+void breakBlock(const BlockSpec& block, const BlockShaping& bs,
+                const std::vector<LineMetric>& cluster_metric, float width, float block_size_pt,
+                const LineSpacing& spacing, std::vector<BrokenLine>* out);
 
 /**
  * 把块流的行内对象插成占位簇（括号与行内原子进文档流的全部实现）。

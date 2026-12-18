@@ -753,6 +753,33 @@ enum class LineAlign : uint8_t { Left = 0, Center = 1, Right = 2, Justify = 3 };
 enum class LineListStyle : uint8_t { None = 0, Disc = 1, Circle = 2, Square = 3, Decimal = 4 };
 
 /**
+ * 制表位对齐（排版层）。与模型层的 TabAlign 同值域，名字刻意不同。
+ */
+enum class LineTabAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+
+/**
+ * 编译后的一个制表位：位置（磅，自段落内容左沿起算）与对齐。
+ */
+struct TabStopSpec {
+    /**
+     * 停靠位置（磅）。
+     */
+    float pos_pt = 0.0f;
+
+    /**
+     * 对齐方式。
+     */
+    LineTabAlign align = LineTabAlign::Left;
+
+    bool operator==(const TabStopSpec& o) const = default;
+};
+
+/**
+ * 默认制表位间隔（磅）：0.5 英寸。没有显式制表位时，tab 跳到下一个整数倍位置。
+ */
+inline constexpr float kDefaultTabStopPt = 36.0f;
+
+/**
  * 一段的排版输入。
  *
  * 块不记"自己在哪一格"：表格结构里的格用块区间声明自己有哪些块，块到格的归属由
@@ -809,6 +836,11 @@ struct BlockSpec {
      * 有序列表的起始编号（本段作为所在层级的新首项时采用）。
      */
     int list_start = 1;
+
+    /**
+     * 显式制表位（按位置升序）。空 = 只用默认制表位间隔。
+     */
+    std::vector<TabStopSpec> tab_stops;
 
     /**
      * 行距（三态：倍数 / 固定值 / 最小值）。竖排时它决定列宽。
@@ -994,8 +1026,9 @@ struct BlockSpec {
                strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
                letter_spacing == o.letter_spacing && heading == o.heading &&
                list_style == o.list_style && list_level == o.list_level &&
-               list_start == o.list_start && fallback_font_indices == o.fallback_font_indices &&
-               runs == o.runs && objects == o.objects;
+               list_start == o.list_start && tab_stops == o.tab_stops &&
+               fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
+               objects == o.objects;
     }
 
     /**

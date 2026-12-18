@@ -162,6 +162,10 @@ void appendText(const NodeSpec& s, std::string* out) {
         *out += codepointsToUtf8(s.text);
         return;
     }
+    if (s.kind == NodeKind::Tab) {
+        *out += '\t';
+        return;
+    }
     if (isParagraphMark(s.kind)) {
         *out += '\n';
         return;
@@ -325,6 +329,14 @@ void appendHtml(const NodeSpec& s, std::string* out, bool* open_para, const Seri
         } else {
             *out += "<span style=\"" + css + "\">" + text + "</span>";
         }
+        return;
+    }
+    if (s.kind == NodeKind::Tab) {
+        if (!*open_para) {
+            *out += "<p>";
+            *open_para = true;
+        }
+        *out += '\t';
         return;
     }
     if (isParagraphMark(s.kind)) {

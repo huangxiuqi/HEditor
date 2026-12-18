@@ -126,7 +126,7 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
             }
             line_top = in.continuous ? line_flow
                                      : floatFlowLocal(in.page_stride_pt, page_index, line_flow);
-            fillLineParts(shaped, cluster_metric, start_cl, spans, block.size_pt,
+            fillLineParts(block, shaped, cluster_metric, start_cl, spans, block.size_pt,
                           block.line_spacing, &parts, &line_h);
             // 一段都放不下：行顶移到图形底边再来。图高过整页时不再推，退回整宽。
             for (int guard = 0; guard < 4 && parts.empty(); ++guard) {
@@ -142,12 +142,12 @@ BlockPlan planBlockLinesWithFloats(const BlockSpec& block, const BlockShaping& s
                     cutSpansAroundFloats(*flow, line_flow, in.base_line_h_pt, kFloatWrapGapPt,
                                          &spans);
                 }
-                fillLineParts(shaped, cluster_metric, start_cl, spans, block.size_pt,
+                fillLineParts(block, shaped, cluster_metric, start_cl, spans, block.size_pt,
                               block.line_spacing, &parts, &line_h);
             }
             if (parts.empty()) {
                 spans.assign(1, LineSpan{in.content_x_pt, in.content_width_pt});
-                fillLineParts(shaped, cluster_metric, start_cl, spans, block.size_pt,
+                fillLineParts(block, shaped, cluster_metric, start_cl, spans, block.size_pt,
                               block.line_spacing, &parts, &line_h);
             }
             if (in.continuous || in.no_page_break || line_top + line_h <= area.bottom_pt) break;

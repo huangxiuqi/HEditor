@@ -30,6 +30,8 @@ import type {
   LineSpacingRule,
   OutlineItem,
   ParaFormatPatch,
+  TabAlign,
+  TabStop,
   Selection,
   SetCaretOptions,
   TableCellOptions,
@@ -552,6 +554,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (patch.list !== undefined) out.li = patch.list;
     if (patch.listLevel !== undefined) out.ll = patch.listLevel;
     if (patch.listStart !== undefined) out.lst = patch.listStart;
+    if (patch.tabStops !== undefined) {
+      out.tbs = patch.tabStops.map((s) => ({ p: s.pos, a: s.align ?? 'left' }));
+    }
     return out;
   }
 
@@ -697,6 +702,17 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     }
     if (typeof o.ll === 'number') out.listLevel = o.ll;
     if (typeof o.lst === 'number') out.listStart = o.lst;
+    if (Array.isArray(o.tbs)) {
+      const stops: TabStop[] = [];
+      for (const item of o.tbs as unknown[]) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.p !== 'number') continue;
+        const align: TabAlign = rec.a === 'center' || rec.a === 'right' ? rec.a : 'left';
+        stops.push({ pos: rec.p, align });
+      }
+      out.tabStops = stops;
+    }
     return out;
   }
 
@@ -1400,12 +1416,15 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       return paraPatchOf(raw);
     },
 
+    async insertTab() {
+      return edit('insertTab');
+    },
+
     async setIndent(levels) {
       const n = Math.abs(Math.trunc(levels));
       if (n === 0) return false;
-      // 先收起到选区左端：引擎那两条命令（Tab / Shift+Tab）改的是"把选区换成缩进"，
-      //   而这里是"给这一段加缩进"。带着选区过去等于把用户选中的字删掉；收到右端则
-      //   会把空格插进句子中间。两种都不对，所以收到左端再插。
+      // 先收起到选区左端：引擎那两条命令（Tab / Shift+Tab）改的是"把选区换成制表符 /
+      //   删掉制表符"，而这里是"给这一段加缩进"。
       const raw = (link.snapshot('selectionReport') ?? {}) as { anchor?: number; focus?: number; empty?: boolean };
       if (!raw.empty) {
         const a = raw.anchor ?? 0;
@@ -1414,7 +1433,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       }
       let changed = false;
       for (let i = 0; i < n; ++i) {
-        if (!(await edit(levels > 0 ? 'indent' : 'outdent'))) break;
+        if (!(await edit(levels > 0 ? 'insertTab' : 'outdent'))) break;
         changed = true;
       }
       return changed;

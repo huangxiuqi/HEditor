@@ -246,9 +246,9 @@ export function keyToOp(ev: KeyboardEvent, ctx?: HotState): [string, Args] | nul
     // 不同的东西，现在没有，就不假装有。
     case 'Enter':
       return ['splitParagraph', {}];
-    // Tab = 缩进（编辑器语义），不是"跳到下一个控件"。
+    // Tab = 插入制表符原子（宽度按段落制表位算），Shift+Tab = 反缩进。
     case 'Tab':
-      return [ev.shiftKey ? 'outdent' : 'indent', {}];
+      return [ev.shiftKey ? 'outdent' : 'insertTab', {}];
     default:
       // 可打印字符（ASCII / 标点 / 空格）直接在 keydown 里提交，并挡掉浏览器往
       // 承接层里的插入。不能指望 input 事件：合成 KeyboardEvent 根本不产生 input，

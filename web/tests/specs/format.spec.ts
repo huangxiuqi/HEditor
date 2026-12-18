@@ -1115,6 +1115,144 @@ test.describe('格式', () => {
           r.afterEdit[0].text === '改正文一段', JSON.stringify(r.afterEdit));
   });
 
+  test('制表位：回显、幂等、一次撤销与显式清除', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.flush();
+      await e.setCaret(1);
+      const before = await e.paragraphFormatAt();
+      const stops = [
+        { pos: 72 },
+        { pos: 144, align: 'center' as const },
+        { pos: 216, align: 'right' as const },
+      ];
+      const ok = await e.paragraphFormat({ tabStops: stops });
+      const again = await e.paragraphFormat({ tabStops: stops });
+      await e.flush();
+      await e.setCaret(1);
+      const at = await e.paragraphFormatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.paragraphFormatAt();
+      await e.paragraphFormat({ tabStops: [{ pos: 36 }] });
+      await e.flush();
+      await e.setCaret(1);
+      const cleared = await e.paragraphFormat({ tabStops: [] });
+      await e.flush();
+      await e.setCaret(1);
+      const atCleared = await e.paragraphFormatAt();
+      return { before, ok, again, at, undone, cleared, atCleared };
+    });
+    check('初始没有显式制表位', r.before.tabStops === undefined, JSON.stringify(r.before));
+    check('★ 写入制表位返回 true，同值再设返回 false（幂等）',
+          r.ok === true && r.again === false, JSON.stringify([r.ok, r.again]));
+    check('★ 回显制表位（位置与对齐）',
+          JSON.stringify(r.at.tabStops) ===
+            JSON.stringify([
+              { pos: 72, align: 'left' },
+              { pos: 144, align: 'center' },
+              { pos: 216, align: 'right' },
+            ]),
+          JSON.stringify(r.at));
+    check('★ 一次撤销回退制表位设置', r.undone.tabStops === undefined, JSON.stringify(r.undone));
+    check('★ 空数组是显式清除（回显空数组而不是缺席）',
+          r.cleared === true && Array.isArray(r.atCleared.tabStops) &&
+            r.atCleared.tabStops.length === 0,
+          JSON.stringify(r.atCleared));
+  });
+
+  test('制表位：默认间隔与显式停靠 / 居中 / 右对齐的几何', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const leftAt = async (a: number, b: number) =>
+      p.run(async (range: [number, number]) => {
+        await H.flush();
+        await H.select(range[0], range[1]);
+        await H.flush();
+        const rect = SEL().rects[0];
+        await H.clearSelection();
+        await H.flush();
+        return { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+      }, [a, b] as [number, number]);
+    const withStops = async (patch: ParaFormatPatch) =>
+      p.run(async (pch) => {
+        await H.setCaret(1);
+        await H.paragraphFormat(pch);
+        await H.flush();
+        return true;
+      }, patch);
+
+    await p.run(async () => {
+      await H.setText('甲\t乙');
+      await H.flush();
+      return true;
+    });
+    const plain = await leftAt(1, 2);
+    const def = await leftAt(3, 4);
+    check('前提：默认制表位下乙从甲左沿起 36 磅（0.5 英寸网格）',
+          Math.abs(def.x - plain.x - 36) <= 0.2, JSON.stringify([plain, def]));
+
+    await withStops({ tabStops: [{ pos: 72 }] });
+    const stop72 = await leftAt(3, 4);
+    check('★ 显式左制表位 72：乙从 72 磅处起',
+          Math.abs(stop72.x - plain.x - 72) <= 0.2, JSON.stringify([plain, stop72]));
+
+    await withStops({ tabStops: [{ pos: 100, align: 'center' }] });
+    const centered = await leftAt(3, 4);
+    check('★ 居中制表位 100：乙的起点在 94 磅（100 − 半个字宽 6）',
+          Math.abs(centered.x - plain.x - 94) <= 0.3, JSON.stringify([plain, centered]));
+
+    await withStops({ tabStops: [{ pos: 100, align: 'right' }] });
+    const right = await leftAt(3, 4);
+    check('★ 右对齐制表位 100：乙的起点在 88 磅（100 − 字宽 12）',
+          Math.abs(right.x - plain.x - 88) <= 0.3, JSON.stringify([plain, right]));
+
+    await withStops({ tabStops: [] });
+    const cleared = await leftAt(3, 4);
+    check('★ 清除显式制表位后回到默认 36 磅',
+          Math.abs(cleared.x - plain.x - 36) <= 0.2, JSON.stringify([plain, cleared]));
+  });
+
+  test('制表符：insertTab 插入原子、setIndent 增减与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙');
+      await e.flush();
+      await e.setCaret(2);
+      const beforeFlow = (await e.caret()).flow;
+      const ok = await e.insertTab();
+      await e.flush();
+      const text = await e.text();
+      const afterFlow = (await e.caret()).flow;
+      await e.setIndent(1);
+      await e.flush();
+      const text2 = await e.text();
+      const down = await e.setIndent(-1);
+      await e.flush();
+      const text3 = await e.text();
+      const down2 = await e.setIndent(-1);
+      await e.flush();
+      const text4 = await e.text();
+      await e.undo();
+      await e.flush();
+      const text5 = await e.text();
+      return { beforeFlow, ok, text, afterFlow, text2, down, text3, down2, text4, text5 };
+    });
+    check('前提：光标在甲与乙之间', r.beforeFlow === 2, String(r.beforeFlow));
+    check('★ insertTab 返回 true，文本变成「甲\\t乙」，光标前移一格',
+          r.ok === true && r.text === '甲\t乙' && r.afterFlow === 3,
+          JSON.stringify([r.ok, r.text, r.afterFlow]));
+    check('★ setIndent(1) 再插一枚制表符', r.text2 === '甲\t\t乙', JSON.stringify(r.text2));
+    check('★ setIndent(-1) 删掉一枚制表符', r.down === true && r.text3 === '甲\t乙',
+          JSON.stringify([r.down, r.text3]));
+    check('★ 再一次 setIndent(-1) 删掉第二枚', r.down2 === true && r.text4 === '甲乙',
+          JSON.stringify([r.down2, r.text4]));
+    check('★ 一次撤销把第二次删除退回来', r.text5 === '甲\t乙', JSON.stringify(r.text5));
+  });
+
   test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

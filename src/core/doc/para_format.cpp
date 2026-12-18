@@ -50,6 +50,7 @@ void applyParaFormatPatch(const ParaFormatPatch& patch, ParaFormat* base) {
     if (patch.list_start.has_value()) {
         base->list_start = *patch.list_start < 1 ? 1 : *patch.list_start;
     }
+    if (patch.tab_stops.has_value()) base->tab_stops = *patch.tab_stops;
 }
 
 ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFormatPatch& over) {
@@ -72,6 +73,7 @@ ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFor
     if (over.list.has_value()) out.list = over.list;
     if (over.list_level.has_value()) out.list_level = over.list_level;
     if (over.list_start.has_value()) out.list_start = over.list_start;
+    if (over.tab_stops.has_value()) out.tab_stops = over.tab_stops;
     return out;
 }
 

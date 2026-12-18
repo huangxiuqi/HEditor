@@ -237,6 +237,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['lineStart',             'w', ['caretToLineStart', 'showCaret'],                       'self'],
   ['lineEnd',               'w', ['caretToLineEnd', 'showCaret'],                         'self'],
   ['indent',                'w', ['indent'],                                              'self'],
+  ['insertTab',             'w', ['insertTab'],                                            'self'],
   ['outdent',               'w', ['outdent'],                                             'self'],
   ['tabCaret',              'w', ['tabCaret', 'showCaret'],                               'self'],
   ['undo',                  'w', ['undoEdit'],                                            'self'],
@@ -1136,6 +1137,7 @@ const WRITE = collect('w', {
     mod.showCaret(true);
   },
   indent: () => mod.indent(),
+  insertTab: () => mod.insertTab(),
   outdent: () => mod.outdent(),
   tabCaret: (a) => {
     mod.showCaret(true);

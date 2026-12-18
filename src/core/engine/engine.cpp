@@ -719,6 +719,17 @@ std::string EditorEngine::paraFormatAtJson() const {
     if (p.list) j["li"] = listStyleName(*p.list);
     if (p.list_level) j["ll"] = *p.list_level;
     if (p.list_start) j["lst"] = *p.list_start;
+    if (p.tab_stops) {
+        nlohmann::ordered_json arr = nlohmann::ordered_json::array();
+        for (const TabStop& t : *p.tab_stops) {
+            if (t.pos.kind != LengthKind::Abs) continue;
+            nlohmann::ordered_json item = nlohmann::ordered_json::object();
+            item["p"] = static_cast<double>(emuToPt(t.pos.abs_emu));
+            item["a"] = tabAlignName(t.align);
+            arr.push_back(std::move(item));
+        }
+        j["tbs"] = std::move(arr);
+    }
     return j.dump();
 }
 
@@ -1811,6 +1822,12 @@ EditOutcome EditorEngine::focusControl(bool forward) {
     return {true, Present::RepaintAfterEdit, {}};
 }
 
+EditOutcome EditorEngine::insertTab() {
+    if (!impl_->edit_.insertTab()) return {};
+    relayout();
+    return {true, Present::RepaintAfterEdit, {}};
+}
+
 EditOutcome EditorEngine::indent() {
     if (!impl_->edit_.indent()) return {};
     relayout();
@@ -1826,8 +1843,7 @@ EditOutcome EditorEngine::outdent() {
 EditOutcome EditorEngine::tabCaret(bool backward) {
     if (blocks().empty()) return {};
     // 文档模式与只读模式都不消费 Tab：后者要放行给宿主（吞掉会把键盘用户困在编辑器里），
-    //   前者的 Tab 该是制表符 —— 但那一步还没落地（排版层没有制表位），所以文档模式现在
-    //   由宿主当缩进处理，见 EngineConfig::tab_spaces。
+    //   前者的 Tab 是制表符（见 insertTab），由输入层映射到那条命令。
     if (impl_->mode_ != EditMode::Form) return {};
 
     if (!impl_->activeContent().flow.has_value()) return {};

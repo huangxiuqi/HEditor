@@ -676,9 +676,9 @@ test.describe('编辑面：表单控件', () => {
               !!mk && mk.allOk === true && Array.isArray(mk.rows) && mk.rows.length >= 1,
               mk ? `${mk.rows.length} 个可编辑字段，全部一致=${mk.allOk}` : '返回 null');
 
-    // Tab = 缩进（不是跳字段）
+    // Tab = 制表符（不是跳字段）
     //
-    //   语义纠偏：Tab 在编辑器里是缩进。绑成"跳到下一个控件"是表单/网页里
+    //   语义纠偏：Tab 在编辑器里是制表符 / 缩进。绑成"跳到下一个控件"是表单/网页里
     //     字段之间的约定，放到正文编辑器里会把肌肉记忆打断（用户明确纠正过）。
     //     字段之间用鼠标点、或者方向键（光标本来就会跨字段）。
     //   改完之后"跳字段"只剩程序化入口 focusControl（探针/自动化用），
@@ -706,13 +706,13 @@ test.describe('编辑面：表单控件', () => {
       const liveOff = await probe.run(async () => D.caretLive());
       const auditTab = await probe.run(async () => await D.auditFrame());
 
-      check(' 真实 Tab 键 = 缩进：文档 +4 个码点，且是 4 个空格',
-                nAfter === nBefore + 4 &&
-                  (await probe.run(async () => (await H.paragraph(0)).slice(6, 10) === "    ")),
+      check(' 真实 Tab 键 = 制表符：文档 +1 个码点，且是 1 个制表符',
+                nAfter === nBefore + 1 &&
+                  (await probe.run(async () => (await H.paragraph(0)).slice(6, 7) === "\t")),
                 `码点 ${nBefore} → ${nAfter}`);
-      // 放进第 8 格，插四个空格，光标就落到第 12 格。
-      check(' Tab 之后光标停在新插入的空格之后（第 12 格）',
-                postTab.caret.flow === 12, `flow=${postTab.caret.flow}`);
+      // 放进第 8 格，插一枚占一位的制表符原子，光标就落到第 9 格。
+      check(' Tab 之后光标停在新插入的制表符之后（第 9 格）',
+                postTab.caret.flow === 9, `flow=${postTab.caret.flow}`);
       check(' Tab 之后"编辑统计里的光标"必须等于"引擎实时光标"'
                 + ' —— 即这个入口自己把画面收尾了，宿主不会拿到过期脏矩形',
                 postTab.caret.flow === liveOff,
@@ -731,7 +731,7 @@ test.describe('编辑面：表单控件', () => {
       // Shift+Tab 反缩进
       await probe.key('Tab', { shiftKey: true });
       const nBack = await probe.run(async () => Array.from(await H.paragraph(0)).length);
-      check(' Shift+Tab = 反缩进：把 4 个空格删回来',
+      check(' Shift+Tab = 反缩进：把制表符原子删回来',
                 nBack === nBefore, `码点 ${nAfter} → ${nBack}`);
     }
 

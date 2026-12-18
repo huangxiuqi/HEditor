@@ -130,8 +130,8 @@ void breakBlockColumns(const BlockSpec& block, const BlockConstraints& constrain
             nextBand();
             avail = band.bottom_pt - pen_y;
         }
-        const BrokenLine col_line =
-            breakLine(shaped, cluster_metric, start, avail, block.size_pt, block.line_spacing);
+        const BrokenLine col_line = breakLine(block, shaped, cluster_metric, start, avail,
+                                              block.size_pt, block.line_spacing);
         const float col_w = col_line.line_h;
         // 这一列放不进剩余宽度：换带。列内容已按旧带的容量断好，与旧循环一致。
         const float edge_after = rtl ? (next_edge - col_w) : (next_edge + col_w);
@@ -171,8 +171,8 @@ BlockLayout layoutBlockFragments(const BlockSpec& block, const BlockConstraints&
         breakBlockColumns(block, constraints, shaped, cluster_metric, &out);
         return out;
     }
-    breakBlock(shaped, cluster_metric, constraints.width_pt, block.size_pt, block.line_spacing,
-               &out.fragments);
+    breakBlock(block, shaped, cluster_metric, constraints.width_pt, block.size_pt,
+               block.line_spacing, &out.fragments);
     // 与 layoutBlock 的落位累加同一个次序：块高就是逐行相加的 top。
     float top = 0.0f;
     for (const BrokenLine& line : out.fragments) top += line.line_h;

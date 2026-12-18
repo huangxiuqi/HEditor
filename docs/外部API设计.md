@@ -17,13 +17,13 @@
 
 ## 1. 现实应用：谁在用、在哪用
 
-方法表不是从现有 81 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
+方法表不是从现有 82 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
 
 | 场景 | 典型宿主 | 用到的成员 |
 | --- | --- | --- |
 | **A 只读展示** | 合同预览、报告归档页 | `createEditor` `open` `geometry` `scrollTo` `configure({mode:'readOnly'})` `on('error')` `destroy` |
 | **B 表单填写** | 病历、审批单、报关单 | `open` `focusControl` `setControlProp` `form` `on('change')` `save` `destroy` |
-| **C 富文本编辑** | 笔记、工单、模板 | `open` `setText` `type` `deleteBackward/Forward` `splitParagraph` `mergeParagraph` `undo/redo` `setIndent` `caret` `setCaret` `moveCaret` `select` `selectAll` `selection` `insertText` `on('change'/'selection'/'caret')` `save` |
+| **C 富文本编辑** | 笔记、工单、模板 | `open` `setText` `type` `deleteBackward/Forward` `splitParagraph` `mergeParagraph` `undo/redo` `setIndent` `insertTab` `caret` `setCaret` `moveCaret` `select` `selectAll` `selection` `insertText` `on('change'/'selection'/'caret')` `save` |
 | **D 数据填充** | 批量生成合同、套打 | `open` `insertText(flow, text)` `setControlProp` `save` |
 | **E 自动化与测试** | 无头探针、审计 | `editor.diag.*` |
 
@@ -41,7 +41,7 @@
 公开面曾经是一个把产品动作、诊断账本、宿主内部件与演示入口平铺在一起的实例对象，
 而输入层（键位、拖选、IME）还散落在宿主里。现在三层边界都收进了库里：
 
-- 产品动作是 `Editor` 接口上的 81 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
+- 产品动作是 `Editor` 接口上的 82 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
 - 诊断面挂在 `diag` 上，只在 `debug: true` 时可见；
 - 输入层、传输与 wasm 胶水都在库内部，外部不写一行 `addEventListener`。
 
@@ -53,7 +53,7 @@
 ## 3. 分层
 
 ```
-L3  Editor        产品面：Editor 接口的 81 个公开成员 + debug 下的 diag
+L3  Editor        产品面：Editor 接口的 82 个公开成员 + debug 下的 diag
 L2  输入层        web/src/input/：键盘 / IME / 指针 / 拖选 / 滚动 / 焦点 —— 库内部
 L2' 宿主实现      web/src/host/ 与 web/app/：画布、贴图、DOM 结构
 L1  engine_api    web/src/engine/api.ts：命令表 + 收尾 + 宿主回调。只对"自己写宿主"的人开放
@@ -146,7 +146,8 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | `deleteBackward(n = 1)` / `deleteForward(n = 1)` | 一次删 n 个，不是发 n 条命令 |
 | `splitParagraph()` / `mergeParagraph(dir = 'prev')` | 回车 / 退格的段落语义 |
 | `undo()` / `redo()` | |
-| `setIndent(levels)` | 正数加深、负数变浅（按档执行；有选区时先收到选区左端） |
+| `insertTab()` | 在光标处插入一枚制表符原子（有选区时替换选区）；宽度按段落制表位与默认 36 磅网格算 |
+| `setIndent(levels)` | 正数插一枚制表符原子、负数删掉一格（制表符原子，或最多 `tab_spaces` 个空格；按档执行，有选区时先收到选区左端） |
 | `copy()` / `cut()` / `paste()` | 系统剪贴板；片段带样式、控件、表格（见 15.1） |
 
 ### 5.3 格式（选中即改，回显走查询）
@@ -154,7 +155,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | 签名 | 备注 |
 | --- | --- |
 | `format(patch)` | 字符格式：`bold` / `italic` / `underline`（`true` = 单线、`false` = 显式取消，或 `'none'` / `'single'` / `'double'` / `'dotted'` / `'dashed'` / `'wavy'`）/ `underlineColor`（`[r,g,b]` 或 `null` 显式自动跟随文字颜色）/ `strikeout` / `vertAlign`（`'normal'` / `'superscript'` / `'subscript'`）/ `highlight`（`[r,g,b]` 或 `null` 显式取消）/ `font` / `size`（磅）/ `color`（`[r,g,b]`）/ `letterSpacing`（磅，正值放宽、负值收紧，`0` 显式取消，参与断行与行宽）；只写补丁里出现的键 |
-| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` / `heading`（`0` = 正文，`1`..`6` = 一至六级标题：既是内置标题样式的开关（字号 26 / 24 / 22 / 20 / 18 / 16 磅加粗），也是大纲级别；应用或重新应用标题级别时清掉该段内直接写着的字号与字重覆盖（段落级与文本 run），其余字符格式保留，之后再设段落字号或显式字符格式仍可覆盖；段尾回车新起的段回到正文）/ `list`（`none` 显式取消 / `disc` / `circle` / `square` 无序 / `decimal` 有序）/ `listLevel`（0..8，每级缩进 24 磅）/ `listStart`（有序列表起始编号，不小于 1，本段作为该级新首项时采用）；列表段尾回车新段继承列表，空列表项回车退出列表 |
+| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` / `heading`（`0` = 正文，`1`..`6` = 一至六级标题：既是内置标题样式的开关（字号 26 / 24 / 22 / 20 / 18 / 16 磅加粗），也是大纲级别；应用或重新应用标题级别时清掉该段内直接写着的字号与字重覆盖（段落级与文本 run），其余字符格式保留，之后再设段落字号或显式字符格式仍可覆盖；段尾回车新起的段回到正文）/ `list`（`none` 显式取消 / `disc` / `circle` / `square` 无序 / `decimal` 有序）/ `listLevel`（0..8，每级缩进 24 磅）/ `listStart`（有序列表起始编号，不小于 1，本段作为该级新首项时采用）/ `tabStops`（`[{ pos, align? }]`，`pos` 为自段落内容左沿起算的磅值，`align` 缺省 `left`，可选 `left` / `center` / `right`；整表覆盖，空数组显式清除所有显式制表位；Tab 字符停在当前笔位之后第一个显式制表位，没有则按默认 36 磅网格跳到下一个整数倍，居中 / 右对齐按 tab 之后到下一个 tab 或段尾的文字宽度定位）；列表段尾回车新段继承列表，空列表项回车退出列表 |
 | `formatAt(opts?)` | 选区的共同字符格式；字段**缺席 = 没有统一的值**（空选区时是光标处的标记），`false` = 显式取消。`{effective:true}` 改报**实际生效的那一份**（样式链与默认值都算进去，字体字号永远有值） |
 | `paragraphFormatAt()` | 选区起点所在段落的格式覆盖 |
 
@@ -614,7 +615,7 @@ interface EditorEvents {
 | --- | --- | --- | --- |
 | wasm 导出（145 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
 | JSON 载荷（29 份 / 259 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
-| 对外契约（81 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
+| 对外契约（82 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
 
 所以：**每层用它自己的真相出类型，不搞一份大一统 schema。** 三份声明、三条路径、四条判据。
 

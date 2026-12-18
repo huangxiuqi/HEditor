@@ -189,6 +189,7 @@ add_library(heditor_core STATIC
   src/core/layout/block_pagination.cpp
   src/core/layout/float_flow.cpp
   src/core/layout/list_layout.cpp
+  src/core/layout/tab_layout.cpp
   src/core/engine/engine.cpp
   src/core/engine/block_stream.cpp
   src/core/engine/engine_impl.cpp

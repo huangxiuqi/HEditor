@@ -233,6 +233,34 @@ test.describe('工具栏', () => {
       listOlBtn.click();
       out.listOlOff = await until(async () => (await H.paragraphFormatAt()).list === 'none');
 
+      // 制表位与制表符：下拉选左 72 磅 → 回显 tabStops；选清除 → 空数组；
+      //   制表符按钮插一枚制表符原子（文本多出一个 \t）。
+      await reset();
+      pick('tab-stops', 'left-72');
+      out.tabStops = await until(async () => {
+        const stops = (await H.paragraphFormatAt()).tabStops;
+        return (
+          Array.isArray(stops) &&
+          stops.length === 1 &&
+          stops[0].pos === 72 &&
+          stops[0].align === 'left'
+        );
+      });
+      pick('tab-stops', 'clear');
+      out.tabStopsClear = await until(async () => {
+        const stops = (await H.paragraphFormatAt()).tabStops;
+        return Array.isArray(stops) && stops.length === 0;
+      });
+      await reset();
+      await H.setCaret(2);
+      await H.flush();
+      const tabBefore = await H.text();
+      btn('tab').click();
+      out.tab = await until(async () => {
+        const now = await H.text();
+        return now.indexOf('\t') >= 0 && now.length === tabBefore.length + 1;
+      });
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -249,8 +277,8 @@ test.describe('工具栏', () => {
       const before = await H.text();
       btn('indent').click();
       const moved = await until(async () => (await H.caret()).rect.x > x0);
-      // 缩进只该插空格：选中的文字一个都不能少（这条挡的是"点缩进把选中的字删了"）。
-      const strip = (t: string): string => t.replace(/ /g, '');
+      // 缩进只该插制表符：选中的文字一个都不能少（这条挡的是"点缩进把选中的字删了"）。
+      const strip = (t: string): string => t.replace(/\s/g, '');
       out.indent = moved && strip(await H.text()) === strip(before);
       btn('outdent').click();
       out.outdent = await until(async () => (await H.caret()).rect.x <= x0 + 0.51);
@@ -439,6 +467,7 @@ test.describe('工具栏', () => {
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
       'alignJustify', 'alignJustifyOn', 'heading', 'headingOff',
       'listUl', 'listUlOn', 'listLevel', 'listOl', 'listOlOff',
+      'tabStops', 'tabStopsClear', 'tab',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -572,7 +601,8 @@ test.describe('公开面', () => {
 
       // 点按命令：取反两次回到原样，字号按阶梯上下各走一档。
       //   先要有选区 —— 字符格式只作用在选区上，光标态（空选区）下两条都返回 false。
-      await e.select(1, 3);
+      //   制表符原子占走第 1 格、且不带字符格式，所以选区落到甲、乙两字上。
+      await e.select(2, 4);
       const toggleFirst = await e.toggleFormat('italic');
       const toggleSecond = await e.toggleFormat('italic');
       const italicAfterPair = (await e.formatAt({ effective: true })).italic === true;

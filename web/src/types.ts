@@ -2032,6 +2032,26 @@ export interface LineSpacing {
 }
 
 /**
+ * 制表位的对齐方式。
+ */
+export type TabAlign = 'left' | 'center' | 'right';
+
+/**
+ * 一个显式制表位：位置（自段落内容左沿起算的磅值）与对齐。
+ */
+export interface TabStop {
+  /**
+   * 制表位位置（磅）。
+   */
+  pos: number;
+
+  /**
+   * 对齐方式，缺省为左对齐。
+   */
+  align?: TabAlign;
+}
+
+/**
  * 段落格式补丁：只给要改的字段。
  */
 export interface ParaFormatPatch {
@@ -2096,6 +2116,14 @@ export interface ParaFormatPatch {
    * 有序列表的起始编号（不小于 1）。
    */
   listStart?: number;
+
+  /**
+   * 显式制表位（任意顺序写入，排版按位置升序生效）。
+   *
+   * 制表符（Tab 键或 insertTab 方法）在当前笔位之后找第一个显式制表位停靠；没有则按默认
+   * 间隔 36 磅跳到下一个整数倍。空数组显式清除所有显式制表位（只留默认间隔）。
+   */
+  tabStops?: TabStop[];
 }
 
 /**
@@ -2729,9 +2757,16 @@ export interface Editor {
   paste(): Promise<boolean>;
 
   /**
-   * 增减缩进：正数插一格缩进，负数去掉一格（与按 Tab / Shift+Tab 同一条命令）。
+   * 插入一枚制表符原子：在光标处插（有选区时替换选区），宽度由排版按段落的制表位与
+   * 默认间隔算出。光标落在原子之后。
+   * @returns 是否真的改了
+   */
+  insertTab(): Promise<boolean>;
+
+  /**
+   * 增减缩进：正数插一格制表符，负数删掉一格（制表符原子，或最多 tab_spaces 个空格）。
    *
-   * 有选区时先把光标收到选区左端再插 —— 缩进不该把选中的字换成空格。
+   * 有选区时先把光标收到选区左端再插 —— 缩进不该把选中的字换成制表符。
    * @param levels 正数加深，负数变浅（绝对值是层级数）
    * @returns 有没有改动；false = 命令生效但没有改动（幂等），不是失败
    * @throws EditRejected 命令被拒（只读、模式不对、锁住、越界…），文档没有变

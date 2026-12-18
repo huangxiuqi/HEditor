@@ -24,6 +24,7 @@
 #include "core/doc/api/document.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
+#include "core/doc/api/para_format.h"
 #include "core/doc/api/serialize.h"
 #include "core/doc/api/session.h"
 #include "core/doc/api/step_types.h"
@@ -33,6 +34,7 @@
 #include "core/layout/api/cell_index.h"
 
 #include "core/doc/document.h"
+#include "core/doc/para_format.h"
 #include "core/doc/record_json.h"
 #include "support/block_compare.h"
 #include "support/doc_edit.h"
@@ -3586,6 +3588,174 @@ int main() {
                        mp.para.list_level.has_value() && *mp.para.list_level == 1;
             }
             expectTrue(same, "列表字段随文档序列化往返");
+        }
+    });
+
+    testutil::runCase("[35] 制表位：三态往返、编译映射与 Tab 原子投影", [&] {
+        {
+            recjson::StringPool pool;
+            const RecordContext ctx(pool);
+            ParaFormatPatch proto;
+            proto.tab_stops = std::vector<TabStop>{
+                TabStop{Length::abs(ptToEmu(72.0)), TabAlign::Left},
+                TabStop{Length::abs(ptToEmu(144.0)), TabAlign::Center},
+                TabStop{Length::abs(ptToEmu(216.0)), TabAlign::Right},
+            };
+            const auto back = recordRoundTrip("制表位", proto, recjson::paraJson,
+                                              recordReadAtV(ctx, recjson::readPara));
+            if (back) {
+                expectTrue(back->tab_stops.has_value() && back->tab_stops->size() == 3 &&
+                               (*back->tab_stops)[0] == (*proto.tab_stops)[0] &&
+                               (*back->tab_stops)[1] == (*proto.tab_stops)[1] &&
+                               (*back->tab_stops)[2] == (*proto.tab_stops)[2],
+                           "制表位位置与左 / 中 / 右对齐随段落补丁 JSON 往返");
+            }
+            // 显式空数组：清除所有显式制表位；读回来仍是"设置成空表"，与缺席可区分。
+            ParaFormatPatch cleared;
+            cleared.tab_stops = std::vector<TabStop>{};
+            const auto cleared_back = recordRoundTrip("清空制表位", cleared, recjson::paraJson,
+                                                      recordReadAtV(ctx, recjson::readPara));
+            if (cleared_back) {
+                expectTrue(cleared_back->tab_stops.has_value() && cleared_back->tab_stops->empty(),
+                           "显式空制表位表往返后仍是设置成空（与缺席可区分）");
+            }
+            // 非法读入：对齐名、结构、位置长度。
+            {
+                recjson::ordered_json item = recjson::ordered_json::object();
+                item["p"] = "72pt";
+                item["a"] = "middle";
+                recjson::ordered_json bad = recjson::ordered_json::object();
+                bad["v"] = recjson::ordered_json::object();
+                bad["v"]["tbs"] = recjson::ordered_json::array({item});
+                ParaFormatPatch rejected;
+                expectTrue(!recjson::readPara(ctx, bad, "v", &rejected),
+                           "不认识的制表位对齐读取被拒");
+            }
+            {
+                recjson::ordered_json bad = recjson::ordered_json::object();
+                bad["v"] = recjson::ordered_json::object();
+                bad["v"]["tbs"] = "72pt";
+                ParaFormatPatch rejected;
+                expectTrue(!recjson::readPara(ctx, bad, "v", &rejected),
+                           "制表位不是数组时读取被拒");
+            }
+            {
+                recjson::ordered_json item = recjson::ordered_json::object();
+                item["p"] = "不是长度";
+                item["a"] = "left";
+                recjson::ordered_json bad = recjson::ordered_json::object();
+                bad["v"] = recjson::ordered_json::object();
+                bad["v"]["tbs"] = recjson::ordered_json::array({item});
+                ParaFormatPatch rejected;
+                expectTrue(!recjson::readPara(ctx, bad, "v", &rejected),
+                           "制表位位置不是长度串时读取被拒");
+            }
+
+            // 合并、应用与样式解析：整表覆盖，空表覆盖成空。
+            ParaFormatPatch under;
+            under.tab_stops =
+                std::vector<TabStop>{TabStop{Length::abs(ptToEmu(36.0)), TabAlign::Left}};
+            ParaFormatPatch over;
+            over.tab_stops =
+                std::vector<TabStop>{TabStop{Length::abs(ptToEmu(72.0)), TabAlign::Right}};
+            const ParaFormatPatch merged = mergeParaFormatPatch(under, over);
+            expectTrue(merged.tab_stops.has_value() && merged.tab_stops->size() == 1 &&
+                           (*merged.tab_stops)[0] == (*over.tab_stops)[0],
+                       "合并段落补丁：制表位整表覆盖");
+            const ParaFormatPatch kept = mergeParaFormatPatch(under, ParaFormatPatch{});
+            expectTrue(kept.tab_stops.has_value() && (*kept.tab_stops)[0] == (*under.tab_stops)[0],
+                       "上层没写制表位时保留下层的表");
+            expectTrue(!under.empty(), "制表位字段让段落补丁非空");
+            ParaFormat full;
+            applyParaFormatPatch(over, &full);
+            expectTrue(full.tab_stops.size() == 1 && full.tab_stops[0].align == TabAlign::Right,
+                       "应用段落补丁写入制表位");
+            const StyleSheet empty;
+            const ParaFormat resolved = resolveParagraphFormat(empty, std::string(), over, nullptr);
+            expectTrue(resolved.tab_stops.size() == 1 &&
+                           resolved.tab_stops[0].pos == Length::abs(ptToEmu(72.0)),
+                       "样式解析透传制表位");
+        }
+        {
+            // 编译：排序进 BlockSpec、非绝对长度被拒；Tab 原子投影成 0x09 码点。
+            const auto mkTabDoc = [](const std::optional<std::vector<TabStop>>& stops,
+                                     NodeId mark_id) {
+                doc::MarkPayload m;
+                m.para.tab_stops = stops;
+                doc::RunPayload a;
+                a.text = cpsOf(U"甲");
+                doc::RunPayload b;
+                b.text = cpsOf(U"乙");
+                const doc::Ref section =
+                    doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                  {doc::makeNode(3, NodeKind::TextRun, a, {}),
+                                   doc::makeNode(4, NodeKind::Tab, doc::Payload{}, {}),
+                                   doc::makeNode(5, NodeKind::TextRun, b, {}),
+                                   doc::makeNode(mark_id, NodeKind::ParagraphMark, m, {})});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 7);
+            };
+            const std::vector<TabStop> stops{
+                TabStop{Length::abs(ptToEmu(144.0)), TabAlign::Center},
+                TabStop{Length::abs(ptToEmu(72.0)), TabAlign::Left},
+            };
+            const StyleSheet sheet;
+            const doc::Doc with_stops = mkTabDoc(stops, 6);
+            const doc::Projection pr = doc::project(with_stops, sheet, {});
+            expectTrue(pr.ok() && pr.blocks.size() == 1, "前提：含制表符原子的段落投影成一段");
+            if (pr.ok() && pr.blocks.size() == 1) {
+                const BlockSpec& b = pr.blocks[0];
+                expectTrue(b.cp_text.size() == 3 && b.cp_text[0] == 0x7532u &&
+                               b.cp_text[1] == 0x09u && b.cp_text[2] == 0x4E59u &&
+                               b.textUtf8() == std::string("甲\t乙"),
+                           "Tab 原子在块流文本里投影为 0x09，文本输出带制表符");
+                expectTrue(!b.runs.empty() && b.runs.back().cp_end == 3,
+                           "制表符那一位有格式 run 覆盖（段落文本被铺满）");
+                expectTrue(b.tab_stops.size() == 2 && b.tab_stops[0].pos_pt > 71.99f &&
+                               b.tab_stops[0].pos_pt < 72.01f &&
+                               b.tab_stops[0].align == LineTabAlign::Left &&
+                               b.tab_stops[1].pos_pt > 143.99f && b.tab_stops[1].pos_pt < 144.01f &&
+                               b.tab_stops[1].align == LineTabAlign::Center,
+                           "BlockSpec 的制表位按位置升序且对齐保留");
+            }
+            const doc::Doc plain = mkTabDoc(std::nullopt, 6);
+            const auto h_stops = doc::blockHashes(with_stops, FlowVisibility::Design);
+            const auto h_plain = doc::blockHashes(plain, FlowVisibility::Design);
+            expectTrue(h_stops.size() == 1 && h_plain.size() == 1 && !(h_stops[0] == h_plain[0]),
+                       "制表位进块哈希");
+
+            const std::vector<TabStop> relative{TabStop{Length::percent(1, 2), TabAlign::Left}};
+            const doc::Projection bad = doc::project(mkTabDoc(relative, 6), sheet, {});
+            expectTrue(!bad.ok() && !bad.diagnostics.empty(), "相对长度制表位记诊断");
+            if (bad.ok() && bad.blocks.size() == 1) {
+                expectTrue(bad.blocks[0].tab_stops.empty(), "相对长度的制表位不写进块");
+            }
+
+            // 序列化往返：Tab 原子与制表位都保留。
+            const auto ser = doc::serialize(with_stops);
+            Doc doc_back;
+            const auto de = doc::deserialize(ser.text, &doc_back);
+            const doc::Node* tab = de.ok ? doc::findNode(doc_back, 4) : nullptr;
+            const doc::Node* mark = de.ok ? doc::findNode(doc_back, 6) : nullptr;
+            bool same =
+                ser.ok && de.ok && tab != nullptr && mark != nullptr && tab->kind == NodeKind::Tab;
+            if (same) {
+                const auto& mp = std::get<doc::MarkPayload>(mark->payload);
+                same = mp.para.tab_stops.has_value() && mp.para.tab_stops->size() == 2 &&
+                       (*mp.para.tab_stops)[0] == stops[0] && (*mp.para.tab_stops)[1] == stops[1];
+            }
+            expectTrue(same, "Tab 原子与制表位随文档序列化往返");
+        }
+        {
+            // 纯文本折节点：制表符折成 Tab 原子；片段纯文本 / HTML 输出制表符。
+            const std::vector<NodeSpec> nodes = nodesFromPlainText("甲\t乙");
+            expectTrue(nodes.size() == 3 && nodes[0].kind == NodeKind::TextRun &&
+                           nodes[0].text == std::vector<uint32_t>{0x7532u} &&
+                           nodes[1].kind == NodeKind::Tab && nodes[2].kind == NodeKind::TextRun &&
+                           nodes[2].text == std::vector<uint32_t>{0x4E59u},
+                       "纯文本里的制表符折成 Tab 原子（前后文字各成一段文本）");
+            const doc::ClipWriteResult frag = doc::writeFragment(nodes);
+            expectTrue(frag.ok && frag.html.find('\t') != std::string::npos,
+                       "剪贴板 HTML 投影里 Tab 原子贡献制表符");
         }
     });
 

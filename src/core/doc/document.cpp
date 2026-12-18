@@ -55,6 +55,11 @@ void hashField(Hasher& h, const WritingMode& wm) {
     h.u8(static_cast<uint8_t>(wm.orientation));
 }
 
+void hashField(Hasher& h, const TabStop& t) {
+    hashLength(h, t.pos);
+    h.u8(static_cast<uint8_t>(t.align));
+}
+
 void hashField(Hasher& h, const char* s) {
     // 语言是驻留字符串的裸指针，哈希必须按内容算：同一个标签在不同进程里的地址不一样。
     if (s) h.str(std::string(s));

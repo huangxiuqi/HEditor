@@ -57,6 +57,14 @@ std::vector<NodeSpec> nodesFromPlainText(const std::string& utf8) {
     };
     for (size_t i = 0; i < utf8.size(); ++i) {
         const char c = utf8[i];
+        if (c == '\t') {
+            // 制表符是原子：流里占一位、没有可写的字符，排版按制表位算宽度。
+            flush();
+            NodeSpec tab;
+            tab.kind = NodeKind::Tab;
+            nodes.push_back(std::move(tab));
+            continue;
+        }
         if (c != '\n' && c != '\r') {
             line.push_back(c);
             continue;

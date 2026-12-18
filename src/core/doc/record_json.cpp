@@ -130,6 +130,16 @@ ordered_json paraJson(const ParaFormatPatch& p) {
     if (p.list.has_value()) j["li"] = listStyleName(*p.list);
     if (p.list_level.has_value()) j["ll"] = *p.list_level;
     if (p.list_start.has_value()) j["lst"] = *p.list_start;
+    if (p.tab_stops.has_value()) {
+        ordered_json arr = ordered_json::array();
+        for (const TabStop& t : *p.tab_stops) {
+            ordered_json item = ordered_json::object();
+            item["p"] = printLength(t.pos);
+            item["a"] = tabAlignName(t.align);
+            arr.push_back(std::move(item));
+        }
+        j["tbs"] = std::move(arr);
+    }
     return j;
 }
 
@@ -602,6 +612,21 @@ bool readPara(const Context& ctx, const ordered_json& j, const char* key, ParaFo
         if (!readInt(p, "lst", &start)) return false;
         if (start < 1) return false;
         out->list_start = start;
+    }
+    if (p.contains("tbs")) {
+        if (!p["tbs"].is_array()) return false;
+        std::vector<TabStop> stops;
+        for (const ordered_json& item : p["tbs"]) {
+            if (!item.is_object() || !item.contains("p") || !item["p"].is_string()) return false;
+            TabStop stop;
+            if (!parseLength(item["p"].get<std::string>(), &stop.pos)) return false;
+            if (item.contains("a")) {
+                if (!item["a"].is_string()) return false;
+                if (!tabAlignFromName(item["a"].get<std::string>(), &stop.align)) return false;
+            }
+            stops.push_back(stop);
+        }
+        out->tab_stops = std::move(stops);
     }
     return true;
 }
