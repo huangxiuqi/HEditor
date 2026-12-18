@@ -59,6 +59,7 @@ inline std::string blockDiff(const BlockSpec& a, const BlockSpec& b) {
     if (a.space_before_pt != b.space_before_pt) return "space_before_pt";
     if (a.space_after_pt != b.space_after_pt) return "space_after_pt";
     if (a.page_break_before != b.page_break_before) return "page_break_before";
+    if (a.heading != b.heading) return "heading";
     if (!BlockSpec::sameLanguage(a.language, b.language)) return "language";
     if (!(a.color == b.color)) return "color";
     if (a.fallback_font_indices != b.fallback_font_indices) return "fallback_font_indices";

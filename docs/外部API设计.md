@@ -17,7 +17,7 @@
 
 ## 1. 现实应用：谁在用、在哪用
 
-方法表不是从现有 80 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
+方法表不是从现有 81 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
 
 | 场景 | 典型宿主 | 用到的成员 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 公开面曾经是一个把产品动作、诊断账本、宿主内部件与演示入口平铺在一起的实例对象，
 而输入层（键位、拖选、IME）还散落在宿主里。现在三层边界都收进了库里：
 
-- 产品动作是 `Editor` 接口上的 80 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
+- 产品动作是 `Editor` 接口上的 81 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
 - 诊断面挂在 `diag` 上，只在 `debug: true` 时可见；
 - 输入层、传输与 wasm 胶水都在库内部，外部不写一行 `addEventListener`。
 
@@ -53,7 +53,7 @@
 ## 3. 分层
 
 ```
-L3  Editor        产品面：Editor 接口的 80 个公开成员 + debug 下的 diag
+L3  Editor        产品面：Editor 接口的 81 个公开成员 + debug 下的 diag
 L2  输入层        web/src/input/：键盘 / IME / 指针 / 拖选 / 滚动 / 焦点 —— 库内部
 L2' 宿主实现      web/src/host/ 与 web/app/：画布、贴图、DOM 结构
 L1  engine_api    web/src/engine/api.ts：命令表 + 收尾 + 宿主回调。只对"自己写宿主"的人开放
@@ -134,6 +134,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | `text()` | C | **整篇**（段间 `\n`）；单段用 `paragraph(i)` |
 | `paragraph(i)` | D | 越界返回 `''`，读操作不抛 |
 | `paragraphs()` | D | 分段数组（导出 / 统计） |
+| `outline()` | 宿主目录 | 正文标题大纲 `[{ level, text, pos, page }]`（按文档顺序；不含表格格内与页眉页脚；`pos` 可传给 `setCaret`） |
 | `save()` | A B C D | 序列化成 JSON 文本 |
 | `insertText(flow, text)` | **D** | 在指定位置插入，进撤销栈 |
 
@@ -153,7 +154,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | 签名 | 备注 |
 | --- | --- |
 | `format(patch)` | 字符格式：`bold` / `italic` / `underline`（`true` = 单线、`false` = 显式取消，或 `'none'` / `'single'` / `'double'` / `'dotted'` / `'dashed'` / `'wavy'`）/ `underlineColor`（`[r,g,b]` 或 `null` 显式自动跟随文字颜色）/ `strikeout` / `vertAlign`（`'normal'` / `'superscript'` / `'subscript'`）/ `highlight`（`[r,g,b]` 或 `null` 显式取消）/ `font` / `size`（磅）/ `color`（`[r,g,b]`）/ `letterSpacing`（磅，正值放宽、负值收紧，`0` 显式取消，参与断行与行宽）；只写补丁里出现的键 |
-| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` |
+| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` / `heading`（`0` = 正文，`1`..`6` = 一至六级标题：既是内置标题样式的开关（字号 26 / 24 / 22 / 20 / 18 / 16 磅加粗），也是大纲级别；应用标题时清掉该段的段落级字号覆盖，之后再设段落字号或显式字符格式仍可覆盖；段尾回车新起的段回到正文） |
 | `formatAt(opts?)` | 选区的共同字符格式；字段**缺席 = 没有统一的值**（空选区时是光标处的标记），`false` = 显式取消。`{effective:true}` 改报**实际生效的那一份**（样式链与默认值都算进去，字体字号永远有值） |
 | `paragraphFormatAt()` | 选区起点所在段落的格式覆盖 |
 
@@ -613,7 +614,7 @@ interface EditorEvents {
 | --- | --- | --- | --- |
 | wasm 导出（145 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
 | JSON 载荷（29 份 / 259 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
-| 对外契约（80 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
+| 对外契约（81 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
 
 所以：**每层用它自己的真相出类型，不搞一份大一统 schema。** 三份声明、三条路径、四条判据。
 

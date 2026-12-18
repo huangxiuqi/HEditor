@@ -11,6 +11,7 @@ export const PUBLIC_MEMBERS: readonly string[] = [
   'text',
   'paragraph',
   'paragraphs',
+  'outline',
   'save',
   'addFont',
   'fonts',

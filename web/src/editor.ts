@@ -28,6 +28,7 @@ import type {
   PageMetricsReport,
   PageSetup,
   LineSpacingRule,
+  OutlineItem,
   ParaFormatPatch,
   Selection,
   SetCaretOptions,
@@ -547,6 +548,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (patch.spaceBefore !== undefined) out.sb = patch.spaceBefore;
     if (patch.spaceAfter !== undefined) out.sa = patch.spaceAfter;
     if (patch.pageBreakBefore !== undefined) out.pbb = patch.pageBreakBefore;
+    if (patch.heading !== undefined) out.hd = patch.heading;
     return out;
   }
 
@@ -680,6 +682,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (typeof o.sb === 'number') out.spaceBefore = o.sb;
     if (typeof o.sa === 'number') out.spaceAfter = o.sa;
     if (typeof o.pbb === 'boolean') out.pageBreakBefore = o.pbb;
+    if (typeof o.hd === 'number') out.heading = o.hd;
     return out;
   }
 
@@ -929,6 +932,12 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     async paragraphs() {
       alive();
       return String((await link.fresh('textAll')) ?? '').split('\n');
+    },
+
+    async outline() {
+      alive();
+      const raw = await link.fresh('outline');
+      return Array.isArray(raw) ? (raw as OutlineItem[]) : [];
     },
 
     async save() {

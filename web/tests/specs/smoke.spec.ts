@@ -211,6 +211,13 @@ test.describe('工具栏', () => {
       btn('align-left').click();
       out.alignLeft = await until(async () => (await H.paragraphFormatAt()).align === 'left');
 
+      // 标题级别：下拉选标题 1 → 回显 1；选回正文 → 回显 0。
+      await reset();
+      pick('heading', '1');
+      out.heading = await until(async () => (await H.paragraphFormatAt()).heading === 1);
+      pick('heading', '0');
+      out.headingOff = await until(async () => (await H.paragraphFormatAt()).heading === 0);
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -415,7 +422,7 @@ test.describe('工具栏', () => {
       'subscriptOff', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
-      'alignJustify', 'alignJustifyOn',
+      'alignJustify', 'alignJustifyOn', 'heading', 'headingOff',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -557,6 +564,17 @@ test.describe('公开面', () => {
       const stepUp = await e.stepFontSize(1, [9, 12, 18, 24]);
       const stepDown = await e.stepFontSize(-1, [9, 12, 18, 24]);
 
+      // 大纲：设一段一级标题，outline 按文档顺序回报级别、文本、位置与页码。
+      await e.setText('标题段\n正文段');
+      await settle();
+      await e.setCaret(1);
+      await e.paragraphFormat({ heading: 1 });
+      await settle();
+      const outline = await e.outline();
+      const outlineOk = Array.isArray(outline) && outline.length === 1 &&
+        outline[0].level === 1 && outline[0].text === '标题段' &&
+        outline[0].pos === 1 && outline[0].page === 0;
+
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
@@ -637,7 +655,7 @@ test.describe('公开面', () => {
         rejected = true;
       }
       const destroyed = rejected;
-      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);
@@ -671,7 +689,9 @@ test.describe('公开面', () => {
       r.toggleFirst === true && r.toggleSecond === true && r.italicAfterPair === false,
       String(r.toggleFirst) + ' / ' + String(r.toggleSecond) + ' / ' + String(r.italicAfterPair));
     check('★ stepFontSize 上下各走一档', r.stepUp === true && r.stepDown === true,
-      String(r.stepUp) + ' / ' + String(r.stepDown));
+          String(r.stepUp) + ' / ' + String(r.stepDown));
+    check('★ outline 列出标题段（级别、文本、位置与页码）', r.outlineOk === true,
+          JSON.stringify(r.outline));
     check('paragraphFormat 写进去了', r.paraFormat === true, String(r.paraFormat));
     check('paragraphFormatAt 读回同一个值', r.paraFormatAt.lineSpacing?.factor === r.paraWant,
           JSON.stringify(r.paraFormatAt));

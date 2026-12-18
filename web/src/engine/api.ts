@@ -335,6 +335,7 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['ping',                  'r', [],                                                      'none'],  // 排空屏障：什么都不算，只回一个值
   ['textAll',               'r', ['documentTextAll'],                                   'none'],
   ['text',                  'r', ['documentText'],                                        'none'],
+  ['outline',               'r', ['outlineJson'],                                       'none'],
   ['serialize',             'r', ['serializeDocument'],                                   'none'],
   // 复制是查询（不改状态、不上屏）；粘贴与删选区是命令（自带重排与呈现）。
   //   剪贴板载荷由引擎给，宿主只把它写进系统剪贴板 —— 片段的格式不在 JS 里重建。
@@ -1510,6 +1511,7 @@ const READ = collect('r', {
   //   就得读它 —— 正文一个字没改过时，标记里只有缺席，读不出"到底几磅"。
   charFormatAt: (a) => JSON.parse(mod.charFormatAt(a && a.effective ? 1 : 0)),
   paraFormatAt: () => JSON.parse(mod.paraFormatAt()),
+  outline: () => JSON.parse(mod.outlineJson()),
 
   // 构建与后端标识：诊断面板与探针报告要用。
   buildStamp: () => (typeof mod.buildStamp === 'function' ? mod.buildStamp() : ''),

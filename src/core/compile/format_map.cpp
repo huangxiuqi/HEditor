@@ -49,6 +49,9 @@ void applyParaFormatToBlock(const StyleSheet& sheet, const std::string& style_re
     block->language = f.language;
     block->color = f.color;
     block->fallback_font_indices = f.fallback_font_indices;
+    block->heading = f.heading;
+    // 标题样式：加粗落成块级字重，文本 run 与空段落都从这一层继承；显式取消加粗仍可覆盖。
+    if (f.heading > 0) block->weight = kWeightBold;
 }
 
 void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,

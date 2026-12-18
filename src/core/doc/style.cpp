@@ -125,13 +125,27 @@ ParaFormat resolveParagraphFormat(const StyleSheet& sheet, const std::string& st
     const std::vector<const StyleDef*> chain =
         chainOf(sheet, StyleKind::Paragraph, style_name, 64, diagnostics);
 
+    // 标题级别先单求一层有效值，才知道该不该叠内置标题样式；叠在文档默认值之后、样式链
+    //   之前，于是样式链或内联写明的字号仍然压过标题字号。
+    ParaFormatPatch effective = sheet.docDefaultsPara();
+    foldChain(chain, &effective, nullptr);
+    effective = mergeParaFormatPatch(effective, inline_patch);
+    const int level = effective.heading.value_or(0);
+    const bool is_heading = level >= 1 && level <= kMaxHeadingLevel;
+
     ParaFormatPatch para = sheet.docDefaultsPara();
+    if (is_heading) {
+        ParaFormatPatch heading_style;
+        heading_style.size = Length::abs(ptToEmu(headingFontSizePt(level)));
+        para = mergeParaFormatPatch(para, heading_style);
+    }
     foldChain(chain, &para, nullptr);
     para = mergeParaFormatPatch(para, inline_patch);
 
     // 完整形式带着自己的默认值（12 磅、1.6 倍行距），所以未设置的字段落回它们。
     ParaFormat out;
     applyParaFormatPatch(para, &out);
+    if (out.heading < 1 || out.heading > kMaxHeadingLevel) out.heading = 0;
     return out;
 }
 

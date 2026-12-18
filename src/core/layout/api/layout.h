@@ -784,6 +784,12 @@ struct BlockSpec {
     LineAlign align = LineAlign::Left;
 
     /**
+     * 标题级别（0 = 正文，1..6 = 一至六级标题）。排版层不按它分支：标题样式（字号与字重）
+     * 已经由编译层落进下面的字段，这里原样带进产物，供大纲查询按块流读级别。
+     */
+    int heading = 0;
+
+    /**
      * 行距（三态：倍数 / 固定值 / 最小值）。竖排时它决定列宽。
      *
      * 单倍行高是字体自己的 ascent + descent + lineGap（Noto Sans SC 约 1.448 em），
@@ -965,7 +971,7 @@ struct BlockSpec {
                color == o.color && weight == o.weight && italic == o.italic &&
                underline == o.underline && underline_color == o.underline_color &&
                strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
-               letter_spacing == o.letter_spacing &&
+               letter_spacing == o.letter_spacing && heading == o.heading &&
                fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
                objects == o.objects;
     }

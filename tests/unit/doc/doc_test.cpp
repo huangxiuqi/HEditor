@@ -3322,6 +3322,160 @@ int main() {
         }
     });
 
+    testutil::runCase("[33] 标题级别：三态往返、标题样式派生与编译映射", [&] {
+        {
+            // 记录往返：1..6 与显式 0 都算设置过；越界值读取被拒。
+            recjson::StringPool pool;
+            const RecordContext ctx(pool);
+            for (int level : {0, 1, 3, 6}) {
+                ParaFormatPatch p;
+                p.heading = level;
+                const auto back = recordRoundTrip("标题级别", p, recjson::paraJson,
+                                                  recordReadAtV(ctx, recjson::readPara));
+                if (back) {
+                    expectTrue(back->heading.has_value() && *back->heading == level,
+                               "标题级别随段落补丁 JSON 往返（含显式 0）");
+                }
+            }
+            recjson::ordered_json over = recjson::ordered_json::object();
+            over["v"] = recjson::ordered_json{{"hd", 7}};
+            ParaFormatPatch rejected;
+            expectTrue(!recjson::readPara(ctx, over, "v", &rejected),
+                       "越界的标题级别读取被拒（7 不是合法级别）");
+            recjson::ordered_json negative = recjson::ordered_json::object();
+            negative["v"] = recjson::ordered_json{{"hd", -1}};
+            ParaFormatPatch rejected2;
+            expectTrue(!recjson::readPara(ctx, negative, "v", &rejected2), "负的标题级别读取被拒");
+
+            // 样式解析：标题样式字号叠在文档默认值之后、样式链与内联覆盖之前。
+            const StyleSheet empty;
+            const ParaFormat h0 =
+                resolveParagraphFormat(empty, std::string(), ParaFormatPatch{}, nullptr);
+            expectTrue(h0.heading == 0 && h0.size == Length::abs(ptToEmu(12.0)),
+                       "正文默认 12 磅、级别 0");
+            ParaFormatPatch one;
+            one.heading = 1;
+            const ParaFormat r1 = resolveParagraphFormat(empty, std::string(), one, nullptr);
+            expectTrue(r1.heading == 1 && r1.size == Length::abs(ptToEmu(26.0)),
+                       "一级标题套用 26 磅标题样式");
+            ParaFormatPatch six;
+            six.heading = 6;
+            const ParaFormat r6 = resolveParagraphFormat(empty, std::string(), six, nullptr);
+            expectTrue(r6.heading == 6 && r6.size == Length::abs(ptToEmu(16.0)),
+                       "六级标题套用 16 磅标题样式");
+            ParaFormatPatch explicit_size;
+            explicit_size.heading = 2;
+            explicit_size.size = Length::abs(ptToEmu(30.0));
+            const ParaFormat rs =
+                resolveParagraphFormat(empty, std::string(), explicit_size, nullptr);
+            expectTrue(rs.heading == 2 && rs.size == Length::abs(ptToEmu(30.0)),
+                       "内联显式字号压过标题样式字号");
+            ParaFormatPatch zero;
+            zero.heading = 0;
+            zero.size = Length::abs(ptToEmu(18.0));
+            const ParaFormat rz = resolveParagraphFormat(empty, std::string(), zero, nullptr);
+            expectTrue(rz.heading == 0 && rz.size == Length::abs(ptToEmu(18.0)),
+                       "取消标题（0）保留显式字号");
+
+            // 段落样式链写明的字号仍压过标题样式。
+            StyleSheet sheet;
+            StyleDef big;
+            big.name = "大标题";
+            big.para.size = Length::abs(ptToEmu(40.0));
+            sheet.add(big);
+            ParaFormatPatch styled;
+            styled.heading = 3;
+            const ParaFormat rstyled = resolveParagraphFormat(sheet, "大标题", styled, nullptr);
+            expectTrue(rstyled.heading == 3 && rstyled.size == Length::abs(ptToEmu(40.0)),
+                       "段落样式链的字号压过标题样式");
+        }
+        {
+            // 编译：heading 进 BlockSpec；加粗落成块级字重；显式取消加粗的 run 回到常规。
+            const auto mkDoc = [](bool cancel_bold) {
+                doc::MarkPayload mark;
+                mark.para.heading = 2;
+                doc::RunPayload run;
+                run.text = cpsOf(U"标题文字");
+                if (cancel_bold) run.marks.bold = false;
+                const doc::Ref section =
+                    doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                  {doc::makeNode(3, NodeKind::TextRun, run, {}),
+                                   doc::makeNode(4, NodeKind::ParagraphMark, mark, {})});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 5);
+            };
+            const StyleSheet sheet;
+            const doc::Projection plain = doc::project(mkDoc(false), sheet, {});
+            expectTrue(plain.ok() && plain.blocks.size() == 1, "前提：标题文档投影成一段");
+            if (plain.ok() && plain.blocks.size() == 1) {
+                const BlockSpec& b = plain.blocks[0];
+                expectTrue(b.heading == 2 && b.size_pt > 23.99f && b.size_pt < 24.01f &&
+                               b.weight == kWeightBold,
+                           "二级标题：BlockSpec 带级别 2、字号 24 磅、字重加粗");
+                expectTrue(!b.runs.empty() && b.runs[0].size_pt > 23.99f &&
+                               b.runs[0].size_pt < 24.01f && b.runs[0].weight == kWeightBold,
+                           "文本 run 继承标题字号与粗体");
+            }
+            const doc::Projection unbold = doc::project(mkDoc(true), sheet, {});
+            expectTrue(unbold.ok() && unbold.blocks.size() == 1 && !unbold.blocks[0].runs.empty(),
+                       "前提：显式取消加粗的标题文档投影成一段");
+            if (unbold.ok() && unbold.blocks.size() == 1 && !unbold.blocks[0].runs.empty()) {
+                expectTrue(unbold.blocks[0].runs[0].weight == kWeightRegular,
+                           "显式取消加粗的 run 回到常规字重");
+                expectTrue(unbold.blocks[0].runs[0].size_pt > 23.99f &&
+                               unbold.blocks[0].runs[0].size_pt < 24.01f,
+                           "取消加粗不改标题字号");
+            }
+
+            // 正文段：级别 0、12 磅、常规字重。
+            const auto mkBody = []() {
+                doc::MarkPayload body_mark;
+                doc::RunPayload run;
+                run.text = cpsOf(U"正文");
+                const doc::Ref section =
+                    doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                  {doc::makeNode(3, NodeKind::TextRun, run, {}),
+                                   doc::makeNode(4, NodeKind::ParagraphMark, body_mark, {})});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 5);
+            };
+            const doc::Projection body_pr = doc::project(mkBody(), sheet, {});
+            expectTrue(body_pr.ok() && body_pr.blocks.size() == 1 &&
+                           body_pr.blocks[0].heading == 0 && body_pr.blocks[0].size_pt > 11.99f &&
+                           body_pr.blocks[0].size_pt < 12.01f &&
+                           body_pr.blocks[0].weight == kWeightRegular,
+                       "正文段不触发标题样式");
+
+            // 改标题级别，块哈希随之变化（增量复用读它）；标题级别随文档序列化往返。
+            const auto mkTitle = [](int level, NodeId mark_id) {
+                doc::MarkPayload m;
+                m.para.heading = level;
+                doc::RunPayload run;
+                run.text = cpsOf(U"标题");
+                const doc::Ref section =
+                    doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                  {doc::makeNode(3, NodeKind::TextRun, run, {}),
+                                   doc::makeNode(mark_id, NodeKind::ParagraphMark, m, {})});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 5);
+            };
+            const doc::Doc d1 = mkTitle(1, 4);
+            const doc::Doc d3 = mkTitle(3, 4);
+            const std::vector<doc::BlockHash> h1s = doc::blockHashes(d1, FlowVisibility::Design);
+            const std::vector<doc::BlockHash> h3s = doc::blockHashes(d3, FlowVisibility::Design);
+            expectTrue(h1s.size() == 1 && h3s.size() == 1 && !(h1s[0] == h3s[0]),
+                       "标题级别进块哈希（1 级与 3 级哈希不同）");
+
+            const auto ser = doc::serialize(d1);
+            Doc back;
+            const auto de = doc::deserialize(ser.text, &back);
+            const doc::Node* got = doc::findNode(back, 4);
+            bool same = ser.ok && de.ok && got != nullptr;
+            if (same) {
+                const auto& mp = std::get<doc::MarkPayload>(got->payload);
+                same = mp.para.heading.has_value() && *mp.para.heading == 1;
+            }
+            expectTrue(same, "标题级别随文档序列化往返");
+        }
+    });
+
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

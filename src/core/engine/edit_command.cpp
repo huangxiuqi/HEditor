@@ -528,6 +528,7 @@ bool EditCommand::deleteForward() { return erase(Direction::Right); }
  * 新段的样式复制自原段（字体、字号、书写模式、行距、段后距、颜色、回退链、语言），
  * 只有 page_break_before 刻意清掉：段落分隔符不该附带一次翻页 ——
  * 否则在文档中间按一次回车会把后面整篇推到新页上。
+ * 标题段尾回车时新起的空段回到正文（清标题级别），段中拆开的两段都保留标题级别。
  */
 bool EditCommand::splitParagraph() {
     if (blocks().empty()) return false;
@@ -584,18 +585,23 @@ bool EditCommand::splitParagraph() {
     s.styleRef = style_ref;
     s.marks = mark_marks;
     steps.push_back(Step{s});
-    if (mk != nullptr && isParagraphMark(mk->kind) &&
-        blocks()[static_cast<size_t>(at_para)].page_break_before) {
-        SetParaMarkFormat clear_pbb;
-        clear_pbb.id = mark_a;
-        clear_pbb.para = patch;
-        clear_pbb.para.page_break_before = false;
-        clear_pbb.styleRef = style_ref;
-        clear_pbb.before = patch;
-        clear_pbb.beforeStyleRef = style_ref;
-        clear_pbb.marks = mark_marks;
-        clear_pbb.beforeMarks = mark_marks;
-        steps.push_back(Step{clear_pbb});
+    // 段尾回车时新起的空段是后半段（留下的是原标记）：标题级别清成正文，前半段仍是标题。
+    const bool clear_heading = pos().atBlockEdge(at_flow, /*at_end=*/true) &&
+                               patch.heading.has_value() && *patch.heading > 0;
+    const bool clear_pbb = mk != nullptr && isParagraphMark(mk->kind) &&
+                           blocks()[static_cast<size_t>(at_para)].page_break_before;
+    if (mk != nullptr && isParagraphMark(mk->kind) && (clear_pbb || clear_heading)) {
+        SetParaMarkFormat keep;
+        keep.id = mark_a;
+        keep.para = patch;
+        if (clear_pbb) keep.para.page_break_before = false;
+        if (clear_heading) keep.para.heading = 0;
+        keep.styleRef = style_ref;
+        keep.before = patch;
+        keep.beforeStyleRef = style_ref;
+        keep.marks = mark_marks;
+        keep.beforeMarks = mark_marks;
+        steps.push_back(Step{keep});
     }
     if (!commit(std::move(steps), at_para)) {
         noteBlocked(doc::BlockReason::HostRefused);

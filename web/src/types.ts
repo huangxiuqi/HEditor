@@ -2073,6 +2073,39 @@ export interface ParaFormatPatch {
    * 段前分页。
    */
   pageBreakBefore?: boolean;
+
+  /**
+   * 标题级别：0 = 正文，1..6 = 一至六级标题。
+   *
+   * 它既是大纲级别，也是内置标题样式的开关（一至六级字号 26 / 24 / 22 / 20 / 18 / 16 磅，
+   * 加粗）。显式字符格式的字号与取消加粗仍然压过标题样式；写 0 只撤掉派生样式。
+   */
+  heading?: number;
+}
+
+/**
+ * 大纲里的一条标题（目录数据源）。
+ */
+export interface OutlineItem {
+  /**
+   * 标题级别（1..6）。
+   */
+  level: number;
+
+  /**
+   * 这一段的文本。
+   */
+  text: string;
+
+  /**
+   * 段落起始流位置（可直接传给 setCaret）。
+   */
+  pos: number;
+
+  /**
+   * 首行所在页码（0 起）。
+   */
+  page: number;
 }
 
 /**
@@ -2286,6 +2319,13 @@ export interface Editor {
    * @returns 每一段的文本
    */
   paragraphs(): Promise<string[]>;
+
+  /**
+   * 正文的标题大纲（目录数据源）：按文档顺序列出每个标题段落的级别、文本、
+   *   起始流位置与所在页码。表格格内与页眉页脚里的段落不在其中。
+   * @returns 标题列表；没有标题时为空数组
+   */
+  outline(): Promise<OutlineItem[]>;
 
   /**
    * 序列化成 JSON 文本。

@@ -1778,6 +1778,12 @@ std::string parseParaPatch(const std::string& text, ParaFormatPatch* out) {
             return "al 只能是 left / center / right / justify";
         out->align = align;
     }
+    if (j.contains("hd")) {
+        if (!j["hd"].is_number_integer()) return "hd 必须是 0 到 6 的整数（0 = 正文）";
+        const long long v = j["hd"].get<long long>();
+        if (v < 0 || v > kMaxHeadingLevel) return "hd 必须是 0 到 6 的整数（0 = 正文）";
+        out->heading = static_cast<int>(v);
+    }
     return std::string();
 }
 
@@ -1811,6 +1817,12 @@ std::string charFormatAt(int effective) { return g_engine.charFormatAtJson(effec
  * @return JSON 文本
  */
 std::string paraFormatAt() { return g_engine.paraFormatAtJson(); }
+
+/**
+ * 正文标题大纲（目录数据源）：按文档顺序列出标题段落的级别、文本、起始流位置与页码。
+ * @return JSON 数组文本
+ */
+std::string outlineJson() { return g_engine.outlineJson(); }
 
 /**
  * 对选区覆盖的段落应用段落格式（字体 / 字号 / 行距 / 段后距 / 段前分页）。
@@ -2104,6 +2116,7 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("applyParaFormat", &applyParaFormat);
     emscripten::function("charFormatAt", &charFormatAt);
     emscripten::function("paraFormatAt", &paraFormatAt);
+    emscripten::function("outlineJson", &outlineJson);
 
     emscripten::function("pageRgba", &pageRgba);
     emscripten::function("pendingRectsJson", &pendingRectsJson);

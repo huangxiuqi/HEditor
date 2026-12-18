@@ -4237,6 +4237,47 @@ int main() {
         }
     });
 
+    // 标题只通过字号与字重进入既有排版流程：行高、断行、空段占行都随大字自动成立。
+    testutil::runCase("[21] 标题段落：大字号加粗经既有断行与分页流转", [&] {
+        {
+            PageMetrics page;
+            page.width_pt = 420.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+
+            auto mkBlock = [&](const std::string& text, int heading) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = heading > 0 ? headingFontSizePt(heading) : 12.0f;
+                b.weight = heading > 0 ? kWeightBold : kWeightRegular;
+                b.heading = heading;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.language = "zh";
+                b.setText(text);
+                return b;
+            };
+            const std::string twenty = "甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸";
+            const LayoutResult body = layoutDocument(lib, {mkBlock(twenty, 0)}, page);
+            const LayoutResult title = layoutDocument(lib, {mkBlock(twenty, 1)}, page);
+            expectTrue(body.lines.size() == 1 && title.lines.size() >= 2,
+                       "同样二十个字：12 磅正文一行、26 磅一级标题折成两行以上");
+            if (!body.lines.empty() && !title.lines.empty()) {
+                expectTrue(title.lines[0].advance_pt > body.lines[0].advance_pt + 5.0f,
+                           "标题行高随 26 磅字号增大");
+                expectTrue(title.lines[0].ascent_pt > body.lines[0].ascent_pt,
+                           "标题首行 ascent 大于正文（大字真正排进去了）");
+                const LayoutResult empty_title = layoutDocument(lib, {mkBlock("", 1)}, page);
+                expectTrue(empty_title.lines.size() == 1 && !empty_title.lines.empty() &&
+                               empty_title.lines[0].advance_pt > body.lines[0].advance_pt + 5.0f,
+                           "空标题段照常占一行且行高按标题字号");
+            }
+            expectTrue(!(mkBlock("标题", 1) == mkBlock("标题", 2)) &&
+                           mkBlock("标题", 1) == mkBlock("标题", 1),
+                       "BlockSpec 相等覆盖 heading（级别不同就不相等）");
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

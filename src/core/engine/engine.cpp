@@ -715,7 +715,41 @@ std::string EditorEngine::paraFormatAtJson() const {
         j["sa"] = static_cast<double>(emuToPt(p.space_after->abs_emu));
     if (p.page_break_before) j["pbb"] = *p.page_break_before;
     if (p.align) j["al"] = paraAlignName(*p.align);
+    if (p.heading) j["hd"] = *p.heading;
     return j.dump();
+}
+
+std::string EditorEngine::outlineJson() const {
+    // 目录只收正文顶层的标题段：取正文流而不是当前活动流，表格格内的段落排除在外。
+    const std::vector<BlockSpec>& blocks = impl_->body_.stream.full();
+    const std::vector<BlockEntry>& entries = impl_->body_.stream.entries();
+    std::vector<char> in_table(blocks.size(), 0);
+    for (const LayoutTable& table : impl_->body_.tables) {
+        for (const LayoutCell& cell : table.cells) {
+            const int lo = std::max(0, cell.first_block);
+            const int hi =
+                std::min(static_cast<int>(blocks.size()), cell.first_block + cell.block_count);
+            for (int b = lo; b < hi; ++b) in_table[static_cast<size_t>(b)] = 1;
+        }
+    }
+    nlohmann::ordered_json out = nlohmann::ordered_json::array();
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const BlockSpec& b = blocks[i];
+        if (b.heading < 1 || b.heading > kMaxHeadingLevel) continue;
+        if (in_table[i] != 0) continue;
+        nlohmann::ordered_json item = nlohmann::ordered_json::object();
+        item["level"] = b.heading;
+        item["text"] = b.textUtf8();
+        item["pos"] = (i < entries.size()) ? entries[i].flow : 0;
+        int page = 0;
+        const std::vector<int>& lines = impl_->body_.layout.linesOfBlock(static_cast<int>(i));
+        if (!lines.empty()) {
+            page = impl_->body_.layout.lines[static_cast<size_t>(lines[0])].page;
+        }
+        item["page"] = page;
+        out.push_back(std::move(item));
+    }
+    return out.dump();
 }
 
 const doc::Doc& EditorEngine::document() const {

@@ -72,6 +72,17 @@ const UNDERLINE_STYLES: Array<{ value: string; text: string }> = [
   { value: 'wavy', text: '波浪线' },
 ];
 
+// 标题级别的下拉候选：0 = 正文。
+const HEADING_LEVELS: Array<{ value: string; text: string }> = [
+  { value: '0', text: '正文' },
+  { value: '1', text: '标题 1' },
+  { value: '2', text: '标题 2' },
+  { value: '3', text: '标题 3' },
+  { value: '4', text: '标题 4' },
+  { value: '5', text: '标题 5' },
+  { value: '6', text: '标题 6' },
+];
+
 // 字间距的下拉候选（磅）：第一项是不设置，0 是显式取消。
 const LETTER_SPACINGS: Array<{ value: string; text: string }> = [
   { value: '', text: '—' },
@@ -578,6 +589,16 @@ function makeTabs(): Tab[] {
   const paragraph: Group = {
     label: '段落',
     items: [
+      {
+        act: 'heading',
+        label: '标题级别',
+        icon: 'heading',
+        options: HEADING_LEVELS,
+        value: () => String(para.heading ?? 0),
+        run: (v: string) => {
+          void writePara({ heading: Number(v) });
+        },
+      },
       {
         act: 'line',
         label: '行距',

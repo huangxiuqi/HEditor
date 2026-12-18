@@ -375,6 +375,16 @@ public:
     std::string paraFormatAtJson() const;
 
     /**
+     * 正文标题的大纲（目录数据源），JSON 数组文本。
+     *
+     * 只取正文流里顶层段落的标题（heading 1..6），按文档顺序；表格格内与页眉页脚的段落
+     * 不在其中。每一项是 { level, text, pos, page }：pos 是段落起始流位置，page 是首行
+     * 所在页码（0 起）。
+     * @return JSON 数组文本；没有标题时是 []
+     */
+    std::string outlineJson() const;
+
+    /**
      * 重排版：从 layout_dirty_from_ 起的段重排，之前的段原样复用（续排契约见
      * core/layout/layout.h）。没有脏段时按全量处理 —— 宁可多排一次，也不拿旧前缀
      * 去接新后缀。页的内容随之作废，呈现时按页场景增量重画。

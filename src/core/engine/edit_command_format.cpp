@@ -253,7 +253,14 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
     for (const MarkHit& m : marks) {
         const FlowPos seg_hi = m.at + 1;
         if (seg_lo < hi && lo < seg_hi) {
-            const ParaFormatPatch next = mergeParaFormatPatch(m.para, patch);
+            ParaFormatPatch next = mergeParaFormatPatch(m.para, patch);
+            // 应用标题级别时清掉段落级的字号覆盖：默认文档每段都写着 12 磅，不清它标题样式
+            //   就永远接管不了字号。同一级别的重复设置不清，保持幂等与用户自定义的字号；
+            //   之后再设的段落字号或显式字符格式仍然压过标题样式。
+            const bool apply_heading =
+                patch.heading.has_value() && *patch.heading > 0 && !patch.size.has_value() &&
+                !(m.para.heading.has_value() && *m.para.heading == *patch.heading);
+            if (apply_heading) next.size.reset();
             if (!(next == m.para)) {
                 SetParaMarkFormat s;
                 s.id = m.id;

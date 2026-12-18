@@ -559,6 +559,257 @@ test.describe('格式', () => {
     }
   });
 
+  test('标题级别：回显、幂等与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.setCaret(1);
+      await e.flush();
+      const before = await e.paragraphFormatAt();
+      const ok = await e.paragraphFormat({ heading: 1 });
+      const again = await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const at = await e.paragraphFormatAt();
+      const eff = await e.formatAt({ effective: true });
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.paragraphFormatAt();
+      const text = await e.text();
+      return { before, ok, again, at, eff, undone, text };}); 
+    check('初始没有显式标题级别', r.before.heading === undefined, JSON.stringify(r.before));
+    check('设置标题 1 返回 true', r.ok === true, String(r.ok));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显 heading=1', r.at.heading === 1, JSON.stringify(r.at));
+    check('★ 一级标题的生效格式是 26 磅粗体',
+          r.eff.size === 26 && r.eff.bold === true, JSON.stringify(r.eff));
+    check('★ 一次撤销退回未设置', r.undone.heading === undefined, JSON.stringify(r.undone));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+  });
+
+  test('标题级别：字号加粗生效、取消还原与显式字号覆盖', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.setCaret(1);
+      await e.flush();
+      const base = await e.formatAt({ effective: true });
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const h1 = await e.formatAt({ effective: true });
+      // 标题之后设段落字号 30：压过标题样式字号，标题级别与加粗保留。
+      await e.paragraphFormat({ size: 30 });
+      await e.flush();
+      await e.setCaret(1);
+      const custom = await e.formatAt({ effective: true });
+      const customPara = await e.paragraphFormatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const backToH1 = await e.formatAt({ effective: true });
+      // 取消标题：回到正文的默认字号与常规字重。
+      await e.paragraphFormat({ heading: 0 });
+      await e.flush();
+      await e.setCaret(1);
+      const back = await e.formatAt({ effective: true });
+      // 先设段落字号 30 再设标题 1：标题样式接管字号；一次撤销回到 30 磅正文。
+      await e.paragraphFormat({ size: 30 });
+      await e.flush();
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const headingWins = await e.formatAt({ effective: true });
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.formatAt({ effective: true });
+      const undonePara = await e.paragraphFormatAt();
+      return { base, h1, custom, customPara, backToH1, back, headingWins, undone, undonePara };}); 
+    check('前提：正文默认 12 磅、不加粗',
+          r.base.size === 12 && r.base.bold !== true, JSON.stringify(r.base));
+    check('★ 一级标题生效字号 26 磅且加粗',
+          r.h1.size === 26 && r.h1.bold === true, JSON.stringify(r.h1));
+    check('★ 标题之后设段落字号 30 能覆盖字号（级别与粗体保留）',
+          r.custom.size === 30 && r.custom.bold === true && r.customPara.heading === 1,
+          JSON.stringify([r.custom, r.customPara]));
+    check('★ 撤销字号覆盖回到标题字号 26',
+          r.backToH1.size === 26 && r.backToH1.bold === true, JSON.stringify(r.backToH1));
+    check('★ 改回正文还原字号与字重',
+          r.back.size === 12 && r.back.bold !== true, JSON.stringify(r.back));
+    check('★ 先设段落字号 30 再设标题 1：标题样式接管字号（26 磅粗体）',
+          r.headingWins.size === 26 && r.headingWins.bold === true, JSON.stringify(r.headingWins));
+    check('★ 一次撤销撤销标题设置，回到 30 磅正文',
+          r.undone.size === 30 && r.undonePara.heading === 0,
+          JSON.stringify([r.undone, r.undonePara]));
+  });
+
+  test('标题级别：行高与墨迹随 26 磅放大，改回正文还原', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      await H.setText('甲乙丙丁');
+      await H.flush();
+      return true;});
+    const measure = async () =>
+      p.run(async () => {
+        await H.select(1, 5);
+        await H.flush();
+        const r = SEL().rects[0];
+        await H.clearSelection();
+        await H.flush();
+        await D.stopBlink();
+        const ib = await inkBox();
+        return { h: r.h, w: r.w, boxH: ib.boxH, ink: ib.total };});
+    const body = await measure();
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ heading: 1 });
+      await H.flush();
+      return true;});
+    const title = await measure();
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ heading: 0 });
+      await H.flush();
+      return true;});
+    const back = await measure();
+    check('★ 一级标题的行高明显大于正文',
+          title.h > body.h * 1.6, JSON.stringify([body.h, title.h]));
+    check('★ 标题的墨迹盒更高（大字真的画上去了）', title.boxH > body.boxH + 4,
+          JSON.stringify([body.boxH, title.boxH]));
+    check('★ 改回正文后行高与墨迹还原',
+          Math.abs(back.h - body.h) < 0.01 && Math.abs(back.boxH - body.boxH) <= 1,
+          JSON.stringify([body, back]));
+  });
+
+  test('标题级别：段尾回车另起正文，段中分段都保留标题', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      // 段尾回车：前一段仍是标题，新起的空段回到正文。
+      await e.setText('标题文字');
+      await e.setCaret(1);
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.moveCaret('lineEnd');
+      await e.flush();
+      const endFlow = (await e.caret()).flow;
+      const splitEnd = await e.splitParagraph();
+      await e.flush();
+      const afterEnd = await e.paragraphs();
+      const newFlow = (await e.caret()).flow;
+      await e.setCaret(newFlow);
+      await e.flush();
+      const secondAt = await e.paragraphFormatAt();
+      await e.setCaret(1);
+      await e.flush();
+      const firstAt = await e.paragraphFormatAt();
+
+      // 段中分段：两段都保留标题级别；随后向前合并保留前一段的标题。
+      await e.setText('标题文字');
+      await e.setCaret(1);
+      await e.paragraphFormat({ heading: 2 });
+      await e.flush();
+      await e.setCaret(3);
+      await e.flush();
+      const splitMid = await e.splitParagraph();
+      await e.flush();
+      const afterMid = await e.paragraphs();
+      await e.setCaret(1);
+      await e.flush();
+      const midFirst = await e.paragraphFormatAt();
+      await e.setCaret(4);
+      await e.flush();
+      const midSecond = await e.paragraphFormatAt();
+      const merged = await e.mergeParagraph('prev');
+      await e.flush();
+      await e.setCaret(1);
+      await e.flush();
+      const mergedAt = await e.paragraphFormatAt();
+      const afterMerge = await e.paragraphs();
+      return { endFlow, splitEnd, afterEnd, secondAt, firstAt, splitMid, afterMid,
+               midFirst, midSecond, merged, mergedAt, afterMerge };}); 
+    check('前提：段尾位置在文字之后', r.endFlow === 5, String(r.endFlow));
+    check('段尾回车拆成两段', r.splitEnd === true && r.afterEnd.length === 2,
+          JSON.stringify(r.afterEnd));
+    check('★ 标题段尾回车：新段是正文（heading 0）', r.secondAt.heading === 0,
+          JSON.stringify(r.secondAt));
+    check('★ 前一段仍是标题 1', r.firstAt.heading === 1, JSON.stringify(r.firstAt));
+    check('段中回车拆成两段', r.splitMid === true && r.afterMid.join('|') === '标题|文字',
+          JSON.stringify(r.afterMid));
+    check('★ 段中分段：前半段保留标题 2', r.midFirst.heading === 2, JSON.stringify(r.midFirst));
+    check('★ 段中分段：后半段保留标题 2', r.midSecond.heading === 2, JSON.stringify(r.midSecond));
+    check('★ 合并段落保留前一段的标题级别',
+          r.merged === true && r.mergedAt.heading === 2 && r.afterMerge.length === 1,
+          JSON.stringify([r.merged, r.mergedAt, r.afterMerge]));
+  });
+
+  test('大纲：outline 列出正文标题，位置可定位并随改级别更新', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('第一章\n正文一段\n第一节');
+      await e.flush();
+      const empty = await e.outline();
+      await e.setCaret(1);
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(10);
+      await e.paragraphFormat({ heading: 2 });
+      await e.flush();
+      const list = await e.outline();
+      let located = false;
+      let caretFlow = -1;
+      if (list.length === 2) {
+        await e.setCaret(list[0].pos);
+        await e.flush();
+        caretFlow = (await e.caret()).flow;
+        located = (await e.paragraphFormatAt()).heading === 1;
+      }
+      // 第一段改回正文：标题表少一条；第二段设成标题 3 后进表。
+      await e.setCaret(1);
+      await e.paragraphFormat({ heading: 0 });
+      await e.flush();
+      const afterOff = await e.outline();
+      await e.setCaret(5);
+      await e.paragraphFormat({ heading: 3 });
+      await e.flush();
+      const afterAdd = await e.outline();
+      // 编辑标题文本：大纲里的文本跟着变。
+      await e.setCaret(5);
+      await e.type('改');
+      await e.flush();
+      const afterEdit = await e.outline();
+      return { empty, list, located, caretFlow, afterOff, afterAdd, afterEdit };}); 
+    check('前提：没有标题时大纲为空', Array.isArray(r.empty) && r.empty.length === 0,
+          JSON.stringify(r.empty));
+    check('★ outline 按文档顺序列出两条标题', r.list.length === 2,
+          JSON.stringify(r.list));
+    if (r.list.length === 2) {
+      check('★ 级别与文本正确：一级「第一章」、二级「第一节」',
+            r.list[0].level === 1 && r.list[0].text === '第一章' &&
+              r.list[1].level === 2 && r.list[1].text === '第一节',
+            JSON.stringify(r.list));
+      check('★ 大纲位置是段落起始流位置，页码非负',
+            r.list[0].pos === 1 && r.list[1].pos === 10 &&
+              r.list[0].page === 0 && r.list[1].page === 0,
+            JSON.stringify(r.list));
+      check('★ setCaret(outline.pos) 落回该标题段', r.located === true && r.caretFlow === 1,
+            JSON.stringify([r.located, r.caretFlow]));
+    }
+    check('★ 标题改回正文后大纲少一条', r.afterOff.length === 1 &&
+          r.afterOff[0].text === '第一节', JSON.stringify(r.afterOff));
+    check('★ 正文段设成标题 3 后进大纲（按文档顺序排在前面）',
+          r.afterAdd.length === 2 && r.afterAdd[0].level === 3 &&
+            r.afterAdd[0].text === '正文一段' && r.afterAdd[1].text === '第一节',
+          JSON.stringify(r.afterAdd));
+    check('★ 改了标题文本后大纲文本同步', r.afterEdit.length === 2 &&
+          r.afterEdit[0].text === '改正文一段', JSON.stringify(r.afterEdit));
+  });
+
   test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

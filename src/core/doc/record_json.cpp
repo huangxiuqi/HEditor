@@ -126,6 +126,7 @@ ordered_json paraJson(const ParaFormatPatch& p) {
     if (p.color.has_value()) j["col"] = colorJson(*p.color);
     if (p.fallback_font_indices.has_value()) j["fb"] = *p.fallback_font_indices;
     if (p.align.has_value()) j["al"] = paraAlignName(*p.align);
+    if (p.heading.has_value()) j["hd"] = *p.heading;
     return j;
 }
 
@@ -573,6 +574,12 @@ bool readPara(const Context& ctx, const ordered_json& j, const char* key, ParaFo
         if (!readString(p, "al", &name)) return false;
         if (!paraAlignFromName(name, &align)) return false;
         out->align = align;
+    }
+    if (p.contains("hd")) {
+        int level = 0;
+        if (!readInt(p, "hd", &level)) return false;
+        if (level < 0 || level > kMaxHeadingLevel) return false;
+        out->heading = level;
     }
     return true;
 }

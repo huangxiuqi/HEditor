@@ -146,6 +146,38 @@ inline bool paraAlignFromName(const std::string& name, ParaAlign* out) {
 }
 
 /**
+ * 标题级别的上限：一至六级标题，0 表示正文。
+ */
+inline constexpr int kMaxHeadingLevel = 6;
+
+/**
+ * 标题级别对应的内置标题字号（磅）。
+ *
+ * 一至六级是 26 / 24 / 22 / 20 / 18 / 16 磅，与旧核心的标题预设同档；其余值返回 0。
+ * 标题样式只有字号与加粗两项，加粗在编译层落成块级字重（段落格式里没有字重字段）。
+ * @param level 标题级别
+ * @return 字号（磅）；正文或越界返回 0
+ */
+inline float headingFontSizePt(int level) {
+    switch (level) {
+        case 1:
+            return 26.0f;
+        case 2:
+            return 24.0f;
+        case 3:
+            return 22.0f;
+        case 4:
+            return 20.0f;
+        case 5:
+            return 18.0f;
+        case 6:
+            return 16.0f;
+        default:
+            return 0.0f;
+    }
+}
+
+/**
  * 段落格式。只对段落结束标记（ParagraphMark）有意义，其余种类读它没有定义。
  *
  * 默认值取自 BlockSpec 的默认值（12 磅字号、单倍行距、6 磅段后距）：于是"末尾还没有
@@ -229,6 +261,11 @@ struct ParaFormat {
      * 本段的对齐方式。
      */
     ParaAlign align = ParaAlign::Left;
+
+    /**
+     * 标题级别：0 = 正文，1..6 = 一至六级标题。既是内置标题样式的开关，也是大纲级别。
+     */
+    int heading = 0;
 };
 
 /**
@@ -309,6 +346,11 @@ struct ParaFormatPatch {
     std::optional<ParaAlign> align;
 
     /**
+     * 覆盖标题级别：0 = 正文显式取消，1..6 = 一至六级标题。
+     */
+    std::optional<int> heading;
+
+    /**
      * 一个字段都没设置吗。规范化与诊断靠它判断"这一段有没有内联覆盖"。
      * @return true = 一个字段都没设置（没有内联覆盖）
      */
@@ -317,7 +359,7 @@ struct ParaFormatPatch {
                !line_rule.has_value() && !line_240.has_value() && !line_exact.has_value() &&
                !space_before.has_value() && !space_after.has_value() &&
                !page_break_before.has_value() && !language.has_value() && !color.has_value() &&
-               !fallback_font_indices.has_value() && !align.has_value();
+               !fallback_font_indices.has_value() && !align.has_value() && !heading.has_value();
     }
 
     bool operator==(const ParaFormatPatch& o) const = default;
@@ -343,6 +385,7 @@ inline constexpr auto kParaFormatPatchFields = std::tuple{
     &ParaFormatPatch::color,
     &ParaFormatPatch::fallback_font_indices,
     &ParaFormatPatch::align,
+    &ParaFormatPatch::heading,
 };
 
 /**
