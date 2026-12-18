@@ -199,6 +199,7 @@ add_library(heditor_core STATIC
   src/core/engine/edit_command_erase.cpp
   src/core/engine/edit_command_control.cpp
   src/core/engine/edit_command_format.cpp
+  src/core/engine/edit_command_link.cpp
   src/core/engine/edit_command_table.cpp
   src/core/engine/edit_command_object.cpp
   src/core/engine/engine_layout.cpp
@@ -219,6 +220,8 @@ add_library(heditor_core STATIC
   src/core/engine/engine_table.cpp
   src/core/engine/find_text.cpp
   src/core/engine/find_replace.cpp
+  src/core/engine/link_scan.cpp
+  src/core/engine/engine_link.cpp
   src/core/engine/image_store.cpp
   # 载荷契约的运行时校验（键表见 payload_schema.gen.h，由 scripts/gen_payloads.py 生成）。
   src/core/engine/payload_schema.cpp

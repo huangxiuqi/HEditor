@@ -453,6 +453,84 @@ public:
     EditOutcome clearSearch();
 
     /**
+     * 光标（或选区起点）所在链接的现状，JSON 文本。
+     *
+     * 形状是 {"target":"目标","text":"链接文字","from":流位置,"to":流位置}；不在任何链接里时
+     *   是 {}。行内链接的区间由相邻文本节点的字符标记合成，不跨段落；光标停在链接末尾也算在其中。
+     *   只在当前活动流（正文或页眉页脚）里查。
+     *
+     * @return 链接的 JSON；没有时是 {}
+     */
+    std::string linkAtJson() const;
+
+    /**
+     * 给选区设超链接（或在光标处插入一段带链接的文字 / 改光标所在链接的目标）。
+     *
+     * 选区非空且 text 为空时只改选区文字的链接标记（光标与选区不动）；选区非空且 text 非空时
+     *   用 text 替换选区并带链接（一步撤销）；无选区且 text 非空时在落点插入带链接的文字并
+     *   把光标落到其后；无选区且 text 为空时改光标所在整段链接的目标。只在文档模式生效；
+     *   目标不能为空或含控制字符，text 不能含换行或制表符。
+     *
+     * @param target 链接目标（# 开头为文档内书签锚点）
+     * @param text 可选的链接文字（空串 = 沿用原有文字）
+     * @return 改了没有与呈现方式
+     */
+    EditOutcome setLink(const std::string& target, const std::string& text);
+
+    /**
+     * 取消选区或光标所在整段链接的链接标记（只在文档模式生效）。
+     *
+     * @return 有链接被清掉时为真与呈现方式
+     */
+    EditOutcome removeLink();
+
+    /**
+     * 跟随光标（或选区起点）所在的链接。
+     *
+     * 目标以 # 开头时按名字定位正文书签：切到正文流、把光标放到书签位置并把选区收拢；
+     *   外部 URL 不由引擎打开（返回空），宿主用 linkAt 读目标自行处理。
+     *
+     * @return 跟着跳到书签时为真与呈现方式
+     */
+    EditOutcome followLink();
+
+    /**
+     * 把命名书签插在选区起点（不删选区）；书签是零宽原子，光标落到它之后。
+     *
+     * 只在文档模式且当前在正文流里生效；名字非空、不含空白与控制字符，正文里不允许重名。
+     *
+     * @param name 书签名字
+     * @return 插进去了没有与呈现方式
+     */
+    EditOutcome insertBookmark(const std::string& name);
+
+    /**
+     * 按名字删掉正文里的书签节点（只在文档模式且当前在正文流里生效）；选区按流位置前移。
+     *
+     * @param name 书签名字
+     * @return 删掉了没有与呈现方式
+     */
+    EditOutcome removeBookmark(const std::string& name);
+
+    /**
+     * 正文书签列表，JSON 数组文本，按流位置升序。
+     *
+     * 每一项是 {"name":"名字","pos":书签的流位置,"page":所在页号}；书签零宽不占文字位，
+     *   pos 就是它在流里的那一格。
+     *
+     * @return JSON 数组文本；没有书签时是 []
+     */
+    std::string bookmarksJson() const;
+
+    /**
+     * 定位到正文里的命名书签：切到正文流，光标停在书签的流位置并把选区收拢。
+     *
+     * @param name 书签名字
+     * @return 找到了没有与呈现方式
+     */
+    EditOutcome gotoBookmark(const std::string& name);
+
+    /**
      * 重排版：从 layout_dirty_from_ 起的段重排，之前的段原样复用（续排契约见
      * core/layout/layout.h）。没有脏段时按全量处理 —— 宁可多排一次，也不拿旧前缀
      * 去接新后缀。页的内容随之作废，呈现时按页场景增量重画。

@@ -3093,6 +3093,12 @@ int main() {
                 const auto field_back = recordRoundTrip("域记录", field, recjson::fieldJson,
                                                         recordReadAtV(recjson::readField));
                 if (field_back) expectTrue(*field_back == field, "域记录逐字段读回来（含缓存值）");
+
+                BookmarkSpec bookmark;
+                bookmark.name = "sec1";
+                const auto bm_back = recordRoundTrip("书签记录", bookmark, recjson::bookmarkJson,
+                                                     recordReadAtV(recjson::readBookmark));
+                if (bm_back) expectTrue(*bm_back == bookmark, "书签记录逐字段读回来（名字）");
             }
 
             // 段落覆盖与字符属性的三态：未设置 / 全非默认 / 设成与默认相同的具体值。
@@ -3154,6 +3160,7 @@ int main() {
                 marks.size = Length::abs(ptToEmu(12.5));
                 marks.color = Color{1, 2, 3, 4};
                 marks.letter_spacing = Length::abs(ptToEmu(-1.25));
+                marks.link = std::string("https://example.com/a");
                 const auto m_back =
                     recordRoundTrip("字符属性（全非默认）", marks, recjson::marksJson,
                                     recordReadAtV(ctx, recjson::readMarks));
@@ -3854,6 +3861,158 @@ int main() {
             const auto lone = findTextHits(bs.full(), bs.entries(), cpsOf(U"乙"), false);
             expectTrue(cross.empty() && tab.empty(), "制表符不单独匹配也不被命中跨过");
             expectTrue(lone.size() == 1, "制表符之后的文字仍可命中");
+        }
+    });
+
+    testutil::runCase("[37] 超链接与书签：标记三态、样式派生、序列化与零宽投影", [&] {
+        {
+            // 链接标记的三态：缺省继承、空串显式取消、非空覆盖。
+            CharFormat under;
+            under.link = std::string("https://a");
+            CharFormat over;
+            over.link = std::string("https://b");
+            const CharFormat merged = mergeCharFormat(under, over);
+            expectTrue(merged.link.has_value() && *merged.link == "https://b",
+                       "合并字符标记：over 的链接目标覆盖 under");
+            CharFormat clear;
+            clear.link = std::string();
+            const CharFormat cleared = mergeCharFormat(under, clear);
+            expectTrue(cleared.link.has_value() && cleared.link->empty(),
+                       "合并字符标记：空串是显式取消链接");
+            const CharFormat inherited = mergeCharFormat(under, CharFormat{});
+            expectTrue(inherited.link.has_value() && *inherited.link == "https://a",
+                       "合并字符标记：over 缺席时继承 under 的链接目标");
+            expectTrue(intersectCharFormat(under, under).link.has_value() &&
+                           *intersectCharFormat(under, under).link == "https://a",
+                       "取交集：两边相同则保留链接");
+            expectTrue(!intersectCharFormat(under, over).link.has_value(),
+                       "取交集：目标不同则链接缺席");
+            expectTrue(!intersectCharFormat(under, CharFormat{}).link.has_value(),
+                       "取交集：一边没设链接则不保留");
+            expectTrue(!under.empty(), "设了链接的字符标记非空");
+            // 改链接目标必须改变文档内容哈希：否则编辑会在入口被当成没改。
+            const auto docWithLink = [&](const std::optional<std::string>& link) {
+                int id = 3;
+                CharFormat marks;
+                marks.link = link;
+                const doc::Ref run = doc::makeNode(id++, NodeKind::TextRun,
+                                                   doc::RunPayload{cpsOf(U"链接"), marks, {}}, {});
+                const doc::Ref mark =
+                    doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+                const doc::Ref section =
+                    doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {run, mark});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+            };
+            const doc::Doc plain = docWithLink(std::nullopt);
+            const doc::Doc linked = docWithLink(std::string("https://a"));
+            const doc::Doc linkedB = docWithLink(std::string("https://b"));
+            expectTrue(plain.lo != linked.lo || plain.hi != linked.hi,
+                       "同一段文字挂上链接后文档内容哈希不同");
+            expectTrue(linked.lo != linkedB.lo || linked.hi != linkedB.hi,
+                       "链接目标改了哈希也跟着变");
+        }
+        {
+            // 链接样式派生：目标非空时缺省字色给主题蓝、缺省下划线给单线；显式设置优先。
+            auto projectRuns = [&](const CharFormat& marks) {
+                int id = 3;
+                const doc::Ref run = doc::makeNode(id++, NodeKind::TextRun,
+                                                   doc::RunPayload{cpsOf(U"甲乙"), marks, {}}, {});
+                const doc::Ref mark =
+                    doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+                const doc::Ref section =
+                    doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {run, mark});
+                const doc::Doc d =
+                    doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+                BlockStream bs;
+                bs.project(d, StyleSheet{}, doc::ViewParams{}, nullptr, nullptr);
+                return bs.full().empty() ? std::vector<FormatRun>{} : bs.full()[0].runs;
+            };
+            {
+                CharFormat marks;
+                marks.link = std::string("https://a");
+                const std::vector<FormatRun> runs = projectRuns(marks);
+                expectTrue(runs.size() == 1 && runs[0].color == Color::rgb(5, 99, 193) &&
+                               runs[0].underline == UnderlineKind::Single,
+                           "链接的缺省字色为主题蓝、缺省下划线为单线");
+            }
+            {
+                CharFormat marks;
+                marks.link = std::string("https://a");
+                marks.color = Color{255, 0, 0, 255};
+                marks.underline = UnderlineStyle::None;
+                const std::vector<FormatRun> runs = projectRuns(marks);
+                expectTrue(runs.size() == 1 && runs[0].color == Color{255, 0, 0, 255} &&
+                               runs[0].underline == UnderlineKind::None,
+                           "显式字色与下划线线型优先于链接派生样式");
+            }
+            {
+                CharFormat marks;
+                marks.link = std::string();
+                const std::vector<FormatRun> runs = projectRuns(marks);
+                expectTrue(runs.size() == 1 && runs[0].underline == UnderlineKind::None &&
+                               !(runs[0].color == Color::rgb(5, 99, 193)),
+                           "空串是显式取消链接，不派生蓝字与下划线");
+            }
+        }
+        {
+            // 书签节点：序列化往返、哈希与零宽投影。
+            int id = 3;
+            const doc::Ref runA = doc::makeNode(
+                id++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"甲"), CharFormat{}, {}}, {});
+            const doc::Ref bm = doc::makeNode(id++, NodeKind::Bookmark, BookmarkSpec{"sec1"}, {});
+            const doc::Ref runB = doc::makeNode(
+                id++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"乙"), CharFormat{}, {}}, {});
+            const doc::Ref mark =
+                doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+            const doc::Ref section =
+                doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {runA, bm, runB, mark});
+            const doc::Doc d = doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+            const NodeId bm_id = bm->id;
+            const NodeId runB_id = runB->id;
+
+            const auto ser = doc::serialize(d);
+            doc::Doc back;
+            const auto de = ser.ok ? doc::deserialize(ser.text, &back) : doc::DeserializeResult{};
+            expectTrue(ser.ok && de.ok, "含书签的文档能按产品格式写出来并读回来");
+            const doc::Node* got = doc::findNode(back, bm_id);
+            const auto* bm_payload =
+                (got != nullptr) ? std::get_if<BookmarkSpec>(&got->payload) : nullptr;
+            expectTrue(got != nullptr && got->kind == NodeKind::Bookmark && bm_payload != nullptr &&
+                           bm_payload->name == "sec1",
+                       "序列化往返保留书签节点与名字");
+            expectTrue(back.lo == d.lo && back.hi == d.hi, "含书签的文档往返后哈希一致");
+
+            // 正文流里的位置：书签占一位；段内码点不因它增加。
+            BlockStream bs;
+            bs.project(d, StyleSheet{}, doc::ViewParams{}, nullptr, nullptr);
+            expectTrue(bs.full().size() == 1 && bs.full()[0].textUtf8() == "甲乙" &&
+                           bs.full()[0].cp_text.size() == 2,
+                       "书签不占段内码点：段落文本仍只有甲乙");
+            const std::vector<InlineObject>& objs = bs.full()[0].objects;
+            expectTrue(objs.size() == 1 && objs[0].kind == InlineObjectKind::Atom &&
+                           objs[0].atom == InlineAtom::Bookmark && objs[0].w_pt == 0.0f &&
+                           objs[0].h_pt == 0.0f && objs[0].owner == bm_id,
+                       "书签投影为零宽行内原子（几何为零）");
+            const doc::FlowIndex idx(d, FlowVisibility::Design);
+            int bf = -1;
+            int be = -1;
+            expectTrue(idx.intervalOf(bm_id, &bf, &be) && be == bf + 1, "书签在流里占一个位置");
+            const FlowPos flowB = idx.flowAt(Pos{runB_id, 0});
+            // 同形无书签文档：乙的流位置比有书签时小一位。
+            int id2 = 3;
+            const doc::Ref plainA = doc::makeNode(
+                id2++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"甲"), CharFormat{}, {}}, {});
+            const doc::Ref plainB = doc::makeNode(
+                id2++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"乙"), CharFormat{}, {}}, {});
+            const doc::Ref plainMark =
+                doc::makeNode(id2++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+            const doc::Ref plainSection =
+                doc::makeNode(id2++, NodeKind::Section, SectionSpec{}, {plainA, plainB, plainMark});
+            const doc::Doc plain =
+                doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {plainSection}), id2);
+            const doc::FlowIndex plainIdx(plain, FlowVisibility::Design);
+            const FlowPos plainFlowB = plainIdx.flowAt(Pos{plainB->id, 0});
+            expectTrue(flowB == plainFlowB + 1, "书签之后的流位置整体后移一位");
         }
     });
 

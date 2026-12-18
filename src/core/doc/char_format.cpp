@@ -15,6 +15,7 @@ CharFormat mergeCharFormat(const CharFormat& under, const CharFormat& over) {
     if (over.size.has_value()) out.size = over.size;
     if (over.color.has_value()) out.color = over.color;
     if (over.letter_spacing.has_value()) out.letter_spacing = over.letter_spacing;
+    if (over.link.has_value()) out.link = over.link;
     return out;
 }
 
@@ -34,6 +35,7 @@ CharFormat intersectCharFormat(const CharFormat& a, const CharFormat& b) {
     keep(out.size, b.size);
     keep(out.color, b.color);
     keep(out.letter_spacing, b.letter_spacing);
+    keep(out.link, b.link);
     return out;
 }
 

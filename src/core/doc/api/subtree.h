@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/doc/api/bookmark_spec.h"
 #include "core/doc/api/char_format.h"
 #include "core/doc/api/control_spec.h"
 #include "core/doc/api/field_spec.h"
@@ -72,6 +73,11 @@ struct NodeSpec {
      * 域记录（仅域）。
      */
     FieldSpec field;
+
+    /**
+     * 书签记录（仅书签）。
+     */
+    BookmarkSpec bookmark;
 
     /**
      * 图片记录（仅图片）。没有它，摘下一棵含图片的子树再挂回去就只剩一个空图 ——

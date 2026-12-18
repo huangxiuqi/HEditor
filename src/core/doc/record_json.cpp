@@ -156,6 +156,7 @@ ordered_json marksJson(const CharFormat& m) {
     if (m.size.has_value()) j["sz"] = printLength(*m.size);
     if (m.color.has_value()) j["col"] = colorJson(*m.color);
     if (m.letter_spacing.has_value()) j["sp"] = printLength(*m.letter_spacing);
+    if (m.link.has_value()) j["lk"] = *m.link;
     return j;
 }
 
@@ -489,6 +490,12 @@ ordered_json fieldJson(const FieldSpec& f) {
     return j;
 }
 
+ordered_json bookmarkJson(const BookmarkSpec& b) {
+    ordered_json j = ordered_json::object();
+    if (!b.name.empty()) j["n"] = b.name;
+    return j;
+}
+
 ordered_json imageJson(const ImageSpec& im) {
     ordered_json j = ordered_json::object();
     if (!im.resource_id.empty()) j["res"] = im.resource_id;
@@ -693,6 +700,10 @@ bool readMarks(const Context& ctx, const ordered_json& j, const char* key, CharF
         Length len;
         if (!readLength(m, "sp", &len)) return false;
         out->letter_spacing = len;
+    }
+    if (m.contains("lk")) {
+        if (!m["lk"].is_string()) return false;
+        out->link = m["lk"].get<std::string>();
     }
     return true;
 }
@@ -979,6 +990,14 @@ bool readField(const ordered_json& j, const char* key, FieldSpec* out) {
     if (!readEnum(f, "kind", fieldKindFromName, &out->kind)) return false;
     if (!readString(f, "name", &out->name)) return false;
     if (!readString(f, "cache", &out->cache)) return false;
+    return true;
+}
+
+bool readBookmark(const ordered_json& j, const char* key, BookmarkSpec* out) {
+    if (!j.contains(key)) return true;
+    if (!j[key].is_object()) return false;
+    const ordered_json& b = j[key];
+    if (!readString(b, "n", &out->name)) return false;
     return true;
 }
 

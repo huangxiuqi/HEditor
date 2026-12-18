@@ -394,6 +394,7 @@ ordered_json nodeJsonOf(const NodeSpec& s, recjson::StringPool* strings) {
     if (s.kind == NodeKind::Image) j["im"] = recjson::imageJson(s.image);
     if (s.kind == NodeKind::Formula) j["fm"] = recjson::formulaJson(s.formula);
     if (s.kind == NodeKind::Field) j["fd"] = recjson::fieldJson(s.field);
+    if (s.kind == NodeKind::Bookmark) j["bm"] = recjson::bookmarkJson(s.bookmark);
     if (!s.children.empty()) {
         ordered_json kids = ordered_json::array();
         for (const NodeSpec& kid : s.children) kids.push_back(nodeJsonOf(kid, strings));
@@ -488,7 +489,8 @@ bool parseNode(const ClipContext& ctx, const ordered_json& j, NodeSpec* out, std
     if (!recjson::readTable(j, "tb", &out->table) || !recjson::readRow(j, "rw", &out->row) ||
         !recjson::readCell(j, "ce", &out->cell) || !recjson::readImage(j, "im", &out->image) ||
         !recjson::readFormula(j, "fm", &out->formula) ||
-        !recjson::readField(j, "fd", &out->field)) {
+        !recjson::readField(j, "fd", &out->field) ||
+        !recjson::readBookmark(j, "bm", &out->bookmark)) {
         *error = "节点记录读不下去（" + std::string(nodeKindName(out->kind)) + "）";
         return false;
     }

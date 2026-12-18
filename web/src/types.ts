@@ -2216,6 +2216,51 @@ export interface ReplaceResult extends FindResult {
 }
 
 /**
+ * 光标（或选区起点）所在的一段超链接。
+ */
+export interface LinkInfo {
+  /**
+   * 链接目标（# 开头为文档内书签锚点）。
+   */
+  target: string;
+
+  /**
+   * 这段链接的文字（UTF-8）。
+   */
+  text: string;
+
+  /**
+   * 链接区间起点（当前活动流的流位置，含）。
+   */
+  from: number;
+
+  /**
+   * 链接区间终点（当前活动流的流位置，不含）。
+   */
+  to: number;
+}
+
+/**
+ * 正文里的一个书签。
+ */
+export interface BookmarkInfo {
+  /**
+   * 书签名字（文档内唯一）。
+   */
+  name: string;
+
+  /**
+   * 书签所在的流位置（零宽节点占的那一位）。
+   */
+  pos: number;
+
+  /**
+   * 书签所在页（0 起）。
+   */
+  page: number;
+}
+
+/**
  * 属性面板的字段种类。渲染器按它挑控件，七种之外不增。
  */
 export type FormFieldKind =
@@ -2485,6 +2530,72 @@ export interface Editor {
    * @returns 有没有清掉状态（本来就没有查找时为 false）
    */
   clearSearch(): Promise<boolean>;
+
+  /**
+   * 光标（或选区起点）所在链接的现状；不在任何链接里时为 null。
+   *
+   * 链接挂在文本节点的字符标记上，由相邻同目标文本节点合成区间；只在当前活动流（正文或
+   *   页眉页脚）里查，光标停在链接末尾也算在其中。
+   * @returns 链接目标、文字与流区间；没有时为 null
+   */
+  linkAt(): Promise<LinkInfo | null>;
+
+  /**
+   * 给选区设超链接（或在光标处插入带链接的文字 / 改光标所在链接的目标）。
+   *
+   * 选区非空且不传 text 时只改选区文字的链接标记；选区非空且给 text 时用 text 替换选区
+   *   并带链接（一步撤销）；无选区且给 text 时在落点插入带链接的文字并落光标其后；无选区
+   *   且不给 text 时改光标所在整段链接的目标。只在文档模式生效；目标不能为空或含控制字符，
+   *   text 不能含换行或制表符。
+   * @param target 链接目标（# 开头为文档内书签锚点）
+   * @param text 可选的链接文字（省略 = 沿用原有文字）
+   * @returns 改了没有
+   */
+  setLink(target: string, text?: string): Promise<boolean>;
+
+  /**
+   * 取消选区或光标所在整段链接的链接标记（只在文档模式生效）。
+   * @returns 有链接被清掉时为 true
+   */
+  removeLink(): Promise<boolean>;
+
+  /**
+   * 跟随光标（或选区起点）所在的链接。
+   *
+   * 目标以 # 开头时跳到同名正文书签并滚进视野；外部 URL 不由引擎打开（返回 false），
+   *   宿主用 linkAt 读目标自行处理。
+   * @returns 跟着跳到书签时为 true
+   */
+  followLink(): Promise<boolean>;
+
+  /**
+   * 把命名书签插在选区起点（不删选区）；书签零宽不占文字位，光标落到它之后。
+   *
+   * 只在文档模式且当前在正文流里生效；名字非空、不含空白与控制字符，正文里不允许重名。
+   * @param name 书签名字
+   * @returns 插进去了没有
+   */
+  insertBookmark(name: string): Promise<boolean>;
+
+  /**
+   * 按名字删掉正文里的书签节点（只在文档模式且当前在正文流里生效）；选区按流位置前移。
+   * @param name 书签名字
+   * @returns 删掉了没有
+   */
+  removeBookmark(name: string): Promise<boolean>;
+
+  /**
+   * 正文里的全部书签，按流位置升序。
+   * @returns 书签列表（名字、流位置、所在页号）；没有书签时为空数组
+   */
+  bookmarks(): Promise<BookmarkInfo[]>;
+
+  /**
+   * 定位到正文里的命名书签：切到正文流、光标停到书签位置并滚进视野。
+   * @param name 书签名字
+   * @returns 找到了没有
+   */
+  gotoBookmark(name: string): Promise<boolean>;
 
   /**
    * 序列化成 JSON 文本。

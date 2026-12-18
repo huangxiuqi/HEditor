@@ -246,6 +246,13 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['replaceCurrent',        'w', ['replaceCurrentMatch'],                                 'self'],
   ['replaceAll',            'w', ['replaceAllMatches'],                                   'self'],
   ['clearSearch',           'w', ['clearSearchState'],                                    'self'],
+  // 超链接与书签：设链接 / 取消 / 插删书签改文档，跟随与定位书签只动光标；读命令给现状与列表。
+  ['setLink',               'w', ['setLinkAt'],                                           'self'],
+  ['removeLink',            'w', ['removeLinkAt'],                                        'self'],
+  ['followLink',            'w', ['followLinkAt'],                                        'self'],
+  ['insertBookmark',        'w', ['insertBookmarkAt'],                                    'self'],
+  ['removeBookmark',        'w', ['removeBookmarkAt'],                                    'self'],
+  ['gotoBookmark',          'w', ['gotoBookmarkAt'],                                      'self'],
   ['tabCaret',              'w', ['tabCaret', 'showCaret'],                               'self'],
   ['undo',                  'w', ['undoEdit'],                                            'self'],
   ['redo',                  'w', ['redoEdit'],                                            'self'],
@@ -345,6 +352,8 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['text',                  'r', ['documentText'],                                        'none'],
   ['outline',               'r', ['outlineJson'],                                       'none'],
   ['findResult',            'r', ['findResultJson'],                                  'none'],
+  ['linkAt',                'r', ['linkAtJson'],                                         'none'],
+  ['bookmarks',             'r', ['bookmarksJson'],                                       'none'],
   ['serialize',             'r', ['serializeDocument'],                                   'none'],
   // 复制是查询（不改状态、不上屏）；粘贴与删选区是命令（自带重排与呈现）。
   //   剪贴板载荷由引擎给，宿主只把它写进系统剪贴板 —— 片段的格式不在 JS 里重建。
@@ -1153,6 +1162,12 @@ const WRITE = collect('w', {
   replaceCurrent: (a) => mod.replaceCurrentMatch(a.text || ''),
   replaceAll: (a) => mod.replaceAllMatches(a.text || ''),
   clearSearch: () => mod.clearSearchState(),
+  setLink: (a) => mod.setLinkAt(a.target || '', a.text || ''),
+  removeLink: () => mod.removeLinkAt(),
+  followLink: () => mod.followLinkAt(),
+  insertBookmark: (a) => mod.insertBookmarkAt(a.name || ''),
+  removeBookmark: (a) => mod.removeBookmarkAt(a.name || ''),
+  gotoBookmark: (a) => mod.gotoBookmarkAt(a.name || ''),
   tabCaret: (a) => {
     mod.showCaret(true);
     mod.tabCaret(!!a.backward);
@@ -1529,6 +1544,8 @@ const READ = collect('r', {
   paraFormatAt: () => JSON.parse(mod.paraFormatAt()),
   outline: () => JSON.parse(mod.outlineJson()),
   findResult: () => JSON.parse(mod.findResultJson()),
+  linkAt: () => JSON.parse(mod.linkAtJson()),
+  bookmarks: () => JSON.parse(mod.bookmarksJson()),
 
   // 构建与后端标识：诊断面板与探针报告要用。
   buildStamp: () => (typeof mod.buildStamp === 'function' ? mod.buildStamp() : ''),

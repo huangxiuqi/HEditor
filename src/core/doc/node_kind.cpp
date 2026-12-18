@@ -13,7 +13,6 @@ bool isContainer(NodeKind kind) {
         case NodeKind::Quote:
         case NodeKind::CodeBlock:
         case NodeKind::ListItem:
-        case NodeKind::Link:
         case NodeKind::HeaderFooter:
             return true;
         case NodeKind::Image:
@@ -22,6 +21,7 @@ bool isContainer(NodeKind kind) {
         case NodeKind::PageBreak:
         case NodeKind::Tab:
         case NodeKind::Field:
+        case NodeKind::Bookmark:
         case NodeKind::TextRun:
         case NodeKind::ParagraphMark:
             return false;
@@ -41,6 +41,7 @@ bool isAtom(NodeKind kind) {
         case NodeKind::PageBreak:
         case NodeKind::Tab:
         case NodeKind::Field:
+        case NodeKind::Bookmark:
             return true;
         case NodeKind::Document:
         case NodeKind::Section:
@@ -51,7 +52,6 @@ bool isAtom(NodeKind kind) {
         case NodeKind::Quote:
         case NodeKind::CodeBlock:
         case NodeKind::ListItem:
-        case NodeKind::Link:
         case NodeKind::HeaderFooter:
         case NodeKind::TextRun:
         case NodeKind::ParagraphMark:
@@ -82,8 +82,6 @@ const char* nodeKindName(NodeKind kind) {
             return "CodeBlock";
         case NodeKind::ListItem:
             return "ListItem";
-        case NodeKind::Link:
-            return "Link";
         case NodeKind::HeaderFooter:
             return "HeaderFooter";
         case NodeKind::Image:
@@ -98,6 +96,8 @@ const char* nodeKindName(NodeKind kind) {
             return "Tab";
         case NodeKind::Field:
             return "Field";
+        case NodeKind::Bookmark:
+            return "Bookmark";
         case NodeKind::TextRun:
             return "TextRun";
         case NodeKind::ParagraphMark:
@@ -111,9 +111,9 @@ bool nodeKindFromName(const std::string& name, NodeKind* out) {
     const NodeKind all[] = {
         NodeKind::Document,  NodeKind::Section,        NodeKind::Table,         NodeKind::TableRow,
         NodeKind::TableCell, NodeKind::ContentControl, NodeKind::Quote,         NodeKind::CodeBlock,
-        NodeKind::ListItem,  NodeKind::Link,           NodeKind::HeaderFooter,  NodeKind::Image,
-        NodeKind::Formula,   NodeKind::Break,          NodeKind::PageBreak,     NodeKind::Tab,
-        NodeKind::Field,     NodeKind::TextRun,        NodeKind::ParagraphMark,
+        NodeKind::ListItem,  NodeKind::HeaderFooter,   NodeKind::Image,         NodeKind::Formula,
+        NodeKind::Break,     NodeKind::PageBreak,      NodeKind::Tab,           NodeKind::Field,
+        NodeKind::Bookmark,  NodeKind::TextRun,        NodeKind::ParagraphMark,
     };
     for (NodeKind kind : all) {
         if (name == nodeKindName(kind)) {

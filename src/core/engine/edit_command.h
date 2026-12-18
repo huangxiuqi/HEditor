@@ -737,6 +737,41 @@ public:
      */
     bool deleteSelection();
 
+    /**
+     * 给选区设超链接；光标无选区时可在落点插入一段带链接的文字，或在已有链接上改目标。
+     *
+     * 选区非空时只改选区内文字节点的链接标记（段落标记不挂链接，链接因此不跨段）。
+     *   有 text 时用 text 替换选区（无选区则在光标处插入 text）并带链接。光标无选区且
+     *   text 为空时改光标所在整段链接的目标。只在文档模式放行。
+     *
+     * @param target 链接目标（非空；# 开头为文档内锚点）
+     * @param text 可选的链接文字；空串表示沿用原有文字
+     * @return true = 改了（幂等时也算已经成立）
+     */
+    bool setLink(const std::string& target, const std::string& text);
+
+    /**
+     * 取消选区或光标所在链接的链接标记；选区为空时作用于光标所在整段链接。
+     * @return true = 至少一段链接被清掉了
+     */
+    bool removeLink();
+
+    /**
+     * 在选区起点（或光标处）插入一个命名书签（零宽原子），光标落到书签之后。
+     *
+     * 书签只在正文里管理：当前不在正文流时拒绝。名字空或重名时拒绝。
+     * @param name 书签名字
+     * @return true = 插进去了
+     */
+    bool insertBookmark(const std::string& name);
+
+    /**
+     * 按名字删掉正文里的书签节点；光标与选区按流位置一起前移一位。
+     * @param name 书签名字
+     * @return true = 删掉了
+     */
+    bool removeBookmark(const std::string& name);
+
 private:
 
     /**
@@ -1301,6 +1336,23 @@ private:
      * 格式得在删除之前取：要的是"落点左边那个字"的格式，删完就取不到了。
      */
     bool replaceSelectionWithText(const std::vector<uint32_t>& cps);
+
+    /**
+     * 在区间 [from, to) 的文本节点上写链接标记并提交：link 有值就设成它，空就清掉。
+     *
+     * 与 applyCharFormat 同一个切分方式：按两端把文本节点切成留下的、要改的、被切出去的三段。
+     * 只碰目标真变了的节点，段落标记与非文本节点不动。提交后选区按 before/after 记账，
+     * 命令本身不移动光标。
+     *
+     * @param from 区间起点（含，流位置）
+     * @param to 区间终点（不含，流位置）
+     * @param link 新的链接目标；std::nullopt 表示清掉
+     * @param before 提交前选区（撤销恢复用）
+     * @param after 提交后选区
+     * @return true = 至少一个文本节点的链接变了并提交成功
+     */
+    bool writeLinkOnRange(FlowPos from, FlowPos to, const std::optional<std::string>& link,
+                          const Range& before, const Range& after);
 
     /**
      * 落点处接着写字会沿用的字符格式：取紧挨在它左边的那个文本节点的标记与样式引用。

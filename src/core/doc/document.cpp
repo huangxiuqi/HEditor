@@ -45,6 +45,8 @@ void hashField(Hasher& h, bool v) { h.u64(v ? 1 : 0); }
 
 void hashField(Hasher& h, int v) { h.i64(v); }
 
+void hashField(Hasher& h, const std::string& s) { h.str(s); }
+
 void hashField(Hasher& h, const Length& v) { hashLength(h, v); }
 
 void hashField(Hasher& h, const Color& c) { hashColor(h, c); }
@@ -237,6 +239,8 @@ void hashFieldSpec(Hasher& h, const FieldSpec& f) {
     h.u8(static_cast<uint8_t>(f.kind));
     h.str(f.name);
 }
+
+void hashBookmarkSpec(Hasher& h, const BookmarkSpec& b) { h.str(b.name); }
 
 /**
  * 控件特有层的哈希：一个控件只带自己那一组属性，但每一组都要整个进哈希。
@@ -496,9 +500,12 @@ void hashSelf(Hasher& h, const Node& n) {
             } else if constexpr (std::is_same_v<T, FieldSpec>) {
                 h.u64(9);
                 hashFieldSpec(h, p);
+            } else if constexpr (std::is_same_v<T, BookmarkSpec>) {
+                h.u64(10);
+                hashBookmarkSpec(h, p);
             } else {
                 static_assert(std::is_same_v<T, SectionSpec>, "新增载荷要在这里加一支");
-                h.u64(10);
+                h.u64(11);
                 hashSectionSpec(h, p);
             }
         },
@@ -610,6 +617,8 @@ NodeSpec toSpec(const Node& node) {
         s.formula = *f;
     } else if (const auto* fd = std::get_if<FieldSpec>(&node.payload)) {
         s.field = *fd;
+    } else if (const auto* bm = std::get_if<BookmarkSpec>(&node.payload)) {
+        s.bookmark = *bm;
     }
     s.children.reserve(node.children.size());
     for (const Ref& c : node.children) s.children.push_back(toSpec(*c));

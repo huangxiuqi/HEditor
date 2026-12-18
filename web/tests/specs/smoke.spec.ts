@@ -287,6 +287,61 @@ test.describe('工具栏', () => {
         out.findClosed = await until(() => !document.querySelector('[data-act="find-input"]'));
       }
 
+      // 链接与书签：工具条打开面板，填目标设链接、改目标、取消，插书签、定位、跟随、删书签、关闭。
+      await H.setText('甲乙丙丁');
+      await H.flush();
+      await H.select(2, 4);
+      await H.flush();
+      btn('link-bookmark').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const lTarget = Q('input[data-act="link-target"]') as HTMLInputElement | null;
+      const lText = Q('input[data-act="link-text"]') as HTMLInputElement | null;
+      const bName = Q('input[data-act="bookmark-name"]') as HTMLInputElement | null;
+      const lStatus = Q('[data-act="link-status"]');
+      out.linkPanel = !!lTarget && !!lText && !!bName && !!lStatus;
+      if (lTarget && lText && bName) {
+        lTarget.value = 'https://example.com/a';
+        lText.value = '';
+        Q('[data-act="link-set"]').click();
+        out.linkSet = await until(async () => {
+          const info = await H.linkAt();
+          return !!info && info.target === 'https://example.com/a';
+        });
+        lTarget.value = 'https://example.com/b';
+        Q('[data-act="link-set"]').click();
+        out.linkRetarget = await until(async () => {
+          const info = await H.linkAt();
+          return !!info && info.target === 'https://example.com/b';
+        });
+        Q('[data-act="link-remove"]').click();
+        out.linkRemove = await until(async () => (await H.linkAt()) === null);
+        bName.value = 'bm1';
+        Q('[data-act="bookmark-insert"]').click();
+        out.bookmarkInsert = await until(async () => {
+          const all = await H.bookmarks();
+          return all.length === 1 && all[0].name === 'bm1';
+        });
+        const bmPos = (await H.bookmarks())[0]?.pos ?? -1;
+        await H.flush();
+        Q('[data-act="bookmark-goto"]').click();
+        out.bookmarkGoto = await until(async () => (await H.caret()).flow === bmPos);
+        await H.select(1, 2);
+        await H.flush();
+        lTarget.value = '#bm1';
+        Q('[data-act="link-set"]').click();
+        out.linkAnchorSet = await until(async () => {
+          const info = await H.linkAt();
+          return !!info && info.target === '#bm1';
+        });
+        Q('[data-act="link-follow"]').click();
+        out.linkFollow = await until(async () => (await H.caret()).flow === bmPos);
+        Q('[data-act="bookmark-remove"]').click();
+        out.bookmarkRemove = await until(async () => (await H.bookmarks()).length === 0);
+        Q('[data-act="link-close"]').dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true }));
+        out.linkClosed = await until(() => !document.querySelector('[data-act="link-target"]'));
+      }
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -495,6 +550,8 @@ test.describe('工具栏', () => {
       'listUl', 'listUlOn', 'listLevel', 'listOl', 'listOlOff',
       'tabStops', 'tabStopsClear', 'tab',
       'findPanel', 'findCount', 'findNext', 'replaceOne', 'replaceAll', 'findClosed',
+      'linkPanel', 'linkSet', 'linkRetarget', 'linkRemove', 'bookmarkInsert', 'bookmarkGoto',
+      'linkAnchorSet', 'linkFollow', 'bookmarkRemove', 'linkClosed',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -658,6 +715,34 @@ test.describe('公开面', () => {
       const clearedSearch = await e.clearSearch();
       const afterFind = await e.text();
 
+      // 超链接与书签：linkAt / setLink / removeLink / insertBookmark / bookmarks / gotoBookmark /
+      //   followLink / removeBookmark。
+      await e.setText('甲乙丙丁');
+      await settle();
+      await e.select(2, 4);
+      await settle();
+      const linkSet = await e.setLink('https://example.com/doc');
+      const linkInfo = await e.linkAt();
+      const linkRemoved = await e.removeLink();
+      const linkGone = await e.linkAt();
+      await e.setCaret(1);
+      await settle();
+      const markAdded = await e.insertBookmark('bm');
+      const marks = await e.bookmarks();
+      const markPos = marks.length ? marks[0].pos : -1;
+      await e.setCaret(5);
+      await settle();
+      const markGoto = await e.gotoBookmark('bm');
+      const caretAfterGoto = (await e.caret()).flow;
+      await e.select(2, 3);
+      await settle();
+      const anchorSet = await e.setLink('#bm');
+      const anchorFollow = await e.followLink();
+      const caretAfterFollow = (await e.caret()).flow;
+      const markRemoved = await e.removeBookmark('bm');
+      const marksAfter = await e.bookmarks();
+      const linkTextAfter = await e.text();
+
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
@@ -738,7 +823,7 @@ test.describe('公开面', () => {
         rejected = true;
       }
       const destroyed = rejected;
-      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, linkSet, linkInfo, linkRemoved, linkGone, markAdded, marks, markPos, markGoto, caretAfterGoto, anchorSet, anchorFollow, caretAfterFollow, markRemoved, marksAfter, linkTextAfter, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);
@@ -781,6 +866,19 @@ test.describe('公开面', () => {
             r.replacedAll === 1 && r.clearedSearch === true && r.afterFind === '乙一丙',
           JSON.stringify([r.found.matches.length, r.foundNext.current, r.replacedOne,
             r.replacedAll, r.clearedSearch, r.afterFind]));
+    check('★ linkAt / setLink / removeLink 走通',
+      r.linkSet === true && !!r.linkInfo && r.linkInfo.target === 'https://example.com/doc' &&
+        r.linkInfo.text === '乙丙' && r.linkInfo.from === 2 && r.linkInfo.to === 4 &&
+        r.linkRemoved === true && r.linkGone === null,
+      JSON.stringify([r.linkSet, r.linkInfo, r.linkRemoved, r.linkGone]));
+    check('★ 书签插入 / 列表 / 定位 / 锚点跟随 / 删除走通',
+      r.markAdded === true && !!r.marks && r.marks.length === 1 && r.marks[0].name === 'bm' &&
+        r.marks[0].pos === 1 && r.marks[0].page === 0 && r.markPos === 1 &&
+        r.markGoto === true && r.caretAfterGoto === r.markPos && r.anchorSet === true &&
+        r.anchorFollow === true && r.caretAfterFollow === r.markPos && r.markRemoved === true &&
+        r.marksAfter.length === 0 && r.linkTextAfter === '甲乙丙丁',
+      JSON.stringify([r.marks, r.markGoto, r.caretAfterGoto, r.anchorSet, r.anchorFollow,
+        r.caretAfterFollow, r.markRemoved, r.marksAfter, r.linkTextAfter]));
     check('paragraphFormat 写进去了', r.paraFormat === true, String(r.paraFormat));
     check('paragraphFormatAt 读回同一个值', r.paraFormatAt.lineSpacing?.factor === r.paraWant,
           JSON.stringify(r.paraFormatAt));

@@ -29,6 +29,8 @@ import type {
   PageSetup,
   LineSpacingRule,
   OutlineItem,
+  LinkInfo,
+  BookmarkInfo,
   FindMatch,
   FindOptions,
   FindResult,
@@ -920,6 +922,26 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
   }
 
   /**
+   * 导航类写命令的收尾：跟随锚点、定位书签只搬光标不换文档。
+   * @param name 命令名
+   * @param args 参数
+   * @returns 动没动（没动时只记位置、不滚）
+   */
+  async function navOp(name: string, args?: Args): Promise<boolean> {
+    alive();
+    const moved = await link.write(name, args);
+    await link.settle(name);
+    if (!moved) {
+      dom.noteCaret();
+      dom.finish();
+      return false;
+    }
+    await dom.scrollCaretIntoView();
+    dom.finish();
+    return true;
+  }
+
+  /**
    * 查找类写命令的收尾：写、等状态追上、收尾（与 caretOp 同一口径，多回一个有没有改动）。
    * @param name 命令名
    * @param args 参数
@@ -1057,6 +1079,50 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async clearSearch(): Promise<boolean> {
       return findOp('clearSearch', undefined, false);
+    },
+
+    // 超链接与书签
+
+    async linkAt() {
+      alive();
+      const raw = (await link.fresh('linkAt')) as Record<string, unknown> | null;
+      if (!raw || typeof raw !== 'object' || typeof raw.target !== 'string') return null;
+      return {
+        target: raw.target,
+        text: String(raw.text ?? ''),
+        from: Number(raw.from ?? 0),
+        to: Number(raw.to ?? 0),
+      };
+    },
+
+    async setLink(target, text) {
+      return edit('setLink', { target: String(target ?? ''), text: String(text ?? '') });
+    },
+
+    async removeLink() {
+      return edit('removeLink');
+    },
+
+    async followLink() {
+      return navOp('followLink');
+    },
+
+    async insertBookmark(name) {
+      return edit('insertBookmark', { name: String(name ?? '') });
+    },
+
+    async removeBookmark(name) {
+      return edit('removeBookmark', { name: String(name ?? '') });
+    },
+
+    async bookmarks() {
+      alive();
+      const raw = await link.fresh('bookmarks');
+      return Array.isArray(raw) ? (raw as BookmarkInfo[]) : [];
+    },
+
+    async gotoBookmark(name) {
+      return navOp('gotoBookmark', { name: String(name ?? '') });
     },
 
     async save() {

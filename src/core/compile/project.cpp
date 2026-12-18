@@ -401,6 +401,20 @@ private:
         }
         // 行内原子：图片与公式各占一个位置、各是一个不可断的盒子。盒子几何要等块级字号
         // （公式的默认框按字号估），所以这里只记下"这里有一枚原子"，落段时再定。
+        // 书签：零宽原子，占一个流位置但不占版面。它进对象表是为了流位置与树对齐，
+        //   几何恒为零、不绘制；定位与链接跟随靠 FlowIndex 的区间找它。
+        if (n->kind == NodeKind::Bookmark) {
+            noteFirst(n->id);
+            InlineObject o;
+            o.cp = static_cast<uint32_t>(cpCount());
+            o.kind = InlineObjectKind::Atom;
+            o.owner = n->id;
+            o.atom = InlineAtom::Bookmark;
+            o.content_hash = n->hashLo();
+            emitObject(o, n);
+            ++flow_;
+            return;
+        }
         if (n->kind == NodeKind::Image || n->kind == NodeKind::Formula) {
             noteFirst(n->id);
             const bool is_img = (n->kind == NodeKind::Image);
@@ -1098,7 +1112,7 @@ bool endsOpen(const Ref& n, FlowVisibility vis) {
     if (leaf == nullptr) return false;
     const NodeKind k = leaf->kind;
     return k == NodeKind::TextRun || k == NodeKind::Image || k == NodeKind::Formula ||
-           k == NodeKind::ContentControl;
+           k == NodeKind::ContentControl || k == NodeKind::Bookmark;
 }
 
 }  // namespace

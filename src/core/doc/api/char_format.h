@@ -14,6 +14,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <tuple>
 
 #include "core/doc/api/length.h"
@@ -191,6 +192,13 @@ struct CharFormat {
     std::optional<Length> letter_spacing;
 
     /**
+     * 超链接目标。未设置 = 继承；空串 = 显式取消；非空 = 链接目标（URL 或以 # 开头的
+     *   文档内锚点）。链接挂在字符标记上：它随文本节点归属，自然不跨段落，剪辑与替换
+     *   也随字符格式走同一条路。绘制时非空链接覆盖为蓝字加单下划线（显式字色与线型优先）。
+     */
+    std::optional<std::string> link;
+
+    /**
      * 一个属性都没设置吗。规范化靠它判断"标记集合是否相同"，编译靠它判断"有没有被丢掉的
      * 字符样式"。
      * @return true = 一个属性都没设置（等于"全部继承"）
@@ -199,7 +207,7 @@ struct CharFormat {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
                !underline_color.has_value() && !strikeout.has_value() && !vert_align.has_value() &&
                !highlight.has_value() && !font_index.has_value() && !size.has_value() &&
-               !color.has_value() && !letter_spacing.has_value();
+               !color.has_value() && !letter_spacing.has_value() && !link.has_value();
     }
 
     /**
@@ -222,7 +230,7 @@ inline constexpr auto kCharFormatFields = std::tuple{
     &CharFormat::strikeout,      &CharFormat::vert_align,
     &CharFormat::highlight,      &CharFormat::font_index,
     &CharFormat::size,           &CharFormat::color,
-    &CharFormat::letter_spacing,
+    &CharFormat::letter_spacing, &CharFormat::link,
 };
 
 /**

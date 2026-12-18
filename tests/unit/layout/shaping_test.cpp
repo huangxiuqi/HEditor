@@ -4569,6 +4569,52 @@ int main() {
         }
     });
 
+    testutil::runCase("[24] 书签零宽原子：占一簇、不占宽、不产生字形", [&] {
+        PageMetrics page;
+        page.width_pt = 240.0f;
+        page.height_pt = 400.0f;
+        page.margins = PageMargins::all(10.0f);
+        auto mk = [&](bool with_bookmark) {
+            BlockSpec b;
+            b.font_index = cjk;
+            b.size_pt = 12.0f;
+            b.line_spacing.factor = 1.0f;
+            b.space_after_pt = 0.0f;
+            b.language = "zh";
+            b.setText("甲乙");
+            if (with_bookmark) {
+                InlineObject bm;
+                bm.cp = 1;
+                bm.kind = InlineObjectKind::Atom;
+                bm.owner = 900;
+                bm.atom = InlineAtom::Bookmark;
+                bm.w_pt = 0.0f;
+                bm.h_pt = 0.0f;
+                bm.slot = 0;
+                b.objects.push_back(bm);
+            }
+            return b;
+        };
+        const LayoutResult plain = layoutDocument(lib, {mk(false)}, page);
+        const LayoutResult marked = layoutDocument(lib, {mk(true)}, page);
+        expectTrue(plain.lines.size() == 1 && plain.lines[0].clusters.size() == 2 &&
+                       marked.lines.size() == 1 && marked.lines[0].clusters.size() == 3,
+                   "含书签的段多一枚簇（书签自己占一簇）");
+        if (plain.lines.size() == 1 && plain.lines[0].clusters.size() == 2 &&
+            marked.lines.size() == 1 && marked.lines[0].clusters.size() == 3) {
+            const LineBox& lb = marked.lines[0];
+            expectNear(lb.clusters[1].inline_pt, lb.clusters[2].inline_pt, 0.01f,
+                       "书签簇零宽：乙紧跟书签的位置");
+            expectNear(lb.inline_end_pt, plain.lines[0].inline_end_pt, 0.01f, "书签不改变段落总宽");
+            expectNear(lb.advance_pt, plain.lines[0].advance_pt, 0.01f, "书签不改变行高");
+            expectTrue(marked.glyphs.size() == plain.glyphs.size() && marked.glyphs.size() == 2,
+                       "书签不产生字形");
+            const LineAtom* bm_atom = atomOf(lb.clusters[1]);
+            expectTrue(bm_atom != nullptr && bm_atom->atom == InlineAtom::Bookmark,
+                       "书签簇带书签原子标记");
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

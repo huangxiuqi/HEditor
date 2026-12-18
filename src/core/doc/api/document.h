@@ -25,6 +25,7 @@
 #include <variant>
 #include <vector>
 
+#include "core/doc/api/bookmark_spec.h"
 #include "core/doc/api/char_format.h"
 #include "core/doc/api/control_spec.h"
 #include "core/doc/api/field_spec.h"
@@ -909,8 +910,9 @@ private:
  * 一支一种记录，不做"表格载荷里再套三种"：种类与载荷的对应是一条查表就能写出来的规则，
  * 而多一层包装会让 hashNode 与落盘都要再分一次支。
  */
-using Payload = std::variant<std::monostate, RunPayload, MarkPayload, ControlSpec, TableSpec,
-                             RowSpec, CellSpec, ImageSpec, FormulaSpec, FieldSpec, SectionSpec>;
+using Payload =
+    std::variant<std::monostate, RunPayload, MarkPayload, ControlSpec, TableSpec, RowSpec, CellSpec,
+                 ImageSpec, FormulaSpec, FieldSpec, BookmarkSpec, SectionSpec>;
 
 /**
  * 一个不可变节点。构造之后不再改动，编辑一律走"换一条路径"（见 replaceNode）。

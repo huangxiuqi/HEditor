@@ -26,7 +26,6 @@ enum class NodeKind : uint8_t {
     Quote,
     CodeBlock,
     ListItem,
-    Link,
     /**
      * 页眉页脚内容片段根。
      */
@@ -40,6 +39,7 @@ enum class NodeKind : uint8_t {
     PageBreak,
     Tab,
     Field,
+    Bookmark,
     /**
      * 文本：一段共享同一套标记的连续文本。
      */

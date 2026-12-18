@@ -465,9 +465,10 @@ enum class InlineObjectKind : uint8_t {
  * 行内原子的种类。只影响绘制（画什么），不影响排版 —— 排版只看宽高。
  */
 enum class InlineAtom : uint8_t {
-    None = 0,     // 不是原子
-    Image = 1,    // 图片：画占位框与资源标识
-    Formula = 2,  // 公式：画占位框与表达式（本期不做伪渲染，见 formula_spec.h）
+    None = 0,      // 不是原子
+    Image = 1,     // 图片：画占位框与资源标识
+    Formula = 2,   // 公式：画占位框与表达式（本期不做伪渲染，见 formula_spec.h）
+    Bookmark = 3,  // 书签：零宽、不绘制，只占一个流位置供定位
 };
 
 /**

@@ -36,6 +36,7 @@ enum class Alt : uint8_t {
     Image,
     Formula,
     Field,
+    Bookmark,
     Section,
 };
 
@@ -62,6 +63,7 @@ constexpr const char* kCell = "cs";
 constexpr const char* kImage = "im";
 constexpr const char* kFormula = "fm";
 constexpr const char* kField = "fd";
+constexpr const char* kBookmark = "bm";
 constexpr const char* kSection = "sec";
 constexpr const char* kChildren = "ch";
 constexpr const char* kStyles = "styles";
@@ -103,6 +105,8 @@ Alt altOf(const Payload& p) {
                 return Alt::Formula;
             else if constexpr (std::is_same_v<T, FieldSpec>)
                 return Alt::Field;
+            else if constexpr (std::is_same_v<T, BookmarkSpec>)
+                return Alt::Bookmark;
             else {
                 static_assert(std::is_same_v<T, SectionSpec>, "新增载荷要在这里加一支");
                 return Alt::Section;
@@ -138,6 +142,8 @@ Alt altForKind(NodeKind kind) {
             return Alt::Formula;
         case NodeKind::Field:
             return Alt::Field;
+        case NodeKind::Bookmark:
+            return Alt::Bookmark;
         case NodeKind::Section:
             return Alt::Section;
         default:
@@ -378,6 +384,9 @@ bool writeNode(const Ref& n, recjson::StringPool* strings, NodeId* max_id,
         if (p.kind != FieldKind::PageNumber || !p.name.empty() || !p.cache.empty()) {
             j[kField] = recjson::fieldJson(p);
         }
+    } else if (alt == Alt::Bookmark) {
+        const BookmarkSpec& p = std::get<BookmarkSpec>(n->payload);
+        if (!p.name.empty()) j[kBookmark] = recjson::bookmarkJson(p);
     } else if (alt == Alt::Section) {
         const SectionSpec& p = std::get<SectionSpec>(n->payload);
         // 节记录的默认值是"一节 A4 纵向、页边距 2cm、连续分节"，全默认时不写。
@@ -565,6 +574,7 @@ bool readNode(Reader& r, const ordered_json& j, int depth, Ref* out) {
     if (alt != Alt::Image && j.contains(kImage)) return r.fail("这一节点种类不带图片记录");
     if (alt != Alt::Formula && j.contains(kFormula)) return r.fail("这一节点种类不带公式记录");
     if (alt != Alt::Field && j.contains(kField)) return r.fail("这一节点种类不带域记录");
+    if (alt != Alt::Bookmark && j.contains(kBookmark)) return r.fail("这一节点种类不带书签记录");
     if (alt != Alt::Section && j.contains(kSection)) return r.fail("这一节点种类不带节记录");
 
     if (alt == Alt::Run) {
@@ -597,6 +607,10 @@ bool readNode(Reader& r, const ordered_json& j, int depth, Ref* out) {
         FieldSpec fd;
         if (!recjson::readField(j, kField, &fd)) return r.fail("域记录读不出来");
         payload = std::move(fd);
+    } else if (alt == Alt::Bookmark) {
+        BookmarkSpec bm;
+        if (!recjson::readBookmark(j, kBookmark, &bm)) return r.fail("书签记录读不出来");
+        payload = std::move(bm);
     } else if (alt == Alt::Section) {
         SectionSpec sec;
         if (!recjson::readSection(j, kSection, &sec)) return r.fail("节记录读不出来");

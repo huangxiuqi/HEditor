@@ -20,6 +20,7 @@
 
 #include "nlohmann/json.hpp"
 
+#include "core/doc/api/bookmark_spec.h"
 #include "core/doc/api/char_format.h"
 #include "core/doc/api/field_spec.h"
 #include "core/doc/api/formula_spec.h"
@@ -230,6 +231,13 @@ ordered_json formulaJson(const FormulaSpec& f);
  * @return 这个值的 JSON 形式
  */
 ordered_json fieldJson(const FieldSpec& f);
+
+/**
+ * 把书签记录写成 JSON。
+ * @param b 书签记录
+ * @return 这个值的 JSON 形式
+ */
+ordered_json bookmarkJson(const BookmarkSpec& b);
 
 /**
  * 把控件值写成 JSON（只写这个值形态用得到的字段）。
@@ -485,6 +493,15 @@ bool readFormula(const ordered_json& j, const char* key, FormulaSpec* out);
  * @return true = 键不存在或类型对；false = 类型不对
  */
 bool readField(const ordered_json& j, const char* key, FieldSpec* out);
+
+/**
+ * 从 JSON 读书签记录。
+ * @param j 所属的 JSON 对象
+ * @param key 键名
+ * @param out 写回结果
+ * @return true = 键不存在或类型对；false = 类型不对
+ */
+bool readBookmark(const ordered_json& j, const char* key, BookmarkSpec* out);
 
 /**
  * 从 JSON 读控件记录。

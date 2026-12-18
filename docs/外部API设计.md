@@ -17,7 +17,7 @@
 
 ## 1. 现实应用：谁在用、在哪用
 
-方法表不是从现有 88 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
+方法表不是从现有 96 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
 
 | 场景 | 典型宿主 | 用到的成员 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 公开面曾经是一个把产品动作、诊断账本、宿主内部件与演示入口平铺在一起的实例对象，
 而输入层（键位、拖选、IME）还散落在宿主里。现在三层边界都收进了库里：
 
-- 产品动作是 `Editor` 接口上的 88 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
+- 产品动作是 `Editor` 接口上的 96 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
 - 诊断面挂在 `diag` 上，只在 `debug: true` 时可见；
 - 输入层、传输与 wasm 胶水都在库内部，外部不写一行 `addEventListener`。
 
@@ -53,11 +53,11 @@
 ## 3. 分层
 
 ```
-L3  Editor        产品面：Editor 接口的 88 个公开成员 + debug 下的 diag
+L3  Editor        产品面：Editor 接口的 96 个公开成员 + debug 下的 diag
 L2  输入层        web/src/input/：键盘 / IME / 指针 / 拖选 / 滚动 / 焦点 —— 库内部
 L2' 宿主实现      web/src/host/ 与 web/app/：画布、贴图、DOM 结构
 L1  engine_api    web/src/engine/api.ts：命令表 + 收尾 + 宿主回调。只对"自己写宿主"的人开放
-L0  wasm          src/wasm/wasm_main.cpp：145 个导出
+L0  wasm          src/wasm/wasm_main.cpp：162 个导出
 ```
 
 L2 与 L2' 的分界是本版的核心：**判定进库，像素归属留在传输**。
@@ -344,6 +344,23 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 黑字变浅），与 Word 一致。区域只进覆盖层，不进页位图 —— 进出编辑模式不重画正文页，
 只重合成一次。
 
+### 5.5.5 超链接与书签
+
+| 签名 | 备注 |
+| --- | --- |
+| `linkAt()` | 光标（或选区起点）所在链接：`{ target, text, from, to }`，不在链接里为 `null`；只在当前活动流里查 |
+| `setLink(target, text?)` | 选区 + 无 `text` 给选区设链接；选区 + `text` 用 `text` 替换选区并带链接（一步撤销）；无选区 + `text` 在落点插入带链接的文字；无选区 + 无 `text` 改光标所在整段链接的目标。仅文档模式；目标不能为空或含控制字符，`text` 不能含换行 / 制表符 |
+| `removeLink()` | 清选区覆盖或光标所在整段链接的标记；仅文档模式 |
+| `followLink()` | 跟随当前链接：`#name` 定位到正文书签（切页并滚进视野）；外部 URL 返回 `false`，宿主按 `linkAt()` 自行打开 |
+| `insertBookmark(name)` | 在选区起点（不删选区）插零宽书签、光标落到其后；仅文档模式且在正文流里；名字非空不含空白 / 控制字符且正文内唯一 |
+| `removeBookmark(name)` | 删除正文里的命名书签，选区按流位置前移；仅文档模式且在正文流里 |
+| `bookmarks()` | 正文书签列表 `[{ name, pos, page }]`，按流位置升序 |
+| `gotoBookmark(name)` | 切到正文流并把光标放到书签名下的流位置、滚进视野 |
+
+目录锚点不另设方法：`outline()` 已对每个标题段给出 `pos`（可直接交给 `setCaret`）与 `page`，
+宿主据此画目录并跳转。链接显示默认蓝字单下划线（显式字色 / 线型优先），书签零宽不占文字位，
+两者都随文档与剪贴板片段往返；做法见第 15.3 节。
+
 ### 5.6 视图与配置
 
 | 签名 | 备注 |
@@ -613,9 +630,9 @@ interface EditorEvents {
 
 | 层 | 真相在哪 | 能自动出类型吗 | 实测 |
 | --- | --- | --- | --- |
-| wasm 导出（145 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
+| wasm 导出（162 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
 | JSON 载荷（29 份 / 259 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
-| 对外契约（88 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
+| 对外契约（96 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
 
 所以：**每层用它自己的真相出类型，不搞一份大一统 schema。** 三份声明、三条路径、四条判据。
 
@@ -916,6 +933,7 @@ web/
 | `ribbon.ts` | 页签条与面板（全部面板都在 DOM 里，切页签只改一个类） |
 | `statusbar.ts` | 底部状态栏（状态文字 + 缩放） |
 | `find-panel.ts` | 查找替换面板（查找 / 替换输入、定位与替换按钮、命中计数） |
+| `link-panel.ts` | 链接与书签面板（链接目标 / 文字、设定 / 取消 / 跟随、书签插入 / 删除 / 定位与提示） |
 | `chrome.ts` | 装配：摆位置、连回调、把 refresh 转发下去 |
 
 两条约定：
@@ -937,16 +955,21 @@ web/
 | --- | --- |
 | **多实例共享字体字节** | 每个实例各读一份字体，不共享 |
 
-查找替换、插入图片、字符格式、运行期改页度量与双击选词已经补齐，不再是缺口：
-`find` / `findNext` / `findPrev` / `replaceCurrent` / `replaceAll` / `clearSearch`（见第 15.2 节）、
-`insertImage` / `insertControl`、`format` / `paragraphFormat`、`configure({ page })` 与输入层
-双击分别覆盖它们。公式插入只有模型与排版原子（`NodeKind::Formula`），公开面还没有插入入口。
+查找替换、插入图片、字符格式、运行期改页度量、双击选词、超链接、书签与目录锚点已经补齐，
+不再是缺口：`find` / `findNext` / `findPrev` / `replaceCurrent` / `replaceAll` / `clearSearch`
+（见第 15.2 节）、`setLink` / `removeLink` / `linkAt` / `followLink` 与 `insertBookmark` /
+`removeBookmark` / `bookmarks` / `gotoBookmark`（见第 15.3 节）、`insertImage` / `insertControl`、
+`format` / `paragraphFormat`、`configure({ page })` 与输入层双击分别覆盖它们。公式插入只有模型与排版原子（`NodeKind::Formula`），公开面还没有插入入口。
 
 **剪贴板**：`copy()` / `cut()` / `paste()` 三个方法，加上键盘的 Ctrl+C / X / V。
 做法见第 15.1 节。
 
 **查找替换**：`find()` / `findNext()` / `findPrev()` / `replaceCurrent()` / `replaceAll()` /
 `clearSearch()` 六个方法，加示例页「查找替换」面板。做法见第 15.2 节。
+
+**超链接与书签**：`linkAt()` / `setLink()` / `removeLink()` / `followLink()` 与 `insertBookmark()` /
+`removeBookmark()` / `bookmarks()` / `gotoBookmark()` 八个方法，加示例页「链接与书签」面板；
+目录锚点复用 `outline()` 的起始流位置与页号。做法见第 15.3 节。
 
 ### 15.1 剪贴板：一份片段，两条通道
 
@@ -1010,6 +1033,38 @@ web/
 `find.spec` 覆盖引擎结果、边界与控件保真、导航切流、高亮像素与还原、替换当前 / 全部替换 /
 跨流一步撤销与表单拒绝；`smoke.spec` 覆盖「查找替换」面板与公开面调用。示例页面板在
 `web/app/ui/find-panel.ts`，图标 `find-replace.svg`。
+
+### 15.3 超链接与书签：链接是字符标记，书签是零宽原子
+
+超链接挂在字符标记上（`CharFormat::link`，三态：缺省继承、空串显式取消、非空为目标），
+不新增容器节点：选中的文字设目标就是给这些文本节点加上链接标记，按两端切分文本节点与
+字符格式同一条路；段落标记不挂链接，所以链接天然不跨段落，复制、查找与替换沿既有字符
+标记路径走。`linkAt()` 把当前活动流里相邻同目标的文本节点合成一个区间，返回目标、文字
+与流区间；光标停在链接末尾也算在其中。
+
+- `setLink(target, text?)`：选区非空且不传 `text` 只改选区文字的链接标记；选区非空且给
+  `text` 用 `text` 替换选区并带链接（一步撤销）；无选区且给 `text` 在落点插入带链接的文字；
+  无选区且不给 `text` 改光标所在整段链接的目标。只在文档模式生效；目标非空且不含控制字符，
+  `text` 不含换行或制表符；被拒时文档不动。
+- `removeLink()`：清选区覆盖或光标所在整段链接的标记。
+- `followLink()`：只跟文档内锚点（目标以 `#` 开头 → 按名字定位正文书签并切页/滚进视野）；
+  外部 URL 由宿主用 `linkAt()` 读目标自行打开，引擎不替宿主开页面。
+- 显示样式由编译映射派生：有效格式里链接目标非空且字色 / 下划线缺省时给主题蓝
+  `rgb(5, 99, 193)` 与单下划线；显式字色与线型（含样式层给的）优先。链接不参与排版度量。
+
+书签是 `NodeKind::Bookmark` 原子节点（载荷 `BookmarkSpec{name}`）：占一个流位置、零宽、
+不参与断行、不产生字形，投影成 `InlineAtom::Bookmark`；名字非空且不含空白 / 控制字符，
+正文里不允许重名。`insertBookmark(name)` 插在选区起点（不删选区）、光标落到书签之后；
+`removeBookmark(name)` 删除节点并按流位置前移选区；`bookmarks()` 按流位置升序列出
+`{name, pos, page}`；`gotoBookmark(name)` 切到正文流并把光标落到书签位置。书签只在正文流
+里管理，但随文档序列化（键 `bm`）与剪贴板片段往返保留。目录锚点复用 `outline()`：
+每个标题段的 `pos` 可直接交给 `setCaret`，`page` 用于目录面板显示。
+
+判据：`doc_test` [30] / [37] 覆盖书签与链接标记的记录往返、合并 / 交集三态、文档哈希、
+链接样式派生（默认蓝 / 单下划线 / 显式优先 / 空串取消）、序列化往返与零宽投影；
+`shaping_test` [24] 覆盖书签零宽原子在排版里占一簇、不占宽、不改行高与无字形；
+`link.spec` 覆盖链接编辑与拒绝、像素颜色与还原、书签全生命周期与跨页定位、锚点跟随、
+落盘往返与目录锚点；`smoke.spec` 覆盖「链接与书签」面板与公开面八个方法。
 
 ---
 

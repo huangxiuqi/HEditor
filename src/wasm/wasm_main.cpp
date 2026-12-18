@@ -1879,6 +1879,21 @@ bool clearSearchState() { return finish(g_engine.clearSearch()); }
 std::string findResultJson() { return g_engine.findResultJson(); }
 
 /**
+ * 超链接与书签：四条改文档（设链接 / 取消链接 / 插删书签）走编辑收尾，跟随与定位只动光标；
+ *   链接现状与书签列表是读命令，返回 JSON 文本。
+ */
+bool setLinkAt(const std::string& target, const std::string& text) {
+    return finish(g_engine.setLink(target, text));
+}
+bool removeLinkAt() { return finish(g_engine.removeLink()); }
+bool followLinkAt() { return finish(g_engine.followLink()); }
+bool insertBookmarkAt(const std::string& name) { return finish(g_engine.insertBookmark(name)); }
+bool removeBookmarkAt(const std::string& name) { return finish(g_engine.removeBookmark(name)); }
+bool gotoBookmarkAt(const std::string& name) { return finish(g_engine.gotoBookmark(name)); }
+std::string linkAtJson() { return g_engine.linkAtJson(); }
+std::string bookmarksJson() { return g_engine.bookmarksJson(); }
+
+/**
  * 对选区覆盖的段落应用段落格式（字体 / 字号 / 行距 / 段后距 / 段前分页）。
  * @param text 补丁 JSON
  * @return 空 = 改了；noop = 没变；其余 = 原因
@@ -2179,6 +2194,15 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("replaceAllMatches", &replaceAllMatches);
     emscripten::function("clearSearchState", &clearSearchState);
     emscripten::function("findResultJson", &findResultJson);
+
+    emscripten::function("setLinkAt", &setLinkAt);
+    emscripten::function("removeLinkAt", &removeLinkAt);
+    emscripten::function("followLinkAt", &followLinkAt);
+    emscripten::function("insertBookmarkAt", &insertBookmarkAt);
+    emscripten::function("removeBookmarkAt", &removeBookmarkAt);
+    emscripten::function("gotoBookmarkAt", &gotoBookmarkAt);
+    emscripten::function("linkAtJson", &linkAtJson);
+    emscripten::function("bookmarksJson", &bookmarksJson);
 
     emscripten::function("pageRgba", &pageRgba);
     emscripten::function("pendingRectsJson", &pendingRectsJson);

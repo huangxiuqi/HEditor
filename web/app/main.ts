@@ -12,6 +12,7 @@ import {
   createFindPanel,
   createGridPicker,
   createLayer,
+  createLinkPanel,
   createPageSetup,
   mountChrome,
   type Chrome,
@@ -826,6 +827,24 @@ function makeTabs(): Tab[] {
     ],
   };
 
+  // 超链接与书签：链接挂在选区文字上，书签是零宽节点；面板只管调公开面并回读现状。
+  const link: Group = {
+    label: '链接',
+    items: [
+      {
+        act: 'link-bookmark',
+        label: '链接书签',
+        icon: 'link',
+        big: true,
+        panel: (dismiss) =>
+          createLinkPanel({
+            editor,
+            dismiss,
+          }),
+      },
+    ],
+  };
+
   const show: Group = {
     label: '显示',
     items: [
@@ -1043,7 +1062,7 @@ function makeTabs(): Tab[] {
   };
 
   return [
-    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find] },
+    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find, link] },
     { label: '插入', groups: [insert] },
     { label: '视图', groups: [mode, show, zoom] },
   ];

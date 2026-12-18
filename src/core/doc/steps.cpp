@@ -78,6 +78,9 @@ Ref fromSpec(const NodeSpec& s, NodeId* next, std::string* error) {
         case NodeKind::Field:
             payload = s.field;
             break;
+        case NodeKind::Bookmark:
+            payload = s.bookmark;
+            break;
         case NodeKind::Image:
             payload = s.image;
             break;

@@ -130,6 +130,12 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
             run->letter_spacing = static_cast<float>(emuToPt(cf.letter_spacing->abs_emu));
         }
     }
+    // 链接的显示样式是派生的：有效目标非空时默认落成主题蓝并加单下划线；作者显式设过的
+    //   字色与下划线线型优先，所以「链接 + 红色」仍然显示红色。
+    if (cf.link.has_value() && !cf.link->empty()) {
+        if (!cf.color.has_value()) run->color = Color::rgb(5, 99, 193);
+        if (!cf.underline.has_value()) run->underline = UnderlineKind::Single;
+    }
 }
 
 UnderlineKind mapUnderlineStyle(UnderlineStyle u) {
