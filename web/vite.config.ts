@@ -65,9 +65,18 @@ export default defineConfig(({ command }) => ({
     //   只关 hmr 不够：文件监视还在，改动一到 Vite 仍会推一次 full-reload ——
     //   而这一页的实例把白名单、协议表、宿主事件全都捕获进了闭包，重载换不掉它们，
     //   只会把文档状态清空。两处一起关，watcher 也就不必占着 CPU 了。
-    hmr: false,
+    hmr: true
   },
-  plugins: [repoServe()],
+  plugins: [
+    repoServe(),
+    {
+      name: 'disable-hmr-reload',
+      handleHotUpdate() {
+        // 返回空数组：告诉 Vite 文件已更新、清理服务端旧缓存，但不要向浏览器推送热更新或刷新指令
+        return [];
+      },
+    },
+  ],
   build: {
     outDir: 'dist-app',
     emptyOutDir: true,
