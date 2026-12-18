@@ -372,6 +372,26 @@ body {
 .heditor-popover-item:hover,
 .heditor-popover-item:focus-visible { background: var(--hover); outline: none; }
 
+/* 下划线颜色面板：竖排一列（跟随文字颜色 + 自选颜色）。 */
+.heditor-popover-col { display: flex; flex-direction: column; min-width: 132px; }
+
+.heditor-popover-item.heditor-popover-color {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.heditor-popover-color input[type="color"] {
+  width: 28px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
 .heditor-popover-item + .heditor-popover-item { margin-top: 1px; }
 
 /* 控件值面板（下拉选项、日期）：候选项再多也不长过窗口，内部滚动。

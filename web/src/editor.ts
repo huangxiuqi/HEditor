@@ -497,7 +497,15 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     const out: Record<string, unknown> = {};
     if (patch.bold !== undefined) out.b = patch.bold;
     if (patch.italic !== undefined) out.i = patch.italic;
-    if (patch.underline !== undefined) out.u = patch.underline;
+    if (patch.underline !== undefined) {
+      out.u =
+        typeof patch.underline === 'boolean'
+          ? patch.underline
+            ? 'single'
+            : 'none'
+          : patch.underline;
+    }
+    if (patch.underlineColor !== undefined) out.uc = patch.underlineColor;
     if (patch.strikeout !== undefined) out.s = patch.strikeout;
     if (patch.vertAlign !== undefined) out.va = patch.vertAlign;
     if (patch.highlight !== undefined) out.hl = patch.highlight;
@@ -595,7 +603,28 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     const out: CharFormatPatch = {};
     if (typeof o.b === 'boolean') out.bold = o.b;
     if (typeof o.i === 'boolean') out.italic = o.i;
-    if (typeof o.u === 'boolean') out.underline = o.u;
+    if (
+      o.u === 'none' ||
+      o.u === 'single' ||
+      o.u === 'double' ||
+      o.u === 'dotted' ||
+      o.u === 'dashed' ||
+      o.u === 'wavy'
+    ) {
+      out.underline = o.u;
+    }
+    if (o.uc === null) {
+      out.underlineColor = null;
+    } else if (Array.isArray(o.uc) && o.uc.length === 3) {
+      out.underlineColor = [Number(o.uc[0]), Number(o.uc[1]), Number(o.uc[2])];
+    } else if (Array.isArray(o.uc) && o.uc.length >= 4) {
+      out.underlineColor = [
+        Number(o.uc[0]),
+        Number(o.uc[1]),
+        Number(o.uc[2]),
+        Number(o.uc[3]),
+      ];
+    }
     if (typeof o.s === 'boolean') out.strikeout = o.s;
     if (o.va === 'normal' || o.va === 'superscript' || o.va === 'subscript') out.vertAlign = o.va;
     if (o.hl === null) {
@@ -853,6 +882,11 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       alive();
       return composed(async () => {
         const now = await editor.formatAt({ effective: true });
+        if (field === 'underline') {
+          // 下划线是多档线型：按"当前有没有线"取反，开用单线、关写显式取消。
+          const active = now.underline !== undefined && now.underline !== 'none';
+          return editor.format({ underline: active ? 'none' : 'single' });
+        }
         return editor.format({ [field]: !now[field] });
       });
     },

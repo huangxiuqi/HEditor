@@ -413,7 +413,8 @@ uint64_t lineVersionOf(const LayoutResult& layout, const std::vector<BlockSpec>*
         h = fnvMixFloat(h, it->size_pt);
         h = fnvMixFloat(h, it->weight);
         h = fnvMix(h, it->italic ? 1ull : 0ull);
-        h = fnvMix(h, it->underline ? 1ull : 0ull);
+        h = fnvMix(h, static_cast<uint64_t>(it->underline));
+        h = mixColor(h, it->underline_color);
         h = fnvMix(h, it->strikeout ? 1ull : 0ull);
         h = fnvMix(h, static_cast<uint64_t>(it->vert_align));
         h = mixColor(h, it->highlight);

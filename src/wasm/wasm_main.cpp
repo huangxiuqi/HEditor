@@ -1665,7 +1665,38 @@ std::string parseCharPatch(const std::string& text, CharFormat* out) {
     if (j.is_discarded() || !j.is_object()) return "字符格式必须是一个 JSON 对象";
     if (j.contains("b") && j["b"].is_boolean()) out->bold = j["b"].get<bool>();
     if (j.contains("i") && j["i"].is_boolean()) out->italic = j["i"].get<bool>();
-    if (j.contains("u") && j["u"].is_boolean()) out->underline = j["u"].get<bool>();
+    if (j.contains("u")) {
+        if (j["u"].is_boolean()) {
+            out->underline = j["u"].get<bool>() ? UnderlineStyle::Single : UnderlineStyle::None;
+        } else if (j["u"].is_string()) {
+            UnderlineStyle style = UnderlineStyle::None;
+            if (!underlineStyleFromName(j["u"].get<std::string>(), &style))
+                return "u 必须是 none / single / double / dotted / dashed / wavy";
+            out->underline = style;
+        } else {
+            return "u 必须是线型字符串或布尔值";
+        }
+    }
+    if (j.contains("uc")) {
+        const auto& uc = j["uc"];
+        if (uc.is_null()) {
+            // 显式自动：alpha 0 覆盖样式层的颜色，画的时候跟随文字颜色。
+            out->underline_color = Color{0, 0, 0, 0};
+        } else if (uc.is_array() && (uc.size() == 3 || uc.size() == 4)) {
+            int parts[4] = {0, 0, 0, 255};
+            for (size_t i = 0; i < uc.size(); ++i) {
+                if (!uc[i].is_number_integer()) return "uc 必须是 [r,g,b]、[r,g,b,a] 或 null";
+                parts[i] = uc[i].get<int>();
+                if (parts[i] < 0 || parts[i] > 255) return "uc 的通道超出 0~255";
+            }
+            if (parts[3] == 0) return "uc 的 alpha 不能为 0（自动色请写 null）";
+            out->underline_color =
+                Color{static_cast<uint8_t>(parts[0]), static_cast<uint8_t>(parts[1]),
+                      static_cast<uint8_t>(parts[2]), static_cast<uint8_t>(parts[3])};
+        } else {
+            return "uc 必须是 [r,g,b]、[r,g,b,a] 或 null";
+        }
+    }
     if (j.contains("s") && j["s"].is_boolean()) out->strikeout = j["s"].get<bool>();
     if (j.contains("va")) {
         if (!j["va"].is_string()) return "va 必须是 normal / superscript / subscript";

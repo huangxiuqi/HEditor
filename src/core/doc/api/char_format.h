@@ -61,6 +61,78 @@ inline bool vertAlignFromName(const std::string& name, VertAlign* out) {
     return false;
 }
 
+/**
+ * 下划线的线型。
+ *
+ * 线型与开关合为一个字段：旧写法拆成 bool + 样式时，"样式是双线但开关是关的"是一个
+ * 能写出来的状态，而它没有语义。缺席 = 继承样式层，None = 显式取消（覆盖样式层）。
+ */
+enum class UnderlineStyle : uint8_t {
+    None = 0,
+    Single = 1,
+    Double = 2,
+    Dotted = 3,
+    Dashed = 4,
+    Wavy = 5,
+};
+
+/**
+ * 线型的字面量（记录 JSON 与宿主载荷共用）。
+ * @param s 线型
+ * @return none / single / double / dotted / dashed / wavy
+ */
+inline const char* underlineStyleName(UnderlineStyle s) {
+    switch (s) {
+        case UnderlineStyle::Single:
+            return "single";
+        case UnderlineStyle::Double:
+            return "double";
+        case UnderlineStyle::Dotted:
+            return "dotted";
+        case UnderlineStyle::Dashed:
+            return "dashed";
+        case UnderlineStyle::Wavy:
+            return "wavy";
+        case UnderlineStyle::None:
+            break;
+    }
+    return "none";
+}
+
+/**
+ * 按字面量认线型。
+ * @param name 字面量
+ * @param out 解析结果（认得出时才写）
+ * @return true = 认得这个名字
+ */
+inline bool underlineStyleFromName(const std::string& name, UnderlineStyle* out) {
+    if (name == "none") {
+        *out = UnderlineStyle::None;
+        return true;
+    }
+    if (name == "single") {
+        *out = UnderlineStyle::Single;
+        return true;
+    }
+    if (name == "double") {
+        *out = UnderlineStyle::Double;
+        return true;
+    }
+    if (name == "dotted") {
+        *out = UnderlineStyle::Dotted;
+        return true;
+    }
+    if (name == "dashed") {
+        *out = UnderlineStyle::Dashed;
+        return true;
+    }
+    if (name == "wavy") {
+        *out = UnderlineStyle::Wavy;
+        return true;
+    }
+    return false;
+}
+
 struct CharFormat {
     /**
      * 加粗；没设置表示继承。
@@ -73,9 +145,14 @@ struct CharFormat {
     std::optional<bool> italic;
 
     /**
-     * 下划线。
+     * 下划线的线型（含开关）。未设置 = 继承，None = 显式取消。
      */
-    std::optional<bool> underline;
+    std::optional<UnderlineStyle> underline;
+
+    /**
+     * 下划线颜色。未设置 = 继承；alpha 0 = 显式自动（跟随文字颜色）。
+     */
+    std::optional<Color> underline_color;
 
     /**
      * 删除线。与下划线同样只由绘制层按行进画线，不参与排版度量。
@@ -114,8 +191,9 @@ struct CharFormat {
      */
     bool empty() const {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
-               !strikeout.has_value() && !vert_align.has_value() && !highlight.has_value() &&
-               !font_index.has_value() && !size.has_value() && !color.has_value();
+               !underline_color.has_value() && !strikeout.has_value() && !vert_align.has_value() &&
+               !highlight.has_value() && !font_index.has_value() && !size.has_value() &&
+               !color.has_value();
     }
 
     /**
@@ -133,9 +211,11 @@ struct CharFormat {
  * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
  */
 inline constexpr auto kCharFormatFields = std::tuple{
-    &CharFormat::bold,       &CharFormat::italic,     &CharFormat::underline,
-    &CharFormat::strikeout,  &CharFormat::vert_align, &CharFormat::highlight,
-    &CharFormat::font_index, &CharFormat::size,       &CharFormat::color,
+    &CharFormat::bold,      &CharFormat::italic,
+    &CharFormat::underline, &CharFormat::underline_color,
+    &CharFormat::strikeout, &CharFormat::vert_align,
+    &CharFormat::highlight, &CharFormat::font_index,
+    &CharFormat::size,      &CharFormat::color,
 };
 
 /**

@@ -59,6 +59,13 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
 GlyphVertAlign mapVertAlign(VertAlign va);
 
 /**
+ * 字符下划线线型 → 排版层枚举。
+ * @param u 模型侧线型
+ * @return 排版层线型
+ */
+UnderlineKind mapUnderlineStyle(UnderlineStyle u);
+
+/**
  * 模型长度 → 引擎宽度：Auto 保持自动，绝对长度换磅值，百分比换比例。
  *
  * em 与字符位在这一层算不出参照（要等字号与列宽），所以结果里带一个 unresolved 标记，

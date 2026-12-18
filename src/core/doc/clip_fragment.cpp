@@ -250,7 +250,17 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
     if (m.bold.has_value()) add(std::string("font-weight:") + (*m.bold ? "700" : "400"));
     if (m.italic.has_value()) add(std::string("font-style:") + (*m.italic ? "italic" : "normal"));
     if (m.underline.has_value()) {
-        add(std::string("text-decoration:") + (*m.underline ? "underline" : "none"));
+        add(std::string("text-decoration:") +
+            (*m.underline == UnderlineStyle::None ? "none" : "underline"));
+        if (*m.underline != UnderlineStyle::None && *m.underline != UnderlineStyle::Single) {
+            add(std::string("text-decoration-style:") + underlineStyleName(*m.underline));
+        }
+    }
+    if (m.underline_color.has_value() && m.underline_color->a > 0) {
+        char buf[16] = {0};
+        std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", m.underline_color->r, m.underline_color->g,
+                      m.underline_color->b);
+        add(std::string("text-decoration-color:") + buf);
     }
     if (m.strikeout.has_value() && *m.strikeout) {
         add(std::string("text-decoration:line-through"));

@@ -530,7 +530,17 @@ std::string EditorEngine::charFormatAtJson(bool effective) const {
     nlohmann::ordered_json j = nlohmann::ordered_json::object();
     if (m.bold) j["b"] = *m.bold;
     if (m.italic) j["i"] = *m.italic;
-    if (m.underline) j["u"] = *m.underline;
+    if (m.underline) j["u"] = underlineStyleName(*m.underline);
+    if (m.underline_color) {
+        if (m.underline_color->a == 0) {
+            j["uc"] = nullptr;
+        } else if (m.underline_color->a == 255) {
+            j["uc"] = {m.underline_color->r, m.underline_color->g, m.underline_color->b};
+        } else {
+            j["uc"] = {m.underline_color->r, m.underline_color->g, m.underline_color->b,
+                       m.underline_color->a};
+        }
+    }
     if (m.strikeout) j["s"] = *m.strikeout;
     if (m.vert_align) j["va"] = vertAlignName(*m.vert_align);
     if (m.highlight) {
@@ -628,6 +638,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     bool same_b = true;
     bool same_i = true;
     bool same_u = true;
+    bool same_uc = true;
     bool same_s = true;
     bool same_va = true;
     bool same_hl = true;
@@ -638,6 +649,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
         if ((r->weight >= 600.0f) != (f0->weight >= 600.0f)) same_b = false;
         if (r->italic != f0->italic) same_i = false;
         if (r->underline != f0->underline) same_u = false;
+        if (!(r->underline_color == f0->underline_color)) same_uc = false;
         if (r->strikeout != f0->strikeout) same_s = false;
         if (r->vert_align != f0->vert_align) same_va = false;
         if (!(r->highlight == f0->highlight)) same_hl = false;
@@ -649,7 +661,17 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     //   600 及以上算粗（半粗也读作粗），这样"样式层设了 semi-bold"不会被报成不粗。
     if (same_b) j["b"] = f0->weight >= 600.0f;
     if (same_i) j["i"] = f0->italic;
-    if (same_u) j["u"] = f0->underline;
+    if (same_u) j["u"] = underlineKindName(f0->underline);
+    if (same_uc) {
+        if (f0->underline_color.a == 0) {
+            j["uc"] = nullptr;
+        } else if (f0->underline_color.a == 255) {
+            j["uc"] = {f0->underline_color.r, f0->underline_color.g, f0->underline_color.b};
+        } else {
+            j["uc"] = {f0->underline_color.r, f0->underline_color.g, f0->underline_color.b,
+                       f0->underline_color.a};
+        }
+    }
     if (same_s) j["s"] = f0->strikeout;
     if (same_va) {
         j["va"] = f0->vert_align == GlyphVertAlign::Superscript

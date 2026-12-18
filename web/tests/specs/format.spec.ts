@@ -81,10 +81,240 @@ test.describe('格式', () => {
       await e.setCaret(2);
       const b = await e.formatAt();
       return { a, b };});
-    check('下划线写进去了', r.a.underline === true, JSON.stringify(r.a));
+    check('下划线写进去了', r.a.underline === 'single', JSON.stringify(r.a));
     check('没有顺手把粗体或斜体也设上', r.a.bold === undefined && r.a.italic === undefined,
           JSON.stringify(r.a));
-    check('★ 显式取消下划线（false 不是继承）', r.b.underline === false, JSON.stringify(r.b));
+    check('★ 显式取消下划线（none 不是继承）', r.b.underline === 'none', JSON.stringify(r.b));
+  });
+
+  test('下划线样式与颜色：线型、自动色、幂等与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.select(1, 3);
+      const before = await e.formatAt();
+      const dbl = await e.format({ underline: 'double' });
+      const dblAgain = await e.format({ underline: 'double' });
+      await e.flush();
+      await e.setCaret(2);
+      const atDbl = await e.formatAt();
+      const effDbl = await e.formatAt({ effective: true });
+      await e.select(1, 3);
+      const col = await e.format({ underlineColor: [255, 0, 0] });
+      const colAgain = await e.format({ underlineColor: [255, 0, 0] });
+      await e.flush();
+      await e.setCaret(2);
+      const atCol = await e.formatAt();
+      const effCol = await e.formatAt({ effective: true });
+      await e.undo();
+      await e.flush();
+      await e.setCaret(2);
+      const undoneCol = await e.formatAt();
+      await e.select(1, 3);
+      await e.format({ underlineColor: [255, 0, 0] });
+      await e.flush();
+      await e.select(1, 3);
+      const auto = await e.format({ underlineColor: null });
+      await e.flush();
+      await e.setCaret(2);
+      const atAuto = await e.formatAt();
+      const effAuto = await e.formatAt({ effective: true });
+      await e.select(1, 3);
+      const none = await e.format({ underline: 'none' });
+      await e.flush();
+      await e.setCaret(2);
+      const atNone = await e.formatAt();
+      await e.select(1, 3);
+      const single = await e.format({ underline: true });
+      await e.flush();
+      await e.setCaret(2);
+      const atTrue = await e.formatAt();
+      const text = await e.text();
+      return { before, dbl, dblAgain, atDbl, effDbl, col, colAgain, atCol, effCol, undoneCol,
+               auto, atAuto, effAuto, none, atNone, single, atTrue, text };}); 
+    check('初始没有显式下划线与颜色',
+          r.before.underline === undefined && r.before.underlineColor === undefined,
+          JSON.stringify(r.before));
+    check('写入双线返回 true', r.dbl === true, String(r.dbl));
+    check('★ 同值再设一遍返回 false（幂等）', r.dblAgain === false, String(r.dblAgain));
+    check('★ 回显 underline=double', r.atDbl.underline === 'double', JSON.stringify(r.atDbl));
+    check('★ 实际生效线型也是 double', r.effDbl.underline === 'double', JSON.stringify(r.effDbl));
+    check('写入颜色返回 true', r.col === true, String(r.col));
+    check('同色再设一遍返回 false（幂等）', r.colAgain === false, String(r.colAgain));
+    check('★ 回显 underlineColor=[255,0,0]',
+          JSON.stringify(r.atCol.underlineColor) === JSON.stringify([255, 0, 0]),
+          JSON.stringify(r.atCol));
+    check('★ 实际生效颜色也是 [255,0,0]',
+          JSON.stringify(r.effCol.underlineColor) === JSON.stringify([255, 0, 0]),
+          JSON.stringify(r.effCol));
+    check('★ 一次撤销只退掉颜色：双线还在、颜色回到缺席',
+          r.undoneCol.underline === 'double' && r.undoneCol.underlineColor === undefined,
+          JSON.stringify(r.undoneCol));
+    check('★ null 显式回到自动色：回显是 null 不是缺席',
+          r.auto === true && r.atAuto.underlineColor === null, JSON.stringify(r.atAuto));
+    check('★ 实际生效颜色报 null（跟随文字颜色）', r.effAuto.underlineColor === null,
+          JSON.stringify(r.effAuto));
+    check('★ none 是显式取消（不是缺席）', r.none === true && r.atNone.underline === 'none',
+          JSON.stringify([r.none, r.atNone]));
+    check('布尔 true 落成单线', r.single === true && r.atTrue.underline === 'single',
+          JSON.stringify([r.single, r.atTrue]));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+  });
+
+  test('下划线样式：线段形状各不相同、颜色真的画上去、行高不变', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.configure({ showMarks: 'none' });
+      await e.configure({
+        caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }),
+      });
+      await e.configure({ selectionStyle: { color: [0, 0, 0, 0] } });
+      await e.setText('甲');
+      await e.select(1, 2);
+      await e.format({ size: 48 });
+      await e.flush();
+      await e.select(1, 2);
+      return true;
+    });
+
+    // 先量字形自己的墨迹下沿：下划线在它下方约 0.14 em，量下划线时从它下面开始扫，
+    //   把字形的墨迹与下划线的墨迹彻底分开。
+    const glyph = await p.run(async () => {
+      await H.select(1, 2);
+      await H.format({ underline: 'none' });
+      await H.flush();
+      await H.select(1, 2);
+      const z = ZOOM();
+      const r = SEL().rects[0];
+      const step = D.pagePx().h + D.pagePx().gap;
+      const first = D.editStats().windowFirstPage;
+      const F = await PIX();
+      const w = F.w;
+      const x0 = Math.max(0, Math.floor(r.x * z));
+      const x1 = Math.min(w, Math.ceil((r.x + r.w) * z));
+      const top0 = Math.floor((r.page - first) * step + r.y * z);
+      const span = Math.round(70 * z);
+      let bottom = -1;
+      for (let dy = 0; dy < span; ++dy) {
+        const y = top0 + dy;
+        if (y < 0 || y >= F.h) continue;
+        let n = 0;
+        for (let x = x0; x < x1; ++x) {
+          const i = (y * w + x) * 4;
+          if (F.data[i] < 128 && F.data[i + 1] < 128 && F.data[i + 2] < 128) ++n;
+        }
+        if (n >= 2) bottom = y;
+      }
+      return { bottom, z };}); 
+
+    /**
+     * 打上某种下划线，量字形下方那一条带里的墨迹形状（设备像素）。
+     */
+    const probe = async (
+      style: 'none' | 'single' | 'double' | 'dotted' | 'dashed' | 'wavy',
+      color: [number, number, number] | null | undefined,
+    ) =>
+      p.run(async (a) => {
+        await H.select(1, 2);
+        const patch: Record<string, unknown> = { underline: a.style };
+        if (a.color !== undefined) patch.underlineColor = a.color;
+        await H.format(patch);
+        await H.flush();
+        await H.select(1, 2);
+        const r = SEL().rects[0];
+        const z = ZOOM();
+        const step = D.pagePx().h + D.pagePx().gap;
+        const first = D.editStats().windowFirstPage;
+        const F = await PIX();
+        const f = F.data;
+        const w = F.w;
+        const x0 = Math.max(0, Math.floor(r.x * z));
+        const x1 = Math.min(w, Math.ceil((r.x + r.w) * z));
+        const yStart = a.bandTop;
+        const yEnd = Math.min(F.h, a.bandTop + Math.max(8, Math.round(24 * z)));
+        const colHas = new Uint8Array(Math.max(0, x1 - x0));
+        let total = 0;
+        let red = 0;
+        let dark = 0;
+        let rowRuns = 0;
+        let lastRow = -2;
+        let minY = 1e9;
+        let maxY = -1;
+        for (let y = yStart; y < yEnd; ++y) {
+          if (y < 0 || y >= F.h) continue;
+          let n = 0;
+          for (let x = x0; x < x1; ++x) {
+            const i = (y * w + x) * 4;
+            const R = f[i];
+            const G = f[i + 1];
+            const B = f[i + 2];
+            if (!(R < 230 || G < 230 || B < 230)) continue;
+            ++total;
+            ++n;
+            colHas[x - x0] = 1;
+            if (R > 180 && G < 100 && B < 100) ++red;
+            if (R < 100 && G < 100 && B < 100) ++dark;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+          if (n > 0) {
+            if (y !== lastRow + 1) ++rowRuns;
+            lastRow = y;
+          }
+        }
+        let colRuns = 0;
+        let inRun = false;
+        for (let i = 0; i < colHas.length; ++i) {
+          if (colHas[i] && !inRun) {
+            ++colRuns;
+            inRun = true;
+          } else if (!colHas[i]) {
+            inRun = false;
+          }
+        }
+        return {
+          total, red, dark, rowRuns, colRuns,
+          spanY: maxY >= minY ? maxY - minY + 1 : 0,
+          lineH: r.h,
+        };}, { style, color, bandTop: glyph.bottom + 2 });
+
+    const bandEmpty = await probe('none', undefined);
+    const single = await probe('single', undefined);
+    const red = await probe('single', [255, 0, 0]);
+    const auto = await probe('single', null);
+    const dbl = await probe('double', null);
+    const dotted = await probe('dotted', null);
+    const dashed = await probe('dashed', null);
+    const wavy = await probe('wavy', null);
+    const par = await p.run(async () => ({
+      paras: (await H.paragraphs()).length,
+      pages: (await H.geometry()).pages,
+    }));
+
+    check('前提：量到了字形（下沿在选区带内）', glyph.bottom > 0, JSON.stringify(glyph));
+    check('前提：不下划线时那条带里没有墨', bandEmpty.total === 0, JSON.stringify(bandEmpty));
+    check('★ 单线：一条连续横线（一行墨迹、横向一段）',
+          single.total > 0 && single.rowRuns === 1 && single.colRuns === 1,
+          JSON.stringify(single));
+    check('★ 单线默认为深色墨（跟随文字颜色）', single.dark > 0 && single.red === 0,
+          JSON.stringify(single));
+    check('★ 自定义红色：红墨画出来了、没有深色墨', red.red > 0 && red.dark === 0,
+          JSON.stringify(red));
+    check('★ 显式自动色：红墨消失、仍是深色墨（跟随文字颜色）', auto.red === 0 && auto.dark > 0,
+          JSON.stringify(auto));
+    check('★ 双线：两条分离的横向墨迹带', dbl.rowRuns === 2, JSON.stringify(dbl));
+    check('★ 虚线：横向分段（不止一段）', dashed.colRuns >= 2 && dashed.rowRuns === 1,
+          JSON.stringify(dashed));
+    check('★ 点线：分段比虚线更密', dotted.colRuns > dashed.colRuns && dotted.rowRuns === 1,
+          JSON.stringify([dotted, dashed]));
+    check('★ 波浪线：纵向跨度明显大于单线', wavy.spanY > single.spanY + 1,
+          JSON.stringify([single, wavy]));
+    check('五档线型的行高相同（下划线不参与排版度量）',
+          [dbl, dotted, dashed, wavy].every((s) => Math.abs(s.lineH - single.lineH) < 0.01),
+          JSON.stringify([single.lineH, dbl.lineH, dotted.lineH, dashed.lineH, wavy.lineH]));
+    check('段数与页数没变', par.paras === 1 && par.pages === 1, JSON.stringify(par));
   });
 
   test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {

@@ -7,13 +7,14 @@
 //
 // 与库的边界只有三处：createEditor 的选项、实例方法、事件。
 import { createEditor } from '../src/index';
-import type { CharFormatPatch, Editor, ParaFormatPatch } from '../src/index';
+import type { CharFormatPatch, Editor, ParaFormatPatch, UnderlineStyle } from '../src/index';
 import {
   createGridPicker,
   createLayer,
   createPageSetup,
   mountChrome,
   type Chrome,
+  type Component,
   type Group,
   type MenuEntry,
   type Tab,
@@ -60,6 +61,16 @@ let fontChoices: Array<{ value: string; text: string }> = [{ value: '', text: '�
 
 // 字号候选；"增大/减小"就在这一列上走，界面上只给固定档位。
 const SIZES = [9, 10, 10.5, 12, 14, 16, 18, 22, 24, 36, 48];
+
+// 下划线线型的下拉候选：第一项是显式取消。
+const UNDERLINE_STYLES: Array<{ value: string; text: string }> = [
+  { value: 'none', text: '无' },
+  { value: 'single', text: '单线' },
+  { value: 'double', text: '双线' },
+  { value: 'dotted', text: '点线' },
+  { value: 'dashed', text: '虚线' },
+  { value: 'wavy', text: '波浪线' },
+];
 
 /**
  * 页面缓存的那份格式，供工具条同步回显。
@@ -294,6 +305,61 @@ function makeHighlightPicker(): (ev?: MouseEvent) => void {
 }
 
 /**
+ * 造一个"下划线颜色"面板：跟随文字颜色 + 自选颜色。
+ *
+ * 自选颜色是面板里那个原生 input[type=color]，用户点它才会弹系统取色框；判据直接
+ *   给它派发 change，不依赖系统弹窗。选色时若当前没有下划线，同时开启单线 ——
+ *   否则颜色写进去了画面看不出变化。
+ * @param dismiss 收工：面板该关掉了
+ * @returns 面板组件
+ */
+function makeUnderlineColorPanel(dismiss: () => void): Component {
+  const el = document.createElement('div');
+  el.className = 'heditor-popover-col';
+
+  const auto = document.createElement('button');
+  auto.type = 'button';
+  auto.className = 'heditor-popover-item';
+  auto.dataset.act = 'underline-color-auto';
+  auto.textContent = '跟随文字颜色';
+  auto.addEventListener('click', () => {
+    dismiss();
+    void writeMark({ underlineColor: null });
+  });
+  el.appendChild(auto);
+
+  const row = document.createElement('label');
+  row.className = 'heditor-popover-item heditor-popover-color';
+  const text = document.createElement('span');
+  text.textContent = '自选颜色';
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.dataset.act = 'underline-color-input';
+  input.value = '#c00000';
+  input.addEventListener('change', () => {
+    const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
+    const rgb: [number, number, number] = [at(1), at(3), at(5)];
+    dismiss();
+    void editor.formatAt({ effective: true }).then((now) => {
+      const active = now.underline !== undefined && now.underline !== 'none';
+      return writeMark(
+        active ? { underlineColor: rgb } : { underlineColor: rgb, underline: 'single' },
+      );
+    });
+  });
+  row.append(text, input);
+  el.appendChild(row);
+
+  return {
+    el,
+    /**
+     * 面板每次打开都是新的一份，这里只为与其它组件同形。
+     */
+    update(): void {},
+  };
+}
+
+/**
  * 造一个"控件颜色"按钮要用的取色器。
  *
  * 只改光标所在的那个选择类控件：单选、复选、单选组、复选组都走同一条 updateControl，
@@ -426,8 +492,26 @@ function makeTabs(): Tab[] {
         act: 'underline',
         label: '下划线',
         icon: 'underline',
-        on: () => !!mark.underline,
+        on: () => mark.underline !== undefined && mark.underline !== 'none',
         run: () => toggle('underline'),
+      },
+      {
+        act: 'underline-style',
+        label: '下划线样式',
+        options: UNDERLINE_STYLES,
+        value: () =>
+          mark.underline !== undefined && mark.underline !== 'none' ? String(mark.underline) : 'none',
+        run: (v: string) => {
+          if (!v) return;
+          void writeMark({ underline: v as UnderlineStyle });
+        },
+      },
+      {
+        act: 'underline-color',
+        label: '下划线颜色',
+        icon: 'underline-color',
+        on: () => mark.underlineColor !== null && mark.underlineColor !== undefined,
+        panel: (dismiss) => makeUnderlineColorPanel(dismiss),
       },
       {
         act: 'strikeout',

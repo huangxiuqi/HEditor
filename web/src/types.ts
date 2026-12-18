@@ -1922,6 +1922,11 @@ export interface Diag {
 }
 
 /**
+ * 下划线的线型（none = 显式取消）。
+ */
+export type UnderlineStyle = 'none' | 'single' | 'double' | 'dotted' | 'dashed' | 'wavy';
+
+/**
  * 字符格式补丁：只给要改的字段，没给的一律保持不变。
  *
  * 语义与文档模型里的三态一致 —— 按下"加粗"只该动 bold，不该连带把字号写死。
@@ -1938,9 +1943,16 @@ export interface CharFormatPatch {
   italic?: boolean;
 
   /**
-   * 下划线。
+   * 下划线：true = 单线、false = 显式取消，或直接给线型（none 是显式取消）。
    */
-  underline?: boolean;
+  underline?: boolean | UnderlineStyle;
+
+  /**
+   * 下划线颜色：[r,g,b] 或 [r,g,b,a]；null 表示显式自动（跟随文字颜色），不写表示不动。
+   *
+   * 只在有下划线时起作用；不参与排版，不影响行高与页数。
+   */
+  underlineColor?: [number, number, number] | [number, number, number, number] | null;
 
   /**
    * 删除线。与下划线一样由绘制层按行进画线，不参与排版，不影响字宽与页数。

@@ -46,6 +46,29 @@ ParaFormatPatch paraPatchOf(const BlockSpec& b) {
 }
 
 /**
+ * 排版层的下划线线型折回模型层枚举（夹具在两层之间搬运 BlockSpec）。
+ * @param k 排版层线型
+ * @returns 模型层线型
+ */
+UnderlineStyle underlineStyleOf(UnderlineKind k) {
+    switch (k) {
+        case UnderlineKind::Single:
+            return UnderlineStyle::Single;
+        case UnderlineKind::Double:
+            return UnderlineStyle::Double;
+        case UnderlineKind::Dotted:
+            return UnderlineStyle::Dotted;
+        case UnderlineKind::Dashed:
+            return UnderlineStyle::Dashed;
+        case UnderlineKind::Wavy:
+            return UnderlineStyle::Wavy;
+        case UnderlineKind::None:
+            break;
+    }
+    return UnderlineStyle::None;
+}
+
+/**
  * 把 BlockSpec 的默认字符格式折成 doc 的字符标记。
  * @param b 块
  * @returns 字符标记
@@ -57,7 +80,8 @@ CharFormat marksOf(const BlockSpec& b) {
     m.color = b.color;
     m.bold = b.weight >= 700.0f;
     m.italic = b.italic;
-    m.underline = b.underline;
+    m.underline = underlineStyleOf(b.underline);
+    m.underline_color = b.underline_color;
     return m;
 }
 
@@ -90,7 +114,8 @@ doc::Doc docFromBlocks(const std::vector<BlockSpec>& blocks) {
                 m.color = fr.color;
                 m.bold = fr.weight >= 700.0f;
                 m.italic = fr.italic;
-                m.underline = fr.underline;
+                m.underline = underlineStyleOf(fr.underline);
+                m.underline_color = fr.underline_color;
                 doc::RunPayload run;
                 run.text.assign(b.cp_text.begin() + static_cast<long>(lo),
                                 b.cp_text.begin() + static_cast<long>(hi));

@@ -63,10 +63,29 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
     //   否则"取消加粗"会被解析成"继承"，而继承的值可能是粗的。
     if (cf.bold.has_value()) run->weight = *cf.bold ? kWeightBold : kWeightRegular;
     if (cf.italic.has_value()) run->italic = *cf.italic;
-    if (cf.underline.has_value()) run->underline = *cf.underline;
+    if (cf.underline.has_value()) run->underline = mapUnderlineStyle(*cf.underline);
+    if (cf.underline_color.has_value()) run->underline_color = *cf.underline_color;
     if (cf.strikeout.has_value()) run->strikeout = *cf.strikeout;
     if (cf.vert_align.has_value()) run->vert_align = mapVertAlign(*cf.vert_align);
     if (cf.highlight.has_value()) run->highlight = *cf.highlight;
+}
+
+UnderlineKind mapUnderlineStyle(UnderlineStyle u) {
+    switch (u) {
+        case UnderlineStyle::None:
+            return UnderlineKind::None;
+        case UnderlineStyle::Single:
+            return UnderlineKind::Single;
+        case UnderlineStyle::Double:
+            return UnderlineKind::Double;
+        case UnderlineStyle::Dotted:
+            return UnderlineKind::Dotted;
+        case UnderlineStyle::Dashed:
+            return UnderlineKind::Dashed;
+        case UnderlineStyle::Wavy:
+            return UnderlineKind::Wavy;
+    }
+    return UnderlineKind::None;
 }
 
 GlyphVertAlign mapVertAlign(VertAlign va) {

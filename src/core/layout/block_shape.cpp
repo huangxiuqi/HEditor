@@ -367,12 +367,15 @@ void stampRunMarks(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint
                    PlacedGlyph* pg) {
     const FormatRun* r = runCovering(fruns, cp);
     if (r == nullptr) {
+        pg->underline = b.underline;
+        pg->underline_color = b.underline_color;
         pg->vert_align = b.vert_align;
         pg->size_pt = glyphSizePt(b.size_pt, b.vert_align);
         return;
     }
     pg->italic = r->italic;
     pg->underline = r->underline;
+    pg->underline_color = r->underline_color;
     pg->strikeout = r->strikeout;
     pg->vert_align = r->vert_align;
     pg->highlight = r->highlight;

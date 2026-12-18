@@ -82,9 +82,9 @@ test.describe('工具栏', () => {
       btn('shrink').click();
       out.shrink = await until(async () => (await H.formatAt()).size === 14);
 
-      // 四个开关型字符格式。
-      const flags: Array<[string, 'bold' | 'italic' | 'underline' | 'strikeout']> =
-        [['bold', 'bold'], ['italic', 'italic'], ['underline', 'underline'], ['strikeout', 'strikeout']];
+      // 三个布尔开关型字符格式。
+      const flags: Array<[string, 'bold' | 'italic' | 'strikeout']> =
+        [['bold', 'bold'], ['italic', 'italic'], ['strikeout', 'strikeout']];
       for (const [act, key] of flags) {
         await reset();
         btn(act).click();
@@ -92,6 +92,44 @@ test.describe('工具栏', () => {
       }
       // 开关型按钮点完之后按下态要亮（工具条回显跟着刷新）。
       out.strikeoutOn = await until(() => btn('strikeout').classList.contains('heditor-ribbon__button--on'));
+
+      // 下划线：开关落成单线 / 显式取消，按钮按下态跟着亮与灭。
+      await reset();
+      const ulBtn = btn('underline');
+      ulBtn.click();
+      out.underline = await until(async () => (await H.formatAt()).underline === 'single');
+      out.underlineOn = await until(() => ulBtn.classList.contains('heditor-ribbon__button--on'));
+      ulBtn.click();
+      out.underlineOff = await until(async () => (await H.formatAt()).underline === 'none');
+
+      // 下划线样式：下拉选双线，回显与开关按钮都跟上。
+      await reset();
+      pick('underline-style', 'double');
+      out.underlineStyle = await until(async () => (await H.formatAt()).underline === 'double');
+      out.underlineStyleOn = await until(() => ulBtn.classList.contains('heditor-ribbon__button--on'));
+
+      // 下划线颜色：面板里选红 → 颜色写进去，且没开下划线时自动落成单线；
+      //   再点"跟随文字颜色" → 回到自动（回显 null）。
+      await reset();
+      const ulColorBtn = btn('underline-color');
+      ulColorBtn.click();
+      const ulColorInput = Q('input[data-act="underline-color-input"]') as HTMLInputElement | null;
+      out.underlineColorInput = !!ulColorInput;
+      if (ulColorInput) {
+        ulColorInput.value = '#ff0000';
+        ulColorInput.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      out.underlineColor = await until(async () => {
+        const c = (await H.formatAt()).underlineColor;
+        return Array.isArray(c) && c[0] === 255 && c[1] === 0 && c[2] === 0;
+      });
+      out.underlineColorEnables = await until(
+        async () => (await H.formatAt()).underline === 'single');
+      ulColorBtn.click();
+      const ulColorAuto = Q('[data-act="underline-color-auto"]');
+      if (ulColorAuto) ulColorAuto.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      out.underlineColorAuto = await until(
+        async () => (await H.formatAt()).underlineColor === null);
 
       // 上标 / 下标：各自点亮，互斥；再点当前那一档回到 normal 并熄灭。
       await reset();
@@ -359,7 +397,8 @@ test.describe('工具栏', () => {
 
     const want = [
       'pickersHidden', 'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic',
-      'underline',
+      'underline', 'underlineOn', 'underlineOff', 'underlineStyle', 'underlineStyleOn',
+      'underlineColorInput', 'underlineColor', 'underlineColorEnables', 'underlineColorAuto',
       'strikeout', 'strikeoutOn', 'superscript', 'superscriptOn', 'subscript', 'subscriptOn',
       'subscriptOff', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',

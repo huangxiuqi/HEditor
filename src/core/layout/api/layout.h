@@ -297,6 +297,42 @@ inline float glyphSizePt(float size_pt, GlyphVertAlign va) {
 }
 
 /**
+ * 下划线线型（排版层）。与模型层 UnderlineStyle 同值域，名字刻意不同：排版层不包含
+ * 文档层的头文件，编译层做一次映射。
+ */
+enum class UnderlineKind : uint8_t {
+    None = 0,
+    Single = 1,
+    Double = 2,
+    Dotted = 3,
+    Dashed = 4,
+    Wavy = 5
+};
+
+/**
+ * 线型的字面量（宿主读数用）。
+ * @param k 线型
+ * @return none / single / double / dotted / dashed / wavy
+ */
+inline const char* underlineKindName(UnderlineKind k) {
+    switch (k) {
+        case UnderlineKind::Single:
+            return "single";
+        case UnderlineKind::Double:
+            return "double";
+        case UnderlineKind::Dotted:
+            return "dotted";
+        case UnderlineKind::Dashed:
+            return "dashed";
+        case UnderlineKind::Wavy:
+            return "wavy";
+        case UnderlineKind::None:
+            break;
+    }
+    return "none";
+}
+
+/**
  * 一段"字符格式相同"的连续码点区间（升序、首尾相接，恰好铺满段落文本）。
  * 名字沿用 OOXML 的 run（w:r：a region of text with a common set of properties）。
  * 它切的是字符格式，与字体回退切出的 FontRun（切的是哪个字体画得出这个字）是两把
@@ -340,9 +376,14 @@ struct FormatRun {
     bool italic = false;
 
     /**
-     * 下划线：由绘制层按行进画线，不参与排版度量。
+     * 下划线线型：由绘制层按行进画线，不参与排版度量。
      */
-    bool underline = false;
+    UnderlineKind underline = UnderlineKind::None;
+
+    /**
+     * 下划线颜色。alpha 0 = 跟随文字颜色（自动）。
+     */
+    Color underline_color{0, 0, 0, 0};
 
     /**
      * 删除线：同样由绘制层按行进画线，位置在字身中部，不参与排版度量。
@@ -787,9 +828,14 @@ struct BlockSpec {
     bool italic = false;
 
     /**
-     * 段落默认下划线（同上）。
+     * 段落默认下划线线型（同上）。
      */
-    bool underline = false;
+    UnderlineKind underline = UnderlineKind::None;
+
+    /**
+     * 段落默认下划线颜色（同上，alpha 0 = 跟随文字颜色）。
+     */
+    Color underline_color{0, 0, 0, 0};
 
     /**
      * 段落默认删除线（同上）。
@@ -874,6 +920,7 @@ struct BlockSpec {
         r.weight = weight;
         r.italic = italic;
         r.underline = underline;
+        r.underline_color = underline_color;
         r.strikeout = strikeout;
         r.vert_align = vert_align;
         r.language = language;
@@ -904,9 +951,10 @@ struct BlockSpec {
                space_before_pt == o.space_before_pt && space_after_pt == o.space_after_pt &&
                page_break_before == o.page_break_before && sameLanguage(language, o.language) &&
                color == o.color && weight == o.weight && italic == o.italic &&
-               underline == o.underline && strikeout == o.strikeout && vert_align == o.vert_align &&
-               highlight == o.highlight && fallback_font_indices == o.fallback_font_indices &&
-               runs == o.runs && objects == o.objects;
+               underline == o.underline && underline_color == o.underline_color &&
+               strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
+               fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
+               objects == o.objects;
     }
 
     /**
@@ -1436,9 +1484,14 @@ struct PlacedGlyph {
     bool italic = false;
 
     /**
-     * 下划线：绘制层按行进画线，不参与排版。
+     * 下划线线型：绘制层按行进画线，不参与排版。
      */
-    bool underline = false;
+    UnderlineKind underline = UnderlineKind::None;
+
+    /**
+     * 下划线颜色（来自覆盖它的那个 run）。alpha 0 = 跟随文字颜色（自动）。
+     */
+    Color underline_color{0, 0, 0, 0};
 
     /**
      * 删除线：绘制层按行进画线，位置在字身中部，不参与排版。

@@ -1443,7 +1443,8 @@ int main() {
             run.text = {U'A'};
             run.marks.bold = true;
             run.marks.italic = false;
-            run.marks.underline = true;
+            run.marks.underline = UnderlineStyle::Double;
+            run.marks.underline_color = Color::rgb(11, 22, 33);
             run.marks.strikeout = true;
             run.marks.highlight = Color::rgb(255, 255, 0);
             run.marks.vert_align = VertAlign::Superscript;
@@ -1484,7 +1485,10 @@ int main() {
                 const auto& rp = std::get<doc::RunPayload>(got_run->payload);
                 const bool same = rp.marks.bold.has_value() && *rp.marks.bold &&
                                   rp.marks.italic.has_value() && !*rp.marks.italic &&
-                                  rp.marks.underline.has_value() && *rp.marks.underline &&
+                                  rp.marks.underline.has_value() &&
+                                  *rp.marks.underline == UnderlineStyle::Double &&
+                                  rp.marks.underline_color.has_value() &&
+                                  *rp.marks.underline_color == Color::rgb(11, 22, 33) &&
                                   rp.marks.strikeout.has_value() && *rp.marks.strikeout &&
                                   rp.marks.highlight.has_value() &&
                                   *rp.marks.highlight == Color::rgb(255, 255, 0) &&
@@ -1493,7 +1497,9 @@ int main() {
                                   rp.marks.font_index.has_value() && *rp.marks.font_index == 3 &&
                                   rp.marks.color.has_value() &&
                                   *rp.marks.color == Color::rgb(1, 2, 3) && rp.style == "强调";
-                expectTrue(same, "字符属性逐项读回来（三态、上下标、字号、颜色、样式引用）");
+                expectTrue(
+                    same,
+                    "字符属性逐项读回来（三态、下划线线型与颜色、上下标、字号、颜色、样式引用）");
             }
             if (got_mark != nullptr) {
                 const auto& mp = std::get<doc::MarkPayload>(got_mark->payload);
@@ -3133,7 +3139,8 @@ int main() {
                 CharFormat marks;
                 marks.bold = true;
                 marks.italic = false;
-                marks.underline = true;
+                marks.underline = UnderlineStyle::Wavy;
+                marks.underline_color = Color{1, 2, 3, 255};
                 marks.strikeout = true;
                 marks.highlight = Color{255, 255, 0, 255};
                 marks.vert_align = VertAlign::Superscript;
@@ -3148,7 +3155,8 @@ int main() {
                 CharFormat marks_default;
                 marks_default.bold = false;
                 marks_default.italic = false;
-                marks_default.underline = false;
+                marks_default.underline = UnderlineStyle::None;
+                marks_default.underline_color = Color{0, 0, 0, 0};
                 marks_default.strikeout = false;
                 marks_default.highlight = Color{0, 0, 0, 0};
                 marks_default.vert_align = VertAlign::Normal;
@@ -3160,7 +3168,7 @@ int main() {
                                     recordReadAtV(ctx, recjson::readMarks));
                 if (md_back) {
                     expectTrue(*md_back == marks_default,
-                               "显式默认值（false / normal）与假字体号都读得回来");
+                               "显式默认值（false / normal / none / 自动色）与假字体号都读得回来");
                 }
             }
 

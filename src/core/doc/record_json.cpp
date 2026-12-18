@@ -133,7 +133,8 @@ ordered_json marksJson(const CharFormat& m) {
     ordered_json j = ordered_json::object();
     if (m.bold.has_value()) j["b"] = *m.bold;
     if (m.italic.has_value()) j["i"] = *m.italic;
-    if (m.underline.has_value()) j["u"] = *m.underline;
+    if (m.underline.has_value()) j["u"] = underlineStyleName(*m.underline);
+    if (m.underline_color.has_value()) j["uc"] = colorJson(*m.underline_color);
     if (m.strikeout.has_value()) j["s"] = *m.strikeout;
     if (m.vert_align.has_value()) j["va"] = vertAlignName(*m.vert_align);
     if (m.highlight.has_value()) j["hl"] = colorJson(*m.highlight);
@@ -590,9 +591,16 @@ bool readMarks(const Context& ctx, const ordered_json& j, const char* key, CharF
         out->italic = v;
     }
     if (m.contains("u")) {
-        bool v = false;
-        if (!readBool(m, "u", &v)) return false;
-        out->underline = v;
+        std::string name;
+        UnderlineStyle style = UnderlineStyle::None;
+        if (!readString(m, "u", &name)) return false;
+        if (!underlineStyleFromName(name, &style)) return false;
+        out->underline = style;
+    }
+    if (m.contains("uc")) {
+        Color c;
+        if (!readColor(m, "uc", &c)) return false;
+        out->underline_color = c;
     }
     if (m.contains("s")) {
         bool v = false;

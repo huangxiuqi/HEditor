@@ -1657,7 +1657,8 @@ int main() {
                     same = same && std::fabs(a.advance_pt - b.advance_pt) < 1e-4f;
                     same = same && a.color == b.color && a.size_pt == b.size_pt;
                     same = same && a.weight == b.weight && a.italic == b.italic;
-                    same = same && a.underline == b.underline;
+                    same = same && a.underline == b.underline &&
+                           a.underline_color == b.underline_color;
                     if (!same) ++bad_glyph;
                 }
             }
