@@ -85,15 +85,32 @@ test.describe('工具栏', () => {
       // 开关型按钮点完之后按下态要亮（工具条回显跟着刷新）。
       out.strikeoutOn = await until(() => btn('strikeout').classList.contains('heditor-ribbon__button--on'));
 
-      // 颜色按钮：取色器是浏览器自己的弹窗，点一下不抛错就算接上了。
-      await reset();
-      btn('color').click();
-      out.color = true;
+      // 取色器定位：原生取色框以隐藏 input 的包围盒为锚点，必须贴着被点的按钮下沿。
+      const anchored = (input: HTMLElement | null, button: HTMLElement): boolean => {
+        if (!input) return false;
+        const ib = input.getBoundingClientRect();
+        const bb = button.getBoundingClientRect();
+        return Math.abs(ib.left - bb.left) <= 2 && Math.abs(ib.top - (bb.bottom + 2)) <= 2;
+      };
 
-      // 高亮：取色器的 change 直接派发，验证写入与回显；取消按钮写 null 显式清掉。
+      // 字体颜色：取色器是浏览器自己的弹窗，点一下不抛错就算接上了。
       await reset();
+      const colorBtn = btn('color');
+      colorBtn.click();
+      out.color = true;
+      out.colorAnchored = anchored(
+        Q('input[data-act="color-input"]') as HTMLElement | null,
+        colorBtn,
+      );
+
+      // 字体背景：按钮名改成字体背景；同一个按钮先弹取色器设色，再点一下取消背景。
+      await reset();
+      const bgBtn = btn('highlight');
+      out.backgroundLabel = bgBtn.title === '字体背景';
+      bgBtn.click();
       const hlInput = Q('input[data-act="highlight-input"]') as HTMLInputElement | null;
       out.highlightInput = !!hlInput;
+      out.highlightAnchored = anchored(hlInput, bgBtn);
       if (hlInput) {
         hlInput.value = '#ffeb3b';
         hlInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -102,8 +119,10 @@ test.describe('工具栏', () => {
         const hl = (await H.formatAt()).highlight;
         return Array.isArray(hl) && hl[0] === 255 && hl[1] === 235 && hl[2] === 59;
       });
-      btn('highlight-clear').click();
+      out.highlightOn = await until(() => bgBtn.classList.contains('heditor-ribbon__button--on'));
+      bgBtn.click();
       out.highlightClear = await until(async () => (await H.formatAt()).highlight === null);
+      out.highlightOff = await until(() => !bgBtn.classList.contains('heditor-ribbon__button--on'));
 
       // 段落对齐：三档各点一次，回显要跟着变，按下态落在居中的那一格。
       await reset();
@@ -313,7 +332,8 @@ test.describe('工具栏', () => {
 
     const want = [
       'paste', 'copy', 'cut', 'font', 'size', 'grow', 'shrink', 'bold', 'italic', 'underline',
-      'strikeout', 'strikeoutOn', 'color', 'highlightInput', 'highlight', 'highlightClear',
+      'strikeout', 'strikeoutOn', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
+      'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',

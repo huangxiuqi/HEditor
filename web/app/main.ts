@@ -207,44 +207,65 @@ async function saveNow(): Promise<void> {
 }
 
 /**
+ * 把隐藏的取色器摆到触发按钮下沿，再弹出浏览器原生取色框。
+ *
+ * 原生取色框以 input 自己的包围盒为锚点：display:none 的 input 贴视口左上角，弹框就
+ *   跑到页首。这里按点击按钮的视口矩形用 fixed 定位（1 像素透明），弹框贴着按钮出现。
+ * @param input 页面里那个隐藏的原生取色器
+ * @param ev 触发该次点击的鼠标事件（按钮组件传进来）
+ */
+function openColorPicker(input: HTMLInputElement, ev?: MouseEvent): void {
+  const anchor = ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null;
+  const rect = anchor ? anchor.getBoundingClientRect() : null;
+  input.style.display = 'block';
+  input.style.position = 'fixed';
+  input.style.left = `${rect ? Math.round(rect.left) : 0}px`;
+  input.style.top = `${rect ? Math.round(rect.bottom + 2) : 0}px`;
+  input.style.width = '1px';
+  input.style.height = '1px';
+  input.style.opacity = '0';
+  input.style.pointerEvents = 'none';
+  input.click();
+}
+
+/**
  * 造一个"字体颜色"按钮要用的取色器。
  *
  * 用浏览器自己的取色器而不是画一个调色板：这一条是示例，重点在"公开面能把颜色写进去"，
  *   而自绘调色板要处理键盘、焦点与关闭时机，与这一页要示范的东西无关。
  * @returns 点一下就会弹出取色器的入口
  */
-function makeColorPicker(): () => void {
+function makeColorPicker(): (ev?: MouseEvent) => void {
   const input = document.createElement('input');
   input.type = 'color';
   input.value = '#000000';
-  input.style.display = 'none';
+  input.dataset.act = 'color-input';
   document.body.appendChild(input);
   input.addEventListener('change', () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
     void writeMark({ color: [at(1), at(3), at(5)] });
   });
-  return () => input.click();
+  return (ev) => openColorPicker(input, ev);
 }
 
 /**
- * 造一个"高亮"按钮要用的取色器。
+ * 造一个"字体背景"按钮要用的取色器。
  *
  * 取色器本身是页面里的隐藏 input：公开面只收颜色补丁，不关心颜色怎么挑出来。
  *   data-act 供判据直接派发 change 验证接线，不依赖系统弹窗。
  * @returns 点一下就会弹出取色器的入口
  */
-function makeHighlightPicker(): () => void {
+function makeHighlightPicker(): (ev?: MouseEvent) => void {
   const input = document.createElement('input');
   input.type = 'color';
   input.value = '#ffeb3b';
   input.dataset.act = 'highlight-input';
-  input.style.display = 'none';
   document.body.appendChild(input);
   input.addEventListener('change', () => {
     const at = (i: number): number => Number.parseInt(input.value.slice(i, i + 2), 16);
     void writeMark({ highlight: [at(1), at(3), at(5)] });
   });
-  return () => input.click();
+  return (ev) => openColorPicker(input, ev);
 }
 
 /**
@@ -254,11 +275,11 @@ function makeHighlightPicker(): () => void {
  *   记号色是控件外观的一部分，改完由引擎重画记号本身。
  * @returns 点一下就会弹出取色器的入口
  */
-function makeControlColorPicker(): () => void {
+function makeControlColorPicker(): (ev?: MouseEvent) => void {
   const input = document.createElement('input');
   input.type = 'color';
   input.value = '#2563eb';
-  input.style.display = 'none';
+  input.dataset.act = 'control-color-input';
   document.body.appendChild(input);
   const choiceTypes = new Set(['radioButton', 'checkBox', 'radioGroup', 'checkBoxGroup']);
   input.addEventListener('change', async () => {
@@ -279,7 +300,7 @@ function makeControlColorPicker(): () => void {
       .updateControl(target.index, { glyphColor: [at(1), at(3), at(5), 255] })
       .then((ok) => chrome.say(ok ? '记号颜色已改' : '记号颜色被拒（切到编辑模式再试）'));
   });
-  return () => input.click();
+  return (ev) => openColorPicker(input, ev);
 }
 
 /**
@@ -355,7 +376,7 @@ function makeTabs(): Tab[] {
         //   挂工具条发生在 createEditor 之前，那一拍还没有实例，先给空表。
         options: () => fontChoices,
         value: () => (mark.font === undefined ? '' : String(mark.font)),
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           void writeMark({ font: Number(v) });
         },
@@ -365,7 +386,7 @@ function makeTabs(): Tab[] {
         label: '字号',
         options: [{ value: '', text: '—' }].concat(SIZES.map((s) => ({ value: String(s), text: String(s) }))),
         value: () => (mark.size === undefined ? '' : String(mark.size)),
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           void writeMark({ size: Number(v) });
         },
@@ -397,16 +418,17 @@ function makeTabs(): Tab[] {
       { act: 'color', label: '字体颜色', icon: 'color', run: pickColor },
       {
         act: 'highlight',
-        label: '高亮',
-        icon: 'highlight',
+        label: '字体背景',
+        icon: 'font-background',
         on: () => Array.isArray(mark.highlight),
-        run: pickHighlight,
-      },
-      {
-        act: 'highlight-clear',
-        label: '取消高亮',
-        icon: 'highlight-clear',
-        run: () => writeMark({ highlight: null }),
+        // 同一个按钮管设色与取消：已有背景时点一下清掉，没有时才弹取色框。
+        run: (ev?: MouseEvent) => {
+          if (Array.isArray(mark.highlight)) {
+            void writeMark({ highlight: null });
+            return;
+          }
+          pickHighlight(ev);
+        },
       },
     ],
   };
@@ -436,7 +458,7 @@ function makeTabs(): Tab[] {
           if (ls.rule === 'auto') return ls.factor === undefined ? '' : String(ls.factor);
           return ls.rule + ':' + (ls.exact === undefined ? '' : ls.exact);
         },
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           const cut = v.indexOf(':');
           if (cut < 0) {
@@ -459,7 +481,7 @@ function makeTabs(): Tab[] {
           { value: '18', text: '18 磅' },
         ],
         value: () => (para.spaceAfter === undefined ? '' : String(para.spaceAfter)),
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           void writePara({ spaceAfter: Number(v) });
         },
@@ -528,7 +550,7 @@ function makeTabs(): Tab[] {
           { value: 'all', text: '全部标记' },
         ],
         value: () => editor.config().showMarks,
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           // 配完重读一遍回显：configure 不触发 caret / change，不主动刷新的话工具条会
           //   停在上一档（下拉框显示的与实际生效的不一致）。
@@ -595,7 +617,7 @@ function makeTabs(): Tab[] {
           { value: 'readOnly', text: '只读' },
         ],
         value: () => editor.config().mode,
-        run: (v) => {
+        run: (v: string) => {
           if (!v) return;
           // 配完重读回显：configure 不发 change，不刷新的话下拉框停在上一档。
           void editor
@@ -718,7 +740,7 @@ function makeTabs(): Tab[] {
         icon: 'color',
         big: true,
         // 改的是"光标所在那个控件"的外观，不是文档正文的字体色。
-        run: pickControlColor,
+        run: (ev?: MouseEvent) => pickControlColor(ev),
       },
       {
         act: 'image',

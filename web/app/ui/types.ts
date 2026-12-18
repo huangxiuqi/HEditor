@@ -36,8 +36,9 @@ export interface Button {
 
   /**
    * 按下去做什么（返回值没用，按钮只关心它跑完了没有）。
+   * @param ev 触发该次点击的鼠标事件：需要贴着按钮定位的面板（取色器）读它的坐标
    */
-  run(): unknown;
+  run(ev?: MouseEvent): unknown;
 }
 
 /**
