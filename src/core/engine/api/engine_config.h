@@ -108,6 +108,11 @@ struct EngineConfig {
     Color find_current_color = Color{255, 168, 76, 150};
 
     /**
+     * 书签标记色：正文里命名书签在流位置处画的竖条。只进覆盖层瞬态，不改页位图、不进导出。
+     */
+    Color bookmark_color = Color{245, 158, 11, 210};
+
+    /**
      * 图片拖拽框与把手的颜色。只画在呈现层（瞬态），不进页位图、不进导出。
      */
     Color image_mark = Color::rgb(43, 127, 255);

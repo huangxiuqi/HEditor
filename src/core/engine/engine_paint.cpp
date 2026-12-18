@@ -10,6 +10,7 @@
 #include "core/engine/engine_impl.h"
 
 #include "core/engine/header_footer.h"
+#include "core/engine/link_scan.h"
 #include "core/engine/page_marks.h"
 #include "core/engine/page_raster.h"
 #include "core/engine/page_recorder.h"
@@ -771,14 +772,15 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
     out->items.clear();
     // 配色指纹：这几色决定覆盖项画出来的像素。颜色变了而矩形没变时，靠它判这一页脏。
     //   区域指示器的三色目前是常量，一并混进来：将来收进配置时这里不必再补。
-    const Color colors[8] = {impl_->cfg_.selection_color,
+    const Color colors[9] = {impl_->cfg_.selection_color,
                              impl_->cfg_.image_mark,
                              impl_->cfg_.caret_color,
                              kHfHintLine,
                              kHfDimColor,
                              kHfFrameColor,
                              impl_->cfg_.find_match_color,
-                             impl_->cfg_.find_current_color};
+                             impl_->cfg_.find_current_color,
+                             impl_->cfg_.bookmark_color};
     out->style = kFnvBasis;
     for (const Color& c : colors) {
         out->style = fnvMix(out->style, c.r);
@@ -869,6 +871,39 @@ void EditorEngine::collectTransient(int page, OverlayScene* out) const {
         }
     }
 
+    // 书签标记：正文流里的每个命名书签在流位置处画一条琥珀色竖条（瞬态、零宽）。
+    //   几何借正文光标解析器的行盒算式：书签零宽不占码点，它的 cp 就是插入点所在那一行；
+    //   片段不管理书签，所以只走正文流。
+    if (impl_->body_.flow.has_value()) {
+        const std::vector<BookmarkHit> marks = collectBookmarks(document());
+        if (!marks.empty()) {
+            PositionView bv;
+            bv.stream = &impl_->body_.stream;
+            bv.flow = &impl_->body_.flow;
+            bv.control_node_ids = &impl_->body_.control_node_ids;
+            bv.structure = &impl_->body_.structure;
+            bv.owner_index = &impl_->body_.owner_index;
+            bv.layout = &impl_->body_.layout;
+            bv.origin_y = 0.0f;
+            bv.pinned_page = -1;
+            CaretResolver mark_at;
+            mark_at.setView(bv);
+            const float density = impl_->cfg_.density;
+            for (const BookmarkHit& bm : marks) {
+                int lo = -1;
+                if (!impl_->body_.flow->intervalOf(bm.id, &lo, nullptr)) continue;
+                int bpage = -1;
+                Rect r{};
+                if (!mark_at.caretRectFor(static_cast<FlowPos>(lo), &bpage, &r)) continue;
+                if (bpage != page) continue;
+                Rect px;
+                if (!rectPtToPx(r, density, false, &px)) continue;
+                const float w = std::max(2.0f * density, px.w);
+                add(OverlayLayer::Bookmark, Rect{px.x, px.y, w, px.h});
+            }
+        }
+    }
+
     // 选区在下。
     for (const PageRect& pr : selectionRectsPxIn(page, 1)) add(OverlayLayer::Selection, pr.r_pt);
 
@@ -934,6 +969,8 @@ const uint8_t* EditorEngine::pageDisplayPixels(int page) const {
             impl_->page_export_.blendRect(it.rect, impl_->cfg_.find_match_color);
         } else if (it.layer == OverlayLayer::FindCurrent) {
             impl_->page_export_.blendRect(it.rect, impl_->cfg_.find_current_color);
+        } else if (it.layer == OverlayLayer::Bookmark) {
+            impl_->page_export_.blendRect(it.rect, impl_->cfg_.bookmark_color);
         } else if (it.layer == OverlayLayer::Selection) {
             impl_->page_export_.blendRect(it.rect, impl_->cfg_.selection_color);
         } else if (it.layer == OverlayLayer::ImageUi) {

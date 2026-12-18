@@ -623,6 +623,15 @@ export interface EditorOptions {
    * @param at 指针位置（客户端坐标，CSS 像素）
    */
   onContextMenu?: (target: ContextTarget, at: { x: number; y: number }) => void;
+
+  /**
+   * 按住 Ctrl/Cmd 单击链接文字落到外部 URL 时通知宿主。
+   *
+   * 文档内锚点（目标以 # 开头）由引擎直接定位正文书签，不经过这个回调；外部 URL 怎么打开
+   *   归宿主（window.open / 路由 / 拦截提示），库不替宿主开页面。不给时只是保持落光标，不弹窗。
+   * @param target 链接目标（不含 # 锚点的外部地址）
+   */
+  onExternalLink?: (target: string) => void;
 }
 
 /**

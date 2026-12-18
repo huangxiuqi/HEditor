@@ -32,6 +32,7 @@ export { createFindPanel } from './find-panel';
 export { createGridPicker } from './grid-picker';
 export { createLayer, type Layer } from './layer';
 export { createLinkPanel } from './link-panel';
+export { createOutlinePanel } from './outline-panel';
 export { createPageSetup } from './page-setup';
 export { createPropsPanel, type PropsPanel, type PropsPanelOptions } from './props-panel';
 export { createSelect, selectOptions, type SelectOption } from './select';

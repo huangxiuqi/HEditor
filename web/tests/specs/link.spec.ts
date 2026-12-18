@@ -317,6 +317,179 @@ test.describe('超链接与书签', () => {
       JSON.stringify([r.reopened, r.reopenedText.length]));
   });
 
+  test('链接点击：Ctrl+单击锚点跟随与外部回调，普通单击只落光标', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      const settle = async () => {
+        await H.flush();
+        await new Promise((rr) => setTimeout(rr, 80));
+        await H.flush();
+      };
+      await e.setText('开头书签\n这里去书签');
+      await e.flush();
+      await e.setCaret(1);
+      await e.flush();
+      const bmIn = await e.insertBookmark('bm1');
+      const bmPos = (await e.bookmarks())[0]?.pos ?? -1;
+      const found = await e.find('去书签');
+      const linkFrom = found.matches[0]?.from ?? -1;
+      const linkTo = found.matches[0]?.to ?? -1;
+      await e.select(linkFrom, linkTo);
+      await e.flush();
+      const setAnchor = await e.setLink('#bm1');
+      const anchorInfo = await e.linkAt();
+      await e.clearSearch();
+      const textBeforeClick = await e.text();
+
+      // 取链接文字中心：选区矩形是磅坐标，clickAtPt 接帧磅坐标。
+      await e.select(linkFrom, linkTo);
+      await e.flush();
+      const sel = await e.selection();
+      const rect = sel.rects[0];
+      const cx = rect.x + rect.w / 2;
+      const cy = rect.y + rect.h / 2;
+
+      await clickAtPt(cx, cy, { ctrlKey: true });
+      await settle();
+      const afterFollow = await e.caret();
+      const selAfterFollow = await e.selection();
+      const slotAfterFollow = await e.activeStorySlot();
+      const textAfterFollow = await e.text();
+
+      // 普通单击（不带修饰键）落光标、不跟随。选区此时已收拢，不在选区里点才不会走拖选。
+      await clickAtPt(cx, cy);
+      await settle();
+      const afterPlain = await e.caret();
+      const selAfterPlain = await e.selection();
+
+      // 外部链接：Ctrl+单击交给宿主回调（这里替换 window.open 记账）。
+      await e.setText('甲乙丙丁');
+      await e.flush();
+      await e.select(2, 4);
+      await e.flush();
+      const extUrl = 'https://example.com/ext';
+      const extSet = await e.setLink(extUrl);
+      await e.flush();
+      const extSel = await e.selection();
+      const er = extSel.rects[0];
+      const opened: string[] = [];
+      const origOpen = window.open;
+      window.open = ((url?: string | URL) => {
+        opened.push(String(url));
+        return null;
+      }) as typeof window.open;
+      await clickAtPt(er.x + er.w / 2, er.y + er.h / 2, { ctrlKey: true });
+      await settle();
+      const extCaret = await e.caret();
+      const extLink = await e.linkAt();
+
+      // 普通文字上 Ctrl+单击：不触发外部打开，只落光标。
+      await e.setText('纯文本');
+      await e.flush();
+      await e.select(1, 3);
+      await e.flush();
+      const plainSel = await e.selection();
+      const pr = plainSel.rects[0];
+      await clickAtPt(pr.x + pr.w / 2, pr.y + pr.h / 2, { ctrlKey: true });
+      await settle();
+      const plainCaret = await e.caret();
+      window.open = origOpen;
+      return {
+        bmIn, bmPos, found, setAnchor, anchorInfo, textBeforeClick, afterFollow,
+        selAfterFollow, slotAfterFollow, textAfterFollow, afterPlain, selAfterPlain,
+        extSet, opened, extCaret, extLink, plainCaret,
+      };
+    });
+    check('前提：书签与 #bm1 链接就位', r.bmIn === true && r.bmPos === 1 &&
+      r.found.matches.length === 1 && r.setAnchor === true && !!r.anchorInfo &&
+      r.anchorInfo.target === '#bm1', JSON.stringify([r.bmPos, r.found.matches, r.anchorInfo]));
+    check('★ Ctrl+单击 #书签 链接：光标跳到书签位置、选区收拢、仍在正文流',
+      r.afterFollow.flow === r.bmPos && r.afterFollow.page === 0 &&
+        r.selAfterFollow.empty === true && r.slotAfterFollow === 0 &&
+        r.textAfterFollow === r.textBeforeClick,
+      JSON.stringify([r.afterFollow, r.selAfterFollow, r.slotAfterFollow, r.textAfterFollow]));
+    check('★ 普通单击链接：不跳书签，光标落在链接文字范围内且选区塌陷',
+      r.afterPlain.flow !== r.bmPos &&
+        r.afterPlain.flow >= r.found.matches[0].from &&
+        r.afterPlain.flow <= r.found.matches[0].to && r.selAfterPlain.empty === true,
+      JSON.stringify([r.afterPlain, r.selAfterPlain, r.found.matches[0]]));
+    check('★ Ctrl+单击外部链接：宿主 onExternalLink 收到目标（window.open 被调用）',
+      r.extSet === true && r.opened.length === 1 && r.opened[0] === 'https://example.com/ext' &&
+        r.extCaret.page === 0 && !!r.extLink && r.extLink.target === 'https://example.com/ext',
+      JSON.stringify([r.opened, r.extCaret, r.extLink]));
+    check('Ctrl+单击普通文字不触发外部打开，只落光标',
+      r.opened.length === 1 && r.plainCaret.page === 0,
+      JSON.stringify([r.opened, r.plainCaret]));
+  });
+
+  test('书签标记：插入后出现琥珀色覆盖层竖条，删除后逐像素还原', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      const orange = (img: { w: number; data: Uint8ClampedArray }): number => {
+        let n = 0;
+        const d = img.data;
+        for (let i = 0; i + 3 < d.length; i += 4) {
+          if (d[i] > 200 && d[i + 1] > 120 && d[i + 1] < 220 && d[i + 2] < 140 &&
+              d[i] - d[i + 2] > 80) ++n;
+        }
+        return n;
+      };
+      const diff = (a: { w: number; data: Uint8ClampedArray },
+                    b: { w: number; data: Uint8ClampedArray }): number => {
+        let n = 0;
+        for (let i = 0; i + 3 < a.data.length; i += 4) {
+          if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] ||
+              a.data[i + 2] !== b.data[i + 2]) ++n;
+        }
+        return n;
+      };
+      await e.setText('甲乙丙丁');
+      await e.flush();
+      await e.setCaret(1);
+      await e.flush();
+      await D.stopBlink();
+      const baseline = await PIX();
+
+      await e.setCaret(3);
+      await e.flush();
+      const markAdded = await e.insertBookmark('mark1');
+      await e.flush();
+      const listed = await e.bookmarks();
+      const textWithMark = await e.text();
+      // 书签位置不变，光标摆回原处便于逐像素对比。
+      await e.setCaret(1);
+      await e.flush();
+      await D.stopBlink();
+      const marked = await PIX();
+
+      const removed = await e.removeBookmark('mark1');
+      await e.flush();
+      await e.setCaret(1);
+      await e.flush();
+      await D.stopBlink();
+      const after = await PIX();
+      return {
+        markAdded, listed, textWithMark, removed,
+        beforeOrange: orange(baseline),
+        markedOrange: orange(marked),
+        afterOrange: orange(after),
+        restoredDiff: diff(baseline, after),
+        textAfter: await e.text(),
+      };
+    });
+    check('前提：无书签时画面没有琥珀色像素', r.beforeOrange === 0, String(r.beforeOrange));
+    check('★ 插入书签后出现琥珀色标记像素，文字与书签位置不变',
+      r.markAdded === true && r.markedOrange > 20 && r.textWithMark === '甲乙丙丁' &&
+        r.listed.length === 1 && r.listed[0].name === 'mark1' && r.listed[0].pos === 3,
+      JSON.stringify([r.markedOrange, r.textWithMark, r.listed]));
+    check('★ 删除书签后琥珀色像素归零且画面逐像素还原',
+      r.removed === true && r.afterOrange === 0 && r.restoredDiff === 0 &&
+        r.textAfter === '甲乙丙丁',
+      JSON.stringify([r.removed, r.afterOrange, r.restoredDiff, r.textAfter]));
+  });
+
   test('目录锚点：outline 给出标题段的流位置与页号，setCaret 可落到该处', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

@@ -449,6 +449,7 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
           : true,
       onControlTap: (index, rect, readonly) => opts.onControlTap?.(index, rect, readonly),
       onContextMenu: (target, at) => opts.onContextMenu?.(target, at),
+      onExternalLink: (target) => opts.onExternalLink?.(target),
       onZoomBy: (delta: number) => queueZoom(delta),
       onZoomReset: () => void editor.configure({ zoom: 1 }),
     };

@@ -124,6 +124,21 @@ export function createLinkPanel(o: LinkPanelOptions): Component {
   markRow.append(insertBtn, removeMarkBtn, gotoBtn);
   body.appendChild(markRow);
 
+  const hint = document.createElement('div');
+  hint.className = 'heditor-props__hint';
+  hint.dataset.act = 'link-hint';
+  hint.textContent = 'Ctrl/Cmd+单击链接文字可直接跟随';
+  body.appendChild(hint);
+
+  const listTitle = document.createElement('div');
+  listTitle.className = 'heditor-link__title';
+  listTitle.textContent = '书签列表';
+  body.appendChild(listTitle);
+  const markList = document.createElement('div');
+  markList.className = 'heditor-link__list';
+  markList.dataset.act = 'bookmark-list';
+  body.appendChild(markList);
+
   const status = document.createElement('div');
   status.className = 'heditor-find__status';
   status.dataset.act = 'link-status';
@@ -157,6 +172,57 @@ export function createLinkPanel(o: LinkPanelOptions): Component {
     return info;
   };
 
+  /**
+   * 重读书签列表：每条给出定位按钮与删除按钮，无书签时显示空态。
+   */
+  const refreshBookmarks = async (): Promise<void> => {
+    const all = await editor.bookmarks();
+    markList.textContent = '';
+    if (all.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'heditor-link__empty';
+      empty.dataset.act = 'bookmark-empty';
+      empty.textContent = '还没有书签';
+      markList.appendChild(empty);
+      return;
+    }
+    for (const b of all) {
+      const row = document.createElement('div');
+      row.className = 'heditor-link__row';
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'heditor-link__item';
+      go.dataset.act = 'bookmark-item';
+      go.dataset.name = b.name;
+      go.dataset.page = String(b.page);
+      go.textContent = `${b.name} · 第 ${b.page + 1} 页`;
+      go.title = '定位到这个书签';
+      go.addEventListener('click', () => {
+        run(async () => {
+          const ok = await editor.gotoBookmark(b.name);
+          status.textContent = ok ? `已定位：${b.name}` : '书签不存在';
+        });
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'heditor-link__del';
+      del.dataset.act = 'bookmark-del';
+      del.dataset.name = b.name;
+      del.textContent = '删除';
+      del.title = '删除这个书签';
+      del.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        run(async () => {
+          const ok = await editor.removeBookmark(b.name);
+          await refreshBookmarks();
+          status.textContent = ok ? `已删除书签：${b.name}` : '书签不存在';
+        });
+      });
+      row.append(go, del);
+      markList.appendChild(row);
+    }
+  };
+
   setBtn.addEventListener('click', () => {
     run(async () => {
       const ok = await editor.setLink(targetInput.value.trim(), textInput.value);
@@ -183,7 +249,8 @@ export function createLinkPanel(o: LinkPanelOptions): Component {
       }
       if (!info.target.startsWith('#')) {
         // 外部链接由宿主打开：引擎只报目标，不替宿主开页面。
-        status.textContent = `外部链接：${info.target}`;
+        window.open(info.target, '_blank', 'noopener');
+        status.textContent = `已打开外部链接：${info.target}`;
         return;
       }
       status.textContent = (await editor.followLink()) ? '已跟到书签' : '书签不存在';
@@ -193,12 +260,14 @@ export function createLinkPanel(o: LinkPanelOptions): Component {
     run(async () => {
       const ok = await editor.insertBookmark(nameInput.value.trim());
       const all = await editor.bookmarks();
+      await refreshBookmarks();
       status.textContent = ok ? `已插书签（共 ${all.length} 个）` : '插入被拒';
     });
   });
   removeMarkBtn.addEventListener('click', () => {
     run(async () => {
       const ok = await editor.removeBookmark(nameInput.value.trim());
+      await refreshBookmarks();
       status.textContent = ok ? '已删书签' : '书签不存在';
     });
   });
@@ -207,11 +276,13 @@ export function createLinkPanel(o: LinkPanelOptions): Component {
       status.textContent = (await editor.gotoBookmark(nameInput.value.trim()))
         ? '已定位书签'
         : '书签不存在';
+      await refreshBookmarks();
     });
   });
 
   run(async () => {
     await refresh();
+    await refreshBookmarks();
   });
 
   return {

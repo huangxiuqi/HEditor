@@ -13,6 +13,7 @@ import {
   createGridPicker,
   createLayer,
   createLinkPanel,
+  createOutlinePanel,
   createPageSetup,
   mountChrome,
   type Chrome,
@@ -845,6 +846,24 @@ function makeTabs(): Tab[] {
     ],
   };
 
+  // 目录：数据来自 outline()，面板只负责画列表并把点击接到 setCaret。
+  const toc: Group = {
+    label: '目录',
+    items: [
+      {
+        act: 'toc-outline',
+        label: '目录',
+        icon: 'toc',
+        big: true,
+        panel: (dismiss) =>
+          createOutlinePanel({
+            editor,
+            dismiss,
+          }),
+      },
+    ],
+  };
+
   const show: Group = {
     label: '显示',
     items: [
@@ -1062,7 +1081,7 @@ function makeTabs(): Tab[] {
   };
 
   return [
-    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find, link] },
+    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find, link, toc] },
     { label: '插入', groups: [insert] },
     { label: '视图', groups: [mode, show, zoom] },
   ];
@@ -1264,6 +1283,10 @@ async function boot(): Promise<void> {
     // 右键菜单也归宿主：库只负责拦掉浏览器那份、把插入点搬过去、把压着什么交回来。
     onContextMenu: (target, at) => {
       void menus?.open(target, at);
+    },
+    // 外部链接由宿主开页面：库只报目标，不替宿主弹窗。
+    onExternalLink: (target) => {
+      window.open(target, '_blank', 'noopener');
     },
     // 前置回调的接缝：判据把它换成"先拒后放"，演示页默认一律允许。
     onBeforeControlChange: (change) => {

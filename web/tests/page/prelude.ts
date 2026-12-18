@@ -698,14 +698,25 @@ export function installPrelude() {
 
   // 在页面上点某个"帧磅坐标"：走真实的 mousedown，就是用户点画布那条路。
   //   磅 → 帧像素（× zoom）→ 客户端像素（× CSS 缩放），两道换算缺一不可。
-  const clickAtPt = async (xPt: number, yPt: number): Promise<true> => {
+  const clickAtPt = async (
+    xPt: number,
+    yPt: number,
+    mods?: { ctrlKey?: boolean; metaKey?: boolean },
+  ): Promise<true> => {
     const cv = FRAME();
     const r = cv.getBoundingClientRect();
     const z = ZOOM();
     const x = r.left + (xPt * z) * (r.width / cv.width);
     const y = r.top + (yPt * z) * (r.height / cv.height);
-    cv.dispatchEvent(new MouseEvent('mousedown',
-      { clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0 }));
+    cv.dispatchEvent(new MouseEvent('mousedown', {
+      clientX: x,
+      clientY: y,
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ctrlKey: !!mods?.ctrlKey,
+      metaKey: !!mods?.metaKey,
+    }));
     return true;
   };
 

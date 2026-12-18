@@ -116,6 +116,14 @@ export interface InputEnv {
   place(act: CaretAction): Promise<any>;
 
   /**
+   * Ctrl/Cmd+单击：落到命中位置；落在链接上就跟随（内部锚点由引擎跳转，外部目标交宿主）。
+   * 非链接处等价于普通单击落光标。
+   * @param flow 命中给出的流位置
+   * @param affinity 行别
+   */
+  clickLink?(flow: number, affinity: number): Promise<any>;
+
+  /**
    * 选中 para 所在的整格。
    * @param para 段落号
    */
@@ -666,7 +674,16 @@ export function createInput(env: InputEnv): InputLayer {
     //   —— 一次快速单击就是"按下、抬起"背靠背，等命中回来才挂，那次抬手永远收不到，
     //   于是既没落光标也没搬家（判据：点控件内部清不掉已有选区）。
     const move = trackMove(pt);
+    const follow = ev.ctrlKey || ev.metaKey;
     const chain = env.hit(pt.x, pt.y).then((h) => {
+      // Ctrl/Cmd+单击链接：先取消拖选与连击，再交给宿主的 clickLink（落光标 + 跟随 / 外部回调）。
+      //   命中没有文字落点时按普通路径走。
+      if (follow && typeof env.clickLink === 'function' && h && h.position && h.position.flow >= 0) {
+        armDrag(false);
+        move.cancel();
+        click.seq = 0;
+        return env.clickLink(h.position.flow, h.position.affinity);
+      }
       if (onGridLine(h) && typeof env.tableResize === 'function') {
         // 格线：整条拖拽归宿主（它要画指示线、把指针增量换算成磅）。
         armDrag(false);

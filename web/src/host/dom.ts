@@ -166,6 +166,12 @@ export interface DomHostOptions {
   onContextMenu?(target: ContextTarget, at: { x: number; y: number }): void;
 
   /**
+   * 按住 Ctrl/Cmd 单击链接落到外部 URL 时通知宿主（文档内锚点由引擎直接定位书签）。
+   * @param target 外部链接目标
+   */
+  onExternalLink?(target: string): void;
+
+  /**
    * 状态栏（产品页没有这一格，实现里就什么都不做）。
    * @param text 这句话要说什么
    * @param isErr true = 这是一次失败（要上提示条）
@@ -1395,6 +1401,35 @@ export function createDomHost(o: DomHostOptions): DomHost {
       own.caretOn = true;
       writeOp('phase', { on: true });
       return afterEdit('setCaretPosition', 'user');
+    },
+    clickLink: async (flow, affinity) => {
+      // Ctrl/Cmd+单击：先落光标再读这里是不是链接。不是链接就是一次普通落点，
+      //   不进 change 事件、不重排；是文档内锚点就交给引擎跟随，外部 URL 交宿主打开。
+      await writeOp('setCaretPosition', { flow, affinity });
+      own.caretOn = true;
+      writeOp('phase', { on: true });
+      const raw: any = await link.fresh('linkAt');
+      if (!raw || typeof raw.target !== 'string') {
+        await link.settle('setCaretPosition');
+        await scrollCaretIntoView();
+        finish();
+        resetBlink();
+        return;
+      }
+      if (raw.target.startsWith('#')) {
+        const ok = await writeOp('followLink');
+        await link.settle('followLink');
+        await scrollCaretIntoView();
+        finish();
+        resetBlink();
+        if (!ok) o.status?.('书签不存在', false);
+        return;
+      }
+      await link.settle('setCaretPosition');
+      await scrollCaretIntoView();
+      finish();
+      resetBlink();
+      o.onExternalLink?.(raw.target);
     },
     selectCellPara: (para) => {
       writeOp('selectCellAtPara', { para });

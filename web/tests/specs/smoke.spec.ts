@@ -315,6 +315,27 @@ test.describe('工具栏', () => {
         });
         Q('[data-act="link-remove"]').click();
         out.linkRemove = await until(async () => (await H.linkAt()) === null);
+
+        // 面板的「跟随」对 https 目标走宿主 window.open。
+        lTarget.value = 'https://example.com/b';
+        Q('[data-act="link-set"]').click();
+        out.linkRetarget = await until(async () => {
+          const info = await H.linkAt();
+          return !!info && info.target === 'https://example.com/b';
+        });
+        const opened: string[] = [];
+        const origOpen = window.open;
+        window.open = ((url?: string | URL) => {
+          opened.push(String(url));
+          return null;
+        }) as typeof window.open;
+        Q('[data-act="link-follow"]').click();
+        out.linkExternalOpen = await until(
+          () => opened.length === 1 && opened[0] === 'https://example.com/b');
+        window.open = origOpen;
+        Q('[data-act="link-remove"]').click();
+        out.linkRemove = await until(async () => (await H.linkAt()) === null);
+
         bName.value = 'bm1';
         Q('[data-act="bookmark-insert"]').click();
         out.bookmarkInsert = await until(async () => {
@@ -322,6 +343,19 @@ test.describe('工具栏', () => {
           return all.length === 1 && all[0].name === 'bm1';
         });
         const bmPos = (await H.bookmarks())[0]?.pos ?? -1;
+        // 列表：名字 + 页号；点击列表项定位。
+        out.bookmarkListItem = await until(() => {
+          const it = document.querySelector('[data-act="bookmark-item"]') as HTMLElement | null;
+          const text = it ? it.textContent || '' : '';
+          return !!it && text.includes('bm1') && text.includes('第 1 页');
+        });
+        await H.setCaret(1);
+        await H.flush();
+        const listItem = document.querySelector('[data-act="bookmark-item"]') as HTMLElement | null;
+        if (listItem) listItem.click();
+        out.bookmarkListGoto = await until(async () => (await H.caret()).flow === bmPos);
+        await H.flush();
+        await H.setCaret(1);
         await H.flush();
         Q('[data-act="bookmark-goto"]').click();
         out.bookmarkGoto = await until(async () => (await H.caret()).flow === bmPos);
@@ -335,12 +369,49 @@ test.describe('工具栏', () => {
         });
         Q('[data-act="link-follow"]').click();
         out.linkFollow = await until(async () => (await H.caret()).flow === bmPos);
+        // 列表内的删除按钮：删掉后列表回到空态。
+        const delBtn = document.querySelector('[data-act="bookmark-del"]') as HTMLElement | null;
+        out.bookmarkDelBtn = !!delBtn;
+        if (delBtn) delBtn.click();
+        out.bookmarkListDel = await until(async () =>
+          (await H.bookmarks()).length === 0 &&
+          !!document.querySelector('[data-act="bookmark-empty"]'));
+        // 再插一个，用输入框旁的「删除书签」按钮删掉（两条删除入口都覆盖）。
+        Q('[data-act="bookmark-insert"]').click();
+        out.bookmarkReinsert = await until(async () => (await H.bookmarks()).length === 1);
         Q('[data-act="bookmark-remove"]').click();
         out.bookmarkRemove = await until(async () => (await H.bookmarks()).length === 0);
         Q('[data-act="link-close"]').dispatchEvent(
           new PointerEvent('pointerdown', { bubbles: true }));
         out.linkClosed = await until(() => !document.querySelector('[data-act="link-target"]'));
       }
+
+      // 目录面板：设一段标题后打开工具条入口，列表出现、点条目定位、关闭。
+      await H.setText('标题段落\n正文段落');
+      await H.flush();
+      await H.setCaret(1);
+      await H.flush();
+      await H.paragraphFormat({ heading: 1 });
+      await H.flush();
+      btn('toc-outline').click();
+      await new Promise((r) => setTimeout(r, 30));
+      out.tocPanel = !!document.querySelector('[data-act="outline-list"]');
+      out.tocItem = await until(() => {
+        const it = document.querySelector('[data-act="outline-item"]') as HTMLElement | null;
+        const text = it ? it.textContent || '' : '';
+        return !!it && text.includes('标题段落') && text.includes('第 1 页');
+      });
+      const tocItem = document.querySelector('[data-act="outline-item"]') as HTMLElement | null;
+      if (tocItem) {
+        const tocPos = Number(tocItem.dataset.pos);
+        await H.setCaret(5);
+        await H.flush();
+        tocItem.click();
+        out.tocGoto = await until(async () => (await H.caret()).flow === tocPos);
+      }
+      Q('[data-act="outline-close"]').dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }));
+      out.tocClosed = await until(() => !document.querySelector('[data-act="outline-list"]'));
 
       // 段落：行距与段后。
       await reset();
@@ -552,6 +623,8 @@ test.describe('工具栏', () => {
       'findPanel', 'findCount', 'findNext', 'replaceOne', 'replaceAll', 'findClosed',
       'linkPanel', 'linkSet', 'linkRetarget', 'linkRemove', 'bookmarkInsert', 'bookmarkGoto',
       'linkAnchorSet', 'linkFollow', 'bookmarkRemove', 'linkClosed',
+      'linkExternalOpen', 'bookmarkListItem', 'bookmarkListGoto', 'bookmarkDelBtn',
+      'bookmarkListDel', 'bookmarkReinsert', 'tocPanel', 'tocItem', 'tocGoto', 'tocClosed',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
