@@ -60,6 +60,34 @@ test.describe('样例', () => {
           b.medical.paragraphs + ' 段');
   });
 
+  test('正文样例的标题级别可切换：标题不靠写死字符格式模拟', async ({ open }) => {
+    const p = await open('index.html', { viewport: { width: 1280, height: 900 } });
+    const r = await p.run(async () => {
+      const S = window.__samples!, e = window.__demo!;
+      await S.run('prose');
+      await e.setCaret(1);
+      await e.flush();
+      const before = await e.formatAt({ effective: true });
+      const para = await e.paragraphFormatAt();
+      await e.paragraphFormat({ heading: 2 });
+      await e.flush();
+      await e.setCaret(1);
+      const h2 = await e.formatAt({ effective: true });
+      await e.paragraphFormat({ heading: 0 });
+      await e.flush();
+      await e.setCaret(1);
+      const body = await e.formatAt({ effective: true });
+      return { before, para, h2, body };
+    });
+    check('正文样例第一段是标题 1（26 磅粗体）',
+          r.para.heading === 1 && r.before.size === 26 && r.before.bold === true,
+          JSON.stringify([r.para, r.before]));
+    check('★ 切成标题 2 字号跟着变 24', r.h2.size === 24 && r.h2.bold === true,
+          JSON.stringify(r.h2));
+    check('改回正文回到 12 磅常规字重', r.body.size === 12 && r.body.bold !== true,
+          JSON.stringify(r.body));
+  });
+
   test('样例改坏了判据会红：结构量变一下就不是原来那份', async ({ open }) => {
     // 反向一半：如果样例什么都不做，上面那些数字会全是 0/1。这里再钉一句"重跑一次
     //   结果相同"，防止样例中途抛错却留下半份文档（那样段落数会漂）。

@@ -3,7 +3,7 @@
  *
  * 示范的是段间距的写法 —— 用 paragraphFormat 的 spaceAfter 表达，不靠空段。空行是排版上
  *   的偶然（换了字号就变高），段后距是属性（跟着样式走，改字号不变形）。
- * 顺带演示 format 与 paragraphFormat 的分工：前者改字，后者改段。
+ * 标题用标题级别（内置标题样式）表达，不往文本上写死字号与字重；正文的版式走段落格式。
  */
 import type { Editor } from '../../src/index';
 
@@ -27,12 +27,12 @@ export async function buildProse(ed: Editor): Promise<void> {
   // setText 的契约是"一行一段"：换行切段，空行丢弃。所以段间距只能靠属性，不能靠空行。
   await ed.setText([TITLE, ...BODY].join('\n'));
 
-  // 标题：加粗、18 磅、段后 12 磅。字符格式与段落格式是两个命令，各管一层。
+  // 标题：标题级别自带内置一级标题样式（26 磅加粗、大纲一级）。不在这里写字符格式 ——
+  //   run 上的显式字号会压过标题样式，之后再切换标题级别就看不出变化了。
   const texts = [TITLE, ...BODY];
-  await ed.select(flowOf(texts, 0, 0), flowOf(texts, 0, TITLE.length));
-  await ed.format({ bold: true, size: 18 });
+  await ed.setCaret(flowOf(texts, 0, 0));
   await ed.paragraphFormat({
-    size: 18,
+    heading: 1,
     spaceAfter: 12,
     lineSpacing: { rule: 'auto', factor: 1.3 },
   });

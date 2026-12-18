@@ -154,7 +154,7 @@ setText(text: string, opts?: { repeat?: number }): Promise<void>   // 明确用�
 | 签名 | 备注 |
 | --- | --- |
 | `format(patch)` | 字符格式：`bold` / `italic` / `underline`（`true` = 单线、`false` = 显式取消，或 `'none'` / `'single'` / `'double'` / `'dotted'` / `'dashed'` / `'wavy'`）/ `underlineColor`（`[r,g,b]` 或 `null` 显式自动跟随文字颜色）/ `strikeout` / `vertAlign`（`'normal'` / `'superscript'` / `'subscript'`）/ `highlight`（`[r,g,b]` 或 `null` 显式取消）/ `font` / `size`（磅）/ `color`（`[r,g,b]`）/ `letterSpacing`（磅，正值放宽、负值收紧，`0` 显式取消，参与断行与行宽）；只写补丁里出现的键 |
-| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` / `heading`（`0` = 正文，`1`..`6` = 一至六级标题：既是内置标题样式的开关（字号 26 / 24 / 22 / 20 / 18 / 16 磅加粗），也是大纲级别；应用标题时清掉该段的段落级字号覆盖，之后再设段落字号或显式字符格式仍可覆盖；段尾回车新起的段回到正文） |
+| `paragraphFormat(patch)` | 段落格式：`font` / `size` / `align`（`left` / `center` / `right` / `justify`，两端对齐只拉伸非末行、不改断行与行高）/ `lineSpacing`（`{ rule: 'auto' \| 'exact' \| 'atLeast', factor?, exact? }`）/ `spaceBefore` / `spaceAfter`（磅）/ `pageBreakBefore` / `heading`（`0` = 正文，`1`..`6` = 一至六级标题：既是内置标题样式的开关（字号 26 / 24 / 22 / 20 / 18 / 16 磅加粗），也是大纲级别；应用或重新应用标题级别时清掉该段内直接写着的字号与字重覆盖（段落级与文本 run），其余字符格式保留，之后再设段落字号或显式字符格式仍可覆盖；段尾回车新起的段回到正文） |
 | `formatAt(opts?)` | 选区的共同字符格式；字段**缺席 = 没有统一的值**（空选区时是光标处的标记），`false` = 显式取消。`{effective:true}` 改报**实际生效的那一份**（样式链与默认值都算进去，字体字号永远有值） |
 | `paragraphFormatAt()` | 选区起点所在段落的格式覆盖 |
 

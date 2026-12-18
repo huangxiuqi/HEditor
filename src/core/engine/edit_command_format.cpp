@@ -216,6 +216,11 @@ bool EditCommand::applyCharFormat(const CharFormat& patch) {
  * 段落的流区间是"上一枚标记之后到本枚标记（含）"，于是选区与本段相交的判据就是
  *   区间相交 —— 这比按段号算少一处特例：选区停在下一段段首时，那一段的区间
  *   起点等于选区终点，开区间判定自然把它排除在外。
+ *
+ * 应用标题级别（1..6，且补丁本身不带字号）等同于套用内置标题样式：字号与字重由样式接管，
+ *   该段内直接写在这两项上的覆盖一并清掉（段落级补丁、段落标记的字符标记、各文本 run 的
+ *   字符标记）；颜色、斜体、下划线等其余字符属性保留。重新应用同一级别也照清，与文档
+ *   编辑器里"重新应用样式会覆盖直接格式"同一语义。
  */
 bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
     if (!hasFlow()) return false;
@@ -231,7 +236,16 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
         std::string styleRef;
         CharFormat marks;
     };
+    struct RunHit {
+        FlowPos first = 0;
+        FlowPos last = 0;
+        NodeId id = kInvalidNodeId;
+        CharFormat marks;
+        std::string styleRef;
+        std::vector<uint32_t> text;
+    };
     std::vector<MarkHit> marks;
+    std::vector<RunHit> runs;
     std::function<void(const doc::Ref&)> walk = [&](const doc::Ref& n) {
         if (!n) return;
         if (isParagraphMark(n->kind)) {
@@ -242,26 +256,41 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
                 marks.push_back(MarkHit{f, n->id, mp.para, mp.style, mp.marks});
             }
         }
+        if (n->kind == NodeKind::TextRun) {
+            int f = 0;
+            int e = 0;
+            if (idx.intervalOf(n->id, &f, &e)) {
+                const auto& rp = std::get<doc::RunPayload>(n->payload);
+                runs.push_back(RunHit{f, e, n->id, rp.marks, rp.style, rp.text.toVector()});
+            }
+        }
         for (const doc::Ref& c : n->children) walk(c);
     };
     walk(doc().root);
     std::sort(marks.begin(), marks.end(),
               [](const MarkHit& a, const MarkHit& b) { return a.at < b.at; });
+    std::sort(runs.begin(), runs.end(),
+              [](const RunHit& a, const RunHit& b) { return a.first < b.first; });
 
     std::vector<Step> steps;
+    size_t run_i = 0;
     FlowPos seg_lo = 0;
     for (const MarkHit& m : marks) {
         const FlowPos seg_hi = m.at + 1;
         if (seg_lo < hi && lo < seg_hi) {
             ParaFormatPatch next = mergeParaFormatPatch(m.para, patch);
-            // 应用标题级别时清掉段落级的字号覆盖：默认文档每段都写着 12 磅，不清它标题样式
-            //   就永远接管不了字号。同一级别的重复设置不清，保持幂等与用户自定义的字号；
-            //   之后再设的段落字号或显式字符格式仍然压过标题样式。
-            const bool apply_heading =
-                patch.heading.has_value() && *patch.heading > 0 && !patch.size.has_value() &&
-                !(m.para.heading.has_value() && *m.para.heading == *patch.heading);
+            // 应用标题级别时字号与字重由标题样式接管：段落级补丁里的字号覆盖先清掉，否则
+            //   默认文档每段写着的 12 磅会一直压住标题字号。补丁自带字号时不介入。
+            const bool apply_heading = patch.heading.has_value() && *patch.heading >= 1 &&
+                                       *patch.heading <= kMaxHeadingLevel &&
+                                       !patch.size.has_value();
             if (apply_heading) next.size.reset();
-            if (!(next == m.para)) {
+            CharFormat next_marks = m.marks;
+            if (apply_heading) {
+                next_marks.size.reset();
+                next_marks.bold.reset();
+            }
+            if (!(next == m.para) || !(next_marks == m.marks)) {
                 SetParaMarkFormat s;
                 s.id = m.id;
                 s.para = next;
@@ -270,9 +299,29 @@ bool EditCommand::applyParaFormat(const ParaFormatPatch& patch) {
                 s.beforeStyleRef = m.styleRef;
                 // 段落格式与字符格式同一枚标记，改一个必须原样带回另一个 ——
                 //   否则"调行距"会静默清掉空单元格上的字重。
-                s.marks = m.marks;
+                s.marks = next_marks;
                 s.beforeMarks = m.marks;
                 steps.push_back(Step{s});
+            }
+            // run 的直接字号与字重同样让位给标题样式：它们挂在文本节点上，得逐个清。
+            if (apply_heading) {
+                while (run_i < runs.size() && runs[run_i].last <= seg_lo) ++run_i;
+                for (size_t k = run_i; k < runs.size() && runs[k].first < m.at; ++k) {
+                    const RunHit& r = runs[k];
+                    if (!r.marks.size.has_value() && !r.marks.bold.has_value()) continue;
+                    CharFormat nm = r.marks;
+                    nm.size.reset();
+                    nm.bold.reset();
+                    SetRun s;
+                    s.id = r.id;
+                    s.text = r.text;
+                    s.marks = nm;
+                    s.styleRef = r.styleRef;
+                    s.beforeText = r.text;
+                    s.before = r.marks;
+                    s.beforeStyleRef = r.styleRef;
+                    steps.push_back(Step{s});
+                }
             }
         }
         seg_lo = seg_hi;

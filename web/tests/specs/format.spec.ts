@@ -747,6 +747,102 @@ test.describe('格式', () => {
           JSON.stringify([r.merged, r.mergedAt, r.afterMerge]));
   });
 
+  test('标题级别：应用样式清掉直接字号与字重，其余字符格式保留', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁戊己');
+      // 整段手动调过字号与字重，并带颜色与斜体 —— 相当于原先那种手动模拟出来的标题。
+      await e.select(1, 7);
+      await e.format({ bold: true, size: 18, color: [200, 10, 10], italic: true });
+      await e.flush();
+      await e.setCaret(1);
+      const manual = await e.formatAt({ effective: true });
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const h1 = await e.formatAt({ effective: true });
+      const para = await e.paragraphFormatAt();
+
+      // 只给前三个字设字符字号 30：重新应用标题 1 也清掉，一次撤销回到 30。
+      await e.select(1, 4);
+      await e.format({ size: 30 });
+      await e.flush();
+      await e.setCaret(1);
+      const partial = await e.formatAt({ effective: true });
+      const reapplied = await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const after = await e.formatAt({ effective: true });
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.formatAt({ effective: true });
+
+      // 段落级字号覆盖在重新应用时也清掉：先压到 30，再重新应用标题 1。
+      await e.paragraphFormat({ size: 30 });
+      await e.flush();
+      await e.setCaret(1);
+      const paraWide = await e.formatAt({ effective: true });
+      const reapplyPara = await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(1);
+      const paraReset = await e.formatAt({ effective: true });
+
+      // 应用标题之后再局部取消加粗：之后不再应用标题时照旧生效。
+      await e.select(1, 4);
+      await e.format({ bold: false });
+      await e.flush();
+      await e.setCaret(1);
+      const noBold = await e.formatAt({ effective: true });
+
+      // 多段时应用标题只清被应用的那一段，邻段的字符格式不受牵连。
+      await e.setText('甲乙丙丁\n戊己庚辛');
+      await e.select(1, 5);
+      await e.format({ size: 18, bold: true });
+      await e.flush();
+      await e.select(6, 10);
+      await e.paragraphFormat({ heading: 1 });
+      await e.flush();
+      await e.setCaret(6);
+      const second = await e.formatAt({ effective: true });
+      await e.setCaret(1);
+      const firstKept = await e.formatAt({ effective: true });
+      await e.paragraphFormat({ heading: 2 });
+      await e.flush();
+      await e.setCaret(1);
+      const firstH2 = await e.formatAt({ effective: true });
+      return { manual, h1, para, partial, reapplied, after, undone, paraWide, reapplyPara,
+               paraReset, noBold, second, firstKept, firstH2 };}); 
+    check('前提：手动字号 18、加粗、红、斜体',
+          r.manual.size === 18 && r.manual.bold === true && r.manual.italic === true &&
+            (r.manual.color ?? []).join(',') === '200,10,10',
+          JSON.stringify(r.manual));
+    check('★ 应用标题 1 后字号 26、粗体，颜色与斜体保留',
+          r.h1.size === 26 && r.h1.bold === true && r.h1.italic === true &&
+            (r.h1.color ?? []).join(',') === '200,10,10',
+          JSON.stringify(r.h1));
+    check('整段级别为标题 1', r.para.heading === 1, JSON.stringify(r.para));
+    check('前提：局部字符字号 30 压过标题字号', r.partial.size === 30,
+          JSON.stringify(r.partial));
+    check('★ 重新应用标题 1 把 run 的字号清回标题样式（26 磅粗体）',
+          r.reapplied === true && r.after.size === 26 && r.after.bold === true,
+          JSON.stringify([r.reapplied, r.after]));
+    check('★ 一次撤销重新应用回到局部字号 30', r.undone.size === 30, JSON.stringify(r.undone));
+    check('前提：段落级字号 30 压过标题字号', r.paraWide.size === 30,
+          JSON.stringify(r.paraWide));
+    check('★ 重新应用标题 1 同样清掉段落级字号覆盖',
+          r.reapplyPara === true && r.paraReset.size === 26,
+          JSON.stringify([r.reapplyPara, r.paraReset]));
+    check('应用标题之后再局部取消加粗仍然生效', r.noBold.bold !== true,
+          JSON.stringify(r.noBold));
+    check('★ 多段应用标题只清本段：邻段仍是手动字号 18 与加粗',
+          r.second.size === 26 && r.firstKept.size === 18 && r.firstKept.bold === true,
+          JSON.stringify([r.second, r.firstKept]));
+    check('邻段之后自己应用标题 2 字号变 24', r.firstH2.size === 24 && r.firstH2.bold === true,
+          JSON.stringify(r.firstH2));
+  });
+
   test('大纲：outline 列出正文标题，位置可定位并随改级别更新', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
