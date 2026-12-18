@@ -96,6 +96,19 @@ const LETTER_SPACINGS: Array<{ value: string; text: string }> = [
   { value: '6', text: '6' },
 ];
 
+// 列表级别的下拉候选：存的是 0 基层级，显示的是几级。
+const LIST_LEVELS: Array<{ value: string; text: string }> = [
+  { value: '0', text: '1 级' },
+  { value: '1', text: '2 级' },
+  { value: '2', text: '3 级' },
+  { value: '3', text: '4 级' },
+  { value: '4', text: '5 级' },
+  { value: '5', text: '6 级' },
+  { value: '6', text: '7 级' },
+  { value: '7', text: '8 级' },
+  { value: '8', text: '9 级' },
+];
+
 /**
  * 页面缓存的那份格式，供工具条同步回显。
  *
@@ -676,6 +689,39 @@ function makeTabs(): Tab[] {
         icon: 'align-justify',
         on: () => para.align === 'justify',
         run: () => writePara({ align: 'justify' }),
+      },
+      {
+        act: 'list-ul',
+        label: '无序列表',
+        icon: 'list-ul',
+        on: () => para.list === 'disc' || para.list === 'circle' || para.list === 'square',
+        // 同一个按钮管设置与取消：已是实心圆点时再点一下取消列表。读的是现读值 ——
+        //   缓存要等回显刷新，连点两下时第二下不能拿着上一拍的值做决定。
+        run: async () => {
+          const at = await editor.paragraphFormatAt();
+          await editor.paragraphFormat({ list: at.list === 'disc' ? 'none' : 'disc' });
+          await syncFormat();
+        },
+      },
+      {
+        act: 'list-ol',
+        label: '有序列表',
+        icon: 'list-ol',
+        on: () => para.list === 'decimal',
+        run: async () => {
+          const at = await editor.paragraphFormatAt();
+          await editor.paragraphFormat({ list: at.list === 'decimal' ? 'none' : 'decimal' });
+          await syncFormat();
+        },
+      },
+      {
+        act: 'list-level',
+        label: '列表级别',
+        options: LIST_LEVELS,
+        value: () => String(para.listLevel ?? 0),
+        run: (v: string) => {
+          void writePara({ listLevel: Number(v) });
+        },
       },
       { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
       { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },

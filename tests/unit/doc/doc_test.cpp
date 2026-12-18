@@ -3476,6 +3476,119 @@ int main() {
         }
     });
 
+    testutil::runCase("[34] 列表：三态往返、样式解析与编译映射", [&] {
+        {
+            recjson::StringPool pool;
+            const RecordContext ctx(pool);
+            for (ListStyle style : {ListStyle::None, ListStyle::Disc, ListStyle::Circle,
+                                    ListStyle::Square, ListStyle::Decimal}) {
+                ParaFormatPatch p;
+                p.list = style;
+                p.list_level = 2;
+                p.list_start = 5;
+                const auto back = recordRoundTrip("列表", p, recjson::paraJson,
+                                                  recordReadAtV(ctx, recjson::readPara));
+                if (back) {
+                    expectTrue(back->list.has_value() && *back->list == style &&
+                                   back->list_level.has_value() && *back->list_level == 2 &&
+                                   back->list_start.has_value() && *back->list_start == 5,
+                               "列表样式、层级与起始编号随段落补丁 JSON 往返（含显式取消）");
+                }
+            }
+            recjson::ordered_json bad_style = recjson::ordered_json::object();
+            bad_style["v"] = recjson::ordered_json{{"li", "star"}};
+            ParaFormatPatch rejected;
+            expectTrue(!recjson::readPara(ctx, bad_style, "v", &rejected),
+                       "不认识的列表样式读取被拒");
+            recjson::ordered_json bad_level = recjson::ordered_json::object();
+            bad_level["v"] = recjson::ordered_json{{"ll", 9}};
+            ParaFormatPatch rejected2;
+            expectTrue(!recjson::readPara(ctx, bad_level, "v", &rejected2),
+                       "越界的列表层级读取被拒（9 超出 0..8）");
+            recjson::ordered_json bad_start = recjson::ordered_json::object();
+            bad_start["v"] = recjson::ordered_json{{"lst", 0}};
+            ParaFormatPatch rejected3;
+            expectTrue(!recjson::readPara(ctx, bad_start, "v", &rejected3), "起始编号 0 读取被拒");
+
+            // 合并与夹范围：列表字段按三态覆盖，越界值落到边界上。
+            ParaFormatPatch under;
+            under.list = ListStyle::Disc;
+            under.list_level = 1;
+            ParaFormatPatch over;
+            over.list = ListStyle::Decimal;
+            over.list_start = 4;
+            const ParaFormatPatch merged = mergeParaFormatPatch(under, over);
+            expectTrue(merged.list.has_value() && *merged.list == ListStyle::Decimal &&
+                           merged.list_level.has_value() && *merged.list_level == 1 &&
+                           merged.list_start.has_value() && *merged.list_start == 4,
+                       "合并段落补丁：列表样式与起始编号被上层覆盖、层级保留下层");
+            const StyleSheet empty;
+            ParaFormatPatch clamp;
+            clamp.list = ListStyle::Square;
+            clamp.list_level = 99;
+            clamp.list_start = 0;
+            const ParaFormat clamped = resolveParagraphFormat(empty, std::string(), clamp, nullptr);
+            expectTrue(clamped.list == ListStyle::Square && clamped.list_level == kMaxListLevel &&
+                           clamped.list_start == 1,
+                       "解析段落格式：列表层级夹到 8、起始编号夹到 1");
+
+            // 样式解析透传列表字段。
+            ParaFormatPatch inline_list;
+            inline_list.list = ListStyle::Decimal;
+            inline_list.list_level = 2;
+            inline_list.list_start = 7;
+            const ParaFormat lf =
+                resolveParagraphFormat(empty, std::string(), inline_list, nullptr);
+            expectTrue(lf.list == ListStyle::Decimal && lf.list_level == 2 && lf.list_start == 7,
+                       "样式解析透传列表三字段");
+            const ParaFormat body =
+                resolveParagraphFormat(empty, std::string(), ParaFormatPatch{}, nullptr);
+            expectTrue(body.list == ListStyle::None && body.list_level == 0 && body.list_start == 1,
+                       "正文默认不是列表");
+        }
+        {
+            // 编译：列表字段映射到 BlockSpec；块哈希随列表样式变化；序列化往返。
+            const auto mkList = [](ListStyle style, NodeId mark_id) {
+                doc::MarkPayload m;
+                m.para.list = style;
+                m.para.list_level = 1;
+                m.para.list_start = 3;
+                doc::RunPayload run;
+                run.text = cpsOf(U"一项");
+                const doc::Ref section =
+                    doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                  {doc::makeNode(3, NodeKind::TextRun, run, {}),
+                                   doc::makeNode(mark_id, NodeKind::ParagraphMark, m, {})});
+                return doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), 5);
+            };
+            const StyleSheet sheet;
+            const doc::Projection pr = doc::project(mkList(ListStyle::Decimal, 4), sheet, {});
+            expectTrue(pr.ok() && pr.blocks.size() == 1, "前提：列表文档投影成一段");
+            if (pr.ok() && pr.blocks.size() == 1) {
+                const BlockSpec& b = pr.blocks[0];
+                expectTrue(b.list_style == LineListStyle::Decimal && b.list_level == 1 &&
+                               b.list_start == 3,
+                           "BlockSpec 带列表样式、层级与起始编号");
+            }
+            const doc::Doc d1 = mkList(ListStyle::Disc, 4);
+            const doc::Doc d2 = mkList(ListStyle::Decimal, 4);
+            const auto h1 = doc::blockHashes(d1, FlowVisibility::Design);
+            const auto h2 = doc::blockHashes(d2, FlowVisibility::Design);
+            expectTrue(h1.size() == 1 && h2.size() == 1 && !(h1[0] == h2[0]), "列表样式进块哈希");
+            const auto ser = doc::serialize(d1);
+            Doc back;
+            const auto de = doc::deserialize(ser.text, &back);
+            const doc::Node* got = doc::findNode(back, 4);
+            bool same = ser.ok && de.ok && got != nullptr;
+            if (same) {
+                const auto& mp = std::get<doc::MarkPayload>(got->payload);
+                same = mp.para.list.has_value() && *mp.para.list == ListStyle::Disc &&
+                       mp.para.list_level.has_value() && *mp.para.list_level == 1;
+            }
+            expectTrue(same, "列表字段随文档序列化往返");
+        }
+    });
+
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

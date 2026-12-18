@@ -2081,6 +2081,21 @@ export interface ParaFormatPatch {
    * 加粗）。显式字符格式的字号与取消加粗仍然压过标题样式；写 0 只撤掉派生样式。
    */
   heading?: number;
+
+  /**
+   * 列表样式：'none' 显式取消，'disc' / 'circle' / 'square' 是无序列表，'decimal' 是有序列表。
+   */
+  list?: 'none' | 'disc' | 'circle' | 'square' | 'decimal';
+
+  /**
+   * 列表层级：0 是顶层，0..8。
+   */
+  listLevel?: number;
+
+  /**
+   * 有序列表的起始编号（不小于 1）。
+   */
+  listStart?: number;
 }
 
 /**

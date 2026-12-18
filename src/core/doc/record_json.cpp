@@ -127,6 +127,9 @@ ordered_json paraJson(const ParaFormatPatch& p) {
     if (p.fallback_font_indices.has_value()) j["fb"] = *p.fallback_font_indices;
     if (p.align.has_value()) j["al"] = paraAlignName(*p.align);
     if (p.heading.has_value()) j["hd"] = *p.heading;
+    if (p.list.has_value()) j["li"] = listStyleName(*p.list);
+    if (p.list_level.has_value()) j["ll"] = *p.list_level;
+    if (p.list_start.has_value()) j["lst"] = *p.list_start;
     return j;
 }
 
@@ -580,6 +583,25 @@ bool readPara(const Context& ctx, const ordered_json& j, const char* key, ParaFo
         if (!readInt(p, "hd", &level)) return false;
         if (level < 0 || level > kMaxHeadingLevel) return false;
         out->heading = level;
+    }
+    if (p.contains("li")) {
+        std::string name;
+        ListStyle style = ListStyle::None;
+        if (!readString(p, "li", &name)) return false;
+        if (!listStyleFromName(name, &style)) return false;
+        out->list = style;
+    }
+    if (p.contains("ll")) {
+        int level = 0;
+        if (!readInt(p, "ll", &level)) return false;
+        if (level < 0 || level > kMaxListLevel) return false;
+        out->list_level = level;
+    }
+    if (p.contains("lst")) {
+        int start = 1;
+        if (!readInt(p, "lst", &start)) return false;
+        if (start < 1) return false;
+        out->list_start = start;
     }
     return true;
 }

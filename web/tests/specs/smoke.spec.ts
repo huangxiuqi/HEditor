@@ -218,6 +218,21 @@ test.describe('工具栏', () => {
       pick('heading', '0');
       out.headingOff = await until(async () => (await H.paragraphFormatAt()).heading === 0);
 
+      // 列表：无序 / 有序按钮与列表级别下拉；同按钮再点一下取消列表。
+      await reset();
+      const listUlBtn = btn('list-ul');
+      listUlBtn.click();
+      out.listUl = await until(async () => (await H.paragraphFormatAt()).list === 'disc');
+      out.listUlOn = await until(() =>
+        listUlBtn.classList.contains('heditor-ribbon__button--on'));
+      pick('list-level', '1');
+      out.listLevel = await until(async () => (await H.paragraphFormatAt()).listLevel === 1);
+      const listOlBtn = btn('list-ol');
+      listOlBtn.click();
+      out.listOl = await until(async () => (await H.paragraphFormatAt()).list === 'decimal');
+      listOlBtn.click();
+      out.listOlOff = await until(async () => (await H.paragraphFormatAt()).list === 'none');
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -423,6 +438,7 @@ test.describe('工具栏', () => {
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
       'alignJustify', 'alignJustifyOn', 'heading', 'headingOff',
+      'listUl', 'listUlOn', 'listLevel', 'listOl', 'listOlOff',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',

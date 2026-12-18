@@ -52,6 +52,25 @@ void applyParaFormatToBlock(const StyleSheet& sheet, const std::string& style_re
     block->heading = f.heading;
     // 标题样式：加粗落成块级字重，文本 run 与空段落都从这一层继承；显式取消加粗仍可覆盖。
     if (f.heading > 0) block->weight = kWeightBold;
+    switch (f.list) {
+        case ListStyle::Disc:
+            block->list_style = LineListStyle::Disc;
+            break;
+        case ListStyle::Circle:
+            block->list_style = LineListStyle::Circle;
+            break;
+        case ListStyle::Square:
+            block->list_style = LineListStyle::Square;
+            break;
+        case ListStyle::Decimal:
+            block->list_style = LineListStyle::Decimal;
+            break;
+        case ListStyle::None:
+            block->list_style = LineListStyle::None;
+            break;
+    }
+    block->list_level = f.list_level;
+    block->list_start = f.list_start;
 }
 
 void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,

@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include "core/layout/block_pagination.h"
+#include "core/layout/list_layout.h"
 
 namespace heditor {
 
@@ -216,6 +217,9 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
     int page_no = anchor.page_index;
     float cursor = anchor.cursor_y;
     int line_no = anchor.line_total;
+    // 列表计数接着锚点走：后缀各段的 state_at_start 要带上正确的列表状态，
+    //   后续续排或复用才认得"编号从前一段接着数"。
+    ListState list_state = anchor.list;
     std::vector<ReflowState> starts(static_cast<size_t>(to - from));
     std::vector<LinePlacement> placed;
     placed.reserve(layout->lines.size() > static_cast<size_t>(first_line)
@@ -224,9 +228,11 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
 
     for (int p = from; p < to; ++p) {
         const int start_page = cont ? static_cast<int>(std::floor(cursor / slab)) : page_no;
-        starts[static_cast<size_t>(p - from)] = ReflowState{start_page, cursor, line_no};
+        starts[static_cast<size_t>(p - from)] =
+            ReflowState{start_page, cursor, line_no, {}, list_state};
         const std::vector<int>& ids = layout->fragments.linesOfBlock(p);
         const BlockSpec& block = blocks[static_cast<size_t>(p)];
+        advanceListState(block, &list_state);
         if (ids.empty()) {
             // 与整篇循环一致：没有行盒的块只可能翻页，不让段前距与段后距。
             if (!cont && block.page_break_before &&
@@ -316,7 +322,7 @@ bool repaginateSuffix(LayoutResult* layout, const std::vector<BlockSpec>& blocks
     }
 
     const int end_page = cont ? static_cast<int>(std::floor(cursor / slab)) : page_no;
-    *end_anchor = ReflowState{end_page, cursor, line_no};
+    *end_anchor = ReflowState{end_page, cursor, line_no, {}, list_state};
     if (to >= n) layout->stats.page_count = end_page + 1;
     summarizeLayoutStats(layout);
     return true;

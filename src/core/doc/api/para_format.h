@@ -151,6 +151,63 @@ inline bool paraAlignFromName(const std::string& name, ParaAlign* out) {
 inline constexpr int kMaxHeadingLevel = 6;
 
 /**
+ * 列表样式：无列表 / 无序三档 / 有序（阿拉伯数字）。
+ *
+ * None 是显式取消（三态里的"设成没有"）；Disc / Circle / Square 是无序列表的三种符号，
+ * Decimal 是有序列表。样式本身已定有序无序，不再另设 kind 字段 —— 两处各存一半能写出
+ * "有序但用圆点"这种没有语义的状态。
+ */
+enum class ListStyle : uint8_t { None = 0, Disc = 1, Circle = 2, Square = 3, Decimal = 4 };
+
+/**
+ * 列表样式的字面量（记录 JSON 与宿主载荷共用）。
+ * @param s 样式
+ * @return none / disc / circle / square / decimal
+ */
+inline const char* listStyleName(ListStyle s) {
+    if (s == ListStyle::Disc) return "disc";
+    if (s == ListStyle::Circle) return "circle";
+    if (s == ListStyle::Square) return "square";
+    if (s == ListStyle::Decimal) return "decimal";
+    return "none";
+}
+
+/**
+ * 按字面量认列表样式。
+ * @param name 字面量
+ * @param out  解析结果（认得出时才写）
+ * @return true = 认得这个名字
+ */
+inline bool listStyleFromName(const std::string& name, ListStyle* out) {
+    if (name == "none") {
+        *out = ListStyle::None;
+        return true;
+    }
+    if (name == "disc") {
+        *out = ListStyle::Disc;
+        return true;
+    }
+    if (name == "circle") {
+        *out = ListStyle::Circle;
+        return true;
+    }
+    if (name == "square") {
+        *out = ListStyle::Square;
+        return true;
+    }
+    if (name == "decimal") {
+        *out = ListStyle::Decimal;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * 列表层级的上限：0 是顶层，8 是最深一级（共 9 级）。
+ */
+inline constexpr int kMaxListLevel = 8;
+
+/**
  * 标题级别对应的内置标题字号（磅）。
  *
  * 一至六级是 26 / 24 / 22 / 20 / 18 / 16 磅，与旧核心的标题预设同档；其余值返回 0。
@@ -266,6 +323,21 @@ struct ParaFormat {
      * 标题级别：0 = 正文，1..6 = 一至六级标题。既是内置标题样式的开关，也是大纲级别。
      */
     int heading = 0;
+
+    /**
+     * 列表样式：None = 不是列表，其余为无序 / 有序列表。
+     */
+    ListStyle list = ListStyle::None;
+
+    /**
+     * 列表层级：0 是顶层，0..8。
+     */
+    int list_level = 0;
+
+    /**
+     * 有序列表的起始编号（本段作为所在层级的新首项时采用）。
+     */
+    int list_start = 1;
 };
 
 /**
@@ -351,6 +423,21 @@ struct ParaFormatPatch {
     std::optional<int> heading;
 
     /**
+     * 覆盖列表样式：None 显式取消，其余设列表样式。
+     */
+    std::optional<ListStyle> list;
+
+    /**
+     * 覆盖列表层级：0..8。
+     */
+    std::optional<int> list_level;
+
+    /**
+     * 覆盖有序列表的起始编号（≥1）。
+     */
+    std::optional<int> list_start;
+
+    /**
      * 一个字段都没设置吗。规范化与诊断靠它判断"这一段有没有内联覆盖"。
      * @return true = 一个字段都没设置（没有内联覆盖）
      */
@@ -359,7 +446,8 @@ struct ParaFormatPatch {
                !line_rule.has_value() && !line_240.has_value() && !line_exact.has_value() &&
                !space_before.has_value() && !space_after.has_value() &&
                !page_break_before.has_value() && !language.has_value() && !color.has_value() &&
-               !fallback_font_indices.has_value() && !align.has_value() && !heading.has_value();
+               !fallback_font_indices.has_value() && !align.has_value() && !heading.has_value() &&
+               !list.has_value() && !list_level.has_value() && !list_start.has_value();
     }
 
     bool operator==(const ParaFormatPatch& o) const = default;
@@ -386,6 +474,9 @@ inline constexpr auto kParaFormatPatchFields = std::tuple{
     &ParaFormatPatch::fallback_font_indices,
     &ParaFormatPatch::align,
     &ParaFormatPatch::heading,
+    &ParaFormatPatch::list,
+    &ParaFormatPatch::list_level,
+    &ParaFormatPatch::list_start,
 };
 
 /**

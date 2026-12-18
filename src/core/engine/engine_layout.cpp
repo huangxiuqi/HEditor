@@ -476,6 +476,13 @@ EditorEngine::SuffixReuse EditorEngine::trySuffixReuse(int from, int dirty_count
         return SuffixReuse::Unchanged;
     }
 
+    // 列表状态变了说明后缀各段的编号或缩进会跟着变，重分页只挪行位还原不出来 ——
+    //   退回续排，从后缀首段起重排（编号从前一段接着数）。
+    if (!(after.list ==
+          impl_->body_.layout.para_index[static_cast<size_t>(from + m_new)].state_at_start.list)) {
+        return SuffixReuse::None;
+    }
+
     // 二级复用：行结构变了（后缀整体挪位），但后缀是纯横排 → 只有块轴位置变，
     // 断行与字形的行内位置一个字都不用重算。重新分页由 repaginateSuffix 按
     // FragmentIndex 的块行切片完成，与整篇排版共用 planBlockLines。

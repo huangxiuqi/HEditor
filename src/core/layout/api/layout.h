@@ -747,6 +747,12 @@ struct LineSpacing {
 enum class LineAlign : uint8_t { Left = 0, Center = 1, Right = 2, Justify = 3 };
 
 /**
+ * 列表样式（排版层）。与模型层的 ListStyle 同值域，名字刻意不同：排版层不包含文档层
+ * 的头文件，两层各自表态，编译层做一次映射。
+ */
+enum class LineListStyle : uint8_t { None = 0, Disc = 1, Circle = 2, Square = 3, Decimal = 4 };
+
+/**
  * 一段的排版输入。
  *
  * 块不记"自己在哪一格"：表格结构里的格用块区间声明自己有哪些块，块到格的归属由
@@ -788,6 +794,21 @@ struct BlockSpec {
      * 已经由编译层落进下面的字段，这里原样带进产物，供大纲查询按块流读级别。
      */
     int heading = 0;
+
+    /**
+     * 列表样式。None = 不是列表；Disc / Circle / Square 为无序，Decimal 为有序。
+     */
+    LineListStyle list_style = LineListStyle::None;
+
+    /**
+     * 列表层级：0 是顶层，0..8。
+     */
+    int list_level = 0;
+
+    /**
+     * 有序列表的起始编号（本段作为所在层级的新首项时采用）。
+     */
+    int list_start = 1;
 
     /**
      * 行距（三态：倍数 / 固定值 / 最小值）。竖排时它决定列宽。
@@ -972,8 +993,9 @@ struct BlockSpec {
                underline == o.underline && underline_color == o.underline_color &&
                strikeout == o.strikeout && vert_align == o.vert_align && highlight == o.highlight &&
                letter_spacing == o.letter_spacing && heading == o.heading &&
-               fallback_font_indices == o.fallback_font_indices && runs == o.runs &&
-               objects == o.objects;
+               list_style == o.list_style && list_level == o.list_level &&
+               list_start == o.list_start && fallback_font_indices == o.fallback_font_indices &&
+               runs == o.runs && objects == o.objects;
     }
 
     /**
@@ -2181,6 +2203,50 @@ inline constexpr auto kLineBoxFields = std::tuple{
 // 增量排版（档 2）：续排状态 / 段切片 / 段级整形缓存
 
 /**
+ * 列表计数状态：到某一段开始时为止的列表上下文。
+ *
+ * style 是当前列表样式；level 是上一段的层级；counts[i] 是第 i 级当前显示编号（0 = 该级
+ * 还没激活）。非列表段把整份状态清空，所以列表之后接正文再接列表时，新列表从自己的
+ * 起始编号重新开始。
+ */
+struct ListState {
+    /**
+     * 当前列表样式；None = 不在列表里。
+     */
+    LineListStyle style = LineListStyle::None;
+
+    /**
+     * 上一段的列表层级（0..8）。
+     */
+    int level = 0;
+
+    /**
+     * 各级当前编号（0 = 该级未激活）。
+     */
+    int counts[kMaxListLevel + 1] = {};
+
+    /**
+     * 逐字段相等。
+     * @param o 另一份状态
+     * @return true = 样式、层级与各级计数全部相同
+     */
+    bool operator==(const ListState& o) const {
+        if (style != o.style || level != o.level) return false;
+        for (int i = 0; i <= kMaxListLevel; ++i) {
+            if (counts[i] != o.counts[i]) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 不等 = 精确相等取反。
+     * @param o 另一份状态
+     * @return true = 任一字段不同
+     */
+    bool operator!=(const ListState& o) const { return !(*this == o); }
+};
+
+/**
  * 段落之间传递的排版状态。
  * 断行是段内局部决策（只依赖本段的簇推进与内容宽度），跨段传播的只有这三个标量：
  * 页号、当前块轴起点、已排行数。行数不能由行盒下标现数：竖排块跨多条带时，旧循环的
@@ -2214,6 +2280,11 @@ struct ReflowState {
     std::vector<FloatBand> bands;
 
     /**
+     * 此刻的列表计数状态：续排时列表编号从它接下去，不从 1 重新起。
+     */
+    ListState list;
+
+    /**
      * 精确相等。1ulp 的差异也算不同 —— 它会改变后续落行。
      */
     bool operator==(const ReflowState& o) const {
@@ -2221,6 +2292,7 @@ struct ReflowState {
         if (page_index != o.page_index || line_total != o.line_total || cursor_y != o.cursor_y) {
             return false;
         }
+        if (!(list == o.list)) return false;
         if (bands.size() != o.bands.size()) return false;
         for (size_t i = 0; i < bands.size(); ++i) {
             const FloatBand& a = bands[i];

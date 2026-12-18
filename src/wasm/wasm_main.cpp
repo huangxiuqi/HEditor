@@ -1784,6 +1784,25 @@ std::string parseParaPatch(const std::string& text, ParaFormatPatch* out) {
         if (v < 0 || v > kMaxHeadingLevel) return "hd 必须是 0 到 6 的整数（0 = 正文）";
         out->heading = static_cast<int>(v);
     }
+    if (j.contains("li")) {
+        if (!j["li"].is_string()) return "li 必须是 none / disc / circle / square / decimal";
+        ListStyle style = ListStyle::None;
+        if (!listStyleFromName(j["li"].get<std::string>(), &style))
+            return "li 必须是 none / disc / circle / square / decimal";
+        out->list = style;
+    }
+    if (j.contains("ll")) {
+        if (!j["ll"].is_number_integer()) return "ll 必须是 0 到 8 的整数（列表层级）";
+        const long long v = j["ll"].get<long long>();
+        if (v < 0 || v > kMaxListLevel) return "ll 必须是 0 到 8 的整数（列表层级）";
+        out->list_level = static_cast<int>(v);
+    }
+    if (j.contains("lst")) {
+        if (!j["lst"].is_number_integer()) return "lst 必须是不小于 1 的整数（起始编号）";
+        const long long v = j["lst"].get<long long>();
+        if (v < 1) return "lst 必须是不小于 1 的整数（起始编号）";
+        out->list_start = static_cast<int>(v);
+    }
     return std::string();
 }
 

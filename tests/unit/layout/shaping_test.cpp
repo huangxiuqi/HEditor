@@ -17,6 +17,7 @@
 #include "core/layout/api/layout.h"
 #include "core/layout/block_layout.h"
 #include "core/layout/block_pagination.h"
+#include "core/layout/list_layout.h"
 #include "core/text/api/fallback.h"
 #include "core/text/api/font_source.h"
 #include "core/text/api/shaper.h"
@@ -4275,6 +4276,162 @@ int main() {
             expectTrue(!(mkBlock("标题", 1) == mkBlock("标题", 2)) &&
                            mkBlock("标题", 1) == mkBlock("标题", 1),
                        "BlockSpec 相等覆盖 heading（级别不同就不相等）");
+        }
+    });
+
+    testutil::runCase("[22] 列表：缩进、行首标记、多级编号与续排", [&] {
+        {
+            PageMetrics page;
+            page.width_pt = 240.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+            const float left = page.margins.left;
+
+            auto mkItem = [&](const std::string& text, LineListStyle style, int level,
+                              int start = 1) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = 12.0f;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.language = "zh";
+                b.list_style = style;
+                b.list_level = level;
+                b.list_start = start;
+                b.setText(text);
+                return b;
+            };
+
+            // 有序列表：一级三项，中间夹一个二级子项；回到一级编号续 2。
+            const std::vector<BlockSpec> blocks = {
+                mkItem("一项", LineListStyle::Decimal, 0),
+                mkItem("二项", LineListStyle::Decimal, 0),
+                mkItem("子项", LineListStyle::Decimal, 1),
+                mkItem("三项", LineListStyle::Decimal, 0),
+            };
+            const LayoutResult r = layoutDocument(lib, blocks, page);
+            expectTrue(r.lines.size() == 4 && r.para_index.size() == 4, "前提：四个列表项各占一行");
+            if (r.lines.size() == 4 && r.para_index.size() == 4) {
+                expectNear(r.lines[0].inline_origin_pt - left, 24.0f, 0.01f,
+                           "一级列表文字起点缩进 24 磅");
+                expectNear(r.lines[2].inline_origin_pt - left, 48.0f, 0.01f,
+                           "二级列表文字起点缩进 48 磅");
+                expectNear(r.lines[3].inline_origin_pt - left, 24.0f, 0.01f,
+                           "回到一级仍缩进 24 磅");
+                expectNear(r.lines[2].inline_origin_pt - r.lines[0].inline_origin_pt,
+                           kListIndentStepPt, 0.01f, "层级每深一级多缩进 24 磅");
+
+                const int g0 = r.para_index[0].glyph_begin;
+                const int gEnd0 = r.para_index[0].glyph_end;
+                const int g1 = r.para_index[1].glyph_begin;
+                expectTrue(gEnd0 - g0 >= 4, "前提：一段有两个正文字形与若干标记字形");
+                if (gEnd0 - g0 >= 4) {
+                    const PlacedGlyph& first_mark = r.glyphs[static_cast<size_t>(g0)];
+                    const PlacedGlyph& last_mark = r.glyphs[static_cast<size_t>(gEnd0 - 3)];
+                    const PlacedGlyph& first_text = r.glyphs[static_cast<size_t>(gEnd0 - 2)];
+                    expectTrue(
+                        first_mark.x_pt < first_text.x_pt && last_mark.x_pt > first_mark.x_pt,
+                        "标记字形在正文左侧、从左到右排列");
+                    expectTrue(std::fabs(last_mark.y_pt - first_text.y_pt) < 0.01f,
+                               "标记与正文在同一基线上");
+                    expectNear(first_text.x_pt - (last_mark.x_pt + last_mark.advance_pt),
+                               kListMarkGapPt, 0.1f, "标记右缘到文字左沿的间隙为 4 磅");
+                }
+                // 编号：第二项（2.）与第一项（1.）字形不同；回到一级的第四项（2.）与第二项
+                //   相同；二级子项从 1 起，与第一项相同。
+                const int g2 = r.para_index[2].glyph_begin;
+                const int g3 = r.para_index[3].glyph_begin;
+                expectTrue(r.glyphs[static_cast<size_t>(g1)].glyph_id !=
+                               r.glyphs[static_cast<size_t>(g0)].glyph_id,
+                           "第二项的编号字形与第一项不同");
+                expectTrue(r.glyphs[static_cast<size_t>(g2)].glyph_id ==
+                               r.glyphs[static_cast<size_t>(g0)].glyph_id,
+                           "二级子项从 1 起编号（与第一项同字形）");
+                expectTrue(r.glyphs[static_cast<size_t>(g3)].glyph_id !=
+                               r.glyphs[static_cast<size_t>(g1)].glyph_id,
+                           "回到一级编号续为 3（与第二项字形不同）");
+
+                // 续排：从二级子项起排，状态带着之前的一级计数；回到一级仍是 2。
+                LayoutResult out;
+                layoutDocumentRange(lib, blocks, page, 2, 4, r.para_index[2].state_at_start,
+                                    nullptr, &out);
+                expectTrue(out.para_index.size() == 4 && out.lines.size() == 2,
+                           "前提：续排只产出二级子项与回到一级的两段");
+                if (out.para_index.size() == 4 && out.lines.size() == 2) {
+                    const int g3_out = out.para_index[3].glyph_begin;
+                    expectTrue(g3_out >= 0 && g3_out < static_cast<int>(out.glyphs.size()) &&
+                                   out.glyphs[static_cast<size_t>(g3_out)].glyph_id ==
+                                       r.glyphs[static_cast<size_t>(g3)].glyph_id,
+                               "续排后的编号延续前面的计数（回到一级仍是 3）");
+                    expectTrue(out.para_index[3].state_at_start.list.counts[0] == 2,
+                               "续排状态里一级计数为 2（进入第四项前）");
+                }
+            }
+
+            // 起始编号：从 5 起算，首项标记字形与默认 1 不同。
+            const LayoutResult s1 =
+                layoutDocument(lib, {mkItem("项", LineListStyle::Decimal, 0, 1)}, page);
+            const LayoutResult s5 =
+                layoutDocument(lib, {mkItem("项", LineListStyle::Decimal, 0, 5)}, page);
+            expectTrue(!s1.glyphs.empty() && !s5.glyphs.empty() &&
+                           s1.glyphs[0].glyph_id != s5.glyphs[0].glyph_id,
+                       "起始编号 5 的标记字形与起始 1 不同");
+
+            // 无序三档：每档都有标记字形（在正文左侧），三档互不相同。
+            const LayoutResult d =
+                layoutDocument(lib, {mkItem("项", LineListStyle::Disc, 0)}, page);
+            const LayoutResult c =
+                layoutDocument(lib, {mkItem("项", LineListStyle::Circle, 0)}, page);
+            const LayoutResult q =
+                layoutDocument(lib, {mkItem("项", LineListStyle::Square, 0)}, page);
+            expectTrue(!d.glyphs.empty() && !c.glyphs.empty() && !q.glyphs.empty() &&
+                           d.glyphs.size() == 2 && d.glyphs[0].glyph_id != 0 &&
+                           d.glyphs[0].x_pt < d.glyphs[1].x_pt,
+                       "无序列表画出一枚标记字形、在正文左侧");
+            expectTrue(d.glyphs[0].glyph_id != c.glyphs[0].glyph_id &&
+                           c.glyphs[0].glyph_id != q.glyphs[0].glyph_id &&
+                           d.glyphs[0].glyph_id != q.glyphs[0].glyph_id,
+                       "三种无序标记符号各不相同（字体有这三个字形）");
+
+            // 正文 / 取消列表：不缩进、无标记。
+            const LayoutResult plain =
+                layoutDocument(lib, {mkItem("一项", LineListStyle::None, 0)}, page);
+            expectTrue(plain.lines.size() == 1 && plain.glyphs.size() == 2 &&
+                           std::fabs(plain.lines[0].inline_origin_pt - left) < 0.01f,
+                       "取消列表：文字回到版心左沿、没有标记字形");
+
+            // 空列表段：占一行、缩进 24 磅、画出编号标记。
+            const LayoutResult empty =
+                layoutDocument(lib, {mkItem("", LineListStyle::Decimal, 0)}, page);
+            expectTrue(
+                empty.lines.size() == 1 && empty.glyphs.size() >= 2 &&
+                    std::fabs(empty.lines[0].inline_origin_pt - left - kListIndentStepPt) < 0.01f,
+                "空列表段占一行、缩进 24 磅并画出编号标记");
+            if (!empty.glyphs.empty() && empty.lines.size() == 1) {
+                expectTrue(empty.glyphs[0].x_pt + empty.glyphs[0].advance_pt <=
+                               empty.lines[0].inline_origin_pt + 0.01f,
+                           "空列表段的标记在文字起点左侧");
+            }
+
+            // 缩进参与断行：同样 17 个字（204 磅）在 220 磅版心里正文一行、列表折成两行。
+            const std::string seventeen = "甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚";
+            const LayoutResult wide =
+                layoutDocument(lib, {mkItem(seventeen, LineListStyle::None, 0)}, page);
+            const LayoutResult listed =
+                layoutDocument(lib, {mkItem(seventeen, LineListStyle::Decimal, 0)}, page);
+            expectTrue(wide.lines.size() == 1 && listed.lines.size() == 2,
+                       "列表缩进参与断行：同样的字在缩进后的宽度里折成两行");
+            if (!listed.lines.empty()) {
+                expectTrue(listed.lines[0].inline_end_pt <= 220.0f - 24.0f + 0.01f &&
+                               listed.lines[0].inline_end_pt > 220.0f - 24.0f - 12.5f,
+                           "折出来的首行用满缩进后的可用宽度（16 个 12 磅字 = 192 磅）");
+            }
+
+            expectTrue(
+                !(mkItem("项", LineListStyle::Disc, 0) ==
+                  mkItem("项", LineListStyle::Decimal, 0)) &&
+                    !(mkItem("项", LineListStyle::Disc, 0) == mkItem("项", LineListStyle::Disc, 1)),
+                "BlockSpec 相等覆盖列表样式与层级");
         }
     });
 

@@ -40,6 +40,16 @@ void applyParaFormatPatch(const ParaFormatPatch& patch, ParaFormat* base) {
         base->fallback_font_indices = *patch.fallback_font_indices;
     if (patch.align.has_value()) base->align = *patch.align;
     if (patch.heading.has_value()) base->heading = *patch.heading;
+    if (patch.list.has_value()) base->list = *patch.list;
+    if (patch.list_level.has_value()) {
+        int level = *patch.list_level;
+        if (level < 0) level = 0;
+        if (level > kMaxListLevel) level = kMaxListLevel;
+        base->list_level = level;
+    }
+    if (patch.list_start.has_value()) {
+        base->list_start = *patch.list_start < 1 ? 1 : *patch.list_start;
+    }
 }
 
 ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFormatPatch& over) {
@@ -59,6 +69,9 @@ ParaFormatPatch mergeParaFormatPatch(const ParaFormatPatch& under, const ParaFor
         out.fallback_font_indices = over.fallback_font_indices;
     if (over.align.has_value()) out.align = over.align;
     if (over.heading.has_value()) out.heading = over.heading;
+    if (over.list.has_value()) out.list = over.list;
+    if (over.list_level.has_value()) out.list_level = over.list_level;
+    if (over.list_start.has_value()) out.list_start = over.list_start;
     return out;
 }
 

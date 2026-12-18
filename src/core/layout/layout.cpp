@@ -11,6 +11,7 @@
 #include "core/layout/block_pagination.h"
 #include "core/layout/block_shape.h"
 #include "core/layout/float_flow.h"
+#include "core/layout/list_layout.h"
 #include "core/text/api/fallback.h"
 #include "core/text/api/shaper.h"
 #include "core/utils/api/hash.h"
@@ -105,6 +106,47 @@ uint64_t shapingFingerprint(const BlockSpec& b, const std::vector<FormatRun>& ru
         h = fnvMixCStr(h, fr.language);
     }
     return h;
+}
+
+/**
+ * 本段的列表标记要画成什么、用什么字体。
+ *
+ * 无序按样式取符号（实心圆 / 空心圆 / 方块），有序是 数字 加一个点；与块同字体、同字号、
+ * 同字重，颜色取首 run 的颜色（无 run 时取块默认色）。整形不出字形（取不到字体或空串）时
+ * 返回的字体为空，调用方据此不画。
+ * @param lib 字体库
+ * @param b 块
+ * @param step 本段的列表显示信息
+ * @param fruns 生效的格式 run 表；空段传 nullptr
+ * @return 标记；不能画时 font 为空
+ */
+LineListMark makeListMark(FontLibrary& lib, const BlockSpec& b, const ListStep& step,
+                          const std::vector<FormatRun>* fruns) {
+    LineListMark mark;
+    std::string text;
+    if (step.style == LineListStyle::Decimal) {
+        text = std::to_string(step.number) + ".";
+    } else if (step.style == LineListStyle::Disc) {
+        text = "●";
+    } else if (step.style == LineListStyle::Circle) {
+        text = "○";
+    } else if (step.style == LineListStyle::Square) {
+        text = "■";
+    } else {
+        return mark;
+    }
+    FontInstance* f = lib.instance(b.font_index, b.size_pt, b.weight);
+    if (f == nullptr) return mark;
+    const std::vector<uint32_t> cps = utf8ToCodepoints(text);
+    if (cps.empty()) return mark;
+    const ShapedText st = shapeText(f->hb(), cps.data(), cps.size(), b.wm, b.language);
+    if (st.glyphs.empty()) return mark;
+    mark.font = f;
+    mark.glyphs = st.glyphs;
+    mark.size_pt = b.size_pt;
+    mark.weight = b.weight;
+    mark.color = (fruns != nullptr) ? runColorAt(*fruns, b, 0) : b.color;
+    return mark;
 }
 
 }  // namespace
@@ -1399,6 +1441,8 @@ ReflowState layoutDocumentRangeWithTables(
 
     int line_total = state.line_total;
     double shape_ms = 0.0;  // 本轮真实整形耗时；命中缓存的段不计
+    // 列表计数状态从续排状态接过来：从列表中间续排时编号接着上一段数，不从 1 重新起。
+    ListState list_state = state.list;
 
     // 连页：块轴位置一路累加，页号由它现算。断页判据在下面每一处都短路。
     //   条带高度与帧的槽步距是同一个数（页高 + 页间隙），所以"这段内容落在哪一条带"
@@ -1505,6 +1549,14 @@ ReflowState layoutDocumentRangeWithTables(
     for (int para_i = from_para; para_i < to_para; ++para_i) {
         const size_t para_index = static_cast<size_t>(para_i);
         const BlockSpec& b = blocks[para_index];
+        // 列表计数：先留下进入本段时的状态（续排锚点按它记），再推进计数得到本段的显示编号。
+        //   竖排段不缩进也不画标记，但计数照样按块流推进，回到横排时编号不跳。
+        const ListState list_before = list_state;
+        const ListStep list_step = advanceListState(b, &list_state);
+        const float list_indent =
+            (list_step.listed && !b.wm.isVertical())
+                ? (static_cast<float>(list_step.level) + 1.0f) * kListIndentStepPt
+                : 0.0f;
         // 行内对象的排版输入：给了 override 就整篇用 override（与 blocks 同长同序），
         //   否则用块自己的对象表。两者只该差"被显示名单筛掉的括号"。
         const std::vector<InlineObject>& objs =
@@ -1525,7 +1577,7 @@ ReflowState layoutDocumentRangeWithTables(
         //   "脏区排完之后的真实状态"永远不等，增量排版因此从第二页起每次都落到"后缀重新
         //   分页"那一路（见 repaginateSuffix），多排一遍还有排错的风险。
         pi.state_at_start = ReflowState{axis.pageOfCursor(anchor_y, flow.page), anchor_y,
-                                        line_total, live_flow.bands};
+                                        line_total, live_flow.bands, list_before};
         pi.line_begin = static_cast<int>(res.lines.size());
         pi.glyph_begin = static_cast<int>(res.glyphs.size());
         pi.cluster_count = 0;
@@ -1573,6 +1625,11 @@ ReflowState layoutDocumentRangeWithTables(
         //
         //   与有内容的段一样参与翻页判定（空段落也是一个段落）。
         if (b.cp_text.empty()) {
+            // 空列表段也要画标记（编号在前缀后面等着输入）：横排才构造，竖排不参与列表。
+            LineListMark empty_mark;
+            if (list_step.listed && !b.wm.isVertical()) {
+                empty_mark = makeListMark(lib, b, list_step, nullptr);
+            }
             // 空竖排段：一列到底，列宽就是空行行高。列顶、块首带是否另起、分页与块尾
             //   游标都由块局部排版与分页纯函数给出。文档里的浮动图不约束空列（排除带只作用于
             //   横排），所以有浮动图也走这一条；格内与块自身带浮动原子的空段仍走下面旧路径。
@@ -1661,7 +1718,12 @@ ReflowState layoutDocumentRangeWithTables(
                         lb.block_hi_pt =
                             axis.localY(lb.page, flow.y + (lb.ascent_pt + lb.descent_pt));
                         lb.bracket_axis_pt = axis.localY(lb.page, flow.y + lb.ascent_pt);
-                        lb.inline_origin_pt = flow.x;
+                        lb.inline_origin_pt = flow.x + list_indent;
+                        if (empty_mark.font != nullptr) {
+                            appendListMarkGlyphs(empty_mark, lb.inline_origin_pt,
+                                                 lb.bracket_axis_pt, lb.page, lb.line,
+                                                 static_cast<int>(para_index), &res.glyphs);
+                        }
                         flow.y += lb.advance_pt + b.space_after_pt;
                     } else {
                         BlockPlanInput pin;
@@ -1765,7 +1827,7 @@ ReflowState layoutDocumentRangeWithTables(
                 lb.descent_pt = descent;
                 lb.advance_pt = line_h;
                 lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, descent);
-                lb.inline_origin_pt = flow.x;
+                lb.inline_origin_pt = flow.x + list_indent;
                 lb.bracket_axis_pt = axis.localY(lb.page, flow.y + ascent_eff);
                 flow.y += line_h + b.space_after_pt;
             } else {
@@ -1783,6 +1845,10 @@ ReflowState layoutDocumentRangeWithTables(
                 // 竖排块在分页下吃掉本页剩余高度；连页下它占的是一条高 col_w 的横带。
                 flow.y = cont ? (flow.y + col_w + b.space_after_pt)
                               : (areaBottom(flow.page) + b.space_after_pt);
+            }
+            if (!lb.vertical && empty_mark.font != nullptr) {
+                appendListMarkGlyphs(empty_mark, lb.inline_origin_pt, lb.bracket_axis_pt, lb.page,
+                                     lb.line, static_cast<int>(para_index), &res.glyphs);
             }
             res.lines.push_back(std::move(lb));
             ++line_total;
@@ -1804,6 +1870,11 @@ ReflowState layoutDocumentRangeWithTables(
         if (!simple_block) pageBreakBefore();
 
         const std::vector<FormatRun> fruns = b.effectiveRuns();
+        // 列表标记只在横排、段首行画：字形按块级字体 / 字号 / 字重整一次。
+        LineListMark list_mark;
+        if (list_step.listed && !b.wm.isVertical()) {
+            list_mark = makeListMark(lib, b, list_step, &fruns);
+        }
         BlockShaping scratch;
         const BlockShaping* shaped = shapeParagraph(b, fruns, para_index, &scratch, &pi);
         if (!shaped) {
@@ -1869,7 +1940,7 @@ ReflowState layoutDocumentRangeWithTables(
             BlockLayout local_block;
             if (!wrap_floats) {
                 BlockConstraints constraints;
-                constraints.width_pt = blockWidth(flow.w);
+                constraints.width_pt = blockWidth(flow.w - list_indent);
                 constraints.writing_mode = b.wm;
                 local_block = layoutBlockFragments(b, constraints, bs, cluster_metric);
             }
@@ -1878,7 +1949,7 @@ ReflowState layoutDocumentRangeWithTables(
             // 落这一行：页内坐标换算在这里，行盒与字形由 placeHorizontalLine 写。
             //   page 由分页给出：分页下是当前页，连页下是行槽顶所在的条带。
             auto placeLine = [&](const std::vector<LinePart>& parts, float top, int page,
-                                 int line_no, float justify_w) {
+                                 int line_no, float justify_w, const LineListMark* mark) {
                 if (parts.empty()) return;
                 std::optional<CellBox> cell;
                 if (!pager.empty()) {
@@ -1887,7 +1958,7 @@ ReflowState layoutDocumentRangeWithTables(
                 }
                 placeHorizontalLine(b, bs, fruns, parts, top, LinePage(page, cont, slab),
                                     LineIdentity(static_cast<int>(para_index), line_no, cell),
-                                    LineSink{res.lines, res.glyphs}, justify_w);
+                                    LineSink{res.lines, res.glyphs}, justify_w, mark);
             };
 
             // 本段的浮动框在段首行顶着落；段首行若被翻页推走，它们跟着平移。
@@ -1906,8 +1977,8 @@ ReflowState layoutDocumentRangeWithTables(
             pin.line_total = line_total;
             pin.cursor_y_pt = flow.y;
             pin.areas = areas;
-            pin.content_x_pt = flow.x;
-            pin.content_width_pt = flow.w;
+            pin.content_x_pt = flow.x + list_indent;
+            pin.content_width_pt = blockWidth(flow.w - list_indent);
             pin.align = b.align;
             pin.continuous = cont;
             pin.slab_pt = slab;
@@ -1943,9 +2014,12 @@ ReflowState layoutDocumentRangeWithTables(
             for (size_t li = 0; li < plan.lines.size(); ++li) {
                 const BlockPlanLine& line = plan.lines[li];
                 const bool last_line = (li + 1 == plan.lines.size());
-                const float jw =
-                    (justify_para && !last_line && line.parts.size() == 1) ? flow.w : 0.0f;
-                placeLine(line.parts, line.top_pt, line.page, line.line_no, jw);
+                const float jw = (justify_para && !last_line && line.parts.size() == 1)
+                                     ? blockWidth(flow.w - list_indent)
+                                     : 0.0f;
+                const LineListMark* mark =
+                    (li == 0 && list_mark.font != nullptr) ? &list_mark : nullptr;
+                placeLine(line.parts, line.top_pt, line.page, line.line_no, jw, mark);
             }
             line_total = plan.line_total;
             flow.y = plan.cursor_y_pt;
@@ -2035,7 +2109,7 @@ ReflowState layoutDocumentRangeWithTables(
     res.stats.shape_ms = shape_ms;
     res.stats.layout_ms = msSince(t_layout0);
     res.rebuildPageIndex();
-    return ReflowState{flow.page, flow.y, line_total, {}};
+    return ReflowState{flow.page, flow.y, line_total, {}, list_state};
 }
 
 bool LayoutResult::fragmentIndexValid() const {

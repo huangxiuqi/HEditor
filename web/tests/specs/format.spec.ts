@@ -843,6 +843,215 @@ test.describe('格式', () => {
           JSON.stringify(r.firstH2));
   });
 
+  test('列表：回显、缩进几何、标记墨迹与起始编号', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.flush();
+      await e.setCaret(1);
+      await e.flush();
+      const before = await e.paragraphFormatAt();
+      const ok = await e.paragraphFormat({ list: 'decimal', listLevel: 0, listStart: 3 });
+      const again = await e.paragraphFormat({ list: 'decimal' });
+      await e.flush();
+      await e.setCaret(1);
+      const at = await e.paragraphFormatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.paragraphFormatAt();
+      return { before, ok, again, at, undone };
+    });
+    check('初始没有列表属性', r.before.list === undefined, JSON.stringify(r.before));
+    check('★ 设置有序列表返回 true，同值再设返回 false（幂等）',
+          r.ok === true && r.again === false, JSON.stringify([r.ok, r.again]));
+    check('★ 回显 list / listLevel / listStart',
+          r.at.list === 'decimal' && r.at.listLevel === 0 && r.at.listStart === 3,
+          JSON.stringify(r.at));
+    check('★ 一次撤销回退列表设置', r.undone.list === undefined, JSON.stringify(r.undone));
+
+    // 选区矩形左沿、行高与行首左侧 24 磅区域里的墨迹（标记像素签名）。
+    const scan = async (a: number, b: number) =>
+      p.run(async (range: [number, number]) => {
+        await H.flush();
+        await H.select(range[0], range[1]);
+        await H.flush();
+        const rect = SEL().rects[0];
+        await H.clearSelection();
+        await H.flush();
+        await D.stopBlink();
+        const z = ZOOM();
+        const step = D.pagePx().h + D.pagePx().gap;
+        const first = D.editStats().windowFirstPage;
+        const F = await PIX();
+        const f = F.data;
+        const w = F.w;
+        const top = Math.floor((rect.page - first) * step + rect.y * z);
+        const x0 = Math.max(0, Math.floor(rect.x * z) - Math.ceil(24 * z) - 1);
+        const x1 = Math.max(0, Math.floor(rect.x * z) - 1);
+        const y0 = Math.max(0, top - 2);
+        const y1 = Math.min(F.h, top + Math.ceil(rect.h * z) + 2);
+        let ink = 0;
+        const rows: number[] = [];
+        for (let y = y0; y < y1; ++y) {
+          let n = 0;
+          for (let x = x0; x < x1; ++x) {
+            const i = (y * w + x) * 4;
+            if (f[i] < 128 && f[i + 1] < 128 && f[i + 2] < 128) {
+              ++n;
+              ++ink;
+            }
+          }
+          if (n > 0) rows.push(n);
+        }
+        return { x: rect.x, h: rect.h, ink, sig: rows.join(',') };
+      }, [a, b]);
+
+    await p.run(async () => {
+      await H.setText('甲乙丙丁');
+      await H.flush();
+      await H.setCaret(1);
+      await H.flush();
+      return true;
+    });
+    const plain = await scan(1, 3);
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ list: 'decimal', listStart: 3 });
+      await H.flush();
+      return true;
+    });
+    const listed = await scan(1, 3);
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ listLevel: 2 });
+      await H.flush();
+      return true;
+    });
+    const level2 = await scan(1, 3);
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ listStart: 8 });
+      await H.flush();
+      return true;
+    });
+    const start8 = await scan(1, 3);
+    await p.run(async () => {
+      await H.setCaret(1);
+      await H.paragraphFormat({ list: 'none' });
+      await H.flush();
+      return true;
+    });
+    const off = await scan(1, 3);
+
+    check('前提：非列表段左侧没有标记墨迹', plain.ink === 0, JSON.stringify(plain));
+    check('★ 一级列表文字起点右移 24 磅、行高不变',
+          Math.abs(listed.x - plain.x - 24) <= 0.2 && Math.abs(listed.h - plain.h) <= 0.01,
+          JSON.stringify([plain, listed]));
+    check('★ 列表标记墨迹出现在文字左侧 24 磅内', listed.ink > 0, JSON.stringify(listed));
+    check('★ 二层列表文字起点右移 72 磅',
+          Math.abs(level2.x - plain.x - 72) <= 0.2, JSON.stringify([plain, level2]));
+    check('★ 起始编号改 8 标记像素形状不同',
+          start8.sig !== listed.sig && start8.ink > 0,
+          JSON.stringify([listed.sig, start8.sig]));
+    check('★ 取消列表回到原位置且无标记墨迹',
+          Math.abs(off.x - plain.x) <= 0.01 && off.ink === 0, JSON.stringify(off));
+  });
+
+  test('列表：多级编号按同级续号，回车继承与空项退出', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('一项\n二项\n子项\n三项');
+      await e.flush();
+      await e.setCaret(1);
+      await e.paragraphFormat({ list: 'decimal', listStart: 1 });
+      await e.setCaret(4);
+      await e.paragraphFormat({ list: 'decimal' });
+      await e.setCaret(7);
+      await e.paragraphFormat({ list: 'decimal', listLevel: 1 });
+      await e.setCaret(10);
+      await e.paragraphFormat({ list: 'decimal' });
+      await e.flush();
+      return true;
+    });
+    const scan = async (a: number, b: number) =>
+      p.run(async (range: [number, number]) => {
+        await H.flush();
+        await H.select(range[0], range[1]);
+        await H.flush();
+        const rect = SEL().rects[0];
+        await H.clearSelection();
+        await H.flush();
+        await D.stopBlink();
+        const z = ZOOM();
+        const step = D.pagePx().h + D.pagePx().gap;
+        const first = D.editStats().windowFirstPage;
+        const F = await PIX();
+        const f = F.data;
+        const w = F.w;
+        const top = Math.floor((rect.page - first) * step + rect.y * z);
+        const x0 = Math.max(0, Math.floor(rect.x * z) - Math.ceil(24 * z) - 1);
+        const x1 = Math.max(0, Math.floor(rect.x * z) - 1);
+        const y0 = Math.max(0, top - 2);
+        const y1 = Math.min(F.h, top + Math.ceil(rect.h * z) + 2);
+        const rows: number[] = [];
+        for (let y = y0; y < y1; ++y) {
+          let n = 0;
+          for (let x = x0; x < x1; ++x) {
+            const i = (y * w + x) * 4;
+            if (f[i] < 128 && f[i + 1] < 128 && f[i + 2] < 128) ++n;
+          }
+          if (n > 0) rows.push(n);
+        }
+        return { x: rect.x, sig: rows.join(',') };
+      }, [a, b]);
+
+    const p1 = await scan(1, 2);
+    const p2 = await scan(4, 5);
+    const p3 = await scan(7, 8);
+    const p4 = await scan(10, 11);
+    check('★ 一级三段同起点（24 磅缩进），二级子项再多缩进 24 磅',
+          Math.abs(p1.x - p2.x) <= 0.01 && Math.abs(p2.x - p4.x) <= 0.01 &&
+            Math.abs(p3.x - p1.x - 24) <= 0.2,
+          JSON.stringify([p1, p2, p3, p4]));
+    check('★ 二级子项与第一项同为编号 1（标记像素相同）',
+          p3.sig === p1.sig && p3.sig.length > 0, JSON.stringify([p1.sig, p3.sig]));
+    check('第二项（2）与第一项（1）、第四项（3）与第二项（2）标记像素不同',
+          p2.sig !== p1.sig && p4.sig !== p2.sig, JSON.stringify([p1.sig, p2.sig, p4.sig]));
+
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('一项');
+      await e.setCaret(1);
+      await e.paragraphFormat({ list: 'decimal' });
+      await e.flush();
+      await e.moveCaret('lineEnd');
+      await e.flush();
+      const split = await e.splitParagraph();
+      await e.flush();
+      const paras1 = await e.paragraphs();
+      const newFlow = (await e.caret()).flow;
+      await e.setCaret(newFlow);
+      await e.flush();
+      const secondList = (await e.paragraphFormatAt()).list;
+      const exit = await e.splitParagraph();
+      await e.flush();
+      const paras2 = await e.paragraphs();
+      await e.setCaret(newFlow);
+      await e.flush();
+      const afterExit = await e.paragraphFormatAt();
+      return { split, exit, paras1, paras2, secondList, afterExit };
+    });
+    check('列表段尾回车拆成两段', r.split === true && r.paras1.length === 2,
+          JSON.stringify(r.paras1));
+    check('★ 新段继承列表', r.secondList === 'decimal', String(r.secondList));
+    check('★ 空列表项回车退出列表且不新增段',
+          r.exit === true && r.paras2.length === 2, JSON.stringify(r.paras2));
+    check('★ 退出后该段列表为 none', r.afterExit.list === 'none', JSON.stringify(r.afterExit));
+  });
+
   test('大纲：outline 列出正文标题，位置可定位并随改级别更新', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

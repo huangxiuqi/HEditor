@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "core/layout/list_layout.h"
 #include "core/utils/api/hash.h"
 
 namespace heditor {
@@ -439,10 +440,40 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
     }
 }
 
+void appendListMarkGlyphs(const LineListMark& mark, float x_right_pt, float axis_y_pt, int page,
+                          int line_no, int para_index, std::vector<PlacedGlyph>* out) {
+    if (out == nullptr || mark.font == nullptr || mark.glyphs.empty()) return;
+    const float usToPt = 1.0f / kFontScalePerPt;
+    float width = 0.0f;
+    for (const ShapedGlyph& sg : mark.glyphs) width += sg.x_advance * usToPt;
+    float pen = x_right_pt - kListMarkGapPt - width;
+    for (const ShapedGlyph& sg : mark.glyphs) {
+        PlacedGlyph pg;
+        pg.glyph_id = sg.glyph_id;
+        pg.font = mark.font;
+        pg.x_pt = pen + sg.x_offset * usToPt;
+        // OpenType 的 yPlacement 向上为正，进屏幕坐标要取负。
+        pg.y_pt = axis_y_pt - sg.y_offset * usToPt;
+        pg.color = mark.color;
+        pg.size_pt = mark.size_pt;
+        pg.weight = mark.weight;
+        pg.advance_pt = sg.x_advance * usToPt;
+        pg.page = page;
+        pg.line = line_no;
+        pg.vertical = false;
+        pg.rotate_deg = 0.0f;
+        // 段长哨兵：不落在任何码点上，选择类记号按它不命中，也不会被当成文本选中。
+        pg.cluster = 0xFFFFFFFFu;
+        pg.paragraph = para_index;
+        out->push_back(pg);
+        pen += sg.x_advance * usToPt;
+    }
+}
+
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, const LinePage& place, const LineIdentity& ident,
-                         const LineSink& sink, float justify_width_pt) {
+                         const LineSink& sink, float justify_width_pt, const LineListMark* mark) {
     if (parts.empty()) return;
     const float usToPt = 1.0f / kFontScalePerPt;
     const uint32_t n_cp = static_cast<uint32_t>(b.cp_text.size());
@@ -533,6 +564,13 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
         if (spans.size() > 1) lb.spans = std::move(spans);
     }
     sink.lines.push_back(std::move(lb));
+
+    // 列表标记画在段首行：紧挨行首文字左沿，基线与本行一致。字形排在正文之前入表，
+    //   下划线、页指纹与增量平移都按普通字形处理。
+    if (mark != nullptr) {
+        appendListMarkGlyphs(*mark, parts.front().x, place.localY(baseline), place.page(),
+                             ident.line_no, ident.para_index, &sink.glyphs);
+    }
 
     for (const LinePart& p : parts) {
         float pen_x = p.x;

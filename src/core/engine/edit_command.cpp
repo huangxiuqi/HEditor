@@ -576,6 +576,27 @@ bool EditCommand::splitParagraph() {
             mark_marks = mp->marks;
         }
     }
+    // 空列表项回车：本段退出列表，不新建段（列表末尾留空的一项按回车回到正文）。
+    if (!consumed && mk != nullptr && blocks()[static_cast<size_t>(at_para)].cp_text.empty() &&
+        blocks()[static_cast<size_t>(at_para)].list_style != LineListStyle::None) {
+        ParaFormatPatch cleared = patch;
+        cleared.list = ListStyle::None;
+        SetParaMarkFormat unset;
+        unset.id = mark_a;
+        unset.para = cleared;
+        unset.styleRef = style_ref;
+        unset.before = patch;
+        unset.beforeStyleRef = style_ref;
+        unset.marks = mark_marks;
+        unset.beforeMarks = mark_marks;
+        pending_before_ = Range{at_flow, at_flow};
+        pending_after_ = Range{at_flow, at_flow};
+        if (!commit(std::vector<Step>{Step{unset}}, at_para)) {
+            noteBlocked(doc::BlockReason::HostRefused);
+            return consumed;
+        }
+        return true;
+    }
     std::vector<Step> steps;
     pending_before_ = Range{at_flow, at_flow};
     pending_after_ = Range{at_flow + 1, at_flow + 1};

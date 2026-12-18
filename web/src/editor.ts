@@ -549,6 +549,9 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (patch.spaceAfter !== undefined) out.sa = patch.spaceAfter;
     if (patch.pageBreakBefore !== undefined) out.pbb = patch.pageBreakBefore;
     if (patch.heading !== undefined) out.hd = patch.heading;
+    if (patch.list !== undefined) out.li = patch.list;
+    if (patch.listLevel !== undefined) out.ll = patch.listLevel;
+    if (patch.listStart !== undefined) out.lst = patch.listStart;
     return out;
   }
 
@@ -683,6 +686,17 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     if (typeof o.sa === 'number') out.spaceAfter = o.sa;
     if (typeof o.pbb === 'boolean') out.pageBreakBefore = o.pbb;
     if (typeof o.hd === 'number') out.heading = o.hd;
+    if (
+      o.li === 'none' ||
+      o.li === 'disc' ||
+      o.li === 'circle' ||
+      o.li === 'square' ||
+      o.li === 'decimal'
+    ) {
+      out.list = o.li;
+    }
+    if (typeof o.ll === 'number') out.listLevel = o.ll;
+    if (typeof o.lst === 'number') out.listStart = o.lst;
     return out;
   }
 

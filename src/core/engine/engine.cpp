@@ -716,6 +716,9 @@ std::string EditorEngine::paraFormatAtJson() const {
     if (p.page_break_before) j["pbb"] = *p.page_break_before;
     if (p.align) j["al"] = paraAlignName(*p.align);
     if (p.heading) j["hd"] = *p.heading;
+    if (p.list) j["li"] = listStyleName(*p.list);
+    if (p.list_level) j["ll"] = *p.list_level;
+    if (p.list_start) j["lst"] = *p.list_start;
     return j.dump();
 }
 

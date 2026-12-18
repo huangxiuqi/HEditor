@@ -567,6 +567,53 @@ struct LineSink {
 };
 
 /**
+ * 列表标记：段首行左侧的符号或编号。
+ *
+ * 标记不占文档流位置，只作为 PlacedGlyph 进排版产物（与正文同字体、同字号、同字重）。
+ * 它不产生簇、不属于任何码点，所以光标、选区与命中都不会选中它。
+ */
+struct LineListMark {
+    /**
+     * 整形标记用的字体实例。
+     */
+    const FontInstance* font = nullptr;
+
+    /**
+     * 整形出来的字形（按书写顺序）。
+     */
+    std::vector<ShapedGlyph> glyphs;
+
+    /**
+     * 标记颜色。
+     */
+    Color color = Color::rgb(0, 0, 0);
+
+    /**
+     * 标记字号（磅）。
+     */
+    float size_pt = 12.0f;
+
+    /**
+     * 标记字重。
+     */
+    float weight = 400.0f;
+};
+
+/**
+ * 把列表标记的字形摆到一行里：右缘在给定位置，基线在给定位置。
+ *
+ * @param mark 标记（字体、字形、颜色、字号、字重）
+ * @param x_right_pt 标记区右沿（首行文字左沿，磅，页内坐标）
+ * @param axis_y_pt 基线（页内坐标，磅）
+ * @param page 页号
+ * @param line_no 行号
+ * @param para_index 段下标
+ * @param out 追加到这里
+ */
+void appendListMarkGlyphs(const LineListMark& mark, float x_right_pt, float axis_y_pt, int page,
+                          int line_no, int para_index, std::vector<PlacedGlyph>* out);
+
+/**
  * 落一行横排：写一个行盒与它的字形。
  *
  * 只认坐标，不决定分页：top 是行槽顶，place 把它折成页内 y。行内位置由簇推进决定，不由
@@ -581,11 +628,13 @@ struct LineSink {
  * @param ident 行盒与字形里记的归属
  * @param sink 出参：行盒与字形追加到这里
  * @param justify_width_pt 两端对齐要撑到的宽度（磅，从片段起点算）；0 = 不拉伸
+ * @param mark 本行的列表标记（只在段首行给）；nullptr = 不画标记
  */
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, const LinePage& place, const LineIdentity& ident,
-                         const LineSink& sink, float justify_width_pt = 0.0f);
+                         const LineSink& sink, float justify_width_pt = 0.0f,
+                         const LineListMark* mark = nullptr);
 
 /**
  * 落一列竖排：写一个列盒与它的字形。
