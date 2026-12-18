@@ -442,10 +442,34 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, const LinePage& place, const LineIdentity& ident,
-                         const LineSink& sink) {
+                         const LineSink& sink, float justify_width_pt) {
     if (parts.empty()) return;
     const float usToPt = 1.0f / kFontScalePerPt;
     const uint32_t n_cp = static_cast<uint32_t>(b.cp_text.size());
+    // 两端对齐只对单段行生效：多段行是浮动图挖开的，各段宽度另算，保持左对齐。
+    //   余量按行内可断点（可断字符之后，占位簇不算）均分，行尾之后不设机会 ——
+    //   否则最后一段空白会被拉开。没有可断点（单字或整词硬断）时保持左对齐。
+    const BrokenLine* jl =
+        (justify_width_pt > 0.0f && parts.size() == 1) ? &parts.front().line : nullptr;
+    float justify_extra = 0.0f;
+    size_t justify_end = 0;
+    if (jl != nullptr) {
+        const float slack = justify_width_pt - jl->width_pt;
+        size_t gaps = 0;
+        for (size_t i = jl->begin; i + 1 < jl->end; ++i) {
+            if (bs.break_after[i] && !bs.clusters[i].placeholder) ++gaps;
+        }
+        if (slack > 0.0f && gaps > 0) {
+            justify_extra = slack / static_cast<float>(gaps);
+            justify_end = jl->end;
+        }
+    }
+    auto justifyExtraAt = [&](size_t i) -> float {
+        if (!(justify_extra > 0.0f) || i + 1 >= justify_end) return 0.0f;
+        if (!bs.break_after[i] || bs.clusters[i].placeholder) return 0.0f;
+        return justify_extra;
+    };
+    auto advanceAt = [&](size_t i) -> float { return bs.cluster_adv_pt[i] + justifyExtraAt(i); };
     auto lastCpOf = [&](size_t slice_end) -> uint32_t {
         return (slice_end < bs.clusters.size()) ? bs.clusters[slice_end].cp : n_cp;
     };
@@ -499,7 +523,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
             if (multi) spans.push_back(LineBox::Span{cur0, cur0});
             for (size_t i = p.line.begin; i < p.line.end; ++i) {
                 lb.clusters.push_back(lineClusterOf(bs.clusters[i], cur));
-                cur += bs.cluster_adv_pt[i];
+                cur += advanceAt(i);
             }
             if (multi) spans.back().hi_pt = cur;
             ax = cur;
@@ -534,10 +558,13 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pg.line = ident.line_no;
                 pg.vertical = false;
                 pg.rotate_deg = 0.0f;
-                // 字间距加在簇内最后一个字形上：下划线与底纹的右端正好到下一簇起点。
+                // 字间距与两端对齐的拉伸量加在簇内最后一个字形上：下划线与底纹的右端
+                //   正好到下一簇起点。
                 const bool lastGlyph = (g + 1 == bs.clusters[i].g1);
                 pg.advance_pt = sg.x_advance * usToPt;
-                if (lastGlyph) pg.advance_pt += letterSpacingAt(fruns, b, sg.cluster);
+                if (lastGlyph) {
+                    pg.advance_pt += letterSpacingAt(fruns, b, sg.cluster) + justifyExtraAt(i);
+                }
                 pg.cluster = sg.cluster;
                 pg.paragraph = ident.para_index;
                 sink.glyphs.push_back(pg);
@@ -545,7 +572,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pen_x += sg.x_advance * usToPt;
                 pen_y += sg.y_advance * usToPt;
             }
-            ax += bs.cluster_adv_pt[i];
+            ax += advanceAt(i);
         }
     }
 }

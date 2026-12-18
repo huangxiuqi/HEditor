@@ -3288,6 +3288,40 @@ int main() {
         expectTrue(s.undoSelection(&out) && out.story == hdr, "撤销快照带回流身份");
     });
 
+    testutil::runCase("[32] 两端对齐：字面量、序列化往返与编译映射", [&] {
+        {
+            ParaAlign a = ParaAlign::Left;
+            expectTrue(paraAlignFromName("justify", &a) && a == ParaAlign::Justify,
+                       "字面量 justify 认成两端对齐");
+            expectTrue(std::string(paraAlignName(ParaAlign::Justify)) == "justify",
+                       "两端对齐写回字面量 justify");
+
+            doc::MarkPayload mark;
+            mark.para.align = ParaAlign::Justify;
+            const Doc d = doc::adopt(
+                doc::makeNode(
+                    1, NodeKind::Document, {},
+                    {doc::makeNode(2, NodeKind::Section, SectionSpec{},
+                                   {doc::makeNode(3, NodeKind::ParagraphMark, mark, {})})}),
+                4);
+            const auto ser = doc::serialize(d);
+            Doc back;
+            const auto de = doc::deserialize(ser.text, &back);
+            const doc::Node* got = doc::findNode(back, 3);
+            bool same = ser.ok && de.ok && got != nullptr;
+            if (same) {
+                const auto& mp = std::get<doc::MarkPayload>(got->payload);
+                same = mp.para.align.has_value() && *mp.para.align == ParaAlign::Justify;
+            }
+            expectTrue(same, "段落覆盖里的两端对齐随文档序列化往返");
+
+            const StyleSheet sheet;
+            const doc::Projection pr = doc::project(d, sheet, {});
+            expectTrue(pr.ok() && pr.blocks.size() == 1 && pr.blocks[0].align == LineAlign::Justify,
+                       "编译把模型层两端对齐映射为排版层 Justify");
+        }
+    });
+
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

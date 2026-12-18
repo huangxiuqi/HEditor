@@ -658,7 +658,14 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
     const o = parseJsonObject(raw);
     const out: ParaFormatPatch = {};
     if (typeof o.fi === 'number') out.font = o.fi;
-    if (o.al === 'left' || o.al === 'center' || o.al === 'right') out.align = o.al;
+    if (
+      o.al === 'left' ||
+      o.al === 'center' ||
+      o.al === 'right' ||
+      o.al === 'justify'
+    ) {
+      out.align = o.al;
+    }
     if (typeof o.sz === 'number') out.size = o.sz;
     if (typeof o.lr === 'string' || typeof o.lf === 'number' || typeof o.lx === 'number') {
       // 引擎只写出现过的那几个键，两边都不补缺省值：补 0 会让读回与写进去不是一件事

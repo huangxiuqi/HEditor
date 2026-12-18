@@ -4114,6 +4114,129 @@ int main() {
         }
     });
 
+    testutil::runCase("[20] 两端对齐：非末行撑满可用宽度，末行与断行不变", [&] {
+        {
+            // 两端对齐改的是每一行内部各簇的位置，不改断行、行高与末行。判据分五半：
+            //   非末行撑到内容宽度、簇位按可断点均匀右移、末行与左对齐逐字段相同、
+            //   单行段不拉伸、无断点的长词行不拉伸。
+            PageMetrics page;
+            page.width_pt = 172.0f;
+            page.height_pt = 400.0f;
+            page.margins = PageMargins::all(10.0f);
+            const float content_w = page.contentWidthPt();
+
+            auto mkBlock = [&](const std::string& text, LineAlign align) {
+                BlockSpec b;
+                b.font_index = cjk;
+                b.size_pt = 16.0f;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.language = "zh";
+                b.align = align;
+                b.setText(text);
+                return b;
+            };
+            const std::string twenty = "甲乙丙丁戊己庚辛壬癸甲乙丙丁戊己庚辛壬癸";
+            const LayoutResult plain =
+                layoutDocument(lib, {mkBlock(twenty, LineAlign::Left)}, page);
+            const LayoutResult just =
+                layoutDocument(lib, {mkBlock(twenty, LineAlign::Justify)}, page);
+            expectTrue(plain.lines.size() == 3 && just.lines.size() == 3,
+                       "前提：内容宽 152 磅时二十个 16 磅汉字排成三行");
+            if (plain.lines.size() == 3 && just.lines.size() == 3) {
+                int bad_lines = 0;
+                for (size_t li = 0; li < 3; ++li) {
+                    const LineBox& a = plain.lines[li];
+                    const LineBox& b = just.lines[li];
+                    if (a.clusters.size() != b.clusters.size()) ++bad_lines;
+                    if (std::fabs(a.advance_pt - b.advance_pt) > 1e-4f) ++bad_lines;
+                    if (std::fabs(a.ascent_pt - b.ascent_pt) > 1e-4f) ++bad_lines;
+                }
+                expectTrue(bad_lines == 0, "行数、每行簇数与行高都不变（只改行内位置）");
+
+                // 非末行：撑满内容宽度，且第 k 个簇起点按 k * 均分量右移。
+                const LineBox& p0 = plain.lines[0];
+                const LineBox& j0 = just.lines[0];
+                expectTrue(p0.inline_end_pt < content_w - 1.0f, "前提：左对齐首行有余量");
+                expectNear(j0.inline_end_pt, content_w, 0.05f, "非末行右端撑到内容宽度");
+                const size_t gaps = p0.clusters.size() > 1 ? p0.clusters.size() - 1 : 0;
+                const float extra =
+                    gaps > 0 ? (content_w - p0.inline_end_pt) / static_cast<float>(gaps) : 0.0f;
+                int bad_cluster = 0;
+                for (size_t k = 0; k < p0.clusters.size() && k < j0.clusters.size(); ++k) {
+                    const float want = static_cast<float>(k) * extra;
+                    const float got = j0.clusters[k].inline_pt - p0.clusters[k].inline_pt;
+                    if (std::fabs(got - want) > 0.05f) ++bad_cluster;
+                }
+                expectTrue(bad_cluster == 0, "非末行第 k 个簇起点右移 k 倍均分量");
+
+                // 字形坐标同步右移（首行一字一簇，字形序号与簇序号一一对应）。
+                int bad_glyph = 0;
+                if (p0.clusters.size() == 9 && plain.glyphs.size() == 20 &&
+                    just.glyphs.size() == 20) {
+                    for (size_t k = 0; k < 9; ++k) {
+                        const float want = static_cast<float>(k) * extra;
+                        const float got = just.glyphs[k].x_pt - plain.glyphs[k].x_pt;
+                        if (std::fabs(got - want) > 0.05f) ++bad_glyph;
+                    }
+                }
+                expectTrue(p0.clusters.size() == 9, "前提：首行九字");
+                expectTrue(bad_glyph == 0, "首行九个字形按同一份均分量右移");
+
+                // 末行：保持自然宽度，簇位与左对齐逐字段相同。
+                const LineBox& pl = plain.lines[2];
+                const LineBox& jl = just.lines[2];
+                expectTrue(pl.inline_end_pt < content_w - 1.0f, "前提：末行本身有余量");
+                expectTrue(std::fabs(jl.inline_end_pt - pl.inline_end_pt) < 0.05f,
+                           "末行不拉伸（右端与左对齐相同）");
+                int bad_last = 0;
+                for (size_t k = 0; k < pl.clusters.size() && k < jl.clusters.size(); ++k) {
+                    if (std::fabs(jl.clusters[k].inline_pt - pl.clusters[k].inline_pt) > 1e-3f) {
+                        ++bad_last;
+                    }
+                }
+                expectTrue(bad_last == 0, "末行每个簇的位置与左对齐相同");
+            }
+
+            // 单行段落：整段就是末行，不拉伸。
+            const LayoutResult one_plain =
+                layoutDocument(lib, {mkBlock("甲乙", LineAlign::Left)}, page);
+            const LayoutResult one_just =
+                layoutDocument(lib, {mkBlock("甲乙", LineAlign::Justify)}, page);
+            expectTrue(one_plain.lines.size() == 1 && one_just.lines.size() == 1 &&
+                           std::fabs(one_just.lines[0].inline_end_pt -
+                                     one_plain.lines[0].inline_end_pt) < 1e-3f,
+                       "单行段落是末行，不拉伸");
+
+            // 无断点的长 Latin 词：行有余量但没有可断机会，保持左对齐。
+            PageMetrics narrow;
+            narrow.width_pt = 100.0f;
+            narrow.margins = PageMargins::all(10.0f);
+            const std::string word = "mmmmmmmmmmmmmmmmmmmm";
+            auto mkWord = [&](LineAlign align) {
+                BlockSpec b;
+                b.font_index = latin;
+                b.size_pt = 16.0f;
+                b.line_spacing.factor = 1.0f;
+                b.space_after_pt = 0.0f;
+                b.align = align;
+                b.setText(word);
+                return b;
+            };
+            const LayoutResult w_plain = layoutDocument(lib, {mkWord(LineAlign::Left)}, narrow);
+            const LayoutResult w_just = layoutDocument(lib, {mkWord(LineAlign::Justify)}, narrow);
+            expectTrue(w_plain.lines.size() >= 2 && w_just.lines.size() == w_plain.lines.size(),
+                       "前提：窄版心把一个无空格的长词折成多行");
+            if (!w_plain.lines.empty() && !w_just.lines.empty()) {
+                expectTrue(w_plain.lines[0].inline_end_pt < narrow.contentWidthPt() - 0.05f,
+                           "前提：词行自然宽度小于内容宽度（有余量）");
+                expectTrue(std::fabs(w_just.lines[0].inline_end_pt -
+                                     w_plain.lines[0].inline_end_pt) < 1e-3f,
+                           "没有可断机会的行不拉伸（保持左对齐）");
+            }
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -649,6 +649,13 @@ function makeTabs(): Tab[] {
         on: () => para.align === 'right',
         run: () => writePara({ align: 'right' }),
       },
+      {
+        act: 'align-justify',
+        label: '两端对齐',
+        icon: 'align-justify',
+        on: () => para.align === 'justify',
+        run: () => writePara({ align: 'justify' }),
+      },
       { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
       { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },
     ],

@@ -478,6 +478,87 @@ test.describe('格式', () => {
           JSON.stringify([plain3.lineH, wide3.lineH]));
   });
 
+  test('段落两端对齐：回显、幂等与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.setCaret(1);
+      await e.flush();
+      const before = await e.paragraphFormatAt();
+      const ok = await e.paragraphFormat({ align: 'justify' });
+      const again = await e.paragraphFormat({ align: 'justify' });
+      await e.flush();
+      await e.setCaret(1);
+      const at = await e.paragraphFormatAt();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(1);
+      const undone = await e.paragraphFormatAt();
+      const text = await e.text();
+      return { before, ok, again, at, undone, text };}); 
+    check('初始没有显式对齐', r.before.align === undefined, JSON.stringify(r.before));
+    check('两端对齐写入返回 true', r.ok === true, String(r.ok));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显 align=justify', r.at.align === 'justify', JSON.stringify(r.at));
+    check('★ 一次撤销退回未设置', r.undone.align === undefined, JSON.stringify(r.undone));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+  });
+
+  test('段落两端对齐：非末行撑满版心，末行与断行不变', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('病历'.repeat(15));
+      await e.select(0, 30);
+      await e.format({ size: 22 });
+      await e.flush();
+      await e.select(0, 30);
+      return true;});
+
+    /**
+     * 全选整段，读出逐行的选区矩形（引擎给出的行几何，磅）。
+     */
+    const rectsOf = async () =>
+      p.run(async () => {
+        await H.select(0, 30);
+        await H.flush();
+        return SEL().rects.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, page: r.page }));});
+
+    const left = await rectsOf();
+    await p.run(async () => {
+      await H.select(0, 30);
+      await H.paragraphFormat({ align: 'justify' });
+      await H.flush();
+      return true;});
+    const just = await rectsOf();
+
+    check('前提：22 磅 30 个字占多行', left.length >= 2, JSON.stringify(left));
+    check('★ 两端对齐后行数不变', just.length === left.length,
+          JSON.stringify([left.length, just.length]));
+    if (just.length === left.length && just.length >= 2) {
+      const last = just.length - 1;
+      let heightSame = true;
+      for (let i = 0; i < just.length; ++i) {
+        if (Math.abs(just[i].h - left[i].h) > 0.01) heightSame = false;
+      }
+      check('★ 每行行高不变', heightSame, JSON.stringify([left, just]));
+      let stretched = true;
+      let rightAligned = true;
+      const right0 = just[0].x + just[0].w;
+      for (let i = 0; i < last; ++i) {
+        if (!(just[i].w > left[i].w + 4)) stretched = false;
+        if (Math.abs(just[i].x + just[i].w - right0) > 0.5) rightAligned = false;
+      }
+      check('★ 非末行撑满：选区宽度明显大于左对齐', stretched, JSON.stringify([left, just]));
+      check('★ 非末行的右沿对齐到同一位置', rightAligned, JSON.stringify(just));
+      check('★ 末行不拉伸：宽度与起点与左对齐相同',
+            Math.abs(just[last].w - left[last].w) <= 0.5 &&
+              Math.abs(just[last].x - left[last].x) <= 0.5,
+            JSON.stringify([left[last], just[last]]));
+    }
+  });
+
   test('删除线：写入、取消、幂等与一次撤销', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

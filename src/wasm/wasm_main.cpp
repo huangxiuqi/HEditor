@@ -1775,7 +1775,7 @@ std::string parseParaPatch(const std::string& text, ParaFormatPatch* out) {
     if (j.contains("al") && j["al"].is_string()) {
         ParaAlign align = ParaAlign::Left;
         if (!paraAlignFromName(j["al"].get<std::string>(), &align))
-            return "al 只能是 left / center / right";
+            return "al 只能是 left / center / right / justify";
         out->align = align;
     }
     return std::string();

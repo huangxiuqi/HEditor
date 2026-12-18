@@ -34,9 +34,12 @@ void applyParaFormatToBlock(const StyleSheet& sheet, const std::string& style_re
     block->font_index = f.font_index;
     absToPt(f.size, "字号", mark, &block->size_pt, diag);
     block->wm = f.wm;
-    block->align = (f.align == ParaAlign::Center)
-                       ? LineAlign::Center
-                       : ((f.align == ParaAlign::Right) ? LineAlign::Right : LineAlign::Left);
+    block->align =
+        (f.align == ParaAlign::Center)
+            ? LineAlign::Center
+            : ((f.align == ParaAlign::Right)
+                   ? LineAlign::Right
+                   : ((f.align == ParaAlign::Justify) ? LineAlign::Justify : LineAlign::Left));
     block->line_spacing.rule = f.line_rule;
     block->line_spacing.factor = lineFactorFloat(f.line_240);
     absToPt(f.line_exact, "行距固定值", mark, &block->line_spacing.exact_pt, diag);

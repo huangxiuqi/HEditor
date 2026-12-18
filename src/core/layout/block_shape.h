@@ -580,11 +580,12 @@ struct LineSink {
  * @param place 这一行的页上下文
  * @param ident 行盒与字形里记的归属
  * @param sink 出参：行盒与字形追加到这里
+ * @param justify_width_pt 两端对齐要撑到的宽度（磅，从片段起点算）；0 = 不拉伸
  */
 void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                          const std::vector<FormatRun>& fruns, const std::vector<LinePart>& parts,
                          float top, const LinePage& place, const LineIdentity& ident,
-                         const LineSink& sink);
+                         const LineSink& sink, float justify_width_pt = 0.0f);
 
 /**
  * 落一列竖排：写一个列盒与它的字形。

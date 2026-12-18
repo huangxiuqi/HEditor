@@ -2041,9 +2041,10 @@ export interface ParaFormatPatch {
   font?: number | string;
 
   /**
-   * 段落对齐：左 / 居中 / 右。只改行在版心内的水平位置，不改变断行与行高。
+   * 段落对齐：左 / 居中 / 右 / 两端对齐。只改行在版心内的水平位置，不改变断行与行高；
+   * 两端对齐把非末行的余量按断行机会均分，末行保持自然宽度。
    */
-  align?: 'left' | 'center' | 'right';
+  align?: 'left' | 'center' | 'right' | 'justify';
 
   /**
    * 段落字号（磅）。

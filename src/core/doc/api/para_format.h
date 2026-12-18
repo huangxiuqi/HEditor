@@ -101,20 +101,21 @@ inline float lineFactorFloat(int units) {
 }
 
 /**
- * 段落对齐：左 / 居中 / 右。
+ * 段落对齐：左 / 居中 / 右 / 两端对齐。
  *
- * 两端对齐需要按行重分配字间推进，与这三档不是一个量级，单独做。
+ * 两端对齐只在排版落位时把非末行的余量按断行机会均分，断行与行高不变。
  */
-enum class ParaAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+enum class ParaAlign : uint8_t { Left = 0, Center = 1, Right = 2, Justify = 3 };
 
 /**
  * 段落对齐的字面量（记录 JSON 与宿主载荷共用）。
  * @param a 对齐档位
- * @return left / center / right
+ * @return left / center / right / justify
  */
 inline const char* paraAlignName(ParaAlign a) {
     if (a == ParaAlign::Center) return "center";
     if (a == ParaAlign::Right) return "right";
+    if (a == ParaAlign::Justify) return "justify";
     return "left";
 }
 
@@ -135,6 +136,10 @@ inline bool paraAlignFromName(const std::string& name, ParaAlign* out) {
     }
     if (name == "right") {
         *out = ParaAlign::Right;
+        return true;
+    }
+    if (name == "justify") {
+        *out = ParaAlign::Justify;
         return true;
     }
     return false;

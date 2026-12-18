@@ -1878,7 +1878,7 @@ ReflowState layoutDocumentRangeWithTables(
             // 落这一行：页内坐标换算在这里，行盒与字形由 placeHorizontalLine 写。
             //   page 由分页给出：分页下是当前页，连页下是行槽顶所在的条带。
             auto placeLine = [&](const std::vector<LinePart>& parts, float top, int page,
-                                 int line_no) {
+                                 int line_no, float justify_w) {
                 if (parts.empty()) return;
                 std::optional<CellBox> cell;
                 if (!pager.empty()) {
@@ -1887,7 +1887,7 @@ ReflowState layoutDocumentRangeWithTables(
                 }
                 placeHorizontalLine(b, bs, fruns, parts, top, LinePage(page, cont, slab),
                                     LineIdentity(static_cast<int>(para_index), line_no, cell),
-                                    LineSink{res.lines, res.glyphs});
+                                    LineSink{res.lines, res.glyphs}, justify_w);
             };
 
             // 本段的浮动框在段首行顶着落；段首行若被翻页推走，它们跟着平移。
@@ -1938,8 +1938,14 @@ ReflowState layoutDocumentRangeWithTables(
                     pf.y = axis.flowLocal(pf.page, f0);
                 }
             }
-            for (const BlockPlanLine& line : plan.lines) {
-                placeLine(line.parts, line.top_pt, line.page, line.line_no);
+            // 两端对齐：除末行外，单段横排行撑到内容宽度；末行与绕排多段行保持自然宽度。
+            const bool justify_para = b.align == LineAlign::Justify && !wrap_floats;
+            for (size_t li = 0; li < plan.lines.size(); ++li) {
+                const BlockPlanLine& line = plan.lines[li];
+                const bool last_line = (li + 1 == plan.lines.size());
+                const float jw =
+                    (justify_para && !last_line && line.parts.size() == 1) ? flow.w : 0.0f;
+                placeLine(line.parts, line.top_pt, line.page, line.line_no, jw);
             }
             line_total = plan.line_total;
             flow.y = plan.cursor_y_pt;

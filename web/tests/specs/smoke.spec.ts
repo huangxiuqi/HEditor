@@ -204,6 +204,10 @@ test.describe('工具栏', () => {
         btn('align-center').classList.contains('heditor-ribbon__button--on'));
       btn('align-right').click();
       out.alignRight = await until(async () => (await H.paragraphFormatAt()).align === 'right');
+      btn('align-justify').click();
+      out.alignJustify = await until(async () => (await H.paragraphFormatAt()).align === 'justify');
+      out.alignJustifyOn = await until(() =>
+        btn('align-justify').classList.contains('heditor-ribbon__button--on'));
       btn('align-left').click();
       out.alignLeft = await until(async () => (await H.paragraphFormatAt()).align === 'left');
 
@@ -411,6 +415,7 @@ test.describe('工具栏', () => {
       'subscriptOff', 'color', 'colorAnchored', 'backgroundLabel', 'highlightInput',
       'highlightAnchored', 'highlight', 'highlightOn', 'highlightClear', 'highlightOff',
       'alignCenter', 'alignCenterOn', 'alignRight', 'alignLeft',
+      'alignJustify', 'alignJustifyOn',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',

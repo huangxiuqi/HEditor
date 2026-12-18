@@ -744,7 +744,7 @@ struct LineSpacing {
  * 段落对齐（排版层）。与模型层的 ParaAlign 同值域，名字刻意不同：排版层不包含文档层
  * 的头文件，两层各自表态，编译层做一次映射。
  */
-enum class LineAlign : uint8_t { Left = 0, Center = 1, Right = 2 };
+enum class LineAlign : uint8_t { Left = 0, Center = 1, Right = 2, Justify = 3 };
 
 /**
  * 一段的排版输入。
