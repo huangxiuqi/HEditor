@@ -52,6 +52,13 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
                           const FormatDiag& diag);
 
 /**
+ * 字符竖向位置 → 排版层枚举。
+ * @param va 模型侧档位
+ * @return 排版层档位
+ */
+GlyphVertAlign mapVertAlign(VertAlign va);
+
+/**
  * 模型长度 → 引擎宽度：Auto 保持自动，绝对长度换磅值，百分比换比例。
  *
  * em 与字符位在这一层算不出参照（要等字号与列宽），所以结果里带一个 unresolved 标记，

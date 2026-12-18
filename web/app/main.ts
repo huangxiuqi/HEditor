@@ -151,6 +151,19 @@ function toggle(key: MarkKey): void {
 }
 
 /**
+ * 切换上标 / 下标：当前已是目标档就写 normal 回到基线，否则切到目标档。
+ * @param kind 目标档（superscript / subscript）
+ */
+function toggleVertAlign(kind: 'superscript' | 'subscript'): void {
+  // 先读实际生效档位再写：上标与下标互斥，取反依据不能来自工具栏缓存。
+  void editor.formatAt({ effective: true }).then(async (now) => {
+    const target = now.vertAlign === kind ? 'normal' : kind;
+    await editor.format({ vertAlign: target });
+    await syncFormat();
+  });
+}
+
+/**
  * 按档位放大或缩小字号：取当前字号在候选列上的下一个（上一个）。
  * @param dir 1 = 变大，-1 = 变小
  */
@@ -422,6 +435,20 @@ function makeTabs(): Tab[] {
         icon: 'strikeout',
         on: () => !!mark.strikeout,
         run: () => toggle('strikeout'),
+      },
+      {
+        act: 'superscript',
+        label: '上标',
+        icon: 'superscript',
+        on: () => mark.vertAlign === 'superscript',
+        run: () => toggleVertAlign('superscript'),
+      },
+      {
+        act: 'subscript',
+        label: '下标',
+        icon: 'subscript',
+        on: () => mark.vertAlign === 'subscript',
+        run: () => toggleVertAlign('subscript'),
       },
       { act: 'color', label: '字体颜色', icon: 'color', run: pickColor },
       {

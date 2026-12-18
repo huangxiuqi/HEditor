@@ -1446,6 +1446,7 @@ int main() {
             run.marks.underline = true;
             run.marks.strikeout = true;
             run.marks.highlight = Color::rgb(255, 255, 0);
+            run.marks.vert_align = VertAlign::Superscript;
             run.marks.font_index = 3;
             run.marks.size = Length::abs(ptToEmu(12.5));
             run.marks.color = Color::rgb(1, 2, 3);
@@ -1487,10 +1488,12 @@ int main() {
                                   rp.marks.strikeout.has_value() && *rp.marks.strikeout &&
                                   rp.marks.highlight.has_value() &&
                                   *rp.marks.highlight == Color::rgb(255, 255, 0) &&
+                                  rp.marks.vert_align.has_value() &&
+                                  *rp.marks.vert_align == VertAlign::Superscript &&
                                   rp.marks.font_index.has_value() && *rp.marks.font_index == 3 &&
                                   rp.marks.color.has_value() &&
                                   *rp.marks.color == Color::rgb(1, 2, 3) && rp.style == "强调";
-                expectTrue(same, "字符属性逐项读回来（三态、删除线、字号、颜色、样式引用）");
+                expectTrue(same, "字符属性逐项读回来（三态、上下标、字号、颜色、样式引用）");
             }
             if (got_mark != nullptr) {
                 const auto& mp = std::get<doc::MarkPayload>(got_mark->payload);
@@ -3133,6 +3136,7 @@ int main() {
                 marks.underline = true;
                 marks.strikeout = true;
                 marks.highlight = Color{255, 255, 0, 255};
+                marks.vert_align = VertAlign::Superscript;
                 marks.font_index = 3;
                 marks.size = Length::abs(ptToEmu(12.5));
                 marks.color = Color{1, 2, 3, 4};
@@ -3147,6 +3151,7 @@ int main() {
                 marks_default.underline = false;
                 marks_default.strikeout = false;
                 marks_default.highlight = Color{0, 0, 0, 0};
+                marks_default.vert_align = VertAlign::Normal;
                 marks_default.font_index = 0;
                 marks_default.size = Length::abs(0);
                 marks_default.color = Color{0, 0, 0, 255};
@@ -3155,7 +3160,7 @@ int main() {
                                     recordReadAtV(ctx, recjson::readMarks));
                 if (md_back) {
                     expectTrue(*md_back == marks_default,
-                               "四个 false 与假字体号都读得回来（false 不是缺席）");
+                               "显式默认值（false / normal）与假字体号都读得回来");
                 }
             }
 

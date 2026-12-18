@@ -694,6 +694,7 @@ private:
                     if (m.italic.has_value()) pb.spec.italic = *m.italic;
                     if (m.underline.has_value()) pb.spec.underline = *m.underline;
                     if (m.strikeout.has_value()) pb.spec.strikeout = *m.strikeout;
+                    if (m.vert_align.has_value()) pb.spec.vert_align = mapVertAlign(*m.vert_align);
                     if (m.highlight.has_value()) pb.spec.highlight = *m.highlight;
                 }
             }

@@ -255,6 +255,15 @@ std::string runStyleOf(const CharFormat& m, const SerializeOptions& opt) {
     if (m.strikeout.has_value() && *m.strikeout) {
         add(std::string("text-decoration:line-through"));
     }
+    if (m.vert_align.has_value()) {
+        if (*m.vert_align == VertAlign::Superscript) {
+            add("vertical-align:super");
+        } else if (*m.vert_align == VertAlign::Subscript) {
+            add("vertical-align:sub");
+        } else {
+            add("vertical-align:baseline");
+        }
+    }
     if (m.highlight.has_value() && m.highlight->a > 0) {
         char buf[16] = {0};
         std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", m.highlight->r, m.highlight->g,

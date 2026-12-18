@@ -21,6 +21,46 @@
 
 namespace heditor {
 
+/**
+ * 字符的竖向位置：正常基线、上标、下标。
+ *
+ * 三态由外层的 optional 表达：缺席 = 继承样式层，Normal = 显式回到基线（覆盖样式层）。
+ */
+enum class VertAlign : uint8_t { Normal = 0, Superscript = 1, Subscript = 2 };
+
+/**
+ * 竖向位置的字面量（记录 JSON 与宿主载荷共用）。
+ * @param a 档位
+ * @return normal / superscript / subscript
+ */
+inline const char* vertAlignName(VertAlign a) {
+    if (a == VertAlign::Superscript) return "superscript";
+    if (a == VertAlign::Subscript) return "subscript";
+    return "normal";
+}
+
+/**
+ * 按字面量认竖向位置。
+ * @param name 字面量
+ * @param out 解析结果（认得出时才写）
+ * @return true = 认得这个名字
+ */
+inline bool vertAlignFromName(const std::string& name, VertAlign* out) {
+    if (name == "normal") {
+        *out = VertAlign::Normal;
+        return true;
+    }
+    if (name == "superscript") {
+        *out = VertAlign::Superscript;
+        return true;
+    }
+    if (name == "subscript") {
+        *out = VertAlign::Subscript;
+        return true;
+    }
+    return false;
+}
+
 struct CharFormat {
     /**
      * 加粗；没设置表示继承。
@@ -41,6 +81,11 @@ struct CharFormat {
      * 删除线。与下划线同样只由绘制层按行进画线，不参与排版度量。
      */
     std::optional<bool> strikeout;
+
+    /**
+     * 上标 / 下标。只抬降字形原点，不改字号、推进与行高。
+     */
+    std::optional<VertAlign> vert_align;
 
     /**
      * 高亮（文字背景色）。四通道颜色：alpha 0 表示显式取消，未设置表示继承样式层。
@@ -69,8 +114,8 @@ struct CharFormat {
      */
     bool empty() const {
         return !bold.has_value() && !italic.has_value() && !underline.has_value() &&
-               !strikeout.has_value() && !highlight.has_value() && !font_index.has_value() &&
-               !size.has_value() && !color.has_value();
+               !strikeout.has_value() && !vert_align.has_value() && !highlight.has_value() &&
+               !font_index.has_value() && !size.has_value() && !color.has_value();
     }
 
     /**
@@ -88,8 +133,9 @@ struct CharFormat {
  * 表与 operator== 仍然可能各漏一次，但两者都只在这里改一行，不会再出现"一处改了一处没改"。
  */
 inline constexpr auto kCharFormatFields = std::tuple{
-    &CharFormat::bold,      &CharFormat::italic,     &CharFormat::underline, &CharFormat::strikeout,
-    &CharFormat::highlight, &CharFormat::font_index, &CharFormat::size,      &CharFormat::color,
+    &CharFormat::bold,       &CharFormat::italic,     &CharFormat::underline,
+    &CharFormat::strikeout,  &CharFormat::vert_align, &CharFormat::highlight,
+    &CharFormat::font_index, &CharFormat::size,       &CharFormat::color,
 };
 
 /**

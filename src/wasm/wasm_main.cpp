@@ -1667,6 +1667,13 @@ std::string parseCharPatch(const std::string& text, CharFormat* out) {
     if (j.contains("i") && j["i"].is_boolean()) out->italic = j["i"].get<bool>();
     if (j.contains("u") && j["u"].is_boolean()) out->underline = j["u"].get<bool>();
     if (j.contains("s") && j["s"].is_boolean()) out->strikeout = j["s"].get<bool>();
+    if (j.contains("va")) {
+        if (!j["va"].is_string()) return "va 必须是 normal / superscript / subscript";
+        VertAlign va = VertAlign::Normal;
+        if (!vertAlignFromName(j["va"].get<std::string>(), &va))
+            return "va 必须是 normal / superscript / subscript";
+        out->vert_align = va;
+    }
     if (j.contains("hl")) {
         const auto& hl = j["hl"];
         if (hl.is_null()) {

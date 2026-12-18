@@ -778,6 +778,151 @@ test.describe('格式', () => {
     check('★ 回显同口径：加粗段右边报加粗', r.caret.afterBold === true, JSON.stringify(r.caret));
   });
 
+  test('上标下标：三态回显、互斥、normal 取消与一次撤销', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      const e = window.__demo;
+      await e.setText('甲乙丙丁');
+      await e.select(1, 3);
+      const sup = await e.format({ vertAlign: 'superscript' });
+      const again = await e.format({ vertAlign: 'superscript' });
+      await e.flush();
+      await e.setCaret(2);
+      const atSup = await e.formatAt();
+      const effSup = await e.formatAt({ effective: true });
+      await e.select(1, 3);
+      const sub = await e.format({ vertAlign: 'subscript' });
+      await e.flush();
+      await e.setCaret(2);
+      const atSub = await e.formatAt();
+      await e.select(1, 3);
+      const normal = await e.format({ vertAlign: 'normal' });
+      await e.flush();
+      await e.setCaret(2);
+      const atNormal = await e.formatAt();
+      const text = await e.text();
+      await e.undo();
+      await e.flush();
+      await e.setCaret(2);
+      const undone = await e.formatAt();
+      return { sup, again, atSup, effSup, sub, atSub, normal, atNormal, text, undone };});
+    check('写入上标返回 true', r.sup === true, String(r.sup));
+    check('★ 同值再设一遍返回 false（幂等）', r.again === false, String(r.again));
+    check('★ 回显 vertAlign=superscript', r.atSup.vertAlign === 'superscript', JSON.stringify(r.atSup));
+    check('★ 实际生效档位也是 superscript', r.effSup.vertAlign === 'superscript',
+          JSON.stringify(r.effSup));
+    check('★ 改下标：互斥替换成功', r.sub === true && r.atSub.vertAlign === 'subscript',
+          JSON.stringify([r.sub, r.atSub]));
+    check('★ normal 是显式回显（不是缺席）', r.normal === true && r.atNormal.vertAlign === 'normal',
+          JSON.stringify([r.normal, r.atNormal]));
+    check('文本一个字没变', r.text === '甲乙丙丁', r.text);
+    check('★ 一次撤销回到 normal 之前的下标', r.undone.vertAlign === 'subscript',
+          JSON.stringify(r.undone));
+  });
+
+  test('上标下标：墨迹整体上移 / 下移，行高与断行不变', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    await p.run(async () => {
+      const e = window.__demo;
+      await e.configure({ showMarks: 'none' });
+      await e.configure({
+        caretStyle: Object.assign({}, e.config().caretStyle, { color: [0, 0, 0, 0] }),
+      });
+      await e.setText('甲');
+      await e.select(1, 2);
+      await e.format({ size: 48 });
+      await e.flush();
+      await e.select(1, 2);
+      return true;
+    });
+
+    /**
+     * 等两帧再读页画布：呈现挂在 rAF 上，不等会读到上一拍。
+     */
+    const settle = async (): Promise<void> => {
+      await p.page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          }),
+      );
+    };
+
+    /**
+     * 量选区矩形内墨迹的上下沿（相对选区行顶，磅）。
+     */
+    const bounds = async (): Promise<{ top: number; bottom: number; lineH: number }> => {
+      await settle();
+      return p.run(async () => {
+        await H.flush();
+        const z = ZOOM();
+        const r = SEL().rects[0];
+        const step = D.pagePx().h + D.pagePx().gap;
+        const first = D.editStats().windowFirstPage;
+        const F = await PIX();
+        const f = F.data;
+        const w = F.w;
+        const x0 = Math.max(0, Math.floor(r.x * z));
+        const x1 = Math.min(w, Math.ceil((r.x + r.w) * z));
+        const top0 = Math.floor((r.page - first) * step + r.y * z);
+        let top = Infinity;
+        let bottom = -Infinity;
+        const span = Math.round(80 * z);
+        for (let dy = -span; dy < span; ++dy) {
+          const y = top0 + dy;
+          if (y < 0 || y >= F.h) continue;
+          let n = 0;
+          for (let x = x0; x < x1; ++x) {
+            const i = (y * w + x) * 4;
+            if (f[i] < 128 && f[i + 1] < 128 && f[i + 2] < 128) ++n;
+          }
+          if (n >= 2) {
+            if (dy < top) top = dy;
+            if (dy > bottom) bottom = dy;
+          }
+        }
+        return { top: top / z, bottom: bottom / z, lineH: r.h };
+      });
+    };
+
+    const apply = async (va: 'superscript' | 'subscript' | 'normal'): Promise<void> => {
+      await p.run(async (v) => {
+        await H.select(1, 2);
+        await H.format({ vertAlign: v });
+        await H.flush();
+        await H.select(1, 2);
+      }, va);
+    };
+
+    const normal = await bounds();
+    await apply('superscript');
+    const sup = await bounds();
+    await apply('subscript');
+    const sub = await bounds();
+    await apply('normal');
+    const back = await bounds();
+    const par = await p.run(async () => ({ paras: await H.paragraphs(), pageCount: (await H.geometry()).pages }));
+
+    check('前提：量到了墨迹（上下沿都在选区附近）',
+          Number.isFinite(normal.top) && Number.isFinite(normal.bottom), JSON.stringify(normal));
+    check('★ 上标：墨迹整体上移（顶边比正常小）', sup.top < normal.top - 4,
+          JSON.stringify([normal.top, sup.top]));
+    check('★ 上标：底边同步上移、字高不变',
+          Math.abs((sup.top - normal.top) - (sup.bottom - normal.bottom)) <= 1.5,
+          JSON.stringify([normal, sup]));
+    check('★ 下标：墨迹整体下移（底边比正常大）', sub.bottom > normal.bottom + 2,
+          JSON.stringify([normal.bottom, sub.bottom]));
+    check('★ 下标：字高不变',
+          Math.abs((sub.bottom - sub.top) - (normal.bottom - normal.top)) <= 1.5,
+          JSON.stringify([normal, sub]));
+    check('行盒高度不变（上下标不改变行高）',
+          Math.abs(normal.lineH - sup.lineH) < 0.01 && Math.abs(normal.lineH - sub.lineH) < 0.01,
+          JSON.stringify([normal.lineH, sup.lineH, sub.lineH]));
+    check('★ 回到 normal 画面还原', Math.abs(back.top - normal.top) <= 0.5 &&
+          Math.abs(back.bottom - normal.bottom) <= 0.5, JSON.stringify([normal, back]));
+    check('段数与页数没变', par.paras.length === 1 && par.pageCount === 1, JSON.stringify(par));
+  });
+
   test('空选区：字符格式不动任何文字', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {

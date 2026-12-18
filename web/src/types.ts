@@ -1948,6 +1948,11 @@ export interface CharFormatPatch {
   strikeout?: boolean;
 
   /**
+   * 上标 / 下标 / 正常基线。只挪字形原点，不改字号、断行与行高；normal 是显式回基线。
+   */
+  vertAlign?: 'normal' | 'superscript' | 'subscript';
+
+  /**
    * 高亮（文字背景色）：[r,g,b] 或 [r,g,b,a]；null 表示显式取消，不写这一项表示不动。
    *
    * 只画在字形背后，不参与断行与排版，不影响字宽与页数。

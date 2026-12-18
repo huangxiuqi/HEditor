@@ -352,16 +352,28 @@ Color runColorAt(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32
     return r != nullptr ? r->color : b.color;
 }
 
+/**
+ * 上下标的基线偏移量（磅）：上标抬 0.35 em，下标沉 0.18 em，正值 = 向下。
+ * 只按字号比例算，不改字号本身 —— 推进、断行与行高因此一点不动。
+ */
+float vertShiftPt(GlyphVertAlign va, float size_pt) {
+    if (va == GlyphVertAlign::Superscript) return -0.35f * size_pt;
+    if (va == GlyphVertAlign::Subscript) return 0.18f * size_pt;
+    return 0.0f;
+}
+
 void stampRunMarks(const std::vector<FormatRun>& fruns, const BlockSpec& b, uint32_t cp,
                    PlacedGlyph* pg) {
     const FormatRun* r = runCovering(fruns, cp);
     if (r == nullptr) {
         pg->size_pt = b.size_pt;
+        pg->vert_align = b.vert_align;
         return;
     }
     pg->italic = r->italic;
     pg->underline = r->underline;
     pg->strikeout = r->strikeout;
+    pg->vert_align = r->vert_align;
     pg->highlight = r->highlight;
     pg->size_pt = r->size_pt;
     pg->weight = r->weight;
@@ -501,6 +513,7 @@ void placeHorizontalLine(const BlockSpec& b, const BlockShaping& bs,
                 pg.y_pt = place.localY(pen_y - sg.y_offset * usToPt);
                 pg.color = runColorAt(fruns, b, sg.cluster);
                 stampRunMarks(fruns, b, sg.cluster, &pg);
+                pg.y_pt += vertShiftPt(pg.vert_align, pg.size_pt);
                 pg.page = place.page();
                 pg.line = ident.line_no;
                 pg.vertical = false;
@@ -597,6 +610,8 @@ void placeVerticalColumn(const BlockSpec& b, const BlockShaping& bs,
             const int gpage = place.pageOf(gy);
             pg.color = runColorAt(fruns, b, sg.cluster);
             stampRunMarks(fruns, b, sg.cluster, &pg);
+            // 竖排的行内轴是 y，上下标沿列内横轴（x）偏移：上标向右、下标向左。
+            pg.x_pt -= vertShiftPt(pg.vert_align, pg.size_pt);
             pg.page = gpage;
             pg.line = ident.line_no;
             pg.vertical = true;

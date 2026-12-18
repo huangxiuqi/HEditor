@@ -532,6 +532,7 @@ std::string EditorEngine::charFormatAtJson(bool effective) const {
     if (m.italic) j["i"] = *m.italic;
     if (m.underline) j["u"] = *m.underline;
     if (m.strikeout) j["s"] = *m.strikeout;
+    if (m.vert_align) j["va"] = vertAlignName(*m.vert_align);
     if (m.highlight) {
         if (m.highlight->a == 0) {
             j["hl"] = nullptr;
@@ -628,6 +629,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     bool same_i = true;
     bool same_u = true;
     bool same_s = true;
+    bool same_va = true;
     bool same_hl = true;
     bool same_fi = true;
     bool same_sz = true;
@@ -637,6 +639,7 @@ std::string EditorEngine::effectiveFormatAtJson() const {
         if (r->italic != f0->italic) same_i = false;
         if (r->underline != f0->underline) same_u = false;
         if (r->strikeout != f0->strikeout) same_s = false;
+        if (r->vert_align != f0->vert_align) same_va = false;
         if (!(r->highlight == f0->highlight)) same_hl = false;
         if (r->font_index != f0->font_index) same_fi = false;
         if (r->size_pt != f0->size_pt) same_sz = false;
@@ -648,6 +651,11 @@ std::string EditorEngine::effectiveFormatAtJson() const {
     if (same_i) j["i"] = f0->italic;
     if (same_u) j["u"] = f0->underline;
     if (same_s) j["s"] = f0->strikeout;
+    if (same_va) {
+        j["va"] = f0->vert_align == GlyphVertAlign::Superscript
+                      ? "superscript"
+                      : (f0->vert_align == GlyphVertAlign::Subscript ? "subscript" : "normal");
+    }
     if (same_hl) {
         if (f0->highlight.a == 0) {
             j["hl"] = nullptr;

@@ -65,7 +65,20 @@ void applyCharFormatToRun(const CharFormat& cf, NodeId node, FormatRun* run,
     if (cf.italic.has_value()) run->italic = *cf.italic;
     if (cf.underline.has_value()) run->underline = *cf.underline;
     if (cf.strikeout.has_value()) run->strikeout = *cf.strikeout;
+    if (cf.vert_align.has_value()) run->vert_align = mapVertAlign(*cf.vert_align);
     if (cf.highlight.has_value()) run->highlight = *cf.highlight;
+}
+
+GlyphVertAlign mapVertAlign(VertAlign va) {
+    switch (va) {
+        case VertAlign::Normal:
+            return GlyphVertAlign::Normal;
+        case VertAlign::Superscript:
+            return GlyphVertAlign::Superscript;
+        case VertAlign::Subscript:
+            return GlyphVertAlign::Subscript;
+    }
+    return GlyphVertAlign::Normal;
 }
 
 WidthMapping mapWidth(const Length& len) {
