@@ -49,6 +49,11 @@ test.describe('目录面板', () => {
       const indents = items.map((el) => Number.parseFloat(el.style.paddingLeft || '0'));
       const pageLabels = items.map((el) => (el.querySelector('.heditor-outline__page') as HTMLElement)?.textContent || '');
       const stage = Q('.heditor-stage') as HTMLElement;
+      // 先滚回文首再点：设置标题时 setCaret 已把视口带到末章附近，不归零的话"点条目
+      //   要滚过去"这条判据量到的只是光标本来就看得见时的 3px 留边。
+      stage.scrollTop = 0;
+      await delay(80);
+      await H.flush();
       const scrollBefore = stage.scrollTop;
       items[1]?.click();
       await delay(80);

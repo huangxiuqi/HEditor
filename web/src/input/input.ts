@@ -4,7 +4,7 @@
 //   write(name, args) / hit(xPt, yPt)           发命令、命中；都返回 Promise
 //   pointOf(ev) / zoom()                        客户端坐标到文档设备像素、折磅除数
 //   capturePointer() / beginDrag(ev) / focus()  指针记账、起手、把焦点交给承接层
-//   commit(changed)                             键位与组合结束后的收尾
+//   commit(changed, pointer?)                   键位与组合结束后的收尾（pointer = 指针动作）
 //   place(act) / selectCellPara(para) / cellSelected()   落光标、落整格、三击收尾
 //   status(text) / onChain(p)                   状态栏、登记在途链（可选）
 import {
@@ -106,8 +106,9 @@ export interface InputEnv {
   /**
    * 一次按键 / 合成的收尾。
    * @param changed 内容有没有真的变
+   * @param pointer 是不是指针动作（双击换流等）：指针点到的位置本来就在视口里，不该再滚视口
    */
-  commit(changed: boolean): void;
+  commit(changed: boolean, pointer?: boolean): void;
 
   /**
    * 落光标（含侧别与行别）。
@@ -769,7 +770,7 @@ export function createInput(env: InputEnv): InputLayer {
       };
       chain = env.write('enterStoryAt', p).then((switched: boolean) => {
         if (!switched) return pickWord(h);
-        env.commit(true);
+        env.commit(true, true);
         return env.hit(pt.x, pt.y).then((h2) => pickWord(h2 as Hit | null));
       });
     } else {
@@ -861,7 +862,7 @@ export function createInput(env: InputEnv): InputLayer {
           : env.write('moveSelection', { x: dest.x, y: dest.y });
       keep(
         done.then((changed) => {
-          if (changed) env.commit(true);
+          if (changed) env.commit(true, true);
           return changed;
         }),
       );

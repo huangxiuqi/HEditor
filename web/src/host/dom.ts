@@ -282,8 +282,9 @@ export interface DomHost {
    * 一次编辑的完整收尾（滚动 → 对窗口 → 上屏）。
    * @param opName 刚跑完的命令名
    * @param source 改动来自哪条路
+   * @param pointer 指针动作：落点由鼠标点出来，本来就在视口里，不做光标回滚
    */
-  afterEdit(opName: string, source: ChangeSource): Promise<boolean>;
+  afterEdit(opName: string, source: ChangeSource, pointer?: boolean): Promise<boolean>;
 
   /**
    * 命令没生效之后读一次拒绝记录，变了才报给宿主。
@@ -724,9 +725,13 @@ export function createDomHost(o: DomHostOptions): DomHost {
     const pad = 18;
     const before = scroller.scrollTop;
     const viewTop = before;
-    const viewBot = viewTop + scroller.clientHeight - 2 * pad;
+    const viewBot = viewTop + scroller.clientHeight;
+    // 光标整个已经在视口里就不动：下面的留边只服务于"把看不见的光标滚进来"。
+    //   底边按完整视口判（不预先缩进 2*pad）：落在底边附近却看得见的光标（文字少时
+    //   双击页脚，光标落在最后一行）不该再被滚一截、点一下页面就跳一下。
+    if (top >= viewTop && bot <= viewBot) return false;
     if (top < viewTop + pad) scroller.scrollTop = Math.max(0, top - pad);
-    else if (bot > viewBot) scroller.scrollTop = bot - scroller.clientHeight + pad * 2;
+    else if (bot > viewBot - 2 * pad) scroller.scrollTop = bot - scroller.clientHeight + pad * 2;
     return nudgeViewport(before);
   }
 
@@ -830,7 +835,7 @@ export function createDomHost(o: DomHostOptions): DomHost {
     });
   }
 
-  async function afterEdit(opName: string, source: ChangeSource): Promise<boolean> {
+  async function afterEdit(opName: string, source: ChangeSource, pointer = false): Promise<boolean> {
     if (own.disposed) return false;
     // 编辑之后光标必须当场可见：相位要在 settle 之前写 —— settle 里的 present 才会把
     //   它画出来（present 之后再写只能等下一拍）。
@@ -850,7 +855,10 @@ export function createDomHost(o: DomHostOptions): DomHost {
       //   （文档变长换页、折行位置变了换行别），按它们滚等于"改一次行距，视口跳到文末"。
       //   相位同理不算（按相位滚会让光标每闪一下就把视口拽回原处）。
       //   基线是 scrollCaretIntoView 上一次记下的流位置，与 finish 里那份不是同一拍。
-      const relocated = scrollFlow(s) !== own.lastScrollFlow;
+      // 指针动作（点击落光标、双击换流、拖动落点）不做光标回滚：点到的位置就是用户
+      //   眼前看得见的地方，按光标再滚一截（尤其滚到底边留白处）看起来就是"点一下页面
+      //   自己跳了一下"。键盘与程序化定位仍按 relocated 滚。
+      const relocated = !pointer && scrollFlow(s) !== own.lastScrollFlow;
       // 滚动与收尾之间还要等一次视口消息：滚动之后引擎可能得换窗，而 finish 是按
       //   "引擎这一刻的窗口"建画布、贴页的。不等的话这一拍贴的是旧窗口那几页，
       //   新窗口要等下一拍 —— 连续粘贴时就是每一拍都落后一点，越粘差距越大。
@@ -1388,19 +1396,19 @@ export function createDomHost(o: DomHostOptions): DomHost {
     //   光标所在的页（多页文档上就是"点一下乱跳"）。焦点不需要顺带滚视口：滚视口由
     //   scrollCaretIntoView 按落点算。
     focus: () => ta.focus({ preventScroll: true }),
-    commit: (changed) => {
+    commit: (changed, pointer = false) => {
       if (!changed) {
         resetBlink();
         return true;
       }
-      return afterEdit(own.pendingOp, 'user');
+      return afterEdit(own.pendingOp, 'user', pointer);
     },
     place: (act) => {
       // 落点身份就是命中的 flow：侧别已经含在里面，不必再由段号与偏移现拼一次。
       writeOp('setCaretPosition', { flow: act.flow, affinity: act.affinity });
       own.caretOn = true;
       writeOp('phase', { on: true });
-      return afterEdit('setCaretPosition', 'user');
+      return afterEdit('setCaretPosition', 'user', true);
     },
     clickLink: async (flow, affinity) => {
       // Ctrl/Cmd+单击：先落光标再读这里是不是链接。不是链接就是一次普通落点，
@@ -1435,11 +1443,11 @@ export function createDomHost(o: DomHostOptions): DomHost {
       writeOp('selectCellAtPara', { para });
       own.caretOn = true;
       writeOp('phase', { on: true });
-      return afterEdit('selectCellAtPara', 'user');
+      return afterEdit('selectCellAtPara', 'user', true);
     },
     cellSelected: () => {
       own.caretOn = true;
-      void afterEdit('cellSelectAt', 'user');
+      void afterEdit('cellSelectAt', 'user', true);
     },
     images: () => link.fresh('imageList').then((r: any) => (r && Array.isArray(r.images) ? r.images : [])),
     controlToggle: (h: any) => {

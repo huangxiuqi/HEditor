@@ -418,4 +418,40 @@ test.describe('域', () => {
         r.pfUndo2.align === 'center',
       JSON.stringify([r.effUndo1, r.effUndo2, r.pfUndo2]));
   });
+
+  test('双击页脚进入编辑不滚视口：指针落点不做光标回滚', async ({ open }) => {
+    // 文字少时页面只有一页；把视口滚到页脚那一行贴着底边的位置（页脚文字整行看得见，
+    //   但光标槽底边略超出视口）。旧实现按光标回滚、且底边留 2*pad，点一下页脚页面就
+    //   跳一截（419 → 456）；现在指针动作不回滚、光标完整可见时也不回滚。
+    const p = await open('index.html', { query: { debug: '1' }, viewport: { width: 1280, height: 800 } });
+    const r = await p.run(async () => {
+      await H.setText('短正文');
+      await H.flush();
+      await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: '页脚' });
+      await H.flush();
+      const sc = EL('.heditor-stage') as HTMLElement;
+      const maxScroll = sc.scrollHeight - sc.clientHeight;
+      // 滚到页脚那一行紧贴视口底边：光标槽底边超出视口 1px，但页脚文字整行都看得见。
+      sc.scrollTop = maxScroll - 80;
+      await H.flush();
+      await new Promise((rr) => setTimeout(rr, 40));
+      const before = sc.scrollTop;
+      const heightPt = (await H.geometry()).page.h / CSSPT();
+      await clickAtPt(200, heightPt - 20);
+      await clickAtPt(200, heightPt - 20);
+      await until(async () => (await H.activeStorySlot()) === 5, 2000);
+      await new Promise((rr) => setTimeout(rr, 150));
+      const after = sc.scrollTop;
+      const caret = await H.caret();
+      const dpr = DPR();
+      const docTopCss = caret.rect.y / dpr;
+      const docBottomCss = (caret.rect.y + caret.rect.h) / dpr;
+      const visible = sc.scrollTop + sc.clientHeight >= docTopCss;
+      return { before, after, visible, caret, docBottomCss, slot: await H.activeStorySlot() };
+    });
+    check('前提：页脚顶缘在视口里（底缘贴边）',
+      r.slot === 5 && r.visible === true, JSON.stringify([r.slot, r.visible, r.before, r.after]));
+    check('★ 点进页脚后视口不动（指针落点不做光标回滚）',
+      r.after === r.before, JSON.stringify([r.before, r.after, r.caret, r.docBottomCss]));
+  });
 });
