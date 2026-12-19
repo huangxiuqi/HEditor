@@ -4090,6 +4090,66 @@ int main() {
         }
     });
 
+    testutil::runCase("[39] 页码格式与起始页码", [&] {
+        expectTrue(
+            std::string(pageNumberFormatKey(PageNumberFormat::Arabic)) == "arabic" &&
+                std::string(pageNumberFormatKey(PageNumberFormat::RomanUpper)) == "romanUpper" &&
+                std::string(pageNumberFormatKey(PageNumberFormat::RomanLower)) == "romanLower" &&
+                std::string(pageNumberFormatKey(PageNumberFormat::Chinese)) == "chinese",
+            "页码格式对外键名固定");
+        PageNumberFormat back = PageNumberFormat::Arabic;
+        expectTrue(
+            pageNumberFormatFromKey("romanLower", &back) && back == PageNumberFormat::RomanLower,
+            "键名能还原格式");
+        expectTrue(!pageNumberFormatFromKey("bogus", &back), "未知键名被拒");
+
+        const PageNumbering continuous{PageNumberFormat::Arabic, 5, false};
+        expectTrue(pageNumberAt(continuous, 0) == 1 && pageNumberAt(continuous, 2) == 3,
+                   "restart 为假时忽略起始值从 1 起算");
+        const PageNumbering restarted{PageNumberFormat::RomanLower, 5, true};
+        expectTrue(pageNumberAt(restarted, 0) == 5 && pageNumberAt(restarted, 2) == 7,
+                   "restart 为真时从起始值起算");
+
+        expectTrue(formatPageNumber(12, PageNumberFormat::Arabic) == "12", "阿拉伯数字按十进制");
+        expectTrue(formatPageNumber(1, PageNumberFormat::RomanUpper) == "I" &&
+                       formatPageNumber(4, PageNumberFormat::RomanUpper) == "IV" &&
+                       formatPageNumber(9, PageNumberFormat::RomanUpper) == "IX" &&
+                       formatPageNumber(14, PageNumberFormat::RomanUpper) == "XIV" &&
+                       formatPageNumber(40, PageNumberFormat::RomanUpper) == "XL" &&
+                       formatPageNumber(1999, PageNumberFormat::RomanUpper) == "MCMXCIX",
+                   "大写罗马数字（含减式写法）");
+        expectTrue(formatPageNumber(4, PageNumberFormat::RomanLower) == "iv" &&
+                       formatPageNumber(9, PageNumberFormat::RomanLower) == "ix",
+                   "小写罗马数字");
+        expectTrue(formatPageNumber(1, PageNumberFormat::Chinese) == "一" &&
+                       formatPageNumber(10, PageNumberFormat::Chinese) == "十" &&
+                       formatPageNumber(11, PageNumberFormat::Chinese) == "十一" &&
+                       formatPageNumber(20, PageNumberFormat::Chinese) == "二十" &&
+                       formatPageNumber(21, PageNumberFormat::Chinese) == "二十一" &&
+                       formatPageNumber(100, PageNumberFormat::Chinese) == "一百" &&
+                       formatPageNumber(101, PageNumberFormat::Chinese) == "一百零一" &&
+                       formatPageNumber(110, PageNumberFormat::Chinese) == "一百一十" &&
+                       formatPageNumber(1001, PageNumberFormat::Chinese) == "一千零一" &&
+                       formatPageNumber(1010, PageNumberFormat::Chinese) == "一千零一十" &&
+                       formatPageNumber(9999, PageNumberFormat::Chinese) == "九千九百九十九",
+                   "中文数字（含零与十的省写）");
+        expectTrue(formatPageNumber(0, PageNumberFormat::Arabic) == "1", "小于 1 按 1 处理");
+
+        FieldContext ctx;
+        ctx.page_number = 4;
+        ctx.page_format = PageNumberFormat::RomanLower;
+        ctx.page_count = 12;
+        FieldSpec f;
+        f.kind = FieldKind::PageNumber;
+        expectTrue(fieldValue(f, ctx) == "iv", "页码域按 page_format 格式化");
+        ctx.page_format = PageNumberFormat::Chinese;
+        ctx.page_number = 11;
+        expectTrue(fieldValue(f, ctx) == "十一", "页码域按中文数字格式化");
+        f.kind = FieldKind::PageCount;
+        ctx.page_format = PageNumberFormat::RomanUpper;
+        expectTrue(fieldValue(f, ctx) == "12", "总页数始终是阿拉伯数字");
+    });
+
     std::printf("\n结果：%d 项断言，%d 项失败\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

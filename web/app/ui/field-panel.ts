@@ -2,7 +2,7 @@
 //
 // 域只能插在页眉页脚里：面板先读出当前流（activeStorySlot），在正文时提示先双击页眉或
 //   页脚进入编辑，插入按钮仍可点，被拒后把原因写到状态行。
-import type { Editor, FieldInfo, FieldKind } from '../../src/index';
+import type { Editor, FieldInfo, FieldKind, PageNumberFormat } from '../../src/index';
 import type { Component } from './types';
 
 /**
@@ -125,6 +125,44 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   ctxRow2.append(valLabel, propValue, applyBtn);
   body.appendChild(ctxRow2);
 
+  const numTitle = document.createElement('div');
+  numTitle.className = 'heditor-link__title';
+  numTitle.textContent = '页码格式';
+  body.appendChild(numTitle);
+  const numRow = document.createElement('label');
+  numRow.className = 'heditor-props__row';
+  const numLabel = document.createElement('span');
+  numLabel.className = 'heditor-props__label';
+  numLabel.textContent = '格式';
+  const numFormat = document.createElement('select');
+  numFormat.className = 'heditor-props__input';
+  numFormat.dataset.act = 'field-numbering-format';
+  const formats: Array<[PageNumberFormat, string]> = [
+    ['arabic', '阿拉伯'],
+    ['romanUpper', '大写罗马'],
+    ['romanLower', '小写罗马'],
+    ['chinese', '中文数字'],
+  ];
+  for (const [value, text] of formats) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    numFormat.appendChild(option);
+  }
+  const startLabel = document.createElement('span');
+  startLabel.className = 'heditor-props__label';
+  startLabel.textContent = '起始页码';
+  const numStart = document.createElement('input');
+  numStart.type = 'number';
+  numStart.min = '1';
+  numStart.max = '9999';
+  numStart.value = '1';
+  numStart.className = 'heditor-props__input';
+  numStart.dataset.act = 'field-numbering-start';
+  const numberingBtn = buttonOf('field-numbering-apply', '应用页码');
+  numRow.append(numLabel, numFormat, startLabel, numStart, numberingBtn);
+  body.appendChild(numRow);
+
   const listTitle = document.createElement('div');
   listTitle.className = 'heditor-link__title';
   listTitle.textContent = '域列表';
@@ -189,6 +227,15 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
     }
   };
 
+  /**
+   * 重读页码设置：回填格式下拉与起始页码。
+   */
+  const refreshNumbering = async (): Promise<void> => {
+    const n = await editor.pageNumbering();
+    numFormat.value = n.format;
+    numStart.value = String(n.start);
+  };
+
   const insert = (kind: FieldKind, name: string): void =>
     run(async () => {
       const ok = await editor.insertField(kind, name);
@@ -205,6 +252,19 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   pageCountBtn.addEventListener('click', () => insert('pageCount', ''));
   printDateBtn.addEventListener('click', () => insert('printDate', ''));
   propBtn.addEventListener('click', () => insert('docProperty', propName.value.trim()));
+
+  numberingBtn.addEventListener('click', () => {
+    // 取值在点下去那一刻捕获：面板打开时的首次回填还在队列里，等排到再读会把用户刚填的盖掉。
+    const format = numFormat.value as PageNumberFormat;
+    const start = Math.trunc(Number(numStart.value));
+    run(async () => {
+      // 面板上点应用就是"按这个格式、从这个数起编号"：显式带上 restart。
+      const changed = await editor.setPageNumbering({ format, start, restart: true });
+      await refreshNumbering();
+      await refreshFields();
+      status.textContent = changed ? '已更新页码格式' : '页码格式未变或被拒';
+    });
+  });
 
   applyBtn.addEventListener('click', () => {
     run(async () => {
@@ -224,6 +284,7 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
 
   run(async () => {
     await refreshStory();
+    await refreshNumbering();
     await refreshFields();
   });
 

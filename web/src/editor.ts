@@ -34,6 +34,9 @@ import type {
   FieldInfo,
   FieldKind,
   FieldContextPatch,
+  PageNumberFormat,
+  PageNumberingInfo,
+  PageNumberingPatch,
   FindMatch,
   FindOptions,
   FindResult,
@@ -1155,6 +1158,30 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
       dom.noteCaret();
       dom.finish();
       return changed;
+    },
+
+    async pageNumbering(): Promise<PageNumberingInfo> {
+      alive();
+      const raw = (await link.fresh('pageNumbering')) as Partial<PageNumberingInfo> | null;
+      const f = raw?.format;
+      const format: PageNumberFormat =
+        f === 'romanUpper' || f === 'romanLower' || f === 'chinese' ? f : 'arabic';
+      const start = Math.trunc(Number(raw?.start ?? 1));
+      return { format, start: start >= 1 ? start : 1, restart: !!raw?.restart };
+    },
+
+    async setPageNumbering(patch?: PageNumberingPatch) {
+      alive();
+      // 只给要改的项：没给的沿用现状，命令表那一侧收的是完整的一组。
+      const cur = await editor.pageNumbering();
+      const f = patch?.format ?? cur.format;
+      const format: PageNumberFormat =
+        f === 'romanUpper' || f === 'romanLower' || f === 'chinese' ? f : 'arabic';
+      return edit('setPageNumbering', {
+        format,
+        start: Math.trunc(Number(patch?.start ?? cur.start)),
+        restart: patch?.restart ?? cur.restart,
+      });
     },
 
     async save() {

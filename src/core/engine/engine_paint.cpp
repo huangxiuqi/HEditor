@@ -287,6 +287,7 @@ RenderInput EditorEngine::renderInput() {
     in.control_geometry = &impl_->control_geometry_;
     in.float_preview = floatPreview();
     in.field_ctx = &impl_->field_ctx_;
+    in.page_numbering = pageNumbering();
     return in;
 }
 

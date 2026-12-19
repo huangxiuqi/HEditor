@@ -17,7 +17,7 @@
 
 ## 1. 现实应用：谁在用、在哪用
 
-方法表不是从现有 99 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
+方法表不是从现有 101 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
 
 | 场景 | 典型宿主 | 用到的成员 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 公开面曾经是一个把产品动作、诊断账本、宿主内部件与演示入口平铺在一起的实例对象，
 而输入层（键位、拖选、IME）还散落在宿主里。现在三层边界都收进了库里：
 
-- 产品动作是 `Editor` 接口上的 99 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
+- 产品动作是 `Editor` 接口上的 101 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
 - 诊断面挂在 `diag` 上，只在 `debug: true` 时可见；
 - 输入层、传输与 wasm 胶水都在库内部，外部不写一行 `addEventListener`。
 
@@ -53,11 +53,11 @@
 ## 3. 分层
 
 ```
-L3  Editor        产品面：Editor 接口的 99 个公开成员 + debug 下的 diag
+L3  Editor        产品面：Editor 接口的 101 个公开成员 + debug 下的 diag
 L2  输入层        web/src/input/：键盘 / IME / 指针 / 拖选 / 滚动 / 焦点 —— 库内部
 L2' 宿主实现      web/src/host/ 与 web/app/：画布、贴图、DOM 结构
 L1  engine_api    web/src/engine/api.ts：命令表 + 收尾 + 宿主回调。只对"自己写宿主"的人开放
-L0  wasm          src/wasm/wasm_main.cpp：165 个导出
+L0  wasm          src/wasm/wasm_main.cpp：167 个导出
 ```
 
 L2 与 L2' 的分界是本版的核心：**判定进库，像素归属留在传输**。
@@ -378,7 +378,17 @@ URL 时通知宿主自己打开；文档内 `#name` 锚点由引擎直接定位�
 | `setFieldContext(patch?)` | 设宿主上下文（`printDate` 与 `docProperties` 属性表），变了就重排求值并刷新缓存；相同返回 `false` 不重排，属性值不是字符串时拒绝且状态不动 |
 
 四种域：`pageNumber`（页码）、`pageCount`（总页数）、`printDate`（打印日期）、`docProperty`（文档属性）。
-求值与迭代做法见第 15.6 节。
+求值与迭代做法见第 15.6 节；页码的格式与起始页码见第 5.5.7 节。
+
+### 5.5.7 页码格式与起始页码
+
+| 签名 | 备注 |
+| --- | --- |
+| `pageNumbering()` | 当前页码设置 `{ format, start, restart }`（第一节）：`format` 为 `'arabic' \| 'romanUpper' \| 'romanLower' \| 'chinese'` |
+| `setPageNumbering(patch?)` | 改第一节的页码格式 / 起始页码（1..9999）/ 是否重新编号，省略的沿用现状；一步撤销，变了重排并按新设置更新页码域缓存；相同或非法返回 `false` 且文档不动；仅文档模式 |
+
+页码格式作用于 `pageNumber` 域，`pageCount` 仍显示阿拉伯数字；引擎沿用"只认第一节记录"
+的口径（页度量、水印、页眉页脚同一档），其余节必须保持默认页码设置。做法见第 15.7 节。
 
 ### 5.6 视图与配置
 
@@ -649,9 +659,9 @@ interface EditorEvents {
 
 | 层 | 真相在哪 | 能自动出类型吗 | 实测 |
 | --- | --- | --- | --- |
-| wasm 导出（165 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
-| JSON 载荷（29 份 / 259 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
-| 对外契约（99 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
+| wasm 导出（167 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
+| JSON 载荷（30 份 / 262 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
+| 对外契约（101 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
 
 所以：**每层用它自己的真相出类型，不搞一份大一统 schema。** 三份声明、三条路径、四条判据。
 
@@ -693,7 +703,7 @@ C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / en
    └─→ web/types/payloads.gen.d.ts               interface EditStats { … }
 ```
 
-**为什么不是 schema-first**：259 个键要在 JSON 里重抄一遍，而 C++ 的表达式仍得手写 —— 等于两份真相。这个仓库最贵的错从来不是"名字取得不好"，是"两边不一致"；再引入一份手写的 schema，只是把不一致的可能从两处变成三处。
+**为什么不是 schema-first**：262 个键要在 JSON 里重抄一遍，而 C++ 的表达式仍得手写 —— 等于两份真相。这个仓库最贵的错从来不是"名字取得不好"，是"两边不一致"；再引入一份手写的 schema，只是把不一致的可能从两处变成三处。
 
 **为什么不是 C++ 反射**：本机没有 `clang.exe`（`VC/Tools/Llvm/bin` 只有 clang-format 与 clang-tidy）；而且 `editStats` 里的键只有一部分是字段名的机械 camelCase，重命名、派生与跨结构拼出的键反射也推不出来。
 
@@ -702,7 +712,7 @@ C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / en
 | 档 | 做法 | 覆盖什么 | 成本 |
 | --- | --- | --- | --- |
 | 1（做） | 每个写出函数末尾一行 `return pk::checked(pk::edit_stats, o.str());` —— 扫顶层键，与生成表比数量 / 名字 / 顺序，不符抛 | **运行时真实输出**，含分支与动态键 | ~1 µs/份，常开 |
-| 2（不做） | 生成 `Key<Kind>` 常量，替换 259 处字符串字面量 | 编译期 | 259 处改动 + 可读性下降 |
+| 2（不做） | 生成 `Key<Kind>` 常量，替换 262 处字符串字面量 | 编译期 | 262 处改动 + 可读性下降 |
 | 3（不做） | 宏 / 反射（glaze、`BOOST_DESCRIBE`） | 编译期 | 引依赖，且只覆盖一部分字段 |
 
 第 2 档不做不是因为难，是因为它**不增加覆盖**：第 1 档已经能抓住"写出来的与声明的不同"，第 2 档只是把它提前到编译期。等 `payloads.json` 稳定了再谈。
@@ -954,7 +964,7 @@ web/
 | `find-panel.ts` | 查找替换面板（查找 / 替换输入、定位与替换按钮、命中计数） |
 | `link-panel.ts` | 链接与书签面板（链接目标 / 文字、设定 / 取消 / 跟随、书签插入 / 删除 / 定位、书签列表与提示） |
 | `outline-panel.ts` | 目录面板（按标题级别缩进、标题文本、页号；点击定位、刷新、空态） |
-| `field-panel.ts` | 域面板（当前流提示、四类域插入按钮、打印日期与属性上下文输入、域列表与缓存回显） |
+| `field-panel.ts` | 域面板（当前流提示、四类域插入按钮、打印日期与属性上下文输入、页码格式 / 起始页码与「应用页码」、域列表与缓存回显） |
 | `chrome.ts` | 装配：摆位置、连回调、把 refresh 转发下去 |
 
 两条约定：
@@ -976,11 +986,12 @@ web/
 | --- | --- |
 | **多实例共享字体字节** | 每个实例各读一份字体，不共享 |
 
-查找替换、插入图片、字符格式、运行期改页度量、双击选词、超链接、书签与目录锚点、域已经补齐，
-不再是缺口：`find` / `findNext` / `findPrev` / `replaceCurrent` / `replaceAll` / `clearSearch`
-（见第 15.2 节）、`setLink` / `removeLink` / `linkAt` / `followLink` 与 `insertBookmark` /
-`removeBookmark` / `bookmarks` / `gotoBookmark`（见第 15.3 节）、`insertField` / `fields` /
-`setFieldContext`（见第 15.6 节）、`insertImage` / `insertControl`、`format` / `paragraphFormat`、
+查找替换、插入图片、字符格式、运行期改页度量、双击选词、超链接、书签与目录锚点、域与页码
+格式已经补齐，不再是缺口：`find` / `findNext` / `findPrev` / `replaceCurrent` / `replaceAll` /
+`clearSearch`（见第 15.2 节）、`setLink` / `removeLink` / `linkAt` / `followLink` 与
+`insertBookmark` / `removeBookmark` / `bookmarks` / `gotoBookmark`（见第 15.3 节）、
+`insertField` / `fields` / `setFieldContext`（见第 15.6 节）、`pageNumbering` /
+`setPageNumbering`（见第 15.7 节）、`insertImage` / `insertControl`、`format` / `paragraphFormat`、
 `configure({ page })` 与输入层双击分别覆盖它们。公式插入只有模型与排版原子（`NodeKind::Formula`），
 公开面还没有插入入口。
 
@@ -996,6 +1007,9 @@ web/
 
 **域**：`insertField()` / `fields()` / `setFieldContext()` 三个方法，加示例页「域」面板，
 覆盖页码、总页数、打印日期与文档属性四类域。做法见第 15.6 节。
+
+**页码格式与起始页码**：`pageNumbering()` / `setPageNumbering()` 两个方法，域面板内提供
+格式与起始页码设置。做法见第 15.7 节。
 
 ### 15.1 剪贴板：一份片段，两条通道
 
@@ -1144,11 +1158,13 @@ web/
 
 排版层把域投影成 `InlineAtom::Field` 原子：占一个流位置、按 `atom_text`（缓存值）用所在
 run 的字体量宽，`pageCount` 按四位 "0000" 预留宽度以免值变宽挤动版面；不贡献段内码点、
-不抬行高。绘制层在 `drawAtomBox` 按当前页号与总页数用 `FieldContext` 求值再逐字画字形；
-片段里的 `pageNumber` 缓存取"显示该变体的最后一页页码"（最宽取值，兼作预留），正文里的
-按排版行盒所在页取。`evaluateFieldCaches` 在每次 `relayout` 后扫域重算，最多 3 轮迭代：
-值变了就写回缓存、`refreshViews`、`rebuildProjection`，并清空 `hf_` 让片段那一侧重建
-（缓存不进子树哈希，片段快路径判不出值变了），再排下一轮。
+不抬行高。绘制层在 `drawAtomBox` 按当前页的页码设置与总页数用 `FieldContext` 求值再逐字
+画字形；片段里的 `pageNumber` 缓存取"显示该变体的各页里最宽的格式化页码文本"（按码点数
+比较，同宽取靠后页；兼作宽度预留），正文里的按排版行盒所在页取。`evaluateFieldCaches` 在
+每次 `relayout` 后扫域重算，最多 3 轮迭代：值变了就写回缓存、`refreshViews`、
+`rebuildProjection`，并清空 `hf_` 让片段那一侧重建（缓存不进子树哈希，片段快路径判不出值
+变了；片段重建判据另比 `field_cache_sig`——片段子树里域缓存的摘要——撤销恢复快照时缓存
+已对而片段还可能留着旧文本），再排下一轮。
 
 `insertField` 命令只在文档模式且当前流是页眉页脚时放行（正文拒绝），`docProperty` 要求
 非空名字；一步撤销。`fieldsJson` 按文档顺序给出 `{kind, name, cache, slot}`，`slot` 与
@@ -1168,6 +1184,38 @@ run 的字体量宽，`pageCount` 按四位 "0000" 预留宽度以免值变宽�
 缓存自动更新与撤销恢复、打印日期与文档属性上下文更新 / 非法值拒绝 / 清空、面板插入与
 选区替换域原子；`smoke.spec` 覆盖「域」面板（正文拒绝提示、上下文应用、关闭）与公开面
 三个方法。
+
+### 15.7 页码格式与起始页码：第一节的 PageNumbering 进求值与绘制
+
+模型早有 `PageNumbering{format, start, restart}`（`SectionSpec::numbering`，落盘键 `fmt` /
+`start` / `restart` 用中文名），此前只存不生效。现在引擎把它接进求值与绘制：
+
+- 纯函数（`section_spec.{h,cpp}`）：`pageNumberFormatKey` / `pageNumberFormatFromKey` 给对外
+  键名 `arabic` / `romanUpper` / `romanLower` / `chinese`（与落盘中文名互不影响）；
+  `pageNumberAt` 按 `restart ? start : 1` 起算、逐页加一；`formatPageNumber` 支持阿拉伯十进制、
+  大小写罗马数字（标准减式写法，千位重复 M）、中文数字（十 / 十一 / 二十 / 一百零一 /
+  一千零一十，超出 9999 退回阿拉伯数字）。
+- `FieldContext` 增加 `page_format`；`fieldValue` 的 `pageNumber` 按 `formatPageNumber`
+  格式化，`pageCount` 仍按阿拉伯数字。`evaluateFieldCaches` 按第一节的 `PageNumbering`
+  求页码：正文域取所在页格式化值；片段域取显示该变体的各页里最宽的格式化文本（按码点数
+  比较，同宽取靠后页）作为缓存与宽度预留。`RenderInput` 带当前 `PageNumbering`，
+  `drawAtomBox` 按页号算数值后格式化逐字绘制。
+- `EditorEngine::pageNumbering()` 读第一节 `numbering`；`setPageNumbering(format, start,
+  restart)` 仅文档模式、`start` 限 1..9999、相同值无操作；走 `EditCommand::setPageNumbering`
+  （`SetSectionSpec` 一步撤销），变了 `relayout()` 重排求值并 `Present::Repaint`。装载检查
+  允许第一节 `numbering` 非默认，其余节仍要求默认（"按节页码设置尚未参与排版"）。
+- 片段重建判据加入 `field_cache_sig`（片段子树里域缓存摘要）：撤销恢复快照时文档里的缓存
+  已对，但片段整树哈希（不含缓存）不变，不比重算会留着旧文本。
+- 公开面：`pageNumbering()` / `setPageNumbering(patch?)`，TS 类型 `PageNumberFormat` /
+  `PageNumberingInfo` / `PageNumberingPatch`；wasm 导出 `pageNumberingJson` /
+  `setPageNumbering`；域面板 `field-panel.ts` 增加格式下拉、起始页码输入与「应用页码」。
+
+判据：`doc_test` [39] 覆盖格式键名往返、四类格式边界值（含罗马减式与中文零 / 十省写）、
+`pageNumberAt` 的 `restart` 语义、`fieldValue` 按格式输出且 `pageCount` 不受格式影响，[30]
+覆盖节记录页码字段往返；`numbering.spec` 覆盖小写罗马 + 起始 3 的缓存 / 页脚绘制像素差异 /
+同值再设不算改动 / 一步撤销恢复、中文数字与 `restart=false` 忽略起始值且 `pageCount` 保持
+阿拉伯数字、存盘往返保留设置并重新求值一致、域面板设置 / 列表与新缓存回显 / 非法起始值 0
+被拒；`smoke.spec` 覆盖面板页码控件与公开面两个方法。
 
 ---
 

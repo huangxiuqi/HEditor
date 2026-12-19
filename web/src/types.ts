@@ -2315,6 +2315,51 @@ export interface FieldContextPatch {
 }
 
 /**
+ * 页码格式：阿拉伯数字、大写罗马、小写罗马、中文数字。
+ */
+export type PageNumberFormat = 'arabic' | 'romanUpper' | 'romanLower' | 'chinese';
+
+/**
+ * 页码设置（第一节）：格式、起始页码与是否重新编号。
+ */
+export interface PageNumberingInfo {
+  /**
+   * 页码格式。
+   */
+  format: PageNumberFormat;
+
+  /**
+   * 起始页码（restart 为真时生效）。
+   */
+  start: number;
+
+  /**
+   * 是否从起始页码重新编号。
+   */
+  restart: boolean;
+}
+
+/**
+ * 页码设置补丁：没给的字段沿用现状。
+ */
+export interface PageNumberingPatch {
+  /**
+   * 页码格式。
+   */
+  format?: PageNumberFormat;
+
+  /**
+   * 起始页码（1..9999）。
+   */
+  start?: number;
+
+  /**
+   * 是否从起始页码重新编号。
+   */
+  restart?: boolean;
+}
+
+/**
  * 属性面板的字段种类。渲染器按它挑控件，七种之外不增。
  */
 export type FormFieldKind =
@@ -2676,6 +2721,23 @@ export interface Editor {
    * @returns 上下文变了没有
    */
   setFieldContext(patch?: FieldContextPatch): Promise<boolean>;
+
+  /**
+   * 页码设置（第一节）：格式、起始页码与是否重新编号。
+   * @returns 当前页码设置
+   */
+  pageNumbering(): Promise<PageNumberingInfo>;
+
+  /**
+   * 改页码设置（只改第一节）：格式、起始页码与是否重新编号，一步撤销，变了重排并按新设置
+   *   更新页码域缓存。
+   *
+   * 仅文档模式；start 要在 1..9999 之间（非法时拒绝且文档不动）；省略的字段沿用现状。
+   *   页码格式只作用于 pageNumber 域，总页数仍显示阿拉伯数字。
+   * @param patch 要改的项
+   * @returns 改了没有（与现状相同或拒绝为 false）
+   */
+  setPageNumbering(patch?: PageNumberingPatch): Promise<boolean>;
 
   /**
    * 序列化成 JSON 文本。

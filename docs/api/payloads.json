@@ -484,6 +484,24 @@
         }
       ]
     },
+    "pageNumbering": {
+      "cxx": "pageNumberingJson",
+      "file": "src/wasm/wasm_main.cpp",
+      "keys": [
+        {
+          "name": "format",
+          "kind": "str"
+        },
+        {
+          "name": "start",
+          "kind": "num"
+        },
+        {
+          "name": "restart",
+          "kind": "bool"
+        }
+      ]
+    },
     "editStats": {
       "cxx": "editStatsJson",
       "file": "src/wasm/wasm_main.cpp",

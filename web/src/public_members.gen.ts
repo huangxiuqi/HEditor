@@ -29,6 +29,8 @@ export const PUBLIC_MEMBERS: readonly string[] = [
   'insertField',
   'fields',
   'setFieldContext',
+  'pageNumbering',
+  'setPageNumbering',
   'save',
   'addFont',
   'fonts',

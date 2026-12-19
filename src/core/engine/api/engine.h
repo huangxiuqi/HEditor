@@ -1232,6 +1232,24 @@ public:
                                 float distance_pt);
 
     /**
+     * 页码设置：第一节的格式、起始值与本节是否重新编号（引擎只认第一节的记录，其余节继承）。
+     * @return 页码设置；没有文档时是默认值（阿拉伯、从 1 起算、不重新编号）
+     */
+    PageNumbering pageNumbering() const;
+
+    /**
+     * 改页码设置：只改第一节的页码格式 / 起始页码 / 重新编号开关，一步撤销，变了重排求值。
+     *
+     * 仅文档模式；start 要在 1..9999 之间（非法时拒绝且文档不动）。页码格式作用于
+     *   pageNumber 域，总页数仍显示阿拉伯数字。
+     * @param format 页码格式（阿拉伯 / 大写罗马 / 小写罗马 / 中文数字）
+     * @param start 起始页码（restart 为真时生效）
+     * @param restart 本节是否从 start 重新编号
+     * @return 改了没有与画面怎么收尾（相同或拒绝为 false）
+     */
+    EditOutcome setPageNumbering(PageNumberFormat format, int start, bool restart);
+
+    /**
      * 双击落点：进入那一处的页眉或页脚编辑，或者从页眉页脚退回正文。
      *
      * 点在页顶边距里进页眉、点在页底边距里进页脚，点正文区退回正文；已经在那条流里再点

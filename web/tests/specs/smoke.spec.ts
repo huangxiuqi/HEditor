@@ -418,6 +418,7 @@ test.describe('工具栏', () => {
       await new Promise((r) => setTimeout(r, 30));
       out.fieldPanel = !!document.querySelector('[data-act="field-page-number"]') &&
         !!document.querySelector('[data-act="field-list"]') &&
+        !!document.querySelector('[data-act="field-numbering-format"]') &&
         !!document.querySelector('[data-act="field-close"]');
       out.fieldStoryBody = (document.querySelector('[data-act="field-story"]')?.textContent || '')
         .includes('正文');
@@ -433,6 +434,16 @@ test.describe('工具栏', () => {
       Q('[data-act="field-apply-context"]').click();
       out.fieldContext = await until(() =>
         (document.querySelector('[data-act="field-status"]')?.textContent || '').includes('已更新'));
+      // 页码格式：改格式与起始页码并应用。
+      const fFmt = Q('[data-act="field-numbering-format"]') as HTMLSelectElement;
+      const fStart = Q('[data-act="field-numbering-start"]') as HTMLInputElement;
+      fFmt.value = 'romanLower';
+      fStart.value = '3';
+      Q('[data-act="field-numbering-apply"]').click();
+      out.fieldNumbering = await until(async () => {
+        const n = await H.pageNumbering();
+        return n.format === 'romanLower' && n.start === 3 && n.restart === true;
+      });
       Q('[data-act="field-close"]').dispatchEvent(
         new PointerEvent('pointerdown', { bubbles: true }));
       out.fieldClosed = await until(() => !document.querySelector('[data-act="field-page-number"]'));
@@ -649,7 +660,8 @@ test.describe('工具栏', () => {
       'linkAnchorSet', 'linkFollow', 'bookmarkRemove', 'linkClosed',
       'linkExternalOpen', 'bookmarkListItem', 'bookmarkListGoto', 'bookmarkDelBtn',
       'bookmarkListDel', 'bookmarkReinsert', 'tocPanel', 'tocItem', 'tocGoto', 'tocClosed',
-      'fieldPanel', 'fieldStoryBody', 'fieldRejected', 'fieldContext', 'fieldClosed',
+      'fieldPanel', 'fieldStoryBody', 'fieldRejected', 'fieldContext', 'fieldNumbering',
+      'fieldClosed',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -852,6 +864,18 @@ test.describe('公开面', () => {
         docProperties: { 姓名: '张三' },
       });
       const fieldBodyReject = await e.insertField('pageNumber');
+      const numberingBefore = await e.pageNumbering();
+      const numberingSet = await e.setPageNumbering({
+        format: 'romanLower',
+        start: 3,
+        restart: true,
+      });
+      const numberingSame = await e.setPageNumbering({
+        format: 'romanLower',
+        start: 3,
+        restart: true,
+      });
+      const numberingAfter = await e.pageNumbering();
 
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
@@ -933,7 +957,7 @@ test.describe('公开面', () => {
         rejected = true;
       }
       const destroyed = rejected;
-      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, linkSet, linkInfo, linkRemoved, linkGone, markAdded, marks, markPos, markGoto, caretAfterGoto, anchorSet, anchorFollow, caretAfterFollow, markRemoved, marksAfter, linkTextAfter, fieldsBefore, fieldCtx, fieldCtxSame, fieldBodyReject, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, linkSet, linkInfo, linkRemoved, linkGone, markAdded, marks, markPos, markGoto, caretAfterGoto, anchorSet, anchorFollow, caretAfterFollow, markRemoved, marksAfter, linkTextAfter, fieldsBefore, fieldCtx, fieldCtxSame, fieldBodyReject, numberingBefore, numberingSet, numberingSame, numberingAfter, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);
@@ -993,6 +1017,12 @@ test.describe('公开面', () => {
       Array.isArray(r.fieldsBefore) && r.fieldsBefore.length === 0 && r.fieldCtx === true &&
         r.fieldCtxSame === false && r.fieldBodyReject === false,
       JSON.stringify([r.fieldsBefore, r.fieldCtx, r.fieldCtxSame, r.fieldBodyReject]));
+    check('★ pageNumbering / setPageNumbering 走通，同值再设不算改动',
+      r.numberingBefore.format === 'arabic' && r.numberingBefore.start === 1 &&
+        r.numberingBefore.restart === false && r.numberingSet === true &&
+        r.numberingSame === false && r.numberingAfter.format === 'romanLower' &&
+        r.numberingAfter.start === 3 && r.numberingAfter.restart === true,
+      JSON.stringify([r.numberingBefore, r.numberingSet, r.numberingSame, r.numberingAfter]));
     check('paragraphFormat 写进去了', r.paraFormat === true, String(r.paraFormat));
     check('paragraphFormatAt 读回同一个值', r.paraFormatAt.lineSpacing?.factor === r.paraWant,
           JSON.stringify(r.paraFormatAt));

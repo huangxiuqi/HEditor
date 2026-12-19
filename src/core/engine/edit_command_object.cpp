@@ -287,4 +287,42 @@ bool EditCommand::setSectionPaper(const Paper& paper, const SectionMargins& marg
     return true;
 }
 
+/**
+ * 改第一节的页码格式、起始页码与重新编号开关。脏段取第 0 段：页码改的是全篇的页脚标签。
+ */
+bool EditCommand::setPageNumbering(const PageNumbering& numbering) {
+    if (!hasFlow()) return false;
+    if (mode() != EditMode::Document) {
+        noteModeBlocked();
+        return false;
+    }
+    if (numbering.start < 1 || numbering.start > 9999) {
+        noteBlocked(doc::BlockReason::OutOfRange, "起始页码要在 1 到 9999 之间");
+        return false;
+    }
+    const doc::Doc& d = doc();
+    if (!d.root || d.root->children.empty()) return false;
+    const doc::Node* sec = d.root->children.front().get();
+    if (sec == nullptr || sec->kind != NodeKind::Section) return false;
+    const auto* cur = std::get_if<SectionSpec>(&sec->payload);
+    if (cur == nullptr) return false;
+    if (cur->numbering == numbering) return true;
+
+    SectionSpec next = *cur;
+    next.numbering = numbering;
+    SetSectionSpec s;
+    s.id = sec->id;
+    s.spec = next;
+    s.before = *cur;
+    std::vector<Step> steps;
+    steps.push_back(Step{s});
+    pending_before_ = pos().selection();
+    pending_after_ = pos().selection();
+    if (!commit(std::move(steps), 0)) {
+        noteBlocked(doc::BlockReason::HostRefused);
+        return false;
+    }
+    return true;
+}
+
 }  // namespace heditor

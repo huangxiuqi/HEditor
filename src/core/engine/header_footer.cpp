@@ -123,6 +123,23 @@ uint64_t fragmentVersion(const HfFragment& f, const PageMetrics& metrics) {
 }
 
 /**
+ * 片段子树里域缓存的摘要：按树序混每个域的缓存文本。缓存不进节点哈希（求值不改内容），
+ * 但片段重排与显示摘要要跟着缓存变，重建判据把它与整树哈希一起比。
+ * @param n 子树节点（nullptr 合法）
+ * @return 摘要
+ */
+uint64_t fieldCacheDigest(const doc::Node* n) {
+    if (n == nullptr) return kFnvBasis;
+    uint64_t h = kFnvBasis;
+    if (n->kind == NodeKind::Field) {
+        const auto* fs = std::get_if<FieldSpec>(&n->payload);
+        if (fs != nullptr) h = fnvMixCStr(h, fs->cache.c_str());
+    }
+    for (const doc::Ref& c : n->children) h = fnvMix(h, fieldCacheDigest(c.get()));
+    return h;
+}
+
+/**
  * 一次重建里对一组槽位的处理。
  * @param doc 修订
  * @param sheet 样式表
@@ -158,8 +175,10 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     //   走到 —— 六个片段各投一遍是白花。
     const uint64_t subtree_lo = frag->hashLo();
     const uint64_t subtree_hi = frag->hashHi();
+    const uint64_t field_sig = fieldCacheDigest(frag);
     if (out->root == hf.root && out->subtree_lo == subtree_lo && out->subtree_hi == subtree_hi &&
-        out->distance_pt == distance && out->metrics == metrics && out->vis == vis) {
+        out->field_cache_sig == field_sig && out->distance_pt == distance &&
+        out->metrics == metrics && out->vis == vis) {
         return;
     }
     doc::Doc frag_doc;
@@ -188,6 +207,7 @@ void rebuildOne(const doc::Doc& doc, const StyleSheet& sheet, FontLibrary& fonts
     out->vis = vis;
     out->subtree_lo = subtree_lo;
     out->subtree_hi = subtree_hi;
+    out->field_cache_sig = field_sig;
     float lo = 0.0f;
     float hi = 0.0f;
     inkRange(out->content.layout, &lo, &hi);

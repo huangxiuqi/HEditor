@@ -218,6 +218,15 @@ inline constexpr KeySpec kKeys[] = {
 inline constexpr PayloadSpec kSpec{"bracketSlots", kKeys, static_cast<int>(std::size(kKeys)), false};
 }  // namespace bracket_slots
 
+namespace page_numbering {
+inline constexpr KeySpec kKeys[] = {
+    {"format", "str", false},
+    {"start", "num", false},
+    {"restart", "bool", false},
+};
+inline constexpr PayloadSpec kSpec{"pageNumbering", kKeys, static_cast<int>(std::size(kKeys)), false};
+}  // namespace page_numbering
+
 namespace edit_stats {
 inline constexpr KeySpec kKeys[] = {
     {"layoutRan", "bool", false},

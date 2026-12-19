@@ -149,6 +149,12 @@ export interface BracketSlots {
   slots: unknown[];
 }
 
+export interface PageNumbering {
+  format: string;
+  start: number;
+  restart: boolean;
+}
+
 export interface EditStats {
   layoutRan: boolean;
   relaidLines: number;
@@ -371,6 +377,7 @@ export interface Payloads {
   controls: Controls;
   lines: Lines;
   bracketSlots: BracketSlots;
+  pageNumbering: PageNumbering;
   editStats: EditStats;
   diff: Diff;
   auditPage: AuditPage;

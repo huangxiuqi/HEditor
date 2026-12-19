@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "core/doc/api/field_eval.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 
@@ -147,22 +148,34 @@ int bodyFieldPage(const LayoutResult& layout, NodeId id) {
 }
 
 /**
- * 片段里显示的页号里最靠后的那一页（页码位数最宽，同时充当页码域的宽度预留）。
+ * 片段里显示的页码缓存：取显示这一变体的各页里最宽的格式化页码文本（按 UTF-8 码点数
+ * 比较，同宽取靠后页；位数最多的那个兼作页脚行的宽度预留）。
+ * @param numbering 页码设置
  * @param set 六组片段
  * @param footer 页脚还是页眉
  * @param variant 变体
  * @param page_count 总页数
- * @return 最后一页的页号（0 基）；没有任何页显示这一组时为 -1
+ * @param out 写回最宽的格式化页码文本
+ * @return true = 至少有一页显示这一组；false = 这组不出现在任何页上
  */
-int lastPageOfVariant(const HeaderFooterSet& set, bool footer, int variant, int page_count) {
-    if (!set.valid || variant < 0 || variant >= kHeaderFooterVariantCount) return -1;
+bool widestVariantPageLabel(const PageNumbering& numbering, const HeaderFooterSet& set, bool footer,
+                            int variant, int page_count, std::string* out) {
+    if (!set.valid || variant < 0 || variant >= kHeaderFooterVariantCount) return false;
     const HfFragment(&slots)[kHeaderFooterVariantCount] = footer ? set.footers : set.headers;
-    if (!slots[variant].present()) return -1;
-    int last = -1;
+    if (!slots[variant].present()) return false;
+    bool found = false;
+    size_t best = 0;
     for (int page = 0; page < page_count; ++page) {
-        if (hfVariantForPage(slots, page) == variant) last = page;
+        if (hfVariantForPage(slots, page) != variant) continue;
+        const std::string label = formatPageNumber(pageNumberAt(numbering, page), numbering.format);
+        const size_t cps = utf8ToCodepoints(label).size();
+        if (!found || cps >= best) {
+            found = true;
+            best = cps;
+            *out = label;
+        }
     }
-    return last;
+    return found;
 }
 
 }  // namespace
@@ -173,6 +186,7 @@ bool EditorEngine::evaluateFieldCaches() {
     const std::vector<FieldSite> sites = scanFields(d);
     if (sites.empty()) return false;
     const int page_count = std::max(1, impl_->body_.layout.stats.page_count);
+    const PageNumbering numbering = pageNumbering();
     FieldContext ctx = impl_->field_ctx_;
     ctx.page_count = page_count;
     std::map<NodeId, std::string> updates;
@@ -184,15 +198,19 @@ bool EditorEngine::evaluateFieldCaches() {
                 break;
             case FieldKind::PageNumber:
                 if (site.in_fragment) {
-                    // 页码域按"显示这一变体的最后一页"缓存：它同时是这枚域在页眉页脚里
-                    //   的最宽取值，宽度按它预留之后其余页的页码不会挤动版面。
+                    // 页码域按"显示这一变体的各页里最宽的格式化文本"缓存：它同时是这枚域
+                    //   在页眉页脚里的最宽取值，宽度按它预留之后其余页的页码不会挤动版面。
                     if (!impl_->hf_.valid) refreshHeaderFooter();
-                    const int page =
-                        lastPageOfVariant(impl_->hf_, site.footer, site.variant, page_count);
-                    if (page >= 0) value = std::to_string(page + 1);
+                    std::string label;
+                    if (widestVariantPageLabel(numbering, impl_->hf_, site.footer, site.variant,
+                                               page_count, &label)) {
+                        value = std::move(label);
+                    }
                 } else {
                     const int page = bodyFieldPage(impl_->body_.layout, site.id);
-                    if (page >= 0) value = std::to_string(page + 1);
+                    if (page >= 0) {
+                        value = formatPageNumber(pageNumberAt(numbering, page), numbering.format);
+                    }
                 }
                 break;
             case FieldKind::PrintDate:
@@ -259,6 +277,25 @@ EditOutcome EditorEngine::setFieldContext(const std::string& print_date,
         return {};
     }
     impl_->field_ctx_ = std::move(next);
+    relayout();
+    return {true, Present::Repaint, {}};
+}
+
+PageNumbering EditorEngine::pageNumbering() const {
+    if (!impl_->session_.has_value()) return PageNumbering{};
+    const doc::Doc& d = document();
+    if (!d.root || d.root->children.empty()) return PageNumbering{};
+    const doc::Node* sec = d.root->children.front().get();
+    if (sec == nullptr || sec->kind != NodeKind::Section) return PageNumbering{};
+    const auto* s = std::get_if<SectionSpec>(&sec->payload);
+    return s != nullptr ? s->numbering : PageNumbering{};
+}
+
+EditOutcome EditorEngine::setPageNumbering(PageNumberFormat format, int start, bool restart) {
+    if (!impl_->loaded_ || !impl_->session_.has_value()) return {};
+    const PageNumbering want{format, start, restart};
+    if (pageNumbering() == want) return {};
+    if (!impl_->edit_.setPageNumbering(want)) return {};
     relayout();
     return {true, Present::Repaint, {}};
 }

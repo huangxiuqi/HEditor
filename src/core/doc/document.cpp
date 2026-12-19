@@ -705,11 +705,15 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
             }
         }
 
-        // 分节分页与第一节水印是支持的；其余节字段（纸张、页边距、装订线、页码等）
-        // 还没有被排版消费。
+        // 分节分页与第一节水印是支持的；其余节字段（纸张、页边距、装订线等）还没有被
+        //   排版消费。页码设置只认第一节（与页度量、水印、页眉页脚同一档）。
+        if (!is_first && !(spec->numbering == PageNumbering{})) {
+            return fail("按节页码设置尚未参与排版");
+        }
         SectionSpec baseline;
         baseline.break_kind = spec->break_kind;
         baseline.watermark = spec->watermark;
+        baseline.numbering = is_first ? spec->numbering : PageNumbering{};
         // 纸张与页边距在上面按"全篇相同"判过了，这里取本节的同一份，等于不再要求它们是默认值。
         baseline.paper = spec->paper;
         baseline.margins = spec->margins;

@@ -510,6 +510,17 @@ public:
     bool setSectionPaper(const Paper& paper, const SectionMargins& margins);
 
     /**
+     * 改第一节的页码格式、起始页码与重新编号开关。
+     *
+     * 只改第一节：引擎沿用"只认第一节记录"的口径（页度量、水印、页眉页脚同一档）。
+     * 起始页码要在 1..9999 之间；值没变时不产生步骤。
+     *
+     * @param numbering 新的页码设置
+     * @return true = 采用（幂等时也成立）；非法值或模式不对返回 false
+     */
+    bool setPageNumbering(const PageNumbering& numbering);
+
+    /**
      * 把一张表的全部列宽钉成显式值（拖拽列边界之后落地）。宽度 <= 0 的那一列保持 Auto。
      *
      * 收整份而不是"改第几列"：拖一条列边界改的是相邻两列（一增一减），而表格的列宽

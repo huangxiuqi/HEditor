@@ -40,7 +40,7 @@ bool isLayoutResult(FieldKind kind) {
 std::string fieldValue(const FieldSpec& field, const FieldContext& ctx) {
     switch (field.kind) {
         case FieldKind::PageNumber:
-            return std::to_string(ctx.page_number);
+            return formatPageNumber(ctx.page_number, ctx.page_format);
         case FieldKind::PageCount:
             return std::to_string(ctx.page_count);
         case FieldKind::PrintDate:

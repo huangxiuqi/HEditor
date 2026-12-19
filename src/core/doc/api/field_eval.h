@@ -12,6 +12,7 @@
 
 #include "core/doc/api/document.h"
 #include "core/doc/api/field_spec.h"
+#include "core/doc/api/section_spec.h"
 
 namespace heditor {
 
@@ -22,9 +23,14 @@ namespace heditor {
  */
 struct FieldContext {
     /**
-     * 这一页的页码（1 起；按节起始页码与编号格式算好的结果是后续的扩展点）。
+     * 这一页的数值页码（1 起；已按节起始页码算好）。
      */
     int page_number = 1;
+
+    /**
+     * 页码格式（只作用于 pageNumber 域；总页数始终是阿拉伯数字）。
+     */
+    PageNumberFormat page_format = PageNumberFormat::Arabic;
 
     /**
      * 文档总页数。

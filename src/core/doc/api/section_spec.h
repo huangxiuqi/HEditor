@@ -146,6 +146,40 @@ struct PageNumbering {
 };
 
 /**
+ * 页码格式的对外键名（宿主接口共用：arabic / romanUpper / romanLower / chinese）。
+ * 落盘仍用中文名（见 enum_names.h），两套名字互不影响。
+ * @param f 格式
+ * @return 键名（静态字符串）
+ */
+const char* pageNumberFormatKey(PageNumberFormat f);
+
+/**
+ * 从对外键名还原页码格式。
+ * @param key 键名
+ * @param out 写回格式
+ * @return true = 认识这个键名
+ */
+bool pageNumberFormatFromKey(const std::string& key, PageNumberFormat* out);
+
+/**
+ * 第 page_index 页（0 起）的数值页码：restart 为真从 start 起算，否则从 1 起算
+ * （start 在 restart 为假时不生效，与模型注释一致）。
+ * @param numbering 页码设置
+ * @param page_index 页下标（0 起）
+ * @return 数值页码（至少 1）
+ */
+int pageNumberAt(const PageNumbering& numbering, int page_index);
+
+/**
+ * 把数值页码按格式折成显示文本：阿拉伯数字、罗马数字（大小写）或中文数字。
+ * 小于 1 的数值按 1 处理；超出各格式常见范围时退回阿拉伯数字。
+ * @param value 数值页码
+ * @param format 页码格式
+ * @return 显示文本（UTF-8）
+ */
+std::string formatPageNumber(int value, PageNumberFormat format);
+
+/**
  * 页眉页脚的三组变体：首页、奇数页、偶数页。对应 Word 的 titlePg 与 evenAndOddHeaders。
  */
 enum class HfVariant : uint8_t { First = 0, Odd = 1, Even = 2 };

@@ -358,6 +358,9 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['insertField',           'w', ['insertFieldAt'],                                       'self'],
   ['setFieldContext',       'w', ['setFieldContext'],                                     'self'],
   ['fields',                'r', ['fieldsJson'],                                          'none'],
+  // 页码格式与起始页码（第一节）：格式只作用于 pageNumber 域；改它一步撤销并重排求值。
+  ['pageNumbering',         'r', ['pageNumberingJson'],                                   'none'],
+  ['setPageNumbering',      'w', ['setPageNumbering'],                                    'self'],
   ['serialize',             'r', ['serializeDocument'],                                   'none'],
   // 复制是查询（不改状态、不上屏）；粘贴与删选区是命令（自带重排与呈现）。
   //   剪贴板载荷由引擎给，宿主只把它写进系统剪贴板 —— 片段的格式不在 JS 里重建。
@@ -1174,6 +1177,8 @@ const WRITE = collect('w', {
   gotoBookmark: (a) => mod.gotoBookmarkAt(a.name || ''),
   insertField: (a) => mod.insertFieldAt(a.kind || '', a.name || ''),
   setFieldContext: (a) => mod.setFieldContext(a.printDate || '', a.props || ''),
+  setPageNumbering: (a) =>
+    mod.setPageNumbering(a.format || '', a.start | 0, a.restart ? 1 : 0),
   tabCaret: (a) => {
     mod.showCaret(true);
     mod.tabCaret(!!a.backward);
@@ -1553,6 +1558,7 @@ const READ = collect('r', {
   linkAt: () => JSON.parse(mod.linkAtJson()),
   bookmarks: () => JSON.parse(mod.bookmarksJson()),
   fields: () => JSON.parse(mod.fieldsJson()),
+  pageNumbering: () => JSON.parse(mod.pageNumberingJson()),
 
   // 构建与后端标识：诊断面板与探针报告要用。
   buildStamp: () => (typeof mod.buildStamp === 'function' ? mod.buildStamp() : ''),

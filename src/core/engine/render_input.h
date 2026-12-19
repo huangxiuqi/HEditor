@@ -174,6 +174,11 @@ struct RenderInput {
      * 域求值的宿主上下文（打印日期、文档属性）。页码与总页数由绘制按页填。
      */
     const FieldContext* field_ctx = nullptr;
+
+    /**
+     * 当前页码设置（第一节的格式、起始值与重新编号开关）。
+     */
+    PageNumbering page_numbering;
 };
 
 /**

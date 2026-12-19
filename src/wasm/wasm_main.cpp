@@ -1912,6 +1912,31 @@ bool setFieldContext(const std::string& print_date, const std::string& props_jso
 std::string fieldsJson() { return g_engine.fieldsJson(); }
 
 /**
+ * 页码设置（第一节）：格式键名、起始页码与是否重新编号。
+ * @return JSON 文本 {"format":"arabic","start":1,"restart":false}
+ */
+std::string pageNumberingJson() {
+    const PageNumbering n = g_engine.pageNumbering();
+    std::ostringstream o;
+    o << "{\"format\":\"" << jsonEscape(pageNumberFormatKey(n.format)) << "\",\"start\":" << n.start
+      << ",\"restart\":" << (n.restart ? "true" : "false") << "}";
+    return pk::checked(pk::page_numbering::kSpec, o.str());
+}
+
+/**
+ * 改页码设置（只改第一节）：格式键名、起始页码（1..9999）与是否重新编号。
+ * @param format_key 格式键名（arabic / romanUpper / romanLower / chinese）
+ * @param start 起始页码
+ * @param restart 是否从起始页码重新编号（非 0 = 是）
+ * @return true = 改成了
+ */
+bool setPageNumbering(const std::string& format_key, int start, int restart) {
+    PageNumberFormat format = PageNumberFormat::Arabic;
+    if (!format_key.empty() && !pageNumberFormatFromKey(format_key, &format)) return false;
+    return finish(g_engine.setPageNumbering(format, start, restart != 0));
+}
+
+/**
  * 对选区覆盖的段落应用段落格式（字体 / 字号 / 行距 / 段后距 / 段前分页）。
  * @param text 补丁 JSON
  * @return 空 = 改了；noop = 没变；其余 = 原因
@@ -2224,6 +2249,8 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("insertFieldAt", &insertFieldAt);
     emscripten::function("setFieldContext", &setFieldContext);
     emscripten::function("fieldsJson", &fieldsJson);
+    emscripten::function("pageNumberingJson", &pageNumberingJson);
+    emscripten::function("setPageNumbering", &setPageNumbering);
 
     emscripten::function("pageRgba", &pageRgba);
     emscripten::function("pendingRectsJson", &pendingRectsJson);

@@ -45,7 +45,8 @@ void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, con
         const FieldSpec* fs = (n != nullptr) ? std::get_if<FieldSpec>(&n->payload) : nullptr;
         if (fs == nullptr) return;
         FieldContext ctx = (in.field_ctx != nullptr) ? *in.field_ctx : FieldContext{};
-        ctx.page_number = page_index + 1;
+        ctx.page_number = pageNumberAt(in.page_numbering, page_index);
+        ctx.page_format = in.page_numbering.format;
         ctx.page_count = std::max(1, page_count);
         const std::string text = fieldValue(*fs, ctx);
         if (text.empty()) return;
