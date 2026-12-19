@@ -772,6 +772,16 @@ public:
      */
     bool removeBookmark(const std::string& name);
 
+    /**
+     * 在当前流的选区起点插入一枚域原子（只允许页眉页脚、文档模式）。
+     *
+     * 域在流里占一位、不贡献段内码点，光标落到它后面；属性域要求非空名字。
+     * @param kind 域种类
+     * @param name 属性名（只对文档属性域有意义）
+     * @return true = 插进去了
+     */
+    bool insertField(FieldKind kind, const std::string& name);
+
 private:
 
     /**

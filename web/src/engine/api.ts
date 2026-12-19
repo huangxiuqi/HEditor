@@ -354,6 +354,10 @@ const COMMANDS: Array<[string, string, string[], string]> = [
   ['findResult',            'r', ['findResultJson'],                                  'none'],
   ['linkAt',                'r', ['linkAtJson'],                                         'none'],
   ['bookmarks',             'r', ['bookmarksJson'],                                       'none'],
+  // 域：属性域插进页眉页脚；上下文改打印日期与文档属性并触发求值；列表回读缓存值。
+  ['insertField',           'w', ['insertFieldAt'],                                       'self'],
+  ['setFieldContext',       'w', ['setFieldContext'],                                     'self'],
+  ['fields',                'r', ['fieldsJson'],                                          'none'],
   ['serialize',             'r', ['serializeDocument'],                                   'none'],
   // 复制是查询（不改状态、不上屏）；粘贴与删选区是命令（自带重排与呈现）。
   //   剪贴板载荷由引擎给，宿主只把它写进系统剪贴板 —— 片段的格式不在 JS 里重建。
@@ -1168,6 +1172,8 @@ const WRITE = collect('w', {
   insertBookmark: (a) => mod.insertBookmarkAt(a.name || ''),
   removeBookmark: (a) => mod.removeBookmarkAt(a.name || ''),
   gotoBookmark: (a) => mod.gotoBookmarkAt(a.name || ''),
+  insertField: (a) => mod.insertFieldAt(a.kind || '', a.name || ''),
+  setFieldContext: (a) => mod.setFieldContext(a.printDate || '', a.props || ''),
   tabCaret: (a) => {
     mod.showCaret(true);
     mod.tabCaret(!!a.backward);
@@ -1546,6 +1552,7 @@ const READ = collect('r', {
   findResult: () => JSON.parse(mod.findResultJson()),
   linkAt: () => JSON.parse(mod.linkAtJson()),
   bookmarks: () => JSON.parse(mod.bookmarksJson()),
+  fields: () => JSON.parse(mod.fieldsJson()),
 
   // 构建与后端标识：诊断面板与探针报告要用。
   buildStamp: () => (typeof mod.buildStamp === 'function' ? mod.buildStamp() : ''),

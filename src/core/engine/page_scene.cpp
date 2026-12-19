@@ -138,6 +138,14 @@ uint64_t mixField(uint64_t h, T v) {
     }
 }
 
+uint64_t mixField(uint64_t h, const Color& c) {
+    h = fnvMix(h, c.r);
+    h = fnvMix(h, c.g);
+    h = fnvMix(h, c.b);
+    h = fnvMix(h, c.a);
+    return h;
+}
+
 uint64_t mixField(uint64_t h, const LineBox::Span& s) {
     std::apply([&](auto... m) { ((h = mixField(h, s.*m)), ...); }, kSpanFields);
     return h;

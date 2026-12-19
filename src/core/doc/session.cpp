@@ -89,6 +89,13 @@ Applied Session::applySteps(const std::vector<Step>& steps, FlowVisibility vis, 
     return out;
 }
 
+bool Session::adoptDerived(Doc next) {
+    // 派生量（域缓存）不进内容哈希，所以不能拿哈希判断"换没换"：比根节点是不是同一份。
+    if (!next.root || next.root == doc_.root) return false;
+    doc_ = std::move(next);
+    return true;
+}
+
 bool Session::undo() {
     if (undo_.empty()) return false;
     // 撤销之后"上一次提交"已经不在栈顶了，再合并会把两步并成一步错的历史。

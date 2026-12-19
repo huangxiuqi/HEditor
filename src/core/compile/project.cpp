@@ -8,6 +8,7 @@
 #include "core/compile/format_map.h"
 #include "core/doc/api/length.h"
 #include "core/doc/api/table_grid.h"
+#include "core/utils/api/hash.h"
 
 namespace heditor::doc {
 
@@ -397,6 +398,25 @@ private:
         if (n->kind == NodeKind::ParagraphMark) {
             flush(n);
             ++flow_;  // 标记自己占一位，它是块与块之间那道界
+            return;
+        }
+        // 域：行内原子，占一个流位置、不贡献段内码点。宽度按缓存文本在排版层量，缓存为空
+        //   时是零宽；总页数另在整形层按 4 位数字预留宽度。绘制按所在页求真实值。
+        if (n->kind == NodeKind::Field) {
+            noteFirst(n->id);
+            const FieldSpec& fs = std::get<FieldSpec>(n->payload);
+            InlineObject o;
+            o.cp = static_cast<uint32_t>(cpCount());
+            o.kind = InlineObjectKind::Atom;
+            o.owner = n->id;
+            o.atom = InlineAtom::Field;
+            o.atom_text = fs.cache;
+            o.atom_reserve_digits = (fs.kind == FieldKind::PageCount) ? 4 : 0;
+            // 缓存值不进节点哈希（求值不是内容），但它是画在纸上的字：内容指纹单独把它
+            //   混进来，否则缓存变了而几何没变时行版本照旧、画面停在旧值上。
+            o.content_hash = fnvMix(n->hashLo(), fnvMixCStr(kFnvBasis, fs.cache.c_str()));
+            emitObject(o, n);
+            ++flow_;
             return;
         }
         // 行内原子：图片与公式各占一个位置、各是一个不可断的盒子。盒子几何要等块级字号

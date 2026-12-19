@@ -240,7 +240,7 @@ void fillLineParts(const BlockSpec& block, const BlockShaping& bs,
 const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, uint32_t n_cp,
                                       const BlockShaping* shaped, BlockShaping* scratch,
                                       const std::vector<FormatRun>& fruns, FontLibrary& lib,
-                                      float max_hint_pt) {
+                                      float max_hint_pt, Color block_color) {
     if (objects.empty()) return shaped;
     const BlockShaping& src = *shaped;
     // 槽宽 = 边界文本各码点的 advance 之和，再加间隙。间隙必须计入排版，否则字与边界
@@ -291,6 +291,29 @@ const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, 
             pc.atom = o.atom;
             // 浮动图：流位置照旧（占一枚簇），版面上一寸不占，几何由 PlacedFloat 单独给出。
             pc.atom_h_pt = o.floating ? 0.0f : o.h_pt;
+            if (o.atom == InlineAtom::Field) {
+                // 域：宽度按显示文本在当前字体的推进量测；总页数另按 4 位数字预留宽度，
+                //   位数变了也不挤动版面。字体取所在 run，颜色同源，没有 run 时用块默认色。
+                const uint32_t probe = (n_cp == 0) ? 0u : std::min<uint32_t>(o.cp, n_cp - 1u);
+                const FormatRun* r = fruns.empty() ? nullptr : runCovering(fruns, probe);
+                FontInstance* f = src.primary;
+                if (r != nullptr) {
+                    if (FontInstance* rf = lib.instance(r->font_index, r->size_pt, r->weight)) {
+                        f = rf;
+                    }
+                }
+                pc.bracket_font = f;
+                pc.atom_color = (r != nullptr) ? r->color : block_color;
+                float w = hintAdvancePt(f, o.atom_text);
+                if (o.atom_reserve_digits > 0) {
+                    const std::string reserve(static_cast<size_t>(o.atom_reserve_digits), '0');
+                    w = std::max(w, hintAdvancePt(f, reserve));
+                }
+                cl2.push_back(pc);
+                adv2.push_back(w);
+                brk2.push_back(true);
+                return;
+            }
             cl2.push_back(pc);
             adv2.push_back(o.floating ? 0.0f : o.w_pt);
             // 盒子之后可以断：它与一个全角字同价，断在它后面不拆开任何东西。
@@ -424,7 +447,7 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
         (*cluster_metric)[i] = m;
         // 原子自己一套度量：盒高就是它的 ascent（盒底坐在基线上），字号留 0 ——
         // 盒高不是字号推出来的，混进去会让行高被行距再乘一遍。
-        if (bs.clusters[i].atom != InlineAtom::None) {
+        if (bs.clusters[i].atom != InlineAtom::None && bs.clusters[i].atom != InlineAtom::Field) {
             LineMetric am;
             am.ascent_pt = bs.clusters[i].atom_h_pt;
             am.descent_pt = 0.0f;

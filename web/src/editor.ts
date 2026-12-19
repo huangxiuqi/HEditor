@@ -31,6 +31,9 @@ import type {
   OutlineItem,
   LinkInfo,
   BookmarkInfo,
+  FieldInfo,
+  FieldKind,
+  FieldContextPatch,
   FindMatch,
   FindOptions,
   FindResult,
@@ -1124,6 +1127,34 @@ export async function createEditor(opts: EditorOptions): Promise<Editor> {
 
     async gotoBookmark(name) {
       return navOp('gotoBookmark', { name: String(name ?? '') });
+    },
+
+    async insertField(kind, name) {
+      const k: FieldKind =
+        kind === 'pageCount' || kind === 'printDate' || kind === 'docProperty'
+          ? kind
+          : 'pageNumber';
+      return edit('insertField', { kind: k, name: String(name ?? '') });
+    },
+
+    async fields() {
+      alive();
+      const raw = await link.fresh('fields');
+      return Array.isArray(raw) ? (raw as FieldInfo[]) : [];
+    },
+
+    async setFieldContext(patch) {
+      alive();
+      const printDate = String(patch?.printDate ?? '');
+      const props = patch?.docProperties ?? {};
+      const changed = await link.write('setFieldContext', {
+        printDate,
+        props: JSON.stringify(props),
+      });
+      await link.settle('setFieldContext');
+      dom.noteCaret();
+      dom.finish();
+      return changed;
     },
 
     async save() {

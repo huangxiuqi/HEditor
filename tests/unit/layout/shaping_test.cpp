@@ -4615,6 +4615,82 @@ int main() {
         }
     });
 
+    testutil::runCase("[25] 域原子：按缓存文本占宽、总页数预留四位、不抬行高、不出字形", [&] {
+        PageMetrics page;
+        page.width_pt = 240.0f;
+        page.height_pt = 400.0f;
+        page.margins = PageMargins::all(10.0f);
+        auto mk = [&](const std::string& text, bool with_field, const std::string& field_text,
+                      int reserve_digits) {
+            BlockSpec b;
+            b.font_index = cjk;
+            b.size_pt = 12.0f;
+            b.line_spacing.factor = 1.0f;
+            b.space_after_pt = 0.0f;
+            b.language = "zh";
+            b.setText(text);
+            if (with_field) {
+                InlineObject fld;
+                fld.cp = static_cast<uint32_t>(utf8ToCodepoints(text).size());
+                fld.kind = InlineObjectKind::Atom;
+                fld.owner = 901;
+                fld.atom = InlineAtom::Field;
+                fld.atom_text = field_text;
+                fld.atom_reserve_digits = reserve_digits;
+                fld.slot = 0;
+                b.objects.push_back(fld);
+            }
+            return b;
+        };
+        FontInstance* f = lib.instance(cjk, 12.0f);
+        expectTrue(f != nullptr, "前提：取到正文字体");
+        if (f == nullptr) return;
+        const float w1 = hintAdvancePt(f, "1");
+        const float w99 = hintAdvancePt(f, "99");
+        const float w4 = hintAdvancePt(f, "0000");
+        const LayoutResult plain = layoutDocument(lib, {mk("甲乙", false, "", 0)}, page);
+        const LayoutResult f1 = layoutDocument(lib, {mk("甲乙", true, "1", 0)}, page);
+        const LayoutResult f99 = layoutDocument(lib, {mk("甲乙", true, "99", 0)}, page);
+        const LayoutResult cnt = layoutDocument(lib, {mk("甲乙", true, "1", 4)}, page);
+        expectTrue(plain.lines.size() == 1 && f1.lines.size() == 1 && f99.lines.size() == 1 &&
+                       cnt.lines.size() == 1,
+                   "四个版本都排成一行");
+        if (plain.lines.size() != 1 || f1.lines.size() != 1 || f99.lines.size() != 1 ||
+            cnt.lines.size() != 1) {
+            return;
+        }
+        const LineBox& lp = plain.lines[0];
+        const LineBox& l1 = f1.lines[0];
+        expectTrue(f1.glyphs.size() == 2 && plain.glyphs.size() == 2,
+                   "域不产生字形（文字仍只有两枚）");
+        expectTrue(l1.clusters.size() == 3 && lp.clusters.size() == 2, "域占一簇、不占段内码点");
+        expectNear(l1.inline_end_pt - lp.inline_end_pt, w1, 0.01f, "域宽度等于缓存文本的推进量");
+        expectNear(f99.lines[0].inline_end_pt - lp.inline_end_pt, w99, 0.01f,
+                   "缓存值多一位时宽度跟着量出来");
+        expectNear(cnt.lines[0].inline_end_pt - lp.inline_end_pt, w4, 0.01f,
+                   "总页数按四位数字预留宽度（缓存为 1 也占四位）");
+        expectNear(cnt.lines[0].inline_end_pt, f99.lines[0].inline_end_pt + (w4 - w99), 0.01f,
+                   "总页数宽度由预留位数决定，随缓存值变宽而变");
+        expectNear(l1.advance_pt, lp.advance_pt, 0.01f, "域不抬高行高");
+        const LineAtom* atom = atomOf(l1.clusters[2]);
+        expectTrue(atom != nullptr && atom->atom == InlineAtom::Field && atom->owner == 901 &&
+                       atom->font != nullptr,
+                   "域簇带域原子标记与绘制字体");
+        // 只有一枚域的段（走空段那一档）：仍占一簇、行高与空段相同。
+        const LayoutResult empty_plain = layoutDocument(lib, {mk("", false, "", 0)}, page);
+        const LayoutResult only_field = layoutDocument(lib, {mk("", true, "1", 0)}, page);
+        expectTrue(empty_plain.lines.size() == 1 && only_field.lines.size() == 1,
+                   "空段与纯域段都有行");
+        if (only_field.lines.size() == 1 && empty_plain.lines.size() == 1) {
+            expectTrue(only_field.lines[0].clusters.size() == 1 &&
+                           atomOf(only_field.lines[0].clusters[0]) != nullptr,
+                       "纯域段一行一簇（域自己）");
+            expectNear(only_field.lines[0].inline_end_pt, w1, 0.01f, "纯域段行宽就是域宽");
+            expectNear(only_field.lines[0].advance_pt, empty_plain.lines[0].advance_pt, 0.01f,
+                       "纯域段行高与空段一致");
+        }
+    });
+
     std::printf("\n──────────────────────────────\n");
     std::printf("共 %d 项断言，失败 %d 项\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

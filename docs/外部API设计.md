@@ -17,7 +17,7 @@
 
 ## 1. 现实应用：谁在用、在哪用
 
-方法表不是从现有 96 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
+方法表不是从现有 99 个公开成员里往外挑，而是从五个用例往回推。**没有一个用例用到的，不进产品面。**
 
 | 场景 | 典型宿主 | 用到的成员 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 公开面曾经是一个把产品动作、诊断账本、宿主内部件与演示入口平铺在一起的实例对象，
 而输入层（键位、拖选、IME）还散落在宿主里。现在三层边界都收进了库里：
 
-- 产品动作是 `Editor` 接口上的 96 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
+- 产品动作是 `Editor` 接口上的 99 个公开成员（名单由 `web/src/public_members.gen.ts` 生成）；
 - 诊断面挂在 `diag` 上，只在 `debug: true` 时可见；
 - 输入层、传输与 wasm 胶水都在库内部，外部不写一行 `addEventListener`。
 
@@ -53,11 +53,11 @@
 ## 3. 分层
 
 ```
-L3  Editor        产品面：Editor 接口的 96 个公开成员 + debug 下的 diag
+L3  Editor        产品面：Editor 接口的 99 个公开成员 + debug 下的 diag
 L2  输入层        web/src/input/：键盘 / IME / 指针 / 拖选 / 滚动 / 焦点 —— 库内部
 L2' 宿主实现      web/src/host/ 与 web/app/：画布、贴图、DOM 结构
 L1  engine_api    web/src/engine/api.ts：命令表 + 收尾 + 宿主回调。只对"自己写宿主"的人开放
-L0  wasm          src/wasm/wasm_main.cpp：162 个导出
+L0  wasm          src/wasm/wasm_main.cpp：165 个导出
 ```
 
 L2 与 L2' 的分界是本版的核心：**判定进库，像素归属留在传输**。
@@ -334,8 +334,8 @@ URL 时通知宿主自己打开；文档内 `#name` 锚点由引擎直接定位�
 其余节继承；连页没有"页"，都不画。有内容的组新建时距离省略按 1.25 厘米；已经有内容时
 省略就是保持现状。
 
-片段的内容范围与正文相同：段落与字符格式、表格、图片、公式、控件都排得进、画得出、点得中；
-只少域（与正文一样被装载检查拒绝，页码要等域排版）。
+片段的内容范围与正文相同：段落与字符格式、表格、图片、公式、控件与域都排得进、画得出、
+点得中（域只能插在页眉页脚里，见第 5.5.6 节）。
 
 编辑入口是一个手势，不是一条命令：**双击**页顶边距进页眉、页底边距进页脚、正文区退回
 正文，Esc 也退回正文。进的是这一页实际用的那一组变体（首页 / 奇数页 / 偶数页）；那一组
@@ -366,6 +366,19 @@ URL 时通知宿主自己打开；文档内 `#name` 锚点由引擎直接定位�
 宿主据此画目录并跳转（示例页提供「目录」面板）。链接显示默认蓝字单下划线（显式字色 / 线型优先），
 书签零宽不占文字位但页面上有琥珀色竖条标记，两者都随文档与剪贴板片段往返；做法见第 15.3 节。
 按住 Ctrl/Cmd 单击链接跟随（`#name` 跳书签，外部 URL 回调 `onExternalLink`），普通单击仍落光标。
+
+### 5.5.6 域（页眉页脚里的动态文字）
+
+域是页眉页脚里的行内原子（种类 + 缓存值），由引擎在排版时求值写回缓存、按页绘制。
+
+| 签名 | 备注 |
+| --- | --- |
+| `insertField(kind, name?)` | 在当前流（选区起点）插一枚域，光标落到域之后，一步撤销；仅文档模式且当前流是页眉页脚；`docProperty` 要求非空属性名 |
+| `fields()` | 文档里全部域 `[{ kind, name, cache, slot }]`，文档顺序；`slot` 与 `activeStorySlot()` 同一套（0 正文、1..3 页眉、4..6 页脚） |
+| `setFieldContext(patch?)` | 设宿主上下文（`printDate` 与 `docProperties` 属性表），变了就重排求值并刷新缓存；相同返回 `false` 不重排，属性值不是字符串时拒绝且状态不动 |
+
+四种域：`pageNumber`（页码）、`pageCount`（总页数）、`printDate`（打印日期）、`docProperty`（文档属性）。
+求值与迭代做法见第 15.6 节。
 
 ### 5.6 视图与配置
 
@@ -636,9 +649,9 @@ interface EditorEvents {
 
 | 层 | 真相在哪 | 能自动出类型吗 | 实测 |
 | --- | --- | --- | --- |
-| wasm 导出（162 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
+| wasm 导出（165 个） | C++ 的 `emscripten::function` 表 | **能** | `--emit-tsd` 出带签名的函数声明（约 16 KB） |
 | JSON 载荷（29 份 / 259 键） | C++ 的写出函数（wasm_main / engine_audit / engine_diag / engine_table / engine_image） | **能出形状，出不了语义** | 键名与粗种类（num / str / bool / arr / obj）可抽；int 还是小数位、哪个键会缺席，抽不出 |
-| 对外契约（96 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
+| 对外契约（99 个公开成员） | 设计 | **不能** | 从实现反推，只会把实现成员冻成标准 |
 
 所以：**每层用它自己的真相出类型，不搞一份大一统 schema。** 三份声明、三条路径、四条判据。
 
@@ -941,6 +954,7 @@ web/
 | `find-panel.ts` | 查找替换面板（查找 / 替换输入、定位与替换按钮、命中计数） |
 | `link-panel.ts` | 链接与书签面板（链接目标 / 文字、设定 / 取消 / 跟随、书签插入 / 删除 / 定位、书签列表与提示） |
 | `outline-panel.ts` | 目录面板（按标题级别缩进、标题文本、页号；点击定位、刷新、空态） |
+| `field-panel.ts` | 域面板（当前流提示、四类域插入按钮、打印日期与属性上下文输入、域列表与缓存回显） |
 | `chrome.ts` | 装配：摆位置、连回调、把 refresh 转发下去 |
 
 两条约定：
@@ -962,11 +976,13 @@ web/
 | --- | --- |
 | **多实例共享字体字节** | 每个实例各读一份字体，不共享 |
 
-查找替换、插入图片、字符格式、运行期改页度量、双击选词、超链接、书签与目录锚点已经补齐，
+查找替换、插入图片、字符格式、运行期改页度量、双击选词、超链接、书签与目录锚点、域已经补齐，
 不再是缺口：`find` / `findNext` / `findPrev` / `replaceCurrent` / `replaceAll` / `clearSearch`
 （见第 15.2 节）、`setLink` / `removeLink` / `linkAt` / `followLink` 与 `insertBookmark` /
-`removeBookmark` / `bookmarks` / `gotoBookmark`（见第 15.3 节）、`insertImage` / `insertControl`、
-`format` / `paragraphFormat`、`configure({ page })` 与输入层双击分别覆盖它们。公式插入只有模型与排版原子（`NodeKind::Formula`），公开面还没有插入入口。
+`removeBookmark` / `bookmarks` / `gotoBookmark`（见第 15.3 节）、`insertField` / `fields` /
+`setFieldContext`（见第 15.6 节）、`insertImage` / `insertControl`、`format` / `paragraphFormat`、
+`configure({ page })` 与输入层双击分别覆盖它们。公式插入只有模型与排版原子（`NodeKind::Formula`），
+公开面还没有插入入口。
 
 **剪贴板**：`copy()` / `cut()` / `paste()` 三个方法，加上键盘的 Ctrl+C / X / V。
 做法见第 15.1 节。
@@ -977,6 +993,9 @@ web/
 **超链接与书签**：`linkAt()` / `setLink()` / `removeLink()` / `followLink()` 与 `insertBookmark()` /
 `removeBookmark()` / `bookmarks()` / `gotoBookmark()` 八个方法，加示例页「链接与书签」面板；
 目录锚点复用 `outline()` 的起始流位置与页号，示例页已提供目录面板。做法见第 15.3 / 15.4 节。
+
+**域**：`insertField()` / `fields()` / `setFieldContext()` 三个方法，加示例页「域」面板，
+覆盖页码、总页数、打印日期与文档属性四类域。做法见第 15.6 节。
 
 ### 15.1 剪贴板：一份片段，两条通道
 
@@ -1114,6 +1133,41 @@ web/
 判据：`ui.spec`「字体与段落组各排两排」覆盖两排的项序、左对齐与不重叠、排高约 27、组高与
 单排大按钮组一致、宽度不超过 390 像素、1440 视口无横向溢出，以及两排控件的真实点击生效；
 原有「三个页签都是一行高」与 `smoke.spec` 工具条全景保持通过。
+
+### 15.6 域：按页求值写缓存，缓存不进节点哈希
+
+域是 `NodeKind::Field` 原子节点（载荷 `FieldSpec{kind, name, cache}`），四类：`pageNumber`、
+`pageCount`、`printDate`、`docProperty`。模型与求值在 `src/core/doc/api/field_eval.h`
+（`fieldValue` / `writeFieldCaches` / `isLayoutResult`）。缓存值不是内容：不进节点哈希，
+`writeFieldCaches` 只做路径复制换 `cache`；`Session::adoptDerived` 按根指针判断是否换掉
+当前修订，不压撤销栈、不清重做栈、不动状态代号。
+
+排版层把域投影成 `InlineAtom::Field` 原子：占一个流位置、按 `atom_text`（缓存值）用所在
+run 的字体量宽，`pageCount` 按四位 "0000" 预留宽度以免值变宽挤动版面；不贡献段内码点、
+不抬行高。绘制层在 `drawAtomBox` 按当前页号与总页数用 `FieldContext` 求值再逐字画字形；
+片段里的 `pageNumber` 缓存取"显示该变体的最后一页页码"（最宽取值，兼作预留），正文里的
+按排版行盒所在页取。`evaluateFieldCaches` 在每次 `relayout` 后扫域重算，最多 3 轮迭代：
+值变了就写回缓存、`refreshViews`、`rebuildProjection`，并清空 `hf_` 让片段那一侧重建
+（缓存不进子树哈希，片段快路径判不出值变了），再排下一轮。
+
+`insertField` 命令只在文档模式且当前流是页眉页脚时放行（正文拒绝），`docProperty` 要求
+非空名字；一步撤销。`fieldsJson` 按文档顺序给出 `{kind, name, cache, slot}`，`slot` 与
+`activeStorySlot()` 同口径。`setFieldContext(print_date, props_json)` 校验属性表 JSON
+（必须是对象、值必须是字符串），非法时返回错误且状态不动；相同则空 `EditOutcome`；变了
+重排并 `Present::Repaint`。页眉页脚片段文本投影（`headerFooter().headers[i].text`）按
+码点穿插域缓存值，剪贴板纯文本片段同样用缓存值。
+
+示例页在「开始」页签新增「域」组与大按钮（图标 `field.svg`），面板 `field-panel.ts`
+提供四类域插入按钮、当前流提示（正文 / 页眉 / 页脚）、打印日期与属性输入、「应用上下文」
+按钮以及域列表（种类、名字、缓存值、所在流）。
+
+判据：`doc_test` [38] 覆盖四类域求值、缺失属性空串、`writeFieldCaches` 只改缓存且不动
+节点号 / 哈希 / 其余字段、域占一个流位置、`captureRange` 纯文本投影，[15] / [26] 覆盖
+域原子投影与装载；`shaping_test` [25] 覆盖域按缓存文本占宽、总页数四位预留、不抬行高、
+不出字形；`field.spec` 覆盖页脚按页求值 / 绘制像素不同 / 一次撤销只退插入、页数变化
+缓存自动更新与撤销恢复、打印日期与文档属性上下文更新 / 非法值拒绝 / 清空、面板插入与
+选区替换域原子；`smoke.spec` 覆盖「域」面板（正文拒绝提示、上下文应用、关闭）与公开面
+三个方法。
 
 ---
 

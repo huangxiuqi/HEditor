@@ -22,6 +22,7 @@
 #include "core/compile/project.h"
 #include "core/doc/api/clip_fragment.h"
 #include "core/doc/api/document.h"
+#include "core/doc/api/field_eval.h"
 #include "core/doc/api/flow.h"
 #include "core/doc/api/flow_types.h"
 #include "core/doc/api/para_format.h"
@@ -1922,7 +1923,11 @@ int main() {
             const doc::Projection pr = doc::project(doc, sheet);
             expectTrue(pr.blocks.size() == 6,
                        "六段（实际 " + std::to_string(pr.blocks.size()) + "）");
-            expectTrue(pr.diagnostics.size() == 2, "两条诊断：相对宽度与域未进排版输入");
+            expectTrue(pr.diagnostics.size() == 1, "一条诊断：相对宽度（域已进排版输入）");
+            expectTrue(pr.blocks.size() == 6 && !pr.blocks[5].objects.empty() &&
+                           pr.blocks[5].objects[0].atom == InlineAtom::Field &&
+                           pr.blocks[5].objects[0].atom_text == "张三",
+                       "域投影成行内原子，显示文本取缓存值");
 
             // 四枚图片的盒子：像素折算、只给宽、只给高按比例、相对宽度按原始尺寸。
             auto box_of = [&](size_t block, size_t obj) {
@@ -2924,8 +2929,8 @@ int main() {
                        "多节页边距不同时拒绝（" + why + "）");
 
             why.clear();
-            expectTrue(!doc::checkSupportedLayout(makeAtomDoc(""), &why) && !why.empty(),
-                       "域元素尚未进入排版时拒绝（" + why + "）");
+            expectTrue(doc::checkSupportedLayout(makeAtomDoc(""), &why),
+                       "含域的文档可排版（" + why + "）");
         }
     });
 
@@ -4013,6 +4018,75 @@ int main() {
             const doc::FlowIndex plainIdx(plain, FlowVisibility::Design);
             const FlowPos plainFlowB = plainIdx.flowAt(Pos{plainB->id, 0});
             expectTrue(flowB == plainFlowB + 1, "书签之后的流位置整体后移一位");
+        }
+    });
+
+    testutil::runCase("[38] 域：求值、缓存写回与纯文本投影", [&] {
+        {
+            FieldContext ctx;
+            ctx.page_number = 3;
+            ctx.page_count = 9;
+            ctx.print_date = "2026-12-19";
+            ctx.doc_properties["姓名"] = "张三";
+            FieldSpec f;
+            f.kind = FieldKind::PageNumber;
+            expectTrue(fieldValue(f, ctx) == "3", "页码求值取上下文页码");
+            f.kind = FieldKind::PageCount;
+            expectTrue(fieldValue(f, ctx) == "9", "总页数求值取上下文总页数");
+            f.kind = FieldKind::PrintDate;
+            expectTrue(fieldValue(f, ctx) == "2026-12-19", "打印日期取上下文日期");
+            f.kind = FieldKind::DocProperty;
+            f.name = "姓名";
+            expectTrue(fieldValue(f, ctx) == "张三", "文档属性按名字查表");
+            f.name = "缺失的属性";
+            expectTrue(fieldValue(f, ctx).empty(), "文档属性查不到时给空串");
+            expectTrue(isLayoutResult(FieldKind::PageNumber) &&
+                           isLayoutResult(FieldKind::PageCount) &&
+                           !isLayoutResult(FieldKind::PrintDate) &&
+                           !isLayoutResult(FieldKind::DocProperty),
+                       "只有页码与总页数属于排版结果类");
+        }
+        {
+            // 文档：一段「甲 [域] 乙」；只改域缓存时结构、节点号与内容哈希都不变。
+            int id = 3;
+            const doc::Ref runA = doc::makeNode(
+                id++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"甲"), CharFormat{}, {}}, {});
+            FieldSpec fs;
+            fs.kind = FieldKind::PageNumber;
+            fs.cache = "1";
+            const doc::Ref fld = doc::makeNode(id++, NodeKind::Field, fs, {});
+            const doc::Ref runB = doc::makeNode(
+                id++, NodeKind::TextRun, doc::RunPayload{cpsOf(U"乙"), CharFormat{}, {}}, {});
+            const doc::Ref mark =
+                doc::makeNode(id++, NodeKind::ParagraphMark, doc::MarkPayload{}, {});
+            const doc::Ref section =
+                doc::makeNode(id++, NodeKind::Section, SectionSpec{}, {runA, fld, runB, mark});
+            const doc::Doc d = doc::adopt(doc::makeNode(1, NodeKind::Document, {}, {section}), id);
+            const NodeId fid = fld->id;
+            doc::Doc next;
+            expectTrue(writeFieldCaches(d, {{fid, "7"}}, &next), "缓存变了就写回新修订");
+            const doc::Node* got = doc::findNode(next, fid);
+            const auto* fp = (got != nullptr) ? std::get_if<FieldSpec>(&got->payload) : nullptr;
+            expectTrue(fp != nullptr && fp->cache == "7" && fp->kind == FieldKind::PageNumber &&
+                           fp->name.empty(),
+                       "只改命中域的缓存，其余字段原样");
+            expectTrue(next.root->id == d.root->id && next.next_id == d.next_id,
+                       "节点号与文档根身份不变");
+            expectTrue(next.lo == d.lo && next.hi == d.hi, "缓存不是内容：文档哈希不变");
+            doc::Doc again;
+            expectTrue(!writeFieldCaches(next, {{fid, "7"}}, &again), "缓存没变化时不产生新修订");
+            expectTrue(!writeFieldCaches(d, {{999999, "7"}}, &again),
+                       "节点号不在文档里时不产生新修订");
+            // 流里域占一个位置，纯文本投影贡献它的缓存值。
+            const doc::FlowIndex idx(next, FlowVisibility::Design);
+            int lo = -1;
+            int hi = -1;
+            expectTrue(idx.intervalOf(fid, &lo, &hi) && hi == lo + 1, "域在流里占一个位置");
+            const FlowPos start = idx.flowAt(Pos{section->id, 0});
+            const doc::ClipCapture cap =
+                doc::captureRange(next, FlowVisibility::Design, start, idx.size());
+            expectTrue(cap.ok && cap.text.find("甲7乙") != std::string::npos,
+                       "纯文本投影里域贡献缓存值（实际：" + cap.text + "）");
         }
     });
 

@@ -413,6 +413,30 @@ test.describe('工具栏', () => {
         new PointerEvent('pointerdown', { bubbles: true }));
       out.tocClosed = await until(() => !document.querySelector('[data-act="outline-list"]'));
 
+      // 域面板：工具条入口打开、正文里点插入被拒、应用上下文生效、关闭。
+      btn('field-open').click();
+      await new Promise((r) => setTimeout(r, 30));
+      out.fieldPanel = !!document.querySelector('[data-act="field-page-number"]') &&
+        !!document.querySelector('[data-act="field-list"]') &&
+        !!document.querySelector('[data-act="field-close"]');
+      out.fieldStoryBody = (document.querySelector('[data-act="field-story"]')?.textContent || '')
+        .includes('正文');
+      Q('[data-act="field-page-number"]').click();
+      out.fieldRejected = await until(() =>
+        (document.querySelector('[data-act="field-status"]')?.textContent || '').includes('被拒'));
+      const fDate = Q('[data-act="field-print-date-input"]') as HTMLInputElement;
+      const fPropName = Q('[data-act="field-prop-name"]') as HTMLInputElement;
+      const fPropVal = Q('[data-act="field-prop-value"]') as HTMLInputElement;
+      fDate.value = '2026-12-19';
+      fPropName.value = '姓名';
+      fPropVal.value = '张三';
+      Q('[data-act="field-apply-context"]').click();
+      out.fieldContext = await until(() =>
+        (document.querySelector('[data-act="field-status"]')?.textContent || '').includes('已更新'));
+      Q('[data-act="field-close"]').dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }));
+      out.fieldClosed = await until(() => !document.querySelector('[data-act="field-page-number"]'));
+
       // 段落：行距与段后。
       await reset();
       pick('line', '1.5');
@@ -625,6 +649,7 @@ test.describe('工具栏', () => {
       'linkAnchorSet', 'linkFollow', 'bookmarkRemove', 'linkClosed',
       'linkExternalOpen', 'bookmarkListItem', 'bookmarkListGoto', 'bookmarkDelBtn',
       'bookmarkListDel', 'bookmarkReinsert', 'tocPanel', 'tocItem', 'tocGoto', 'tocClosed',
+      'fieldPanel', 'fieldStoryBody', 'fieldRejected', 'fieldContext', 'fieldClosed',
       'line', 'after', 'indent', 'outdent', 'undo', 'redo', 'all', 'sample', 'sampleMenu', 'save',
       'type', 'tablePanel', 'table', 'field', 'fieldCaret', 'fieldCaretMoves', 'modeReadOnly',
       'modeRejects', 'modeBack', 'countsGrow', 'pagesMatch', 'countsSpace', 'marginMarks',
@@ -816,6 +841,18 @@ test.describe('公开面', () => {
       const marksAfter = await e.bookmarks();
       const linkTextAfter = await e.text();
 
+      // 域：正文不开放插入；列表与域上下文的读写在契约里。
+      const fieldsBefore = await e.fields();
+      const fieldCtx = await e.setFieldContext({
+        printDate: '2026-12-19',
+        docProperties: { 姓名: '张三' },
+      });
+      const fieldCtxSame = await e.setFieldContext({
+        printDate: '2026-12-19',
+        docProperties: { 姓名: '张三' },
+      });
+      const fieldBodyReject = await e.insertField('pageNumber');
+
       // 剪贴板：换一段干净的文本再走复制粘贴
       await e.setText('甲乙丙丁');
       await e.select(1, 3);
@@ -896,7 +933,7 @@ test.describe('公开面', () => {
         rejected = true;
       }
       const destroyed = rejected;
-      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, linkSet, linkInfo, linkRemoved, linkGone, markAdded, marks, markPos, markGoto, caretAfterGoto, anchorSet, anchorFollow, caretAfterFollow, markRemoved, marksAfter, linkTextAfter, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
+      return { text, paragraph, paragraphs, counts, caret, moved, sel, selAll, selCleared, focused, type, afterType, insert, afterInsert, back, forward, afterDeletes, split, afterSplit, merge, afterMerge, undo, redo, format, formatAt, paraFormat, paraFormatAt, paraWant, indent, afterIndent, toggleFirst, toggleSecond, italicAfterPair, stepUp, stepDown, outline, outlineOk, found, foundNext, replacedOne, replacedAll, clearedSearch, afterFind, linkSet, linkInfo, linkRemoved, linkGone, markAdded, marks, markPos, markGoto, caretAfterGoto, anchorSet, anchorFollow, caretAfterFollow, markRemoved, marksAfter, linkTextAfter, fieldsBefore, fieldCtx, fieldCtxSame, fieldBodyReject, copy, paste, afterPaste, cut, afterCut, form, setControlProp, focusControl, insertTable, afterTable, insertControl, afterControl, controlCount, geometry, scroll, zoom, configure, config, element, pageFields, pageSame, pageKept, changeEvents, savedLen, roundTrip, destroyed };});
 
     check('setText / text 一致', r.text === '第一段\n第二段', JSON.stringify(r.text));
     check('paragraph 读得到那一段', r.paragraph === '第二段', r.paragraph);
@@ -952,6 +989,10 @@ test.describe('公开面', () => {
         r.marksAfter.length === 0 && r.linkTextAfter === '甲乙丙丁',
       JSON.stringify([r.marks, r.markGoto, r.caretAfterGoto, r.anchorSet, r.anchorFollow,
         r.caretAfterFollow, r.markRemoved, r.marksAfter, r.linkTextAfter]));
+    check('★ fields / setFieldContext 走通，正文插入域被拒',
+      Array.isArray(r.fieldsBefore) && r.fieldsBefore.length === 0 && r.fieldCtx === true &&
+        r.fieldCtxSame === false && r.fieldBodyReject === false,
+      JSON.stringify([r.fieldsBefore, r.fieldCtx, r.fieldCtxSame, r.fieldBodyReject]));
     check('paragraphFormat 写进去了', r.paraFormat === true, String(r.paraFormat));
     check('paragraphFormatAt 读回同一个值', r.paraFormatAt.lineSpacing?.factor === r.paraWant,
           JSON.stringify(r.paraFormatAt));

@@ -69,7 +69,23 @@ int EditorEngine::contentBottomPx() const {
         std::ceil((bottom_pt + impl_->cfg_.page.margins.bottom) * impl_->cfg_.density));
 }
 
+/**
+ * 排版与域缓存迭代：先排一轮，再按排版结果求值写回缓存；缓存变了就重新投影并按新缓存
+ *   再排一轮，最多三轮（页码位数变化要两三轮才收敛）。
+ */
 void EditorEngine::relayout() {
+    for (int pass = 0; pass < 3; pass += 1) {
+        relayoutOnce();
+        if (!evaluateFieldCaches()) return;
+        refreshViews();
+        rebuildProjection();
+        // 域的缓存不进子树哈希：片段那一侧的快路径判不出"值变了"，整份片段重建一次。
+        impl_->hf_ = HeaderFooterSet{};
+        markAllLayoutDirty();
+    }
+}
+
+void EditorEngine::relayoutOnce() {
     const auto t0 = Clock::now();
     // 视图先摆好：下面第一件事就是夹光标，而它读的是视图（地址稳定，摆一次就够）。
     refreshViews();

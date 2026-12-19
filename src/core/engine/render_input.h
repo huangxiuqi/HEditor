@@ -18,6 +18,7 @@
 #include "core/doc/api/control.h"
 #include "core/doc/api/document.h"
 #include "core/doc/api/edit_mode.h"
+#include "core/doc/api/field_eval.h"
 #include "core/doc/api/node_id.h"
 #include "core/doc/api/section_spec.h"
 #include "core/engine/api/engine_config.h"
@@ -168,6 +169,11 @@ struct RenderInput {
      * 浮动图拖动预览的瞬态位移。
      */
     FloatPreview float_preview;
+
+    /**
+     * 域求值的宿主上下文（打印日期、文档属性）。页码与总页数由绘制按页填。
+     */
+    const FieldContext* field_ctx = nullptr;
 };
 
 /**

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/doc/api/control_spec.h"
+#include "core/doc/api/field_eval.h"
 #include "core/utils/api/types.h"
 
 namespace heditor {
@@ -28,7 +29,7 @@ namespace heditor {
  * 比一个明确的框更危险。框里写上它是什么，读者一眼看得出这里是一枚原子。
  */
 void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, const LineCluster& c,
-                 float a1_pt, float off_y) {
+                 float a1_pt, float off_y, int page_index, int page_count) {
     const LineAtom* atom = atomOf(c);
     if (atom == nullptr) return;
     const float density = in.cfg->density;
@@ -37,6 +38,49 @@ void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, con
     //   大字号文字时行盒比盒子高，拿行盒画框会画出一个不对的矩形。
     const float axis = lb.bracket_axis_pt;
     const float top = axis - atom->h_pt;
+    if (atom->atom == InlineAtom::Field) {
+        // 域：按所在页求值后画真实文本。字体与颜色由整形取好（所在 run，缺省块级默认）；
+        //   文本从原子起点开始排，与整形量宽用同一套名义字形推进，不会压到后面的字。
+        const doc::Node* n = doc::findNode((*in.doc), atom->owner);
+        const FieldSpec* fs = (n != nullptr) ? std::get_if<FieldSpec>(&n->payload) : nullptr;
+        if (fs == nullptr) return;
+        FieldContext ctx = (in.field_ctx != nullptr) ? *in.field_ctx : FieldContext{};
+        ctx.page_number = page_index + 1;
+        ctx.page_count = std::max(1, page_count);
+        const std::string text = fieldValue(*fs, ctx);
+        if (text.empty()) return;
+        const FontInstance* f = (atom->font != nullptr) ? atom->font : lb.bracket_font;
+        if (f == nullptr || f->hb() == nullptr) return;
+        hb_font_t* hbf = f->hb();
+        const float units_to_px = density / kFontScalePerPt;
+        const float cross = lb.vertical ? top : axis;
+        const float rot = lb.vertical ? 90.0f : 0.0f;
+        std::vector<uint32_t> ids;
+        std::vector<float> xs;
+        std::vector<float> ys;
+        float pen = 0.0f;
+        for (uint32_t cp : utf8ToCodepoints(text)) {
+            hb_codepoint_t g = 0;
+            if (!hb_font_get_nominal_glyph(hbf, cp, &g) || g == 0) continue;
+            const float adv =
+                static_cast<float>(hb_font_get_glyph_h_advance(hbf, g)) / kFontScalePerPt;
+            if (!lb.vertical) {
+                xs.push_back((a0 + pen) * density);
+                ys.push_back(cross * density + off_y);
+            } else {
+                xs.push_back(cross * density);
+                ys.push_back((a0 + pen) * density + off_y);
+            }
+            ids.push_back(g);
+            pen += adv;
+        }
+        if (!ids.empty()) {
+            target.drawGlyphs(
+                GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
+                GlyphPaint{hbf, units_to_px, atom->color, rot});
+        }
+        return;
+    }
     Rect box;
     if (!lb.vertical) {
         box =

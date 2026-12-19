@@ -286,6 +286,7 @@ RenderInput EditorEngine::renderInput() {
     in.marks_shown = marksShown();
     in.control_geometry = &impl_->control_geometry_;
     in.float_preview = floatPreview();
+    in.field_ctx = &impl_->field_ctx_;
     return in;
 }
 

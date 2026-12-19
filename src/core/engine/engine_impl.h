@@ -169,6 +169,11 @@ struct EditorEngine::Impl : public EditHost {
     DocumentSession session_;
 
     /**
+     * 域求值的宿主上下文：打印日期与文档属性由宿主填，页码与总页数由排版按页填。
+     */
+    FieldContext field_ctx_;
+
+    /**
      * 查找替换状态：查找词、全部命中、当前命中、高亮矩形（懒重算，见 find_replace.cpp）。
      */
     mutable FindState find_;

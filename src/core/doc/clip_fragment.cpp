@@ -162,6 +162,10 @@ void appendText(const NodeSpec& s, std::string* out) {
         *out += codepointsToUtf8(s.text);
         return;
     }
+    if (s.kind == NodeKind::Field) {
+        *out += s.field.cache;
+        return;
+    }
     if (s.kind == NodeKind::Tab) {
         *out += '\t';
         return;

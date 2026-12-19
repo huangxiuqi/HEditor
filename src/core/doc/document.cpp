@@ -666,15 +666,6 @@ bool checkSupportedLayout(const Doc& doc, std::string* why) {
         return false;
     };
 
-    bool has_field = false;
-    std::function<void(const Ref&)> scan = [&](const Ref& n) {
-        if (!n) return;
-        if (n->kind == NodeKind::Field) has_field = true;
-        for (const Ref& c : n->children) scan(c);
-    };
-    scan(doc.root);
-    if (has_field) return fail("域元素尚未进入排版输入");
-
     // 第一节的纸张与页边距：后面的节必须与它相同（整篇一份页度量）。
     const SectionSpec* first_spec = nullptr;
 

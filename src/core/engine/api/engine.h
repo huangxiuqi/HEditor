@@ -531,6 +531,40 @@ public:
     EditOutcome gotoBookmark(const std::string& name);
 
     /**
+     * 在当前流（页眉页脚）的选区起点插入一枚域原子，光标落到它后面。
+     *
+     * 只在文档模式且当前编辑的是页眉或页脚时放行（正文不开放插入入口）；文档属性域要求
+     *   非空属性名。域的缓存值由排版按页求值写回，不占撤销步骤。
+     *
+     * @param kind 域种类（页码 / 总页数 / 打印日期 / 文档属性）
+     * @param name 文档属性名（其余种类忽略）
+     * @return 插进去了没有与呈现方式
+     */
+    EditOutcome insertField(FieldKind kind, const std::string& name);
+
+    /**
+     * 文档里的全部域，JSON 数组文本（文档顺序）。
+     *
+     * 每项是 {"kind":"pageNumber","name":"","cache":"3","slot":2}；slot 是所在流槽位
+     *   （0 正文，1..3 页眉，4..6 页脚）。
+     *
+     * @return JSON 数组文本；没有域时是 []
+     */
+    std::string fieldsJson() const;
+
+    /**
+     * 设置域求值的宿主上下文：打印日期与文档属性表，变了就重排求值。
+     *
+     * 求值只改域的缓存值，不产生撤销步骤。属性表给 JSON 对象文本（键值为字符串），
+     *   空串表示空表；不是合法对象时拒绝且状态不动。
+     *
+     * @param print_date 打印日期文本（空串 = 没有）
+     * @param doc_props_json 文档属性表 JSON（空串 = 空表）
+     * @return 上下文变了没有与呈现方式
+     */
+    EditOutcome setFieldContext(const std::string& print_date, const std::string& doc_props_json);
+
+    /**
      * 重排版：从 layout_dirty_from_ 起的段重排，之前的段原样复用（续排契约见
      * core/layout/layout.h）。没有脏段时按全量处理 —— 宁可多排一次，也不拿旧前缀
      * 去接新后缀。页的内容随之作废，呈现时按页场景增量重画。
@@ -2951,6 +2985,21 @@ private:
      * 后缀该不该变是不知道的（页宽变了、段数变了），只有重排一遍才算数。
      */
     void markAllLayoutDirty();
+
+    /**
+     * 单轮排版：正文与页眉页脚按当前修订与脏段排一遍，不含域缓存求值与再迭代。
+     */
+    void relayoutOnce();
+
+    /**
+     * 按这一轮排版结果给全部域求值并写回缓存（不产生编辑步骤）。
+     *
+     * 只把缓存真的变了的域写进修订（经 Session::adoptDerived 换掉当前修订）；有变化
+     *   返回 true，调用方据此重新投影并再排一轮，迭代上限由 relayout 的循环把住。
+     *
+     * @return true = 至少一个域的缓存变了、当前修订已换成带新缓存的树
+     */
+    bool evaluateFieldCaches();
 
     /**
      * 重建页眉页脚的六组片段。不动正文排版：片段与正文是两条流，改一条不该排另一条。

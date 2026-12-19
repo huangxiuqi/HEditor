@@ -2270,6 +2270,51 @@ export interface BookmarkInfo {
 }
 
 /**
+ * 域的种类：页码、总页数、打印日期、文档属性。
+ */
+export type FieldKind = 'pageNumber' | 'pageCount' | 'printDate' | 'docProperty';
+
+/**
+ * 文档里的一个域。
+ */
+export interface FieldInfo {
+  /**
+   * 域种类。
+   */
+  kind: FieldKind;
+
+  /**
+   * 属性名（只对文档属性域有意义，其余为空串）。
+   */
+  name: string;
+
+  /**
+   * 上一次求值写回的缓存文本（页眉页脚里显示的值）。
+   */
+  cache: string;
+
+  /**
+   * 所在流槽位：0 正文、1..3 页眉、4..6 页脚。
+   */
+  slot: number;
+}
+
+/**
+ * 域求值的宿主上下文（打印日期与文档属性）。两项都给，省略按空串 / 空表处理。
+ */
+export interface FieldContextPatch {
+  /**
+   * 打印日期文本。
+   */
+  printDate?: string;
+
+  /**
+   * 文档属性表（名称 → 值，键值为字符串）。
+   */
+  docProperties?: Record<string, string>;
+}
+
+/**
  * 属性面板的字段种类。渲染器按它挑控件，七种之外不增。
  */
 export type FormFieldKind =
@@ -2605,6 +2650,32 @@ export interface Editor {
    * @returns 找到了没有
    */
   gotoBookmark(name: string): Promise<boolean>;
+
+  /**
+   * 在当前流（页眉页脚）的选区起点插入一枚域原子，光标落到它后面。
+   *
+   * 只在文档模式且当前编辑的是页眉或页脚时生效（正文不开放插入入口）；文档属性域要求
+   *   非空属性名。域的缓存值由排版按页求值写回，不占撤销步骤。
+   * @param kind 域种类（'pageNumber' / 'pageCount' / 'printDate' / 'docProperty'）
+   * @param name 文档属性名（其余种类忽略）
+   * @returns 插进去了没有
+   */
+  insertField(kind: FieldKind, name?: string): Promise<boolean>;
+
+  /**
+   * 文档里的全部域（文档顺序），含上一次求值的缓存值与所在流槽位。
+   * @returns 域列表；没有域时为空数组
+   */
+  fields(): Promise<FieldInfo[]>;
+
+  /**
+   * 设置域求值的宿主上下文（打印日期与文档属性表），变了就重排并按新值写回缓存。
+   *
+   * 求值只改域的缓存值，不产生撤销步骤；省略的项按空串 / 空表处理。
+   * @param patch 打印日期与文档属性表
+   * @returns 上下文变了没有
+   */
+  setFieldContext(patch?: FieldContextPatch): Promise<boolean>;
 
   /**
    * 序列化成 JSON 文本。

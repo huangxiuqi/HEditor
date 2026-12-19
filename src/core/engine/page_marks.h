@@ -13,11 +13,11 @@
 namespace heditor {
 
 /**
- * 行内原子的显式占位框，或图片的真像素。
+ * 行内原子的显式占位框、图片的真像素或域的文字。
  *
- * 为什么画框而不是伪渲染：把表达式按普通文字画出来会得到错误的字距与上下标，比一个
- * 明确的框更危险。框里写上它是什么，读者一眼看得出这里是一枚原子；资源表里有这张图时
- * 直接贴像素。
+ * 为什么图片与公式画框而不是伪渲染：把表达式按普通文字画出来会得到错误的字距与上下标，
+ *   比一个明确的框更危险。框里写上它是什么，读者一眼看得出这里是一枚原子；资源表里有这
+ *   张图时直接贴像素。域则按所在页求值后画出真实文本（页码随页递增）。
  *
  * @param target 目标位图
  * @param in 绘制输入
@@ -25,9 +25,11 @@ namespace heditor {
  * @param c 原子占的那一枚簇（宽高、锚点、种类）
  * @param a1_pt 原子盒的行内末端（磅）
  * @param off_y 纵向平移（设备像素，连页接缝补画用）
+ * @param page_index 正在画的页号（0 基；域按它求当前页的页码）
+ * @param page_count 正文总页数（域的总页数取值）
  */
 void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, const LineCluster& c,
-                 float a1_pt, float off_y);
+                 float a1_pt, float off_y, int page_index, int page_count);
 
 /**
  * 这个字形是不是选择类控件的记号（方框 / 圆圈那一个码点）。

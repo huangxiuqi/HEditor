@@ -82,9 +82,14 @@ struct BlockShaping {
         bool read_only = false;
 
         /**
-         * 画这枚括号用的字体（只有括号占位有意义）。槽宽也按它算。
+         * 画这枚括号用的字体（括号占位与域原子有意义）。槽宽也按它算。
          */
         const FontInstance* bracket_font = nullptr;
+
+        /**
+         * 域原子画文字用的颜色。其余簇不读。
+         */
+        Color atom_color = Color::rgb(24, 24, 24);
 
         /**
          * 这个占位的产生者句柄：持树时是控件（或原子）节点的 id，不是控件集合下标。
@@ -396,12 +401,13 @@ void breakBlock(const BlockSpec& block, const BlockShaping& bs,
  * @param fruns 格式 run 表
  * @param lib 字体库
  * @param max_hint_pt 这个容器能给提示文字的宽度上限
+ * @param block_color 没有格式 run 覆盖原子位置时原子文字用的字色
  * @return 插好占位的整形结果；没有对象可插时原样返回 shaped
  */
 const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, uint32_t n_cp,
                                       const BlockShaping* shaped, BlockShaping* scratch,
                                       const std::vector<FormatRun>& fruns, FontLibrary& lib,
-                                      float max_hint_pt);
+                                      float max_hint_pt, Color block_color);
 
 /**
  * 取一个码点所在 run 的颜色。
@@ -687,8 +693,9 @@ inline LineCluster lineClusterOf(const BlockShaping::Cluster& from, float inline
     // 判别顺序就是"最具体的那一种先说"：原子一定不是提示，提示一定不是括号。
     // 整形层用几个并列的 bool / 枚举表达形状，这里换成一支 variant，越界组合到不了行盒。
     if (from.atom != InlineAtom::None) {
-        lc.kind =
-            LineAtom{from.atom, from.atom_h_pt, from.owner_control, from.slot, from.content_hash};
+        LineAtom a{from.atom,         from.atom_h_pt,    from.owner_control, from.slot,
+                   from.content_hash, from.bracket_font, from.atom_color};
+        lc.kind = a;
     } else if (from.control_hint) {
         lc.kind =
             LineHint{from.read_only, from.bracket_font, from.owner_control, from.content_hash};

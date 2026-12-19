@@ -114,6 +114,14 @@ public:
                        MergeRun merge = MergeRun::None, StoryId story = bodyStory());
 
     /**
+     * 换掉当前修订里的派生量（域缓存这类由排版写回的值）：不压撤销栈、不清重做栈、
+     *   不动状态代号，只把当前修订换成新树。结构、节点号与选区语义都不变。
+     * @param next 新修订
+     * @return true = 当前修订真的换了（根节点换了一份）
+     */
+    bool adoptDerived(Doc next);
+
+    /**
      * 回到上一份修订。没有历史时返回 false（不动状态）。
      * @return true = 退回到上一份修订；没有历史时为 false
      */

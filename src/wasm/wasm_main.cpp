@@ -1894,6 +1894,24 @@ std::string linkAtJson() { return g_engine.linkAtJson(); }
 std::string bookmarksJson() { return g_engine.bookmarksJson(); }
 
 /**
+ * 域：插入走命令收尾；上下文与列表是读写两条。种类名与宿主接口同一套（空串按页码）。
+ */
+bool insertFieldAt(const std::string& kind_name, const std::string& name) {
+    if (kind_name == "pageNumber" || kind_name.empty()) {
+        return finish(g_engine.insertField(FieldKind::PageNumber, name));
+    }
+    if (kind_name == "pageCount") return finish(g_engine.insertField(FieldKind::PageCount, name));
+    if (kind_name == "printDate") return finish(g_engine.insertField(FieldKind::PrintDate, name));
+    if (kind_name == "docProperty")
+        return finish(g_engine.insertField(FieldKind::DocProperty, name));
+    return false;
+}
+bool setFieldContext(const std::string& print_date, const std::string& props_json) {
+    return finish(g_engine.setFieldContext(print_date, props_json));
+}
+std::string fieldsJson() { return g_engine.fieldsJson(); }
+
+/**
  * 对选区覆盖的段落应用段落格式（字体 / 字号 / 行距 / 段后距 / 段前分页）。
  * @param text 补丁 JSON
  * @return 空 = 改了；noop = 没变；其余 = 原因
@@ -2203,6 +2221,9 @@ EMSCRIPTEN_BINDINGS(heditor) {
     emscripten::function("gotoBookmarkAt", &gotoBookmarkAt);
     emscripten::function("linkAtJson", &linkAtJson);
     emscripten::function("bookmarksJson", &bookmarksJson);
+    emscripten::function("insertFieldAt", &insertFieldAt);
+    emscripten::function("setFieldContext", &setFieldContext);
+    emscripten::function("fieldsJson", &fieldsJson);
 
     emscripten::function("pageRgba", &pageRgba);
     emscripten::function("pendingRectsJson", &pendingRectsJson);

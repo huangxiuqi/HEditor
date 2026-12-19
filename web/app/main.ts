@@ -12,6 +12,7 @@ import {
   createFindPanel,
   createGridPicker,
   createLayer,
+  createFieldPanel,
   createLinkPanel,
   createOutlinePanel,
   createPageSetup,
@@ -856,6 +857,24 @@ function makeTabs(): Tab[] {
     ],
   };
 
+  // 域：页码 / 总页数 / 打印日期 / 文档属性插进页眉页脚，面板只调公开面并回读列表。
+  const fields: Group = {
+    label: '域',
+    items: [
+      {
+        act: 'field-open',
+        label: '域',
+        icon: 'field',
+        big: true,
+        panel: (dismiss) =>
+          createFieldPanel({
+            editor,
+            dismiss,
+          }),
+      },
+    ],
+  };
+
   // 目录：数据来自 outline()，面板只负责画列表并把点击接到 setCaret。
   const toc: Group = {
     label: '目录',
@@ -1091,7 +1110,7 @@ function makeTabs(): Tab[] {
   };
 
   return [
-    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find, link, toc] },
+    { label: '开始', groups: [doc, clipboard, font, paragraph, edit, find, link, toc, fields] },
     { label: '插入', groups: [insert] },
     { label: '视图', groups: [mode, show, zoom] },
   ];

@@ -172,6 +172,35 @@ bool EditCommand::setWatermark(const WatermarkSpec& w) {
 }
 
 /**
+ * 在页眉页脚里插入一枚域原子：只允许文档模式与片段流，正文不开放插入入口。
+ */
+bool EditCommand::insertField(FieldKind kind, const std::string& name) {
+    if (mode() != EditMode::Document) {
+        noteModeBlocked();
+        return false;
+    }
+    if (!hasFlow()) return false;
+    if (view_.story.isBody()) {
+        noteBlocked(doc::BlockReason::NotApplicable, "域只能插在页眉页脚里");
+        return false;
+    }
+    if (kind == FieldKind::DocProperty && name.empty()) {
+        noteBlocked(doc::BlockReason::ModelRefused, "文档属性域要给出属性名");
+        return false;
+    }
+    const FlowPos at = pos().selection().begin();
+    if (const doc::EditCheck chk = policyAtFlow(at); !chk.allowed) {
+        noteBlocked(chk);
+        return false;
+    }
+    NodeSpec node;
+    node.kind = NodeKind::Field;
+    node.field.kind = kind;
+    node.field.name = (kind == FieldKind::DocProperty) ? name : std::string();
+    return commitInsert(at, node, at + 1);
+}
+
+/**
  * 改第一节的一组页眉或页脚。内容按纯文本折行，与粘贴纯文本共用同一份节点序列。
  *
  * 脏段取第 0 段只是形式：片段不在正文流里，损伤区间是空的，正文不会因此重排

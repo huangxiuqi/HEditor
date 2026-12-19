@@ -303,7 +303,21 @@ std::string blocksText(const std::vector<BlockSpec>& blocks) {
     std::string out;
     for (size_t i = 0; i < blocks.size(); ++i) {
         if (i != 0) out.push_back('\n');
-        out += blocks[i].textUtf8();
+        const BlockSpec& b = blocks[i];
+        // 文本与域原子按段内位置穿插：域在流里占一位却不进 cp_text，纯文本投影要给它的
+        //   缓存值留位置，否则面板与导出里整枚域像没写一样消失。
+        size_t oi = 0;
+        for (size_t cp = 0; cp <= b.cp_text.size(); ++cp) {
+            while (oi < b.objects.size() && b.objects[oi].cp <= cp) {
+                const InlineObject& o = b.objects[oi++];
+                if (o.kind == InlineObjectKind::Atom && o.atom == InlineAtom::Field) {
+                    out += o.atom_text;
+                }
+            }
+            if (cp < b.cp_text.size()) {
+                out += codepointsToUtf8(b.cp_text.data() + cp, 1);
+            }
+        }
     }
     return out;
 }

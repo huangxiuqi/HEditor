@@ -512,7 +512,8 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
 
     // 行内原子的占位框。与字形一样只过这一页的行（见 LayoutResult::page_lines），
     //   也照样按行带筛：一条带的边界就是行的块轴范围，框不会跨出它自己那一行。
-    auto emitAtoms = [&](const LayoutResult& L, int page, float dy, bool spill_only) {
+    auto emitAtoms = [&](const LayoutResult& L, int page, int draw_page, float dy,
+                         bool spill_only) {
         for (int li : L.linesOnPage(page)) {
             const LineBox& lb = L.lines[static_cast<size_t>(li)];
             if (spill_only && !(lb.block_hi_pt > slab_pt)) continue;
@@ -528,7 +529,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
                 const float a1 = (ci + 1 < lb.clusters.size())
                                      ? lb.inline_origin_pt + lb.clusters[ci + 1].inline_pt
                                      : lb.inline_origin_pt + lb.inline_end_pt;
-                drawAtomBox(target, in, lb, c, a1, dy);
+                const int total_pages =
+                    (in.layout != nullptr) ? std::max(1, in.layout->stats.page_count) : 1;
+                drawAtomBox(target, in, lb, c, a1, dy, draw_page, total_pages);
             }
         }
     };
@@ -579,7 +582,7 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         emitFloats(f.content.layout, 0, dy, true, true);
         emitTables(f.content.layout, 0, dy, false);
         emitGlyphs(f.content.layout, 0, dy, false);
-        emitAtoms(f.content.layout, 0, dy, false);
+        emitAtoms(f.content.layout, 0, page_index, dy, false);
         emitFloats(f.content.layout, 0, dy, false, true);
     };
 
@@ -588,14 +591,14 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
     emitFloats(*in.layout, page_index, 0.0f, true, false);
     emitTables(*in.layout, page_index, 0.0f, false);
     emitGlyphs(*in.layout, page_index, 0.0f, false);
-    emitAtoms(*in.layout, page_index, 0.0f, false);
+    emitAtoms(*in.layout, page_index, page_index, 0.0f, false);
     emitFloats(*in.layout, page_index, 0.0f, false, false);
     if (hf.footer != nullptr) emitFragment(*hf.footer);
     if (spill) {
         emitFloats(*in.layout, page_index - 1, spill_dy, true, false);
         emitTables(*in.layout, page_index - 1, spill_dy, true);
         emitGlyphs(*in.layout, page_index - 1, spill_dy, true);
-        emitAtoms(*in.layout, page_index - 1, spill_dy, true);
+        emitAtoms(*in.layout, page_index - 1, page_index - 1, spill_dy, true);
         emitFloats(*in.layout, page_index - 1, spill_dy, false, false);
     }
     if (cost != nullptr) cost->glyph_ms += msSince(t_glyph0);

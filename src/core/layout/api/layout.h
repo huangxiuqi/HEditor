@@ -469,6 +469,7 @@ enum class InlineAtom : uint8_t {
     Image = 1,     // 图片：画占位框与资源标识
     Formula = 2,   // 公式：画占位框与表达式（本期不做伪渲染，见 formula_spec.h）
     Bookmark = 3,  // 书签：零宽、不绘制，只占一个流位置供定位
+    Field = 4,     // 域：按缓存文本占宽，绘制时按页求值画出真实文本
 };
 
 /**
@@ -564,6 +565,17 @@ struct InlineObject {
      * 各自处理提示文字那种不占位的簇）。
      */
     int slot = -1;
+
+    /**
+     * 域原子的显示文本（缓存值）。域在排版里占一个位置，宽度按这串文字在当前字体下的
+     *   推进量测；绘制时另按所在页求值。其余原子不用。
+     */
+    std::string atom_text;
+
+    /**
+     * 域原子的最小预留位数：总页数按 4 位预留宽度，值变宽也不挤动版面。0 = 不预留。
+     */
+    int atom_reserve_digits = 0;
 
     bool operator==(const InlineObject& o) const = default;
 };
@@ -1742,6 +1754,16 @@ struct LineAtom {
      * 看不出来，行指纹靠它变化。
      */
     uint64_t content_hash = 0;
+
+    /**
+     * 域原子画文字用的字体（按所在 run 取，没有 run 时取块主字体）。其余原子为空。
+     */
+    const FontInstance* font = nullptr;
+
+    /**
+     * 域原子画文字用的颜色。其余原子不读。
+     */
+    Color color = {24, 24, 24, 255};
 };
 
 /**
@@ -1871,7 +1893,8 @@ inline constexpr auto kLineBracketFields = std::tuple{
 };
 
 inline constexpr auto kLineAtomFields = std::tuple{
-    &LineAtom::atom, &LineAtom::h_pt, &LineAtom::owner, &LineAtom::slot, &LineAtom::content_hash,
+    &LineAtom::atom,         &LineAtom::h_pt, &LineAtom::owner, &LineAtom::slot,
+    &LineAtom::content_hash, &LineAtom::font, &LineAtom::color,
 };
 
 inline constexpr auto kLineHintFields = std::tuple{
