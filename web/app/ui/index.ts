@@ -17,7 +17,7 @@
 //   props-panel  属性面板（字段描述 → 表单；字段表由库的 describe 系列给）
 //   table-props  表格属性（表 / 行 / 格三层）
 //   control-props 控件属性（按类型给字段，字段表在库里）
-//   group        一排动作 + 组名
+//   group        若干排动作 + 组名
 //   ribbon       页签条与面板
 //   statusbar    底部状态栏
 //   chrome       装配（摆位置、连回调、转发 refresh）

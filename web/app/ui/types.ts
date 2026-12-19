@@ -191,18 +191,43 @@ export type Item = Button | Choice | Stack | Menu | Dropdown;
 
 /**
  * 一组同类动作（组名显示在组的下面）。
+ *
+ * 单排写 items；项多的宽组用 rows 拆成两排或多排。两种写法互斥，每排仍是一行高，
+ *   两排小按钮正好与单排的大按钮组同高，功能区不增高。
  */
-export interface Group {
-  /**
-   * 组名。
-   */
-  label: string;
+export type Group =
+  | {
+      /**
+       * 组名。
+       */
+      label: string;
 
-  /**
-   * 组里的动作，从左到右。
-   */
-  items: Item[];
-}
+      /**
+       * 单排时的动作，从左到右。
+       */
+      items: Item[];
+
+      /**
+       * 单排写法不带分排。
+       */
+      rows?: never;
+    }
+  | {
+      /**
+       * 组名。
+       */
+      label: string;
+
+      /**
+       * 分排时的动作，从上到下；每排内从左到右。
+       */
+      rows: Item[][];
+
+      /**
+       * 分排写法不带单排项。
+       */
+      items?: never;
+    };
 
 /**
  * 一个页签。

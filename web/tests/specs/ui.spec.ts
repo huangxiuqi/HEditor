@@ -202,4 +202,135 @@ test.describe('弹窗与控件层', () => {
     const back = await p.run(async () => document.activeElement?.className || '');
     check('Esc 收起之后焦点回到编辑器的承接层', back === 'heditor-ime', back);
   });
+
+  test('字体与段落组各排两排：同高、收窄、两排都能点', async ({ open }) => {
+    const p = await open('index.html', {
+      query: { debug: '1' },
+      viewport: { width: 1440, height: 900 },
+    });
+    const geo = await p.run(async () => {
+      const groups = QA('.heditor-ribbon__pane--active .heditor-ribbon__group');
+      const pick = (name: string) => {
+        const g = groups.find(
+          (el) => el.querySelector('.heditor-ribbon__caption')?.textContent === name,
+        );
+        if (!g) return null;
+        const gr = g.getBoundingClientRect();
+        const rows = [...g.querySelectorAll('.heditor-ribbon__items')].map((row) => {
+          const rect = row.getBoundingClientRect();
+          const children = [...row.children];
+          const boxes = children.map((c) => c.getBoundingClientRect());
+          return {
+            x: +rect.x.toFixed(1),
+            y: +rect.y.toFixed(1),
+            w: +rect.width.toFixed(1),
+            h: +rect.height.toFixed(1),
+            right: +rect.right.toFixed(1),
+            acts: children.map((c) => {
+              const own = (c as HTMLElement).dataset.act;
+              if (own) return own;
+              const found = c.querySelector('[data-act]') as HTMLElement | null;
+              return found?.dataset.act || '';
+            }),
+            inside: boxes.every(
+              (b) => b.left >= rect.left - 0.5 && b.right <= rect.right + 0.5,
+            ),
+          };
+        });
+        return { w: +gr.width.toFixed(1), h: +gr.height.toFixed(1), rows };
+      };
+      const maxRight = Math.max(...groups.map((g) => g.getBoundingClientRect().right));
+      return {
+        font: pick('字体'),
+        para: pick('段落'),
+        doc: pick('文档'),
+        edit: pick('编辑'),
+        maxRight: +maxRight.toFixed(1),
+        innerW: window.innerWidth,
+      };
+    });
+    const twoRowsOk = (g: typeof geo.font): boolean => {
+      if (!g || g.rows.length !== 2) return false;
+      const [a, b] = g.rows;
+      return (
+        Math.abs(a.x - b.x) <= 1 &&
+        b.y >= a.y + a.h &&
+        b.y - (a.y + a.h) <= 4 &&
+        a.inside &&
+        b.inside &&
+        a.h >= 24 &&
+        a.h <= 30 &&
+        b.h >= 24 &&
+        b.h <= 30
+      );
+    };
+    check(
+      '★ 字体组拆成两排且项齐全（上排字体字号、下排字形样式）',
+      !!geo.font &&
+        geo.font.rows.length === 2 &&
+        geo.font.rows[0].acts.join(',') === 'font,size,grow,shrink,letter-spacing' &&
+        geo.font.rows[1].acts.join(',') ===
+          'bold,italic,underline,underline-style,underline-color,strikeout,superscript,subscript,color,highlight',
+      JSON.stringify(geo.font),
+    );
+    check(
+      '★ 段落组拆成两排且项齐全（上排四个下拉、下排对齐列表等按钮）',
+      !!geo.para &&
+        geo.para.rows.length === 2 &&
+        geo.para.rows[0].acts.join(',') === 'heading,line,after,tab-stops' &&
+        geo.para.rows[1].acts.join(',') ===
+          'align-left,align-center,align-right,align-justify,list-ul,list-ol,list-level,tab,outdent,indent',
+      JSON.stringify(geo.para),
+    );
+    check(
+      '★ 两排左对齐、上下不重叠、每排子项都在排框内且排高约 27',
+      twoRowsOk(geo.font) && twoRowsOk(geo.para),
+      JSON.stringify([geo.font?.rows, geo.para?.rows]),
+    );
+    check(
+      '★ 两排组与单排大按钮组同高（功能区不加高）',
+      !!geo.font &&
+        !!geo.para &&
+        !!geo.doc &&
+        !!geo.edit &&
+        Math.abs(geo.font.h - geo.doc.h) <= 1.5 &&
+        Math.abs(geo.para.h - geo.doc.h) <= 1.5 &&
+        Math.abs(geo.doc.h - geo.edit.h) <= 1.5,
+      JSON.stringify([geo.font?.h, geo.para?.h, geo.doc?.h, geo.edit?.h]),
+    );
+    check(
+      '★ 两排收窄横向宽度（字体、段落组各不超过 390 像素）',
+      !!geo.font && !!geo.para && geo.font.w <= 390 && geo.para.w <= 390,
+      JSON.stringify([geo.font?.w, geo.para?.w]),
+    );
+    check(
+      '★ 1440 视口下开始页签所有组都在视口内（无横向溢出）',
+      geo.maxRight <= geo.innerW,
+      `${geo.maxRight} > ${geo.innerW}`,
+    );
+
+    await p.run(async () => {
+      await H.setText('甲乙丙丁');
+      await H.flush();
+      await H.select(1, 3);
+      await H.flush();
+      return true;
+    });
+    await p.page.locator('.heditor-ribbon__button[data-act="bold"]').click();
+    const bold = await p.run(async () => {
+      await H.flush();
+      return (await H.formatAt()).bold === true;
+    });
+    await p.page.locator('.heditor-ribbon__button[data-act="align-center"]').click();
+    const align = await p.run(async () => {
+      await H.flush();
+      const pf = await H.paragraphFormatAt();
+      return pf.align;
+    });
+    check(
+      '★ 两排里的控件都能点（字体排加粗、段落排居中）',
+      bold === true && align === 'center',
+      `${bold} / ${align}`,
+    );
+  });
 });

@@ -1,7 +1,7 @@
-// 组组件：一排动作 + 组名。
+// 组组件：若干排动作 + 组名。
 //
-// 组只做两件事：把子组件摆成一行、把 update 转发下去。它不解释自己的内容 ——
-//   所以"加一个组"只需要给一份描述，不需要在这里加分支。
+// 组只做两件事：把子组件按排摆好（每排一行、排与排竖着叠）、把 update 转发下去。它不解释
+//   自己的内容 —— 所以"加一个组"只需要给一份描述，不需要在这里加分支。
 import { createButton } from './button';
 import { createChoice } from './choice';
 import { createDropdown } from './dropdown';
@@ -32,23 +32,33 @@ function makeItem(item: Item): Component {
 
 /**
  * 造一组动作。
- * @param group 组描述
+ * @param group 组描述（单排 items 或分排 rows）
  * @returns 组件（update 转发给子组件）
  */
 export function createGroup(group: Group): Component {
   const el = document.createElement('div');
   el.className = 'heditor-ribbon__group';
 
-  const row = document.createElement('div');
-  row.className = 'heditor-ribbon__items';
-  const kids = group.items.map(makeItem);
-  for (const kid of kids) row.appendChild(kid.el);
+  const body = document.createElement('div');
+  body.className = 'heditor-ribbon__rows';
+  const kids: Component[] = [];
+  const rows: Item[][] = group.rows ?? [group.items ?? []];
+  for (const items of rows) {
+    const row = document.createElement('div');
+    row.className = 'heditor-ribbon__items';
+    for (const item of items) {
+      const kid = makeItem(item);
+      kids.push(kid);
+      row.appendChild(kid.el);
+    }
+    body.appendChild(row);
+  }
 
   const cap = document.createElement('div');
   cap.className = 'heditor-ribbon__caption';
   cap.textContent = group.label;
 
-  el.append(row, cap);
+  el.append(body, cap);
 
   return {
     el,

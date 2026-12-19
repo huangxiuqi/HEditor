@@ -100,14 +100,22 @@ body {
   padding: 2px 6px 0;
 }
 
-/* 一行的高度钉死：有大按钮的组是 56（54 + 间隔），没有大按钮的组也要占同样高 ——
-   否则组名会一行高一、一行低，整排看过去是斜的。 */
+/* 排容器的高度钉死：有大按钮的组是 56（54 + 间隔），两排小按钮正好 27 + 2 + 27 = 56，
+   单排小按钮也占同样高 —— 否则组名会一行高一、一行低，整排看过去是斜的。 */
+.heditor-ribbon__rows {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex: 1;
+  min-height: 56px;
+}
+
 .heditor-ribbon__items {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
-  min-height: 56px;
+  min-height: 27px;
 }
 
 .heditor-ribbon__stack {

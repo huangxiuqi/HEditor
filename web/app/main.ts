@@ -529,258 +529,268 @@ function makeTabs(): Tab[] {
 
   const font: Group = {
     label: '字体',
-    items: [
-      {
-        act: 'font',
-        label: '字体',
-        wide: true,
-        // 选项按已注册清单现算：库那边注册了什么，这里就有什么。
-        //   写死"下标 → 名字"的话，注册顺序一变，下拉框显示的名字就与实际字体错开。
-        //   显示用 label（注册时给的中文名），没给时它等于字体自己的族名。
-        //   挂工具条发生在 createEditor 之前，那一拍还没有实例，先给空表。
-        options: () => fontChoices,
-        value: () => (mark.font === undefined ? '' : String(mark.font)),
-        run: (v: string) => {
-          if (!v) return;
-          void writeMark({ font: Number(v) });
+    // 宽组拆两排：上排字体、字号与字间距，下排字形样式；两排总高与单排大按钮组一致。
+    rows: [
+      [
+        {
+          act: 'font',
+          label: '字体',
+          wide: true,
+          // 选项按已注册清单现算：库那边注册了什么，这里就有什么。
+          //   写死"下标 → 名字"的话，注册顺序一变，下拉框显示的名字就与实际字体错开。
+          //   显示用 label（注册时给的中文名），没给时它等于字体自己的族名。
+          //   挂工具条发生在 createEditor 之前，那一拍还没有实例，先给空表。
+          options: () => fontChoices,
+          value: () => (mark.font === undefined ? '' : String(mark.font)),
+          run: (v: string) => {
+            if (!v) return;
+            void writeMark({ font: Number(v) });
+          },
         },
-      },
-      {
-        act: 'size',
-        label: '字号',
-        options: [{ value: '', text: '—' }].concat(SIZES.map((s) => ({ value: String(s), text: String(s) }))),
-        value: () => (mark.size === undefined ? '' : String(mark.size)),
-        run: (v: string) => {
-          if (!v) return;
-          void writeMark({ size: Number(v) });
+        {
+          act: 'size',
+          label: '字号',
+          options: [{ value: '', text: '—' }].concat(SIZES.map((s) => ({ value: String(s), text: String(s) }))),
+          value: () => (mark.size === undefined ? '' : String(mark.size)),
+          run: (v: string) => {
+            if (!v) return;
+            void writeMark({ size: Number(v) });
+          },
         },
-      },
-      { act: 'grow', label: '增大字号', icon: 'grow-font', run: () => stepSize(1) },
-      { act: 'shrink', label: '减小字号', icon: 'shrink-font', run: () => stepSize(-1) },
-      { act: 'bold', label: '加粗', icon: 'bold', on: () => !!mark.bold, run: () => toggle('bold') },
-      {
-        act: 'italic',
-        label: '斜体',
-        icon: 'italic',
-        on: () => !!mark.italic,
-        run: () => toggle('italic'),
-      },
-      {
-        act: 'underline',
-        label: '下划线',
-        icon: 'underline',
-        on: () => mark.underline !== undefined && mark.underline !== 'none',
-        run: () => toggle('underline'),
-      },
-      {
-        act: 'underline-style',
-        label: '下划线样式',
-        options: UNDERLINE_STYLES,
-        value: () =>
-          mark.underline !== undefined && mark.underline !== 'none' ? String(mark.underline) : 'none',
-        run: (v: string) => {
-          if (!v) return;
-          void writeMark({ underline: v as UnderlineStyle });
+        { act: 'grow', label: '增大字号', icon: 'grow-font', run: () => stepSize(1) },
+        { act: 'shrink', label: '减小字号', icon: 'shrink-font', run: () => stepSize(-1) },
+        {
+          act: 'letter-spacing',
+          label: '字间距',
+          options: LETTER_SPACINGS,
+          value: () => (mark.letterSpacing === undefined ? '' : String(mark.letterSpacing)),
+          run: (v: string) => {
+            if (!v) return;
+            void writeMark({ letterSpacing: Number(v) });
+          },
         },
-      },
-      {
-        act: 'underline-color',
-        label: '下划线颜色',
-        icon: 'underline-color',
-        on: () => mark.underlineColor !== null && mark.underlineColor !== undefined,
-        panel: (dismiss) => makeUnderlineColorPanel(dismiss),
-      },
-      {
-        act: 'strikeout',
-        label: '删除线',
-        icon: 'strikeout',
-        on: () => !!mark.strikeout,
-        run: () => toggle('strikeout'),
-      },
-      {
-        act: 'superscript',
-        label: '上标',
-        icon: 'superscript',
-        on: () => mark.vertAlign === 'superscript',
-        run: () => toggleVertAlign('superscript'),
-      },
-      {
-        act: 'subscript',
-        label: '下标',
-        icon: 'subscript',
-        on: () => mark.vertAlign === 'subscript',
-        run: () => toggleVertAlign('subscript'),
-      },
-      { act: 'color', label: '字体颜色', icon: 'color', run: pickColor },
-      {
-        act: 'highlight',
-        label: '字体背景',
-        icon: 'font-background',
-        on: () => Array.isArray(mark.highlight),
-        // 同一个按钮管设色与取消：已有背景时点一下清掉，没有时才弹取色框。
-        run: (ev?: MouseEvent) => {
-          if (Array.isArray(mark.highlight)) {
-            void writeMark({ highlight: null });
-            return;
-          }
-          pickHighlight(ev);
+      ],
+      [
+        { act: 'bold', label: '加粗', icon: 'bold', on: () => !!mark.bold, run: () => toggle('bold') },
+        {
+          act: 'italic',
+          label: '斜体',
+          icon: 'italic',
+          on: () => !!mark.italic,
+          run: () => toggle('italic'),
         },
-      },
-      {
-        act: 'letter-spacing',
-        label: '字间距',
-        options: LETTER_SPACINGS,
-        value: () => (mark.letterSpacing === undefined ? '' : String(mark.letterSpacing)),
-        run: (v: string) => {
-          if (!v) return;
-          void writeMark({ letterSpacing: Number(v) });
+        {
+          act: 'underline',
+          label: '下划线',
+          icon: 'underline',
+          on: () => mark.underline !== undefined && mark.underline !== 'none',
+          run: () => toggle('underline'),
         },
-      },
+        {
+          act: 'underline-style',
+          label: '下划线样式',
+          options: UNDERLINE_STYLES,
+          value: () =>
+            mark.underline !== undefined && mark.underline !== 'none' ? String(mark.underline) : 'none',
+          run: (v: string) => {
+            if (!v) return;
+            void writeMark({ underline: v as UnderlineStyle });
+          },
+        },
+        {
+          act: 'underline-color',
+          label: '下划线颜色',
+          icon: 'underline-color',
+          on: () => mark.underlineColor !== null && mark.underlineColor !== undefined,
+          panel: (dismiss) => makeUnderlineColorPanel(dismiss),
+        },
+        {
+          act: 'strikeout',
+          label: '删除线',
+          icon: 'strikeout',
+          on: () => !!mark.strikeout,
+          run: () => toggle('strikeout'),
+        },
+        {
+          act: 'superscript',
+          label: '上标',
+          icon: 'superscript',
+          on: () => mark.vertAlign === 'superscript',
+          run: () => toggleVertAlign('superscript'),
+        },
+        {
+          act: 'subscript',
+          label: '下标',
+          icon: 'subscript',
+          on: () => mark.vertAlign === 'subscript',
+          run: () => toggleVertAlign('subscript'),
+        },
+        { act: 'color', label: '字体颜色', icon: 'color', run: pickColor },
+        {
+          act: 'highlight',
+          label: '字体背景',
+          icon: 'font-background',
+          on: () => Array.isArray(mark.highlight),
+          // 同一个按钮管设色与取消：已有背景时点一下清掉，没有时才弹取色框。
+          run: (ev?: MouseEvent) => {
+            if (Array.isArray(mark.highlight)) {
+              void writeMark({ highlight: null });
+              return;
+            }
+            pickHighlight(ev);
+          },
+        },
+      ],
     ],
   };
 
   const paragraph: Group = {
     label: '段落',
-    items: [
-      {
-        act: 'heading',
-        label: '标题级别',
-        icon: 'heading',
-        options: HEADING_LEVELS,
-        value: () => String(para.heading ?? 0),
-        run: (v: string) => {
-          void writePara({ heading: Number(v) });
+    // 宽组拆两排：上排标题级别、行距、段后、制表位四个下拉，下排对齐、列表、缩进等按钮。
+    rows: [
+      [
+        {
+          act: 'heading',
+          label: '标题级别',
+          icon: 'heading',
+          options: HEADING_LEVELS,
+          value: () => String(para.heading ?? 0),
+          run: (v: string) => {
+            void writePara({ heading: Number(v) });
+          },
         },
-      },
-      {
-        act: 'line',
-        label: '行距',
-        icon: 'line-spacing',
-        options: [
-          { value: '', text: '—' },
-          { value: '1', text: '1.0' },
-          { value: '1.25', text: '1.25' },
-          { value: '1.5', text: '1.5' },
-          { value: '1.75', text: '1.75' },
-          { value: '2', text: '2.0' },
-          { value: '3', text: '3.0' },
-          { value: 'atLeast:18', text: '最小值 18 磅' },
-          { value: 'exact:20', text: '固定值 20 磅' },
-        ],
-        // 三态共用这一个下拉：倍数写裸数字，另外两档写成"规则:磅值"。
-        value: () => {
-          const ls = para.lineSpacing;
-          if (!ls) return '';
-          if (ls.rule === 'auto') return ls.factor === undefined ? '' : String(ls.factor);
-          return ls.rule + ':' + (ls.exact === undefined ? '' : ls.exact);
+        {
+          act: 'line',
+          label: '行距',
+          icon: 'line-spacing',
+          options: [
+            { value: '', text: '—' },
+            { value: '1', text: '1.0' },
+            { value: '1.25', text: '1.25' },
+            { value: '1.5', text: '1.5' },
+            { value: '1.75', text: '1.75' },
+            { value: '2', text: '2.0' },
+            { value: '3', text: '3.0' },
+            { value: 'atLeast:18', text: '最小值 18 磅' },
+            { value: 'exact:20', text: '固定值 20 磅' },
+          ],
+          // 三态共用这一个下拉：倍数写裸数字，另外两档写成"规则:磅值"。
+          value: () => {
+            const ls = para.lineSpacing;
+            if (!ls) return '';
+            if (ls.rule === 'auto') return ls.factor === undefined ? '' : String(ls.factor);
+            return ls.rule + ':' + (ls.exact === undefined ? '' : ls.exact);
+          },
+          run: (v: string) => {
+            if (!v) return;
+            const cut = v.indexOf(':');
+            if (cut < 0) {
+              void writePara({ lineSpacing: { rule: 'auto', factor: Number(v) } });
+              return;
+            }
+            const rule = v.slice(0, cut) === 'exact' ? 'exact' : 'atLeast';
+            void writePara({ lineSpacing: { rule, exact: Number(v.slice(cut + 1)) } });
+          },
         },
-        run: (v: string) => {
-          if (!v) return;
-          const cut = v.indexOf(':');
-          if (cut < 0) {
-            void writePara({ lineSpacing: { rule: 'auto', factor: Number(v) } });
-            return;
-          }
-          const rule = v.slice(0, cut) === 'exact' ? 'exact' : 'atLeast';
-          void writePara({ lineSpacing: { rule, exact: Number(v.slice(cut + 1)) } });
+        {
+          act: 'after',
+          label: '段后',
+          icon: 'paragraph',
+          options: [
+            { value: '', text: '—' },
+            { value: '0', text: '0' },
+            { value: '6', text: '6 磅' },
+            { value: '12', text: '12 磅' },
+            { value: '18', text: '18 磅' },
+          ],
+          value: () => (para.spaceAfter === undefined ? '' : String(para.spaceAfter)),
+          run: (v: string) => {
+            if (!v) return;
+            void writePara({ spaceAfter: Number(v) });
+          },
         },
-      },
-      {
-        act: 'after',
-        label: '段后',
-        icon: 'paragraph',
-        options: [
-          { value: '', text: '—' },
-          { value: '0', text: '0' },
-          { value: '6', text: '6 磅' },
-          { value: '12', text: '12 磅' },
-          { value: '18', text: '18 磅' },
-        ],
-        value: () => (para.spaceAfter === undefined ? '' : String(para.spaceAfter)),
-        run: (v: string) => {
-          if (!v) return;
-          void writePara({ spaceAfter: Number(v) });
+        {
+          act: 'tab-stops',
+          label: '制表位',
+          icon: 'tab-stops',
+          options: () => [
+            { value: '', text: '—' },
+            ...TAB_STOP_PRESETS.map((p) => ({ value: p.value, text: p.text })),
+          ],
+          value: () => tabStopPresetOf(para.tabStops),
+          run: (v: string) => {
+            const preset = TAB_STOP_PRESETS.find((p) => p.value === v);
+            if (!preset) return;
+            void writePara({ tabStops: preset.stops });
+          },
         },
-      },
-      {
-        act: 'align-left',
-        label: '左对齐',
-        icon: 'align-left',
-        on: () => (para.align ?? 'left') === 'left',
-        run: () => writePara({ align: 'left' }),
-      },
-      {
-        act: 'align-center',
-        label: '居中',
-        icon: 'align-center',
-        on: () => para.align === 'center',
-        run: () => writePara({ align: 'center' }),
-      },
-      {
-        act: 'align-right',
-        label: '右对齐',
-        icon: 'align-right',
-        on: () => para.align === 'right',
-        run: () => writePara({ align: 'right' }),
-      },
-      {
-        act: 'align-justify',
-        label: '两端对齐',
-        icon: 'align-justify',
-        on: () => para.align === 'justify',
-        run: () => writePara({ align: 'justify' }),
-      },
-      {
-        act: 'list-ul',
-        label: '无序列表',
-        icon: 'list-ul',
-        on: () => para.list === 'disc' || para.list === 'circle' || para.list === 'square',
-        // 同一个按钮管设置与取消：已是实心圆点时再点一下取消列表。读的是现读值 ——
-        //   缓存要等回显刷新，连点两下时第二下不能拿着上一拍的值做决定。
-        run: async () => {
-          const at = await editor.paragraphFormatAt();
-          await editor.paragraphFormat({ list: at.list === 'disc' ? 'none' : 'disc' });
-          await syncFormat();
+      ],
+      [
+        {
+          act: 'align-left',
+          label: '左对齐',
+          icon: 'align-left',
+          on: () => (para.align ?? 'left') === 'left',
+          run: () => writePara({ align: 'left' }),
         },
-      },
-      {
-        act: 'list-ol',
-        label: '有序列表',
-        icon: 'list-ol',
-        on: () => para.list === 'decimal',
-        run: async () => {
-          const at = await editor.paragraphFormatAt();
-          await editor.paragraphFormat({ list: at.list === 'decimal' ? 'none' : 'decimal' });
-          await syncFormat();
+        {
+          act: 'align-center',
+          label: '居中',
+          icon: 'align-center',
+          on: () => para.align === 'center',
+          run: () => writePara({ align: 'center' }),
         },
-      },
-      {
-        act: 'list-level',
-        label: '列表级别',
-        options: LIST_LEVELS,
-        value: () => String(para.listLevel ?? 0),
-        run: (v: string) => {
-          void writePara({ listLevel: Number(v) });
+        {
+          act: 'align-right',
+          label: '右对齐',
+          icon: 'align-right',
+          on: () => para.align === 'right',
+          run: () => writePara({ align: 'right' }),
         },
-      },
-      {
-        act: 'tab-stops',
-        label: '制表位',
-        icon: 'tab-stops',
-        options: () => [
-          { value: '', text: '—' },
-          ...TAB_STOP_PRESETS.map((p) => ({ value: p.value, text: p.text })),
-        ],
-        value: () => tabStopPresetOf(para.tabStops),
-        run: (v: string) => {
-          const preset = TAB_STOP_PRESETS.find((p) => p.value === v);
-          if (!preset) return;
-          void writePara({ tabStops: preset.stops });
+        {
+          act: 'align-justify',
+          label: '两端对齐',
+          icon: 'align-justify',
+          on: () => para.align === 'justify',
+          run: () => writePara({ align: 'justify' }),
         },
-      },
-      { act: 'tab', label: '制表符', icon: 'tab', run: () => editor.insertTab() },
-      { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
-      { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },
+        {
+          act: 'list-ul',
+          label: '无序列表',
+          icon: 'list-ul',
+          on: () => para.list === 'disc' || para.list === 'circle' || para.list === 'square',
+          // 同一个按钮管设置与取消：已是实心圆点时再点一下取消列表。读的是现读值 ——
+          //   缓存要等回显刷新，连点两下时第二下不能拿着上一拍的值做决定。
+          run: async () => {
+            const at = await editor.paragraphFormatAt();
+            await editor.paragraphFormat({ list: at.list === 'disc' ? 'none' : 'disc' });
+            await syncFormat();
+          },
+        },
+        {
+          act: 'list-ol',
+          label: '有序列表',
+          icon: 'list-ol',
+          on: () => para.list === 'decimal',
+          run: async () => {
+            const at = await editor.paragraphFormatAt();
+            await editor.paragraphFormat({ list: at.list === 'decimal' ? 'none' : 'decimal' });
+            await syncFormat();
+          },
+        },
+        {
+          act: 'list-level',
+          label: '列表级别',
+          options: LIST_LEVELS,
+          value: () => String(para.listLevel ?? 0),
+          run: (v: string) => {
+            void writePara({ listLevel: Number(v) });
+          },
+        },
+        { act: 'tab', label: '制表符', icon: 'tab', run: () => editor.insertTab() },
+        { act: 'outdent', label: '减少缩进', icon: 'outdent', run: () => editor.setIndent(-1) },
+        { act: 'indent', label: '增加缩进', icon: 'indent', run: () => editor.setIndent(1) },
+      ],
     ],
   };
 
