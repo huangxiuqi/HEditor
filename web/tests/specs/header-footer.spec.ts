@@ -1019,4 +1019,38 @@ test.describe('页眉页脚的边界', () => {
     check('★ 空页眉那一行压过上边距，正文首行被推到页眉底下',
           r.after > 45 && r.after < 70, String(r.after));
   });
+
+  test('页脚里的换行符标记：落点取整到设备像素，横笔不摊成两行浅灰', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      // 页脚距取 24.3 磅：片段的纵向偏移落在半像素上，标记的 1 像素横笔会被摊开。
+      await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: 'asdf', distancePt: 24.3 });
+      await H.flush();
+      await D.stopBlink();
+      const F = await PIX();
+      const px = D.pagePx();
+      const counts: number[] = [];
+      for (let y = px.h - 160; y < px.h - 8; ++y) {
+        let n = 0;
+        for (let x = 48; x < 280 && x < F.w; ++x) {
+          const o = (y * F.w + x) * 4;
+          const cr = F.data[o];
+          const cg = F.data[o + 1];
+          const cb = F.data[o + 2];
+          // 编辑标记色 (140,150,162)；偏蓝的灰与正文中性灰、裁剪标记色都能分开。
+          if (Math.abs(cr - 140) <= 8 && Math.abs(cg - 150) <= 8 && Math.abs(cb - 162) <= 8) ++n;
+        }
+        counts.push(n);
+      }
+      let runs = 0;
+      let max = 0;
+      for (let i = 0; i < counts.length; ++i) {
+        max = Math.max(max, counts[i]);
+        if (counts[i] >= 6 && (i === 0 || counts[i - 1] < 6)) ++runs;
+      }
+      return { max, runs, tail: counts.slice(-50) };
+    });
+    check('前置：页脚里画出返回标记的整色横笔', r.max >= 7, JSON.stringify(r.tail));
+    check('★ 横笔只落在一行像素上（半像素偏移会摊成两行浅灰）', r.runs === 1, JSON.stringify(r.tail));
+  });
 });

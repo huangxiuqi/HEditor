@@ -6,6 +6,17 @@ test.describe('域', () => {
   test('页脚域：页码与总页数按页求值、按页画出不同内容、一次撤销只退插入', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
+      // 双击页眉/页脚进入那条流并把光标推到段末。双击的第二击在 enterStoryAt 之后还要
+      //   再选词：进流先落地，选词晚一拍回来；不等选词落定就 setCaret，晚到的选区会把
+      //   光标盖回词上，接着插入域就落在选区起点（词首）。
+      const enterStory = async (slot: number, x: number, y: number): Promise<void> => {
+        await clickAtPt(x, y);
+        await clickAtPt(x, y);
+        await until(async () => (await H.activeStorySlot()) === slot, 2000);
+        await until(() => !SEL().empty, 400);
+        await H.setCaret(9999);
+        await H.flush();
+      };
       const lines = Array.from({ length: 95 }, (_, i) => `第${i + 1}行内容`);
       await H.setText(lines.join('\n'));
       await H.flush();
@@ -13,15 +24,15 @@ test.describe('域', () => {
       await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: '页脚' });
       await H.flush();
       // 双击页脚区域进入页脚编辑，光标推到段末再插两枚域。
-      await clickAtPt(200, heightPt - 20);
-      await clickAtPt(200, heightPt - 20);
-      await until(async () => (await H.activeStorySlot()) === 5, 2000);
-      await H.setCaret(9999);
-      await H.flush();
+      await enterStory(5, 200, heightPt - 20);
       const numOk = await H.insertField('pageNumber');
       await H.flush();
       const cntOk = await H.insertField('pageCount');
       await H.flush();
+      // 插入域后光标要跟在域后面、仍留在页脚带里：片段重排会改落页位移，视图没重摆的话
+      //   光标会按片段坐标从 0 起算，跳到页面最上面。
+      const caretAfterInsert = await H.caret();
+      const pageBox = (await H.geometry()).page;
       await D.stopBlink();
       const pages = (await H.geometry()).pages;
       const fields = await H.fields();
@@ -61,6 +72,7 @@ test.describe('域', () => {
       const footAfterUndo = (await H.headerFooter()).footers[1].text;
       return {
         numOk, cntOk, pages, fields, footText, dark0, bandDiff, afterUndo, footAfterUndo,
+        caretAfterInsert, pageBox,
       };
     });
     check('前提：多页文档且两枚域都插进页脚', r.numOk === true && r.cntOk === true &&
@@ -73,6 +85,11 @@ test.describe('域', () => {
       JSON.stringify([r.fields, r.footText]));
     check('★ 页脚按页画出真实内容：第 1 页页脚有墨且与第 2 页不同',
       r.dark0 > 0 && r.bandDiff > 0, JSON.stringify([r.dark0, r.bandDiff]));
+    check('★ 插入域后光标跟在域后面并留在页脚带里（不跳到页面最上面）',
+      r.caretAfterInsert.flow === 4 &&
+        r.caretAfterInsert.rect.y > r.pageBox.h * 0.8 &&
+        r.caretAfterInsert.rect.y < r.pageBox.h,
+      JSON.stringify([r.caretAfterInsert, r.pageBox]));
     check('★ 一次撤销只退最后一枚域，求值不进撤销栈',
       r.afterUndo.length === 1 && r.afterUndo[0].kind === 'pageNumber' &&
         r.footAfterUndo === '页脚' + String(r.pages),
@@ -82,17 +99,24 @@ test.describe('域', () => {
   test('页数变化：总页数缓存自动更新，改正文撤销后回到原值', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
+      // 双击页眉/页脚进入那条流并把光标推到段末。双击的第二击在 enterStoryAt 之后还要
+      //   再选词：进流先落地，选词晚一拍回来；不等选词落定就 setCaret，晚到的选区会把
+      //   光标盖回词上，接着插入域就落在选区起点（词首）。
+      const enterStory = async (slot: number, x: number, y: number): Promise<void> => {
+        await clickAtPt(x, y);
+        await clickAtPt(x, y);
+        await until(async () => (await H.activeStorySlot()) === slot, 2000);
+        await until(() => !SEL().empty, 400);
+        await H.setCaret(9999);
+        await H.flush();
+      };
       const lines = Array.from({ length: 95 }, (_, i) => `第${i + 1}行内容`);
       await H.setText(lines.join('\n'));
       await H.flush();
       const heightPt = (await H.geometry()).page.h / CSSPT();
       await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: '共' });
       await H.flush();
-      await clickAtPt(200, heightPt - 20);
-      await clickAtPt(200, heightPt - 20);
-      await until(async () => (await H.activeStorySlot()) === 5, 2000);
-      await H.setCaret(9999);
-      await H.flush();
+      await enterStory(5, 200, heightPt - 20);
       await H.insertField('pageCount');
       await H.flush();
       const pagesBig = (await H.geometry()).pages;
@@ -101,6 +125,9 @@ test.describe('域', () => {
       await clickAtPt(100, 300);
       await clickAtPt(100, 300);
       await until(async () => (await H.activeStorySlot()) === 0, 2000);
+      // 第二击的选词晚一拍回来：等它落定再全选，否则晚到的选区会把全选盖掉、
+      //   接着键入只替换那一个词，文档仍停在海页。
+      await until(() => !SEL().empty, 400);
       await H.selectAll();
       await H.flush();
       await H.type('短正文');
@@ -128,17 +155,24 @@ test.describe('域', () => {
   test('打印日期与文档属性：上下文更新缓存，拒绝非法上下文与正文插入', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
+      // 双击页眉/页脚进入那条流并把光标推到段末。双击的第二击在 enterStoryAt 之后还要
+      //   再选词：进流先落地，选词晚一拍回来；不等选词落定就 setCaret，晚到的选区会把
+      //   光标盖回词上，接着插入域就落在选区起点（词首）。
+      const enterStory = async (slot: number, x: number, y: number): Promise<void> => {
+        await clickAtPt(x, y);
+        await clickAtPt(x, y);
+        await until(async () => (await H.activeStorySlot()) === slot, 2000);
+        await until(() => !SEL().empty, 400);
+        await H.setCaret(9999);
+        await H.flush();
+      };
       await H.setText('正文内容');
       await H.flush();
       // 正文里插入域被拒。
       const bodyReject = await H.insertField('pageNumber');
       await H.setHeaderFooter({ part: 'header', variant: 'odd', text: '日期：' });
       await H.flush();
-      await clickAtPt(100, 20);
-      await clickAtPt(100, 20);
-      await until(async () => (await H.activeStorySlot()) === 2, 2000);
-      await H.setCaret(9999);
-      await H.flush();
+      await enterStory(2, 100, 20);
       const dateOk = await H.insertField('printDate');
       await H.flush();
       const emptyNameReject = await H.insertField('docProperty', '');
@@ -190,16 +224,23 @@ test.describe('域', () => {
   test('域是原子：页脚里可被选区替换掉，面板按钮也能插入', async ({ open }) => {
     const p = await open('index.html', { query: { debug: '1' } });
     const r = await p.run(async () => {
+      // 双击页眉/页脚进入那条流并把光标推到段末。双击的第二击在 enterStoryAt 之后还要
+      //   再选词：进流先落地，选词晚一拍回来；不等选词落定就 setCaret，晚到的选区会把
+      //   光标盖回词上，接着插入域就落在选区起点（词首）。
+      const enterStory = async (slot: number, x: number, y: number): Promise<void> => {
+        await clickAtPt(x, y);
+        await clickAtPt(x, y);
+        await until(async () => (await H.activeStorySlot()) === slot, 2000);
+        await until(() => !SEL().empty, 400);
+        await H.setCaret(9999);
+        await H.flush();
+      };
       await H.setText('正文');
       await H.flush();
       const heightPt = (await H.geometry()).page.h / CSSPT();
       await H.setHeaderFooter({ part: 'footer', variant: 'odd', text: '脚注' });
       await H.flush();
-      await clickAtPt(200, heightPt - 20);
-      await clickAtPt(200, heightPt - 20);
-      await until(async () => (await H.activeStorySlot()) === 5, 2000);
-      await H.setCaret(9999);
-      await H.flush();
+      await enterStory(5, 200, heightPt - 20);
       // 打开域面板，点「页码」按钮插入。
       await H.flush();
       Q('.heditor-ribbon__button[data-act="field-open"]').click();
@@ -233,5 +274,148 @@ test.describe('域', () => {
     check('★ 选区替换把域原子一起换掉', r.replaced.length === 0 && r.footReplaced === '替',
       JSON.stringify([r.replaced, r.footReplaced]));
     check('关闭按钮收起域面板', r.closed === true, String(r.closed));
+  });
+
+  test('域格式：纯域页脚可居中、设字号/粗细/颜色与装饰，一步撤销回退格式', async ({ open }) => {
+    const p = await open('index.html', { query: { debug: '1' } });
+    const r = await p.run(async () => {
+      // 双击页眉/页脚进入那条流并把光标推到段末。双击的第二击在 enterStoryAt 之后还要
+      //   再选词：进流先落地，选词晚一拍回来；不等选词落定就 setCaret，晚到的选区会把
+      //   光标盖回词上，接着插入域就落在选区起点（词首）。
+      const enterStory = async (slot: number, x: number, y: number): Promise<void> => {
+        await clickAtPt(x, y);
+        await clickAtPt(x, y);
+        await until(async () => (await H.activeStorySlot()) === slot, 2000);
+        await until(() => !SEL().empty, 400);
+        await H.setCaret(9999);
+        await H.flush();
+      };
+      await H.setText('正文一二三');
+      await H.flush();
+      const heightPt = (await H.geometry()).page.h / CSSPT();
+      // 没有页脚时双击页底新建空页脚段落，再插一枚页码域——整段只有域、没有文本 run。
+      await enterStory(5, 200, heightPt - 20);
+      await H.insertField('pageNumber');
+      await H.flush();
+      // 页脚带里的墨迹包围盒与红/黄像素数。只认正文灰与指定字色：页框的蓝灰裁剪标记
+      //   （b 明显大于 r）不算进来，免得把对齐判据搅偏。
+      const ink = async () => {
+        await D.stopBlink();
+        const F = await PIX();
+        const px = D.pagePx();
+        let minx = 9999;
+        let maxx = -1;
+        let miny = 9999;
+        let maxy = -1;
+        let red = 0;
+        let yellow = 0;
+        for (let y = px.h - 85; y < px.h - 8; ++y) {
+          for (let x = 30; x < px.w - 30; ++x) {
+            const o = (y * F.w + x) * 4;
+            const cr = F.data[o];
+            const cg = F.data[o + 1];
+            const cb = F.data[o + 2];
+            const neutral = Math.abs(cr - cg) <= 6 && Math.abs(cg - cb) <= 8;
+            const dark = neutral && cr < 130;
+            const isRed = cr > 150 && cg < 110 && cb < 110;
+            if (dark || isRed) {
+              if (x < minx) minx = x;
+              if (x > maxx) maxx = x;
+              if (y < miny) miny = y;
+              if (y > maxy) maxy = y;
+            }
+            if (isRed) ++red;
+            if (cr > 220 && cg > 210 && cb < 190) ++yellow;
+          }
+        }
+        return { minx, maxx, miny, maxy, red, yellow, w: px.w };
+      };
+      // 先居中：纯域段原先硬编码左沿，写进段落标记也纹丝不动。
+      await H.selectAll();
+      await H.flush();
+      const centerOk = await H.paragraphFormat({ align: 'center' });
+      await H.flush();
+      const centered = await ink();
+      const pfCenter = await H.paragraphFormatAt();
+      // 再改字号/粗细/颜色：域原先不接字符格式，工具栏按钮点了没反应。
+      await H.selectAll();
+      await H.flush();
+      const fmtOk = await H.format({ size: 24, bold: true, color: [200, 10, 20] });
+      await H.flush();
+      await H.selectAll();
+      await H.flush();
+      const cfAfter = await H.formatAt();
+      const effAfter = await H.formatAt({ effective: true });
+      const afterFmt = await ink();
+      const pfAfter = await H.paragraphFormatAt();
+      // 再套装饰：下划线、高亮、斜体、字间距，全部要能取回并真的画出来。
+      await H.selectAll();
+      await H.flush();
+      const decoOk = await H.format({
+        underline: 'single',
+        highlight: [255, 235, 0, 255],
+        italic: true,
+        letterSpacing: 2,
+      });
+      await H.flush();
+      await H.selectAll();
+      await H.flush();
+      const effDeco = await H.formatAt({ effective: true });
+      const decoInk = await ink();
+      // 一次撤销只退最后一步（装饰），字号/颜色与居中保留；再撤一次才回默认格式。
+      await H.undo();
+      await H.flush();
+      await H.selectAll();
+      await H.flush();
+      const effUndo1 = await H.formatAt({ effective: true });
+      await H.undo();
+      await H.flush();
+      await H.selectAll();
+      await H.flush();
+      const effUndo2 = await H.formatAt({ effective: true });
+      const pfUndo2 = await H.paragraphFormatAt();
+      await D.stopBlink();
+      return {
+        centerOk,
+        centered,
+        pfCenter,
+        fmtOk,
+        cfAfter,
+        effAfter,
+        afterFmt,
+        pfAfter,
+        decoOk,
+        effDeco,
+        decoInk,
+        effUndo1,
+        effUndo2,
+        pfUndo2,
+      };
+    });
+    check('纯域页脚居中：段落格式写进去，画面真的挪到版心正中',
+      r.centerOk === true && r.pfCenter.align === 'center' &&
+        Math.abs(r.centered.w / 2 - ((r.centered.minx + r.centered.maxx) / 2)) <= 8,
+      JSON.stringify([r.centerOk, r.pfCenter, r.centered]));
+    check('★ 域可设字号/加粗/颜色：工具栏读数与实际画面同步变化',
+      r.fmtOk === true && r.cfAfter.bold === true && r.cfAfter.size === 24 &&
+        r.effAfter.bold === true && r.effAfter.size === 24 &&
+        Array.isArray(r.effAfter.color) && r.effAfter.color[0] === 200 &&
+        Array.isArray(r.cfAfter.color) && r.cfAfter.color[0] === 200 && r.cfAfter.color[1] === 10 &&
+        r.cfAfter.color[2] === 20 &&
+        r.afterFmt.red > 0 && r.afterFmt.maxy - r.afterFmt.miny >= 16 &&
+        r.pfAfter.align === 'center' &&
+        Math.abs(r.afterFmt.w / 2 - ((r.afterFmt.minx + r.afterFmt.maxx) / 2)) <= 10,
+      JSON.stringify([r.cfAfter, r.effAfter, r.afterFmt, r.pfAfter]));
+    check('★ 域可设下划线/高亮/斜体/字距：读数与像素都认',
+      r.decoOk === true && r.effDeco.underline === 'single' && r.effDeco.italic === true &&
+        r.effDeco.letterSpacing === 2 && Array.isArray(r.effDeco.highlight) &&
+        r.effDeco.highlight[0] === 255 && r.decoInk.yellow > 20,
+      JSON.stringify([r.effDeco, r.decoInk.yellow]));
+    check('★ 撤销按步回退域格式：先退装饰保留字号颜色，退完格式居中仍在',
+      r.effUndo1.size === 24 && r.effUndo1.bold === true &&
+        r.effUndo1.underline === 'none' && r.effUndo1.italic === false &&
+        r.effUndo2.size === 12 && r.effUndo2.bold === false && r.effUndo2.color?.[0] === 24 &&
+        r.pfUndo2.align === 'center',
+      JSON.stringify([r.effUndo1, r.effUndo2, r.pfUndo2]));
   });
 });

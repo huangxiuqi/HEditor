@@ -194,6 +194,29 @@ struct SetParaMarkFormat {
 };
 
 /**
+ * 改一个域的字符格式（字体、字号、粗细、颜色、下划线、高亮等）。
+ *
+ * 与 SetRun 同形：域在流里是原子，但格式挂在它的记录上而不是文本节点上。位置映射是
+ *   恒等：换格式不改流位置，几何由排版按新格式重算。
+ */
+struct SetFieldFormat {
+    /**
+     * 改哪一枚域。
+     */
+    NodeId id = kInvalidNodeId;
+
+    /**
+     * 新的字符标记。
+     */
+    CharFormat marks;
+
+    /**
+     * 改之前的字符标记（逆操作自足）。
+     */
+    CharFormat before;
+};
+
+/**
  * 改一个文本节点的正文与字符标记（粗体、斜体、下划线、字体、字号、字色）。
  *
  * 与 SetParaMarkFormat 同形，记下改之前的值让逆操作自足。
@@ -682,8 +705,8 @@ struct SetImageSpec {
 
 using Step =
     std::variant<InsertText, InsertFragment, DeleteRange, InsertParaMark, RemoveParaMark,
-                 SetParaMarkFormat, SetRun, InsertNode, RemoveNode, UnwrapNode, WrapNode,
-                 SetControlProp, SetControlValue, SetControlSpec, SetCellSpec, SetRowSpec,
+                 SetParaMarkFormat, SetRun, SetFieldFormat, InsertNode, RemoveNode, UnwrapNode,
+                 WrapNode, SetControlProp, SetControlValue, SetControlSpec, SetCellSpec, SetRowSpec,
                  SetTableSpec, SetImageSize, SetSectionSpec, SetHeaderFooter, SetImageSpec>;
 
 /**

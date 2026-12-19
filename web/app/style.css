@@ -776,6 +776,18 @@ body {
 
 .heditor-props__row--wide { flex-wrap: wrap; }
 
+/* 行末按钮（应用类）靠右，与上面的输入行拉开层次。 */
+.heditor-props__row--end { justify-content: flex-end; }
+
+/* 域面板的状态行：左对齐、可折行，太长的拒绝原因不截断。 */
+.heditor-field__status {
+  min-height: 16px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .heditor-props__label {
   flex: 0 0 92px;
   color: var(--dim);

@@ -146,6 +146,21 @@ uint64_t mixField(uint64_t h, const Color& c) {
     return h;
 }
 
+uint64_t mixField(uint64_t h, const AtomStyle& s) {
+    h = fnvMix(h, static_cast<uint64_t>(s.font_index));
+    h = fnvMixFloat(h, s.size_pt);
+    h = fnvMixFloat(h, s.weight);
+    h = fnvMix(h, s.italic ? 1ull : 0ull);
+    h = fnvMix(h, static_cast<uint64_t>(s.underline));
+    h = mixField(h, s.underline_color);
+    h = fnvMix(h, s.strikeout ? 1ull : 0ull);
+    h = fnvMix(h, static_cast<uint64_t>(s.vert_align));
+    h = mixField(h, s.highlight);
+    h = mixField(h, s.color);
+    h = fnvMixFloat(h, s.letter_spacing);
+    return h;
+}
+
 uint64_t mixField(uint64_t h, const LineBox::Span& s) {
     std::apply([&](auto... m) { ((h = mixField(h, s.*m)), ...); }, kSpanFields);
     return h;

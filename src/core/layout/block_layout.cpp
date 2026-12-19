@@ -205,20 +205,32 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         empty_bs.st.vertical = block.wm.isVertical();
         empty_bs.st.sideways = block.wm.isSideways();
         BlockShaping slot_bs;
-        const BlockShaping* slotted =
-            withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs, std::vector<FormatRun>{}, lib,
-                              width, block.color);
+        const BlockShaping* slotted = withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs,
+                                                        std::vector<FormatRun>{}, lib, width);
 
         float box_h = 0.0f;
+        float asc_all = ascent;
+        float desc_all = descent;
+        float gap_all = gap;
         for (const BlockShaping::Cluster& c : slotted->clusters) {
-            if (c.atom != InlineAtom::None) box_h = std::max(box_h, c.atom_h_pt);
+            if (c.atom != InlineAtom::None && c.atom != InlineAtom::Field) {
+                box_h = std::max(box_h, c.atom_h_pt);
+            }
+            if (c.atom == InlineAtom::Field) {
+                const AtomStyle& st = c.atom_style;
+                if (FontInstance* ff = lib.instance(st.font_index, st.size_pt, st.weight)) {
+                    asc_all = std::max(asc_all, ff->ascenderPt());
+                    desc_all = std::max(desc_all, ff->descenderPt());
+                    gap_all = std::max(gap_all, ff->lineGapPt());
+                }
+            }
         }
         // 单倍行高与有内容的段同一个基准（ascent 加 descent），否则同一个格式下空行
-        // 会比有字的行矮一截。
-        float natural = ascent + descent + gap;
+        // 会比有字的行矮一截。纯域段的行度量按域自己的字号取。
+        float natural = asc_all + desc_all + gap_all;
         if (!(natural > 0.0f)) natural = block.size_pt;
-        const float ascent_eff = std::max(ascent, box_h);
-        const float line_h = lineHeightFor(block.line_spacing, natural, ascent_eff + descent);
+        const float ascent_eff = std::max(asc_all, box_h);
+        const float line_h = lineHeightFor(block.line_spacing, natural, ascent_eff + desc_all);
 
         if (block.wm.isVertical()) {
             const ColumnBand& band = constraints.column;
@@ -270,11 +282,11 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
         }
         lb.inline_end_pt = ax;
         lb.block_lo_pt = 0.0f;
-        lb.block_hi_pt = ascent_eff + descent;
+        lb.block_hi_pt = ascent_eff + desc_all;
         lb.ascent_pt = ascent_eff;
-        lb.descent_pt = descent;
+        lb.descent_pt = desc_all;
         lb.advance_pt = line_h;
-        lb.clip_text = clipTextFor(block.line_spacing, ascent_eff, descent);
+        lb.clip_text = clipTextFor(block.line_spacing, ascent_eff, desc_all);
         lb.inline_origin_pt = 0.0f;
         lb.bracket_axis_pt = ascent_eff;
         out.lines.push_back(std::move(lb));
@@ -291,7 +303,7 @@ BlockLayout layoutBlock(FontLibrary& lib, const BlockSpec& block,
     if (!shaped) return out;
 
     const uint32_t n_cp = static_cast<uint32_t>(block.cp_text.size());
-    shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, width, block.color);
+    shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, width);
     const BlockShaping& bs = *shaped;
 
     std::vector<LineMetric> cluster_metric;

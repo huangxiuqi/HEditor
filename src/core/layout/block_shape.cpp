@@ -8,6 +8,7 @@
 #include "core/layout/list_layout.h"
 #include "core/layout/tab_layout.h"
 #include "core/utils/api/hash.h"
+#include "core/utils/api/utf8.h"
 
 namespace heditor {
 
@@ -240,7 +241,7 @@ void fillLineParts(const BlockSpec& block, const BlockShaping& bs,
 const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, uint32_t n_cp,
                                       const BlockShaping* shaped, BlockShaping* scratch,
                                       const std::vector<FormatRun>& fruns, FontLibrary& lib,
-                                      float max_hint_pt, Color block_color) {
+                                      float max_hint_pt) {
     if (objects.empty()) return shaped;
     const BlockShaping& src = *shaped;
     // 槽宽 = 边界文本各码点的 advance 之和，再加间隙。间隙必须计入排版，否则字与边界
@@ -292,23 +293,23 @@ const BlockShaping* withInlineObjects(const std::vector<InlineObject>& objects, 
             // 浮动图：流位置照旧（占一枚簇），版面上一寸不占，几何由 PlacedFloat 单独给出。
             pc.atom_h_pt = o.floating ? 0.0f : o.h_pt;
             if (o.atom == InlineAtom::Field) {
-                // 域：宽度按显示文本在当前字体的推进量测；总页数另按 4 位数字预留宽度，
-                //   位数变了也不挤动版面。字体取所在 run，颜色同源，没有 run 时用块默认色。
-                const uint32_t probe = (n_cp == 0) ? 0u : std::min<uint32_t>(o.cp, n_cp - 1u);
-                const FormatRun* r = fruns.empty() ? nullptr : runCovering(fruns, probe);
-                FontInstance* f = src.primary;
-                if (r != nullptr) {
-                    if (FontInstance* rf = lib.instance(r->font_index, r->size_pt, r->weight)) {
-                        f = rf;
-                    }
-                }
+                // 域：宽度按显示文本在解析好的字符格式下量；上下标按缩放后的字号取字形；
+                //   总页数另按 4 位数字预留宽度，位数变了也不挤动版面。字间距逐码点附加，
+                //   与文本的推进同一口径。
+                const AtomStyle& st = o.atom_style;
+                const float shape_size = glyphSizePt(st.size_pt, st.vert_align);
+                FontInstance* f = lib.instance(st.font_index, shape_size, st.weight);
+                if (f == nullptr) f = src.primary;
                 pc.bracket_font = f;
-                pc.atom_color = (r != nullptr) ? r->color : block_color;
-                float w = hintAdvancePt(f, o.atom_text);
+                pc.atom_style = st;
+                const int text_cps = static_cast<int>(utf8ToCodepoints(o.atom_text).size());
+                float w = hintAdvancePt(f, o.atom_text) + st.letter_spacing * text_cps;
                 if (o.atom_reserve_digits > 0) {
                     const std::string reserve(static_cast<size_t>(o.atom_reserve_digits), '0');
-                    w = std::max(w, hintAdvancePt(f, reserve));
+                    w = std::max(
+                        w, hintAdvancePt(f, reserve) + st.letter_spacing * o.atom_reserve_digits);
                 }
+                if (!(w > 0.0f)) w = 0.0f;
                 cl2.push_back(pc);
                 adv2.push_back(w);
                 brk2.push_back(true);
@@ -453,6 +454,19 @@ void computeClusterMetrics(FontLibrary& lib, const BlockSpec& b,
             am.descent_pt = 0.0f;
             am.box_h_pt = bs.clusters[i].atom_h_pt;
             (*cluster_metric)[i] = am;
+        }
+        if (bs.clusters[i].atom == InlineAtom::Field) {
+            // 域画的是文字：行度量按它自己的字符格式取（模型字号，不随上下标缩），
+            //   这样改大字号会把行撑高，改小字号不会留一个块级字号的行高。
+            const AtomStyle& st = bs.clusters[i].atom_style;
+            LineMetric fm;
+            fm.size_pt = st.size_pt;
+            if (FontInstance* ff = lib.instance(st.font_index, st.size_pt, st.weight)) {
+                fm.ascent_pt = ff->ascenderPt();
+                fm.descent_pt = ff->descenderPt();
+                fm.gap_pt = ff->lineGapPt();
+            }
+            (*cluster_metric)[i] = fm;
         }
         para_metric->size_pt = std::max(para_metric->size_pt, (*cluster_metric)[i].size_pt);
         para_metric->ascent_pt = std::max(para_metric->ascent_pt, (*cluster_metric)[i].ascent_pt);

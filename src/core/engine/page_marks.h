@@ -13,6 +13,20 @@
 namespace heditor {
 
 /**
+ * 画一段下划线：按线型铺墨（页内设备像素坐标）。页内正文的字形与域原子共用这一份。
+ * @param target 页位图
+ * @param style 线型
+ * @param x0 左端（设备像素）
+ * @param x1 右端（设备像素）
+ * @param y 单线线带的顶边（设备像素）
+ * @param thick 线粗（设备像素）
+ * @param size_px 字号（设备像素，用来定双线间距与虚线/点线/波浪周期）
+ * @param color 线的颜色
+ */
+void drawUnderlineLine(PageSink& target, UnderlineKind style, float x0, float x1, float y,
+                       float thick, float size_px, Color color);
+
+/**
  * 行内原子的显式占位框、图片的真像素或域的文字。
  *
  * 为什么图片与公式画框而不是伪渲染：把表达式按普通文字画出来会得到错误的字距与上下标，

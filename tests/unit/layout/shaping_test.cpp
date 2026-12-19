@@ -4689,6 +4689,40 @@ int main() {
             expectNear(only_field.lines[0].advance_pt, empty_plain.lines[0].advance_pt, 0.01f,
                        "纯域段行高与空段一致");
         }
+        // 域自己的字符格式：字号/字重参与宽度与行高，颜色挂到原子样式上；
+        // 纯域段也吃段落对齐（原先硬编码左沿，居中/右对齐不动）。
+        BlockSpec big = mk("", true, "1", 0);
+        big.align = LineAlign::Center;
+        AtomStyle styled;
+        styled.font_index = cjk;
+        styled.size_pt = 24.0f;
+        styled.weight = 700.0f;
+        styled.color = Color::rgb(200, 10, 20);
+        styled.underline = UnderlineKind::Single;
+        styled.highlight = Color::rgb(255, 240, 0);
+        styled.italic = true;
+        big.objects[0].atom_style = styled;
+        const LayoutResult big_res = layoutDocument(lib, {big}, page);
+        expectTrue(big_res.lines.size() == 1, "大字号域段仍是一行");
+        if (big_res.lines.size() == 1 && only_field.lines.size() == 1) {
+            FontInstance* f24 = lib.instance(cjk, 24.0f, 700.0f);
+            const float w24 = f24 != nullptr ? hintAdvancePt(f24, "1") : 0.0f;
+            expectTrue(f24 != nullptr && w24 > w1 * 1.5f, "前提：24 磅粗体字宽明显大于 12 磅");
+            expectNear(big_res.lines[0].inline_end_pt, w24, 0.01f, "域宽按自己的字号与字重量");
+            expectTrue(big_res.lines[0].advance_pt > only_field.lines[0].advance_pt + 6.0f,
+                       "大字号域把行高撑起来");
+            const float expect_x = 10.0f + (220.0f - w24) * 0.5f;
+            expectNear(big_res.lines[0].inline_origin_pt, expect_x, 0.05f,
+                       "纯域段居中对齐按内容宽度算余量");
+            const LineAtom* big_atom = atomOf(big_res.lines[0].clusters[0]);
+            expectTrue(big_atom != nullptr && big_atom->style.size_pt == 24.0f &&
+                           big_atom->style.weight == 700.0f &&
+                           big_atom->style.color == Color::rgb(200, 10, 20) &&
+                           big_atom->style.underline == UnderlineKind::Single &&
+                           big_atom->style.highlight == Color::rgb(255, 240, 0) &&
+                           big_atom->style.italic,
+                       "行盒原子带解析好的样式（字号、字重、颜色、下划线、高亮、斜体）");
+        }
     });
 
     std::printf("\n──────────────────────────────\n");

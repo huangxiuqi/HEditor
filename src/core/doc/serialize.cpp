@@ -381,7 +381,8 @@ bool writeNode(const Ref& n, recjson::StringPool* strings, NodeId* max_id,
         const FieldSpec& p = std::get<FieldSpec>(n->payload);
         // 域记录的三项都有非零默认的可能（种类、属性名、缓存值），所以三项全默认时不写；
         // 读回来仍是默认值，与别组的"默认值不写"同一条。
-        if (p.kind != FieldKind::PageNumber || !p.name.empty() || !p.cache.empty()) {
+        if (p.kind != FieldKind::PageNumber || !p.name.empty() || !p.cache.empty() ||
+            !p.marks.empty() || !p.style.empty()) {
             j[kField] = recjson::fieldJson(p);
         }
     } else if (alt == Alt::Bookmark) {
@@ -605,7 +606,7 @@ bool readNode(Reader& r, const ordered_json& j, int depth, Ref* out) {
         payload = std::move(fm);
     } else if (alt == Alt::Field) {
         FieldSpec fd;
-        if (!recjson::readField(j, kField, &fd)) return r.fail("域记录读不出来");
+        if (!recjson::readField(r, j, kField, &fd)) return r.fail("域记录读不出来");
         payload = std::move(fd);
     } else if (alt == Alt::Bookmark) {
         BookmarkSpec bm;

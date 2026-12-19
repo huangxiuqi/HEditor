@@ -197,6 +197,8 @@ bool EditCommand::insertField(FieldKind kind, const std::string& name) {
     node.kind = NodeKind::Field;
     node.field.kind = kind;
     node.field.name = (kind == FieldKind::DocProperty) ? name : std::string();
+    // 新域接住插入点的字符格式（与敲字同一条口径）；之后独立受格式命令改，不跟相邻字变。
+    node.field.marks = marksAtFlow(at, &node.field.style);
     return commitInsert(at, node, at + 1);
 }
 

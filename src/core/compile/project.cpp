@@ -15,6 +15,27 @@ namespace heditor::doc {
 namespace {
 
 /**
+ * 把编译期解析好的格式 run 收成域原子要的小套（去掉区间、语言与回退链）。
+ * @param r 解析好的格式
+ * @return 原子样式
+ */
+AtomStyle atomStyleOf(const FormatRun& r) {
+    AtomStyle s;
+    s.font_index = r.font_index;
+    s.size_pt = r.size_pt;
+    s.weight = r.weight;
+    s.italic = r.italic;
+    s.underline = r.underline;
+    s.underline_color = r.underline_color;
+    s.strikeout = r.strikeout;
+    s.vert_align = r.vert_align;
+    s.highlight = r.highlight;
+    s.color = r.color;
+    s.letter_spacing = r.letter_spacing;
+    return s;
+}
+
+/**
  * 一次遍历：按流顺序把修订摊成块，同时攒下控件边界与每块的哈希。
  *
  * full 为假时只算哈希（blockHashes 用）：不拼文本、不解析格式 —— 那两样才是投影的大头，
@@ -415,7 +436,9 @@ private:
             // 缓存值不进节点哈希（求值不是内容），但它是画在纸上的字：内容指纹单独把它
             //   混进来，否则缓存变了而几何没变时行版本照旧、画面停在旧值上。
             o.content_hash = fnvMix(n->hashLo(), fnvMixCStr(kFnvBasis, fs.cache.c_str()));
+            const size_t field_obj = objects_.size();
             emitObject(o, n);
+            fields_.push_back(FieldPending{field_obj, fs.marks, fs.style, n->id});
             ++flow_;
             return;
         }
@@ -765,6 +788,19 @@ private:
                 (mark != nullptr) ? std::get<MarkPayload>(mark->payload).style : std::string();
             const CharFormat base = paragraphRunBase(*sheet_, para_style, nullptr);
 
+            // 域的字符格式：与文本 run 同一条解析链（段落默认 + 样式 + 自己的 marks）。
+            //   域不占码点，不能用 run 覆盖它的位置，所以把解析结果直接挂到原子对象上。
+            for (const FieldPending& fp : fields_) {
+                FormatRun fr = para_default;
+                std::vector<std::string> why;
+                const CharFormat cf = resolveRunFormatFrom(*sheet_, base, fp.style, fp.marks, &why);
+                for (const std::string& w : why) note(NodeKind::Field, fp.id, w);
+                applyCharFormatToRun(cf, fp.id, &fr, [this](const CompileDiagnostic& d) {
+                    note(d.kind, d.node, d.detail);
+                });
+                pb.spec.objects[fp.index].atom_style = atomStyleOf(fr);
+            }
+
             uint32_t cp_at = 0;
             CharFormat tab_cf;
             bool have_tab_cf = false;
@@ -812,6 +848,7 @@ private:
         objects_.clear();
         atoms_.clear();
         runs_.clear();
+        fields_.clear();
         slot_next_ = -1;  // 新的一段从零开始数
         fresh_.push_back(std::move(pb.spec));
         fresh_keys_.push_back(BlockKey{pb.hash, pb.source});
@@ -828,8 +865,18 @@ private:
         Ref node;
         bool tab = false;
     };
+    /**
+     * 当前段待解析格式的域：对象表下标 + 自己的字符格式 / 样式引用 / 节点号。
+     */
+    struct FieldPending {
+        size_t index = 0;
+        CharFormat marks;
+        std::string style;
+        NodeId id = kInvalidNodeId;
+    };
     std::vector<RunPiece> runs_;         // 当前段里按流顺序攒下的 run 与制表符
     std::vector<InlineObject> objects_;  // 当前段里攒下的行内对象（控件边界与原子）
+    std::vector<FieldPending> fields_;   // 当前段里攒下的域，落段时解析字符格式
     /**
      * 上一次分配序号时的码点偏移，与这个偏移上已分配出去的枚数（-1 = 本段还没有过对象）。
      */

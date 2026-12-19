@@ -31,80 +31,6 @@ namespace heditor {
  */
 constexpr float kMarginMarkPt = 18.0f;
 
-namespace {
-
-/**
- * 画一段下划线：按线型铺墨。坐标都是设备像素；y 是单线线带的顶边，thick 是线粗，
- * size_px 是这一段字形的字号（设备像素，用来定双线间距与虚线 / 点线 / 波浪的周期）。
- * @param target 页接收端
- * @param style 线型
- * @param x0 左端
- * @param x1 右端
- * @param y 单线顶边
- * @param thick 线粗（设备像素）
- * @param size_px 字号换算成设备像素
- * @param color 线的颜色
- */
-void drawUnderlineLine(PageSink& target, UnderlineKind style, float x0, float x1, float y,
-                       float thick, float size_px, Color color) {
-    if (!(x1 > x0)) return;
-    switch (style) {
-        case UnderlineKind::Double: {
-            // 双线：两条同粗平行线，间距约 0.06 em（至少一线粗，保证两条线之间看得见缝）。
-            const float gap = std::max(thick, std::round(size_px * 0.06f));
-            target.fillRect(Rect{x0, y, x1 - x0, thick}, color);
-            target.fillRect(Rect{x0, y + thick + gap, x1 - x0, thick}, color);
-            return;
-        }
-        case UnderlineKind::Dotted: {
-            // 点线：方点取线粗，间距约 0.09 em。
-            const float dot = std::max(1.0f, thick);
-            const float gap = std::max(1.0f, std::round(size_px * 0.09f));
-            for (float x = x0; x < x1; x += dot + gap) {
-                const float w = std::min(dot, x1 - x);
-                target.fillRect(Rect{x, y, w, thick}, color);
-            }
-            return;
-        }
-        case UnderlineKind::Dashed: {
-            // 虚线：短划长约 0.16 em（至少两倍线粗），间隔约 0.10 em。
-            const float dash = std::max(thick * 2.0f, std::round(size_px * 0.16f));
-            const float gap = std::max(thick, std::round(size_px * 0.10f));
-            for (float x = x0; x < x1; x += dash + gap) {
-                const float w = std::min(dash, x1 - x);
-                target.fillRect(Rect{x, y, w, thick}, color);
-            }
-            return;
-        }
-        case UnderlineKind::Wavy: {
-            // 波浪：正弦采样，波长约 0.25 em，振幅约 0.035 em（至少 1 像素）。
-            //   相邻列同一高度时合成一条矩形，免得逐列发一百多条绘制命令。
-            const float wavelength = std::max(4.0f, std::round(size_px * 0.25f));
-            const float amp = std::max(1.0f, std::round(size_px * 0.035f));
-            const float base = y + amp;
-            const float two_pi = 6.28318530717958647692f;
-            float run_x = x0;
-            float run_y = std::round(base + amp * std::sin(0.0f));
-            for (float x = x0 + 1.0f; x < x1; x += 1.0f) {
-                const float yy = std::round(base + amp * std::sin(two_pi * (x - x0) / wavelength));
-                if (yy != run_y) {
-                    target.fillRect(Rect{run_x, run_y, x - run_x, thick}, color);
-                    run_x = x;
-                    run_y = yy;
-                }
-            }
-            target.fillRect(Rect{run_x, run_y, x1 - run_x, thick}, color);
-            return;
-        }
-        case UnderlineKind::Single:
-        case UnderlineKind::None:
-            break;
-    }
-    target.fillRect(Rect{x0, y, x1 - x0, thick}, color);
-}
-
-}  // namespace
-
 void drawPage(PageSink& target, const RenderInput& in, int page_index, std::optional<Band> band,
               PageRasterCost* cost) {
     const float density = in.cfg->density;
@@ -617,7 +543,9 @@ void drawPage(PageSink& target, const RenderInput& in, int page_index, std::opti
         // 页眉页脚里的控件与段落标记走同一份实现：换一份排版与块流而已。带筛用的是
         //   页内坐标（dy 已加），所以它们和正文共用同一条带。
         const auto markFragment = [&](const HfFragment& f) {
-            const float dy = f.dy_pt * density;
+            // 标记是按磅画的 1 像素实心条：纵向偏移取整到设备像素，否则片段落在半像素上
+            //   时会把横笔摊成两行浅灰，页脚里的换行符标记看起来又糊又粗。
+            const float dy = std::round(f.dy_pt * density);
             drawEditingMarks(target, in, f.content.layout, f.content.stream.full(), 0, band, dy,
                              false);
             drawControlMarks(target, in, f.content.layout, 0, band, dy, false);

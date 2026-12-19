@@ -426,10 +426,10 @@ test.describe('工具栏', () => {
       out.fieldRejected = await until(() =>
         (document.querySelector('[data-act="field-status"]')?.textContent || '').includes('被拒'));
       const fDate = Q('[data-act="field-print-date-input"]') as HTMLInputElement;
-      const fPropName = Q('[data-act="field-prop-name"]') as HTMLInputElement;
+      const fCtxName = Q('[data-act="field-ctx-prop-name"]') as HTMLInputElement;
       const fPropVal = Q('[data-act="field-prop-value"]') as HTMLInputElement;
       fDate.value = '2026-12-19';
-      fPropName.value = '姓名';
+      fCtxName.value = '姓名';
       fPropVal.value = '张三';
       Q('[data-act="field-apply-context"]').click();
       out.fieldContext = await until(() =>

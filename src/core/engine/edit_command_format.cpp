@@ -50,6 +50,19 @@ CharFormat EditCommand::charFormatAtCaret() const {
                 }
             }
         }
+        // 域是原子：它的格式挂在记录上，选区盖住它也要算进来（域可以是选区里唯一的东西）。
+        if (n->kind == NodeKind::Field) {
+            int f = 0;
+            int e = 0;
+            if (idx.intervalOf(n->id, &f, &e) && e > from && f < to) {
+                const CharFormat& m = std::get<FieldSpec>(n->payload).marks;
+                if (found)
+                    out = intersectCharFormat(out, m);
+                else
+                    out = m;
+                found = true;
+            }
+        }
         // 选区里一个文本节点都没碰到（整段是空单元格）：报段落标记上那一份，
         //   它就是"接着敲字会用到的格式"。
         if (!found && !mark_only && isParagraphMark(n->kind)) {
@@ -148,6 +161,21 @@ bool EditCommand::applyCharFormat(const CharFormat& patch) {
                     s.beforeStyleRef = mp.style;
                     s.marks = next;
                     s.beforeMarks = mp.marks;
+                    steps.push_back(Step{s});
+                }
+            }
+        }
+        if (n->kind == NodeKind::Field) {
+            int f = 0;
+            int e = 0;
+            if (idx.intervalOf(n->id, &f, &e) && e > from && f < to) {
+                const auto& fs = std::get<FieldSpec>(n->payload);
+                const CharFormat next = mergeCharFormat(fs.marks, patch);
+                if (!(next == fs.marks)) {
+                    SetFieldFormat s;
+                    s.id = n->id;
+                    s.marks = next;
+                    s.before = fs.marks;
                     steps.push_back(Step{s});
                 }
             }

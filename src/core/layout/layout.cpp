@@ -1801,20 +1801,34 @@ ReflowState layoutDocumentRangeWithTables(
             empty_bs.st.vertical = b.wm.isVertical();
             empty_bs.st.sideways = b.wm.isSideways();
             BlockShaping slot_bs;
-            const BlockShaping* slotted =
-                withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs, std::vector<FormatRun>{},
-                                  lib, flow.w, b.color);
+            const BlockShaping* slotted = withInlineObjects(objs, /*n_cp=*/0, &empty_bs, &slot_bs,
+                                                            std::vector<FormatRun>{}, lib, flow.w);
 
             float box_h = 0.0f;
+            // 纯域/原子段没有文本 run：行度量按各原子自己的字体与字号取（域的格式由
+            //   编译期解析好挂在 atom_style 上），否则大字号页码不会把行撑高。
+            float asc_all = ascent;
+            float desc_all = descent;
+            float gap_all = gap;
             for (const BlockShaping::Cluster& c : slotted->clusters) {
-                if (c.atom != InlineAtom::None) box_h = std::max(box_h, c.atom_h_pt);
+                if (c.atom != InlineAtom::None && c.atom != InlineAtom::Field) {
+                    box_h = std::max(box_h, c.atom_h_pt);
+                }
+                if (c.atom == InlineAtom::Field) {
+                    const AtomStyle& st = c.atom_style;
+                    if (FontInstance* ff = lib.instance(st.font_index, st.size_pt, st.weight)) {
+                        asc_all = std::max(asc_all, ff->ascenderPt());
+                        desc_all = std::max(desc_all, ff->descenderPt());
+                        gap_all = std::max(gap_all, ff->lineGapPt());
+                    }
+                }
             }
             // 单倍行高与有内容的段同一个基准（ascent + descent），否则同一个格式下空行
             //   会比有字的行矮一截（两者只差一个"有没有字"）。
-            float natural = ascent + descent + gap;
+            float natural = asc_all + desc_all + gap_all;
             if (!(natural > 0.0f)) natural = b.size_pt;
-            const float ascent_eff = std::max(ascent, box_h);
-            const float line_h = lineHeightFor(b.line_spacing, natural, ascent_eff + descent);
+            const float ascent_eff = std::max(asc_all, box_h);
+            const float line_h = lineHeightFor(b.line_spacing, natural, ascent_eff + desc_all);
 
             LineBox lb;
             lb.paragraph = static_cast<int>(para_index);
@@ -1850,10 +1864,20 @@ ReflowState layoutDocumentRangeWithTables(
                 lb.block_lo_pt = axis.localY(lb.page, flow.y);
                 lb.block_hi_pt = axis.localY(lb.page, flow.y + (ascent_eff + descent));
                 lb.ascent_pt = ascent_eff;
-                lb.descent_pt = descent;
+                lb.descent_pt = desc_all;
                 lb.advance_pt = line_h;
-                lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, descent);
-                lb.inline_origin_pt = flow.x + list_indent;
+                lb.clip_text = clipTextFor(b.line_spacing, ascent_eff, desc_all);
+                // 对齐与有文本的段同一套：余量按内容区宽度与这一行实际宽度算，只挪起点，
+                //   不改断行与行高。纯域段（文本为空、只有原子）原先硬编码左沿，居中/右对齐
+                //   命令虽然写进了段落标记，画面却一动不动。
+                float align_shift = 0.0f;
+                if (b.align == LineAlign::Center || b.align == LineAlign::Right) {
+                    const float slack = blockWidth(flow.w - list_indent) - lb.inline_end_pt;
+                    if (slack > 0.0f) {
+                        align_shift = (b.align == LineAlign::Center) ? (slack * 0.5f) : slack;
+                    }
+                }
+                lb.inline_origin_pt = flow.x + list_indent + align_shift;
                 lb.bracket_axis_pt = axis.localY(lb.page, flow.y + ascent_eff);
                 flow.y += line_h + b.space_after_pt;
             } else {
@@ -1926,7 +1950,7 @@ ReflowState layoutDocumentRangeWithTables(
         //   哪些对象在这张表里，由产生端决定（引擎按模式与显示开关落成对象表），
         //   排版层不认识「聚焦」：表里有就占位。默认全部控件常显，故对象表与光标无关，
         //   光标移动不引起重排。para_cluster_starts 在此之前已生成，按约定不含占位簇。
-        shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, flow.w, b.color);
+        shaped = withInlineObjects(objs, n_cp, shaped, &scratch, fruns, lib, flow.w);
 
         // 从这里往下全是只读：断行、放置字形都只读整形结果。
         const BlockShaping& bs = *shaped;

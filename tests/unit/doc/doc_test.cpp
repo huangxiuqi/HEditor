@@ -3095,9 +3095,15 @@ int main() {
                 field.kind = FieldKind::DocProperty;
                 field.name = "标题";
                 field.cache = "内部资料";
+                field.style = "强调";
+                field.marks.bold = true;
+                field.marks.size = Length::abs(ptToEmu(18.0));
+                field.marks.color = Color::rgb(200, 10, 20);
                 const auto field_back = recordRoundTrip("域记录", field, recjson::fieldJson,
-                                                        recordReadAtV(recjson::readField));
-                if (field_back) expectTrue(*field_back == field, "域记录逐字段读回来（含缓存值）");
+                                                        recordReadAtV(ctx, recjson::readField));
+                if (field_back) {
+                    expectTrue(*field_back == field, "域记录逐字段读回来（含缓存值与字符格式）");
+                }
 
                 BookmarkSpec bookmark;
                 bookmark.name = "sec1";

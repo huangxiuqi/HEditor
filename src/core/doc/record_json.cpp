@@ -487,6 +487,8 @@ ordered_json fieldJson(const FieldSpec& f) {
     if (f.kind != FieldKind::PageNumber) j["kind"] = fieldKindName(f.kind);
     if (!f.name.empty()) j["name"] = f.name;
     if (!f.cache.empty()) j["cache"] = f.cache;
+    if (!f.style.empty()) j["style"] = f.style;
+    if (!f.marks.empty()) j["marks"] = marksJson(f.marks);
     return j;
 }
 
@@ -983,13 +985,15 @@ bool readRow(const ordered_json& j, const char* key, RowSpec* out) {
     return true;
 }
 
-bool readField(const ordered_json& j, const char* key, FieldSpec* out) {
+bool readField(const Context& ctx, const ordered_json& j, const char* key, FieldSpec* out) {
     if (!j.contains(key)) return true;
     if (!j[key].is_object()) return false;
     const ordered_json& f = j[key];
     if (!readEnum(f, "kind", fieldKindFromName, &out->kind)) return false;
     if (!readString(f, "name", &out->name)) return false;
     if (!readString(f, "cache", &out->cache)) return false;
+    if (!readString(f, "style", &out->style)) return false;
+    if (!readMarks(ctx, f, "marks", &out->marks)) return false;
     return true;
 }
 

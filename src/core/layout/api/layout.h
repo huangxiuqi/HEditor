@@ -446,6 +446,69 @@ struct FormatRun {
 };
 
 /**
+ * 域原子的有效字符格式：编译期解析好的字体、字号、字重、颜色与装饰。排版与绘制都读它，
+ *   不再从相邻文本 run 借格式。其余原子不读。
+ */
+struct AtomStyle {
+    /**
+     * 字体（FontLibrary 下标）。
+     */
+    int font_index = 0;
+
+    /**
+     * 模型字号（磅）。上下标按它缩放取字形，行高也按它取字体度量。
+     */
+    float size_pt = 12.0f;
+
+    /**
+     * 字重（400 正文 / 700 加粗）。
+     */
+    float weight = kWeightRegular;
+
+    /**
+     * 斜体：字体没有斜体面时由绘制层做合成倾斜。
+     */
+    bool italic = false;
+
+    /**
+     * 下划线线型。
+     */
+    UnderlineKind underline = UnderlineKind::None;
+
+    /**
+     * 下划线颜色。alpha 0 = 跟随字色。
+     */
+    Color underline_color{0, 0, 0, 0};
+
+    /**
+     * 删除线。
+     */
+    bool strikeout = false;
+
+    /**
+     * 上标 / 下标。
+     */
+    GlyphVertAlign vert_align = GlyphVertAlign::Normal;
+
+    /**
+     * 高亮底色。alpha 0 = 不画。
+     */
+    Color highlight{0, 0, 0, 0};
+
+    /**
+     * 字色。
+     */
+    Color color = Color::rgb(24, 24, 24);
+
+    /**
+     * 字间距（磅，每个码点推进后附加；负值收紧）。
+     */
+    float letter_spacing = 0.0f;
+
+    bool operator==(const AtomStyle& o) const = default;
+};
+
+/**
  * 行内对象的种类。
  *
  * 控件边界两种与原子一种都是"行内叶子、有宽度、参与断行"（起始边界 = 内容从此开始，
@@ -576,6 +639,11 @@ struct InlineObject {
      * 域原子的最小预留位数：总页数按 4 位预留宽度，值变宽也不挤动版面。0 = 不预留。
      */
     int atom_reserve_digits = 0;
+
+    /**
+     * 域原子的有效字符格式（编译期解析好的字体/字号/字重/颜色/装饰）。其余原子不读。
+     */
+    AtomStyle atom_style;
 
     bool operator==(const InlineObject& o) const = default;
 };
@@ -1761,9 +1829,9 @@ struct LineAtom {
     const FontInstance* font = nullptr;
 
     /**
-     * 域原子画文字用的颜色。其余原子不读。
+     * 域原子画文字用的有效字符格式（字体/字号/颜色/下划线/高亮/上下标等）。其余原子不读。
      */
-    Color color = {24, 24, 24, 255};
+    AtomStyle style;
 };
 
 /**
@@ -1894,7 +1962,7 @@ inline constexpr auto kLineBracketFields = std::tuple{
 
 inline constexpr auto kLineAtomFields = std::tuple{
     &LineAtom::atom,         &LineAtom::h_pt, &LineAtom::owner, &LineAtom::slot,
-    &LineAtom::content_hash, &LineAtom::font, &LineAtom::color,
+    &LineAtom::content_hash, &LineAtom::font, &LineAtom::style,
 };
 
 inline constexpr auto kLineHintFields = std::tuple{

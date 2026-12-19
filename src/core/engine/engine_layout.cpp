@@ -79,8 +79,9 @@ void EditorEngine::relayout() {
         if (!evaluateFieldCaches()) return;
         refreshViews();
         rebuildProjection();
-        // 域的缓存不进子树哈希：片段那一侧的快路径判不出"值变了"，整份片段重建一次。
-        impl_->hf_ = HeaderFooterSet{};
+        // 片段那一侧靠 HfFragment::field_cache_sig 判缓存变了没有（缓存不进节点哈希）：
+        //   这里不能把 hf_ 整个清空 —— 视图会绑到已清空的片段上（origin_y 归零），
+        //   重排结束前光标就按"片段坐标从 0 起"画到页面最上面去。
         markAllLayoutDirty();
     }
 }
@@ -123,6 +124,9 @@ void EditorEngine::relayoutOnce() {
     //   那是正文的账。
     rebuildHeaderFooter(document(), impl_->sheet_, impl_->fonts_, impl_->cfg_.page,
                         flowVisibility(), &impl_->hf_);
+    // 片段重排会改 dy_pt 与行盒：视图里存的是摆好的落页位移与布局地址，重建之后必须重摆，
+    //   否则编辑流在页眉页脚里时，光标与选区仍按重排前（甚至清空后）的位移算。
+    refreshViews();
     // 每页的正文范围变了，整篇的断页位置全会挪：没有可定位的影响面，只能整篇重排。
     //   漏掉这一条的症状是"页眉加了一行，第二页起正文仍从旧的上沿起排"，而排版、
     //   页数与正文的统计都是自洽的，只有画面叠在一起。

@@ -710,6 +710,12 @@ bool applyOne(Ctx* c, const Step& step) {
                 if (s.text.empty()) return fail(c, "文本节点的正文不能为空");
                 // 正文一起换：切分时留下的那个节点只持有原正文的前缀。
                 return replaceOne(c, s.id, RunPayload{s.text, s.marks, s.styleRef}, n->hidden);
+            } else if constexpr (std::is_same_v<T, SetFieldFormat>) {
+                const Node* n = findNode(c->doc, s.id);
+                if (n == nullptr || n->kind != NodeKind::Field) return fail(c, "目标不是域");
+                FieldSpec spec = std::get<FieldSpec>(n->payload);
+                spec.marks = s.marks;
+                return replaceOne(c, s.id, std::move(spec), n->hidden);
             } else if constexpr (std::is_same_v<T, InsertNode>) {
                 return insertNodeAtFlow(c, s.at_flow, s.subtree);
             } else if constexpr (std::is_same_v<T, RemoveNode>) {

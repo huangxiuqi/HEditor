@@ -2,7 +2,9 @@
 //
 // 域只能插在页眉页脚里：面板先读出当前流（activeStorySlot），在正文时提示先双击页眉或
 //   页脚进入编辑，插入按钮仍可点，被拒后把原因写到状态行。
-import type { Editor, FieldInfo, FieldKind, PageNumberFormat } from '../../src/index';
+// 面板分两段讲清楚：上半段是"插入哪个域"，下半段是"域显示什么值"（打印日期与文档属性由
+//   宿主提供）；页码格式与已插入域列表各自成节，底下留一行状态。
+import type { Editor, FieldKind, PageNumberFormat } from '../../src/index';
 import type { Component } from './types';
 
 /**
@@ -18,6 +20,18 @@ export interface FieldPanelOptions {
    * 收工：面板该关掉了。
    */
   dismiss(): void;
+}
+
+/**
+ * 域种类在面板上的中文名。
+ * @param kind 域种类
+ * @returns 中文名
+ */
+function kindLabel(kind: FieldKind): string {
+  if (kind === 'pageNumber') return '页码';
+  if (kind === 'pageCount') return '总页数';
+  if (kind === 'printDate') return '打印日期';
+  return '文档属性';
 }
 
 /**
@@ -60,9 +74,33 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   story.textContent = '当前：正文（双击页眉或页脚进入编辑）';
   body.appendChild(story);
 
-  const insertRow = document.createElement('div');
-  insertRow.className = 'heditor-props__row';
-  body.appendChild(insertRow);
+  /**
+   * 分节标题。
+   * @param text 标题文字
+   * @returns 分节标题元素
+   */
+  const groupTitle = (text: string): HTMLDivElement => {
+    const g = document.createElement('div');
+    g.className = 'heditor-props__group';
+    g.textContent = text;
+    return g;
+  };
+
+  /**
+   * 一行"标签 + 控件"。
+   * @param text 标签文字
+   * @param cls 附加类名（可空）
+   * @returns 行元素与标签元素
+   */
+  const makeRow = (text: string, cls = ''): { row: HTMLLabelElement; label: HTMLSpanElement } => {
+    const row = document.createElement('label');
+    row.className = cls ? `heditor-props__row ${cls}` : 'heditor-props__row';
+    const label = document.createElement('span');
+    label.className = 'heditor-props__label';
+    label.textContent = text;
+    row.appendChild(label);
+    return { row, label };
+  };
 
   /**
    * 一个动作按钮。
@@ -79,69 +117,73 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
     return b;
   };
 
+  /**
+   * 一个文本输入框。
+   * @param act 标识（写到 data-act）
+   * @param placeholder 占位提示
+   * @returns 输入框
+   */
+  const inputOf = (act: string, placeholder: string): HTMLInputElement => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'heditor-props__input';
+    input.dataset.act = act;
+    input.placeholder = placeholder;
+    return input;
+  };
+
+  // 一、插入域：点按钮就把域插到当前光标处（只在页眉页脚里生效）。
+  body.appendChild(groupTitle('插入到页眉 / 页脚'));
+  const insertRow = document.createElement('div');
+  insertRow.className = 'heditor-props__row';
   const pageNumberBtn = buttonOf('field-page-number', '页码');
   const pageCountBtn = buttonOf('field-page-count', '总页数');
   const printDateBtn = buttonOf('field-print-date', '打印日期');
   insertRow.append(pageNumberBtn, pageCountBtn, printDateBtn);
+  body.appendChild(insertRow);
 
-  const propRow = document.createElement('label');
-  propRow.className = 'heditor-props__row';
-  const propLabel = document.createElement('span');
-  propLabel.className = 'heditor-props__label';
-  propLabel.textContent = '文档属性';
-  const propName = document.createElement('input');
-  propName.type = 'text';
-  propName.className = 'heditor-props__input';
-  propName.dataset.act = 'field-prop-name';
-  propName.placeholder = '属性名（如 姓名）';
+  const propRow = makeRow('文档属性域');
+  const propName = inputOf('field-prop-name', '属性名（如 姓名）');
   const propBtn = buttonOf('field-doc-property', '插入');
-  propRow.append(propLabel, propName, propBtn);
-  body.appendChild(propRow);
+  propRow.row.append(propName, propBtn);
+  body.appendChild(propRow.row);
 
-  const ctxRow1 = document.createElement('label');
-  ctxRow1.className = 'heditor-props__row';
-  const ctxLabel = document.createElement('span');
-  ctxLabel.className = 'heditor-props__label';
-  ctxLabel.textContent = '打印日期';
-  const printDateInput = document.createElement('input');
-  printDateInput.type = 'text';
-  printDateInput.className = 'heditor-props__input';
-  printDateInput.dataset.act = 'field-print-date-input';
-  printDateInput.placeholder = '如 2026-12-19';
-  ctxRow1.append(ctxLabel, printDateInput);
-  body.appendChild(ctxRow1);
+  // 二、域显示的内容：打印日期域与文档属性域的文字由这里统一提供。
+  body.appendChild(groupTitle('域显示的内容（由你填写）'));
+  const ctxHint = document.createElement('div');
+  ctxHint.className = 'heditor-props__hint';
+  ctxHint.textContent =
+    '域在文档里只是占位：打印日期域显示下面的日期，文档属性域显示同名属性的值。改完点“应用并刷新域”，已有的域一起更新。';
+  body.appendChild(ctxHint);
 
-  const ctxRow2 = document.createElement('label');
-  ctxRow2.className = 'heditor-props__row';
-  const valLabel = document.createElement('span');
-  valLabel.className = 'heditor-props__label';
-  valLabel.textContent = '属性值';
-  const propValue = document.createElement('input');
-  propValue.type = 'text';
-  propValue.className = 'heditor-props__input';
-  propValue.dataset.act = 'field-prop-value';
-  propValue.placeholder = '给上面属性名的值';
-  const applyBtn = buttonOf('field-apply-context', '应用上下文');
-  ctxRow2.append(valLabel, propValue, applyBtn);
-  body.appendChild(ctxRow2);
+  const dateRow = makeRow('打印日期');
+  const printDateInput = inputOf('field-print-date-input', '如 2026-12-19');
+  dateRow.row.appendChild(printDateInput);
+  body.appendChild(dateRow.row);
 
-  const numTitle = document.createElement('div');
-  numTitle.className = 'heditor-link__title';
-  numTitle.textContent = '页码格式';
-  body.appendChild(numTitle);
-  const numRow = document.createElement('label');
-  numRow.className = 'heditor-props__row';
-  const numLabel = document.createElement('span');
-  numLabel.className = 'heditor-props__label';
-  numLabel.textContent = '格式';
+  const ctxPropRow = makeRow('文档属性');
+  const ctxPropName = inputOf('field-ctx-prop-name', '属性名');
+  const propValue = inputOf('field-prop-value', '属性值');
+  ctxPropRow.row.append(ctxPropName, propValue);
+  body.appendChild(ctxPropRow.row);
+
+  const applyRow = document.createElement('div');
+  applyRow.className = 'heditor-props__row heditor-props__row--end';
+  const applyBtn = buttonOf('field-apply-context', '应用并刷新域');
+  applyRow.appendChild(applyBtn);
+  body.appendChild(applyRow);
+
+  // 三、页码设置：格式与起始页码作用在整节上。
+  body.appendChild(groupTitle('页码设置'));
+  const numFormatRow = makeRow('格式');
   const numFormat = document.createElement('select');
-  numFormat.className = 'heditor-props__input';
+  numFormat.className = 'heditor-props__input heditor-props__select';
   numFormat.dataset.act = 'field-numbering-format';
   const formats: Array<[PageNumberFormat, string]> = [
-    ['arabic', '阿拉伯'],
-    ['romanUpper', '大写罗马'],
-    ['romanLower', '小写罗马'],
-    ['chinese', '中文数字'],
+    ['arabic', '阿拉伯数字（1, 2, 3）'],
+    ['romanUpper', '大写罗马（I, II, III）'],
+    ['romanLower', '小写罗马（i, ii, iii）'],
+    ['chinese', '中文数字（一, 二, 三）'],
   ];
   for (const [value, text] of formats) {
     const option = document.createElement('option');
@@ -149,9 +191,10 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
     option.textContent = text;
     numFormat.appendChild(option);
   }
-  const startLabel = document.createElement('span');
-  startLabel.className = 'heditor-props__label';
-  startLabel.textContent = '起始页码';
+  numFormatRow.row.appendChild(numFormat);
+  body.appendChild(numFormatRow.row);
+
+  const numStartRow = makeRow('起始页码');
   const numStart = document.createElement('input');
   numStart.type = 'number';
   numStart.min = '1';
@@ -160,22 +203,19 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   numStart.className = 'heditor-props__input';
   numStart.dataset.act = 'field-numbering-start';
   const numberingBtn = buttonOf('field-numbering-apply', '应用页码');
-  numRow.append(numLabel, numFormat, startLabel, numStart, numberingBtn);
-  body.appendChild(numRow);
+  numStartRow.row.append(numStart, numberingBtn);
+  body.appendChild(numStartRow.row);
 
-  const listTitle = document.createElement('div');
-  listTitle.className = 'heditor-link__title';
-  listTitle.textContent = '域列表';
-  body.appendChild(listTitle);
+  // 四、已插入的域：列出来看现在插了哪些、显示什么。
+  body.appendChild(groupTitle('已插入的域'));
   const list = document.createElement('div');
   list.className = 'heditor-link__list';
   list.dataset.act = 'field-list';
   body.appendChild(list);
 
   const status = document.createElement('div');
-  status.className = 'heditor-find__status';
+  status.className = 'heditor-field__status';
   status.dataset.act = 'field-status';
-  status.textContent = '—';
   body.appendChild(status);
 
   // 动作串行：连点按钮与回车不会乱序回写提示。
@@ -188,6 +228,23 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
     chain = chain.then(task, task).catch((e: unknown) => {
       status.textContent = String(e);
     });
+  };
+
+  // 面板里已知的文档属性（名称 → 值）：应用时整体提交，别把之前设过的属性冲掉。
+  const props: Record<string, string> = {};
+  let seeded = false;
+
+  /**
+   * 首次打开时从文档里已有的域回填当前上下文（打印日期、各文档属性）。
+   */
+  const seedContext = async (): Promise<void> => {
+    if (seeded) return;
+    seeded = true;
+    const all = await editor.fields();
+    for (const f of all) {
+      if (f.kind === 'docProperty' && f.name && !(f.name in props)) props[f.name] = f.cache;
+      if (f.kind === 'printDate' && printDateInput.value === '') printDateInput.value = f.cache;
+    }
   };
 
   /**
@@ -203,7 +260,7 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   };
 
   /**
-   * 重读域列表：每条显示种类、属性名与缓存值，空时显示空态。
+   * 重读域列表：每条显示种类、所在位置与当前显示值，空时显示空态。
    */
   const refreshFields = async (): Promise<void> => {
     const all = await editor.fields();
@@ -221,8 +278,8 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
       row.className = 'heditor-link__item';
       row.dataset.act = 'field-item';
       const slot = f.slot === 0 ? '正文' : f.slot <= 3 ? '页眉' : '页脚';
-      const label = f.kind === 'docProperty' ? `${f.name}=${f.cache}` : f.cache || '（空）';
-      row.textContent = `${f.kind} · ${slot} · ${label}`;
+      const shown = f.kind === 'docProperty' ? `${f.name}=${f.cache}` : f.cache || '（空）';
+      row.textContent = `${kindLabel(f.kind)}（${f.kind}）· ${slot} · 显示「${shown}」`;
       list.appendChild(row);
     }
   };
@@ -236,16 +293,21 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
     numStart.value = String(n.start);
   };
 
+  /**
+   * 插入一枚域并回写提示。
+   * @param kind 域种类
+   * @param name 属性名（只有文档属性域用）
+   */
   const insert = (kind: FieldKind, name: string): void =>
     run(async () => {
       const ok = await editor.insertField(kind, name);
       await refreshStory();
       await refreshFields();
       if (!ok) {
-        status.textContent = '插入被拒（域只能插在页眉页脚、文档模式下）';
+        status.textContent = '插入被拒：域只能加在页眉或页脚里（先双击页眉 / 页脚再插入）';
         return;
       }
-      status.textContent = `已插入域：${kind}`;
+      status.textContent = `已插入${kindLabel(kind)}域`;
     });
 
   pageNumberBtn.addEventListener('click', () => insert('pageNumber', ''));
@@ -267,22 +329,24 @@ export function createFieldPanel(o: FieldPanelOptions): Component {
   });
 
   applyBtn.addEventListener('click', () => {
+    // 同样在点下去那一刻取值，避免和打开面板时的回填赛跑。
+    const date = printDateInput.value;
+    const name = ctxPropName.value.trim();
+    const value = propValue.value;
     run(async () => {
-      const name = propName.value.trim();
-      const value = propValue.value;
-      const docProperties: Record<string, string> = {};
-      if (name) docProperties[name] = value;
+      if (name) props[name] = value;
       const changed = await editor.setFieldContext({
-        printDate: printDateInput.value,
-        docProperties,
+        printDate: date,
+        docProperties: { ...props },
       });
       await refreshStory();
       await refreshFields();
-      status.textContent = changed ? '已更新域上下文' : '上下文未变';
+      status.textContent = changed ? '已更新域显示内容' : '内容未变';
     });
   });
 
   run(async () => {
+    await seedContext();
     await refreshStory();
     await refreshNumbering();
     await refreshFields();

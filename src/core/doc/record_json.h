@@ -487,12 +487,13 @@ bool readFormula(const ordered_json& j, const char* key, FormulaSpec* out);
 
 /**
  * 从 JSON 读域记录。
+ * @param ctx 记录上下文（字体下标映射等）
  * @param j 所属的 JSON 对象
  * @param key 键名
  * @param out 写回结果
  * @return true = 键不存在或类型对；false = 类型不对
  */
-bool readField(const ordered_json& j, const char* key, FieldSpec* out);
+bool readField(const Context& ctx, const ordered_json& j, const char* key, FieldSpec* out);
 
 /**
  * 从 JSON 读书签记录。

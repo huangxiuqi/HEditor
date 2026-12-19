@@ -82,6 +82,7 @@ FlowPos mapPos(const Step& step, FlowPos pos, Assoc assoc) {
                           [&](const SetImageSpec&) -> FlowPos { return pos; },
                           [&](const SetParaMarkFormat&) -> FlowPos { return pos; },
                           [&](const SetRun&) -> FlowPos { return pos; },
+                          [&](const SetFieldFormat&) -> FlowPos { return pos; },
                       },
                       step);
 }

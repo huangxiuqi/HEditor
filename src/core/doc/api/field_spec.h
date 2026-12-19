@@ -18,6 +18,7 @@
 #include <map>
 #include <string>
 
+#include "core/doc/api/char_format.h"
 #include "core/doc/api/node_id.h"
 
 namespace heditor {
@@ -45,6 +46,17 @@ struct FieldSpec {
      * 但它是派生值，编辑步骤不产生它 —— 由求值函数写入。
      */
     std::string cache;
+
+    /**
+     * 直接字符格式（字体、字号、粗细、颜色、下划线、高亮等）。以段落默认与样式为底盖在上面；
+     * 域的排版与绘制按这一份取字体与颜色，不再借相邻文本的 run。缓存值不进这里。
+     */
+    CharFormat marks;
+
+    /**
+     * 字符样式引用名（空 = 没有）。与文本节点同一条解析链。
+     */
+    std::string style;
 
     bool operator==(const FieldSpec& o) const = default;
 };

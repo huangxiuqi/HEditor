@@ -238,6 +238,8 @@ void hashFormulaSpec(Hasher& h, const FormulaSpec& f) {
 void hashFieldSpec(Hasher& h, const FieldSpec& f) {
     h.u8(static_cast<uint8_t>(f.kind));
     h.str(f.name);
+    h.str(f.style);
+    hashCharFormat(h, f.marks);
 }
 
 void hashBookmarkSpec(Hasher& h, const BookmarkSpec& b) { h.str(b.name); }

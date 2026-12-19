@@ -493,7 +493,7 @@ bool parseNode(const ClipContext& ctx, const ordered_json& j, NodeSpec* out, std
     if (!recjson::readTable(j, "tb", &out->table) || !recjson::readRow(j, "rw", &out->row) ||
         !recjson::readCell(j, "ce", &out->cell) || !recjson::readImage(j, "im", &out->image) ||
         !recjson::readFormula(j, "fm", &out->formula) ||
-        !recjson::readField(j, "fd", &out->field) ||
+        !recjson::readField(ctx, j, "fd", &out->field) ||
         !recjson::readBookmark(j, "bm", &out->bookmark)) {
         *error = "节点记录读不下去（" + std::string(nodeKindName(out->kind)) + "）";
         return false;

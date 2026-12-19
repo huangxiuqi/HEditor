@@ -564,16 +564,40 @@ std::string EditorEngine::charFormatAtJson(bool effective) const {
     return j.dump();
 }
 
+/**
+ * 把域原子的有效样式收成一份格式 run：effectiveFormatAtJson 的求交逻辑只读 FormatRun 的字段，
+ * 域的 atom_style 与它一一对应，转换后走同一条求交代码。
+ * @param st 域原子的有效样式
+ * @return 同字段的格式 run（区间字段留默认，不参与比较）
+ */
+static FormatRun fieldFormatRun(const AtomStyle& st) {
+    FormatRun r;
+    r.font_index = st.font_index;
+    r.size_pt = st.size_pt;
+    r.weight = st.weight;
+    r.italic = st.italic;
+    r.underline = st.underline;
+    r.underline_color = st.underline_color;
+    r.strikeout = st.strikeout;
+    r.vert_align = st.vert_align;
+    r.highlight = st.highlight;
+    r.color = st.color;
+    r.letter_spacing = st.letter_spacing;
+    return r;
+}
+
 std::string EditorEngine::effectiveFormatAtJson() const {
     nlohmann::ordered_json j = nlohmann::ordered_json::object();
     const Range sel = selection();
-    const std::vector<BlockSpec>& bs = blocks();
+    // 读当前正在编辑的那条流：页眉页脚里的选区拿正文的块表去对，块号与格式全对不上。
+    const std::vector<BlockSpec>& bs = impl_->activeContent().stream.full();
     if (bs.empty()) return j.dump();
 
     // 覆盖哪些 run：空选区就是落点那一处（取落点左边那个字，与"接着敲字沿用哪一份"
     //   同一个约定）；有选区就是整段区间覆盖到的每一个 run。
     std::vector<const FormatRun*> covered;
-    std::vector<FormatRun> owned;  // effectiveRuns 是值返回，先接住再取地址
+    std::vector<FormatRun> owned;       // effectiveRuns 是值返回，先接住再取地址
+    std::vector<FormatRun> field_runs;  // 选区盖住的域原子的有效格式（指针进 covered，先预留）
     std::vector<std::vector<FormatRun>> all_runs;
     int p_lo = 0;
     int p_hi = 0;
@@ -599,12 +623,38 @@ std::string EditorEngine::effectiveFormatAtJson() const {
         cp_hi = static_cast<uint32_t>(impl_->caret_.cpAtFlow(sel.end()));
     }
     all_runs.reserve(static_cast<size_t>(p_hi - p_lo + 1));
+    // 域的流区间按当前这条内容流算：同一组流位置在正文与页眉里指不同的地方。
+    const doc::FlowIndex field_idx(document(), FlowVisibility::Design,
+                                   doc::storyRoot(document(), impl_->story_));
+    for (int p = p_lo; p <= p_hi && p < static_cast<int>(bs.size()); ++p) {
+        field_runs.reserve(field_runs.size() + bs[static_cast<size_t>(p)].objects.size());
+    }
     for (int p = p_lo; p <= p_hi && p < static_cast<int>(bs.size()); ++p) {
         const BlockSpec& blk = bs[static_cast<size_t>(p)];
         all_runs.push_back(blk.effectiveRuns());
         const std::vector<FormatRun>& runs = all_runs.back();
+        // 域是原子、不占码点：按节点在流里的那一位判选区覆盖，盖住就把它的有效格式
+        //   收进求交名单（纯域段没有文本 run，不补这一步工具栏只能读到段落默认）。
+        const size_t covered_before = covered.size();
+        for (const InlineObject& o : blk.objects) {
+            if (o.kind != InlineObjectKind::Atom || o.atom != InlineAtom::Field) continue;
+            int f = 0;
+            int e = 0;
+            if (!field_idx.intervalOf(o.owner, &f, &e)) continue;
+            bool hit = false;
+            if (sel.empty()) {
+                const FlowPos at = caret();
+                hit = (at == f || at == e);
+            } else {
+                hit = (sel.begin() < e && sel.end() > f);
+            }
+            if (!hit) continue;
+            field_runs.push_back(fieldFormatRun(o.atom_style));
+            covered.push_back(&field_runs.back());
+        }
         if (runs.empty()) continue;
         const uint32_t len = static_cast<uint32_t>(blk.cp_text.size());
+        if (len == 0 && covered.size() > covered_before) continue;
         const uint32_t lo = (p == p_lo) ? cp_lo : 0;
         const uint32_t hi = (p == p_hi) ? cp_hi : len;
         if (p == p_lo && p == p_hi && sel.empty()) {

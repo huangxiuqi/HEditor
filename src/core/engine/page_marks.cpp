@@ -22,6 +22,76 @@
 namespace heditor {
 
 /**
+ * 画一段下划线：按线型铺墨。坐标都是设备像素；y 是单线线带的顶边，thick 是线粗，
+ * size_px 是这一段字形的字号（设备像素，用来定双线间距与虚线 / 点线 / 波浪的周期）。
+ * @param target 页接收端
+ * @param style 线型
+ * @param x0 左端
+ * @param x1 右端
+ * @param y 单线顶边
+ * @param thick 线粗（设备像素）
+ * @param size_px 字号换算成设备像素
+ * @param color 线的颜色
+ */
+void drawUnderlineLine(PageSink& target, UnderlineKind style, float x0, float x1, float y,
+                       float thick, float size_px, Color color) {
+    if (!(x1 > x0)) return;
+    switch (style) {
+        case UnderlineKind::Double: {
+            // 双线：两条同粗平行线，间距约 0.06 em（至少一线粗，保证两条线之间看得见缝）。
+            const float gap = std::max(thick, std::round(size_px * 0.06f));
+            target.fillRect(Rect{x0, y, x1 - x0, thick}, color);
+            target.fillRect(Rect{x0, y + thick + gap, x1 - x0, thick}, color);
+            return;
+        }
+        case UnderlineKind::Dotted: {
+            // 点线：方点取线粗，间距约 0.09 em。
+            const float dot = std::max(1.0f, thick);
+            const float gap = std::max(1.0f, std::round(size_px * 0.09f));
+            for (float x = x0; x < x1; x += dot + gap) {
+                const float w = std::min(dot, x1 - x);
+                target.fillRect(Rect{x, y, w, thick}, color);
+            }
+            return;
+        }
+        case UnderlineKind::Dashed: {
+            // 虚线：短划长约 0.16 em（至少两倍线粗），间隔约 0.10 em。
+            const float dash = std::max(thick * 2.0f, std::round(size_px * 0.16f));
+            const float gap = std::max(thick, std::round(size_px * 0.10f));
+            for (float x = x0; x < x1; x += dash + gap) {
+                const float w = std::min(dash, x1 - x);
+                target.fillRect(Rect{x, y, w, thick}, color);
+            }
+            return;
+        }
+        case UnderlineKind::Wavy: {
+            // 波浪：正弦采样，波长约 0.25 em，振幅约 0.035 em（至少 1 像素）。
+            //   相邻列同一高度时合成一条矩形，免得逐列发一百多条绘制命令。
+            const float wavelength = std::max(4.0f, std::round(size_px * 0.25f));
+            const float amp = std::max(1.0f, std::round(size_px * 0.035f));
+            const float base = y + amp;
+            const float two_pi = 6.28318530717958647692f;
+            float run_x = x0;
+            float run_y = std::round(base + amp * std::sin(0.0f));
+            for (float x = x0 + 1.0f; x < x1; x += 1.0f) {
+                const float yy = std::round(base + amp * std::sin(two_pi * (x - x0) / wavelength));
+                if (yy != run_y) {
+                    target.fillRect(Rect{run_x, run_y, x - run_x, thick}, color);
+                    run_x = x;
+                    run_y = yy;
+                }
+            }
+            target.fillRect(Rect{run_x, run_y, x1 - run_x, thick}, color);
+            return;
+        }
+        case UnderlineKind::Single:
+        case UnderlineKind::None:
+            break;
+    }
+    target.fillRect(Rect{x0, y, x1 - x0, thick}, color);
+}
+
+/**
  * 行内原子的显式占位框（说明见 page_marks.h 的同名声明）。
  *
  * 为什么画框而不是内容：图片的字节还没进来（二进制资源外置是阶段 6 的事），公式的排版
@@ -54,7 +124,15 @@ void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, con
         if (f == nullptr || f->hb() == nullptr) return;
         hb_font_t* hbf = f->hb();
         const float units_to_px = density / kFontScalePerPt;
-        const float cross = lb.vertical ? top : axis;
+        const AtomStyle& st = atom->style;
+        // 上下标：字形已按 0.65 倍字号造好，基线再按模型字号抬/沉；横排下沿块轴挪，
+        //   竖排下这条域暂时按原基线画（与偏移框同一档已知边界）。
+        const float vshift =
+            (st.vert_align == GlyphVertAlign::Superscript)
+                ? (-0.35f * st.size_pt)
+                : ((st.vert_align == GlyphVertAlign::Subscript) ? (0.18f * st.size_pt) : 0.0f);
+        const float shifted_axis = axis + vshift;
+        const float cross = lb.vertical ? top : shifted_axis;
         const float rot = lb.vertical ? 90.0f : 0.0f;
         std::vector<uint32_t> ids;
         std::vector<float> xs;
@@ -73,12 +151,39 @@ void drawAtomBox(PageSink& target, const RenderInput& in, const LineBox& lb, con
                 ys.push_back((a0 + pen) * density + off_y);
             }
             ids.push_back(g);
-            pen += adv;
+            pen += adv + st.letter_spacing;
+        }
+        const float width_pt = pen;
+        // 高亮底纹要衬在字形之前：先铺矩形，再画字。
+        if (!lb.vertical && st.highlight.a != 0 && width_pt > 0.0f) {
+            const float hx0 = std::round(a0 * density);
+            const float hx1 = std::round((a0 + width_pt) * density);
+            const float hy0 = std::round(lb.slotLoPt() * density + off_y);
+            const float hy1 = std::round((lb.slotLoPt() + lb.advance_pt) * density + off_y);
+            if (hx1 > hx0 && hy1 > hy0) {
+                target.fillRect(Rect{hx0, hy0, hx1 - hx0, hy1 - hy0}, st.highlight);
+            }
         }
         if (!ids.empty()) {
             target.drawGlyphs(
                 GlyphBatch{ids.data(), xs.data(), ys.data(), static_cast<int>(ids.size())},
-                GlyphPaint{hbf, units_to_px, atom->color, rot});
+                GlyphPaint{hbf, units_to_px, st.color, rot, st.italic});
+        }
+        // 下划线与删除线：位置与正文 emitGlyphs 同一口径（按缩放后的字号算线粗与高度）。
+        if (!lb.vertical && width_pt > 0.0f) {
+            const float size_px = f->sizePt();
+            const float thick = std::max(1.0f, std::round(size_px * density * 0.04f));
+            const float lx0 = std::round(a0 * density);
+            const float lx1 = std::round((a0 + width_pt) * density);
+            if (lx1 > lx0 && st.underline != UnderlineKind::None) {
+                const Color uc = st.underline_color.a == 0 ? st.color : st.underline_color;
+                const float ly = std::round((shifted_axis + size_px * 0.14f) * density) + off_y;
+                drawUnderlineLine(target, st.underline, lx0, lx1, ly, thick, size_px * density, uc);
+            }
+            if (lx1 > lx0 && st.strikeout) {
+                const float ly = std::round((shifted_axis - size_px * 0.28f) * density) + off_y;
+                target.fillRect(Rect{lx0, ly, lx1 - lx0, thick}, st.color);
+            }
         }
         return;
     }
